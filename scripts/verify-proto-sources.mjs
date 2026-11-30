@@ -69,7 +69,7 @@ export const deliveryObservationAdaptation = Object.freeze({
     "    rpc ObserveAll(google.protobuf.Empty) returns (stream ShardedWorkAvailable);",
     "}",
     "",
-    "// Identifies a shard an application worker can try to pick up.",
+    "// Tells that some shard is free and has work waiting for delivery.",
     "message ShardedWorkAvailable {",
     "",
     "    // Identifies the free shard that had pending work when the server checked.",
