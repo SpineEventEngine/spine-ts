@@ -635,6 +635,11 @@ task before governed action. Its result is reusable by implementation and
 review roles while the task scope, role, and exposed skill inventory remain
 unchanged.
 
+For documentation and proposals, follow the Documentation Language section of
+`AGENTS.md`. Do not apply documentation-writing skills. Independent reviewers
+check whether readers can understand the examples as well as whether the claims
+are complete and accurate.
+
 Canonical skill applicability checklist:
 
 1. Create or update the task record in the same initial atomic step as this
