@@ -1,8 +1,17 @@
 /*
- * Copyright (c) 2000-2026 TeamDev. All rights reserved.
- * TeamDev PROPRIETARY and CONFIDENTIAL.
- * Use is subject to license terms.
+ * Copyright 2026 CodeMatters, Lda.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file
+ * except in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under
+ * the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+ * either express or implied. See the License for the specific language governing permissions
+ * and limitations under the License.
  */
+
 syntax = "proto3";
 
 package spine.delivery;
@@ -54,13 +63,44 @@ service InboxService {
 service ShardService {
 
     // Picks up the shard for processing.
-    rpc PickShard(PickUpShard) returns (LiquorPickUpOutcome);
+    rpc PickShard(PickUpShard) returns (DeliveryPickUpOutcome);
 
     // Releases the shard after its processing is done.
     rpc ReleaseSession(ReleaseShard) returns (google.protobuf.Empty);
 
-    // Releases sessions which were picked up earlier that the configured inactivity period.
+    // Releases sessions that were picked up earlier than the configured inactivity period.
     rpc ReleaseSessions(ReleaseExpiredSessions) returns (ExpiredSessionsReleased);
+}
+
+// Reports delivery work to application instances.
+service ShardObservingService {
+
+    // Reports free shards with at least one inbox message in TO_DELIVER status.
+    //
+    // On each connection, the server registers the subscriber before checking
+    // for existing work. It sends the shard identity to each subscriber.
+    // The stream stays open and silent while no shard is available.
+    //
+    // If nobody picks up a shard, the server repeats its notice after the
+    // configured interval (10 seconds by default). Further writes to that
+    // shard do not postpone the reminder. Reminders stop when a worker picks
+    // up the shard or the last pending message is removed.
+    //
+    // When ReleaseSession or ReleaseSessions frees a shard with pending work,
+    // the server reports it again. A reconnecting subscriber gets a notice
+    // for each shard available at that time.
+    //
+    // A notice identifies a shard the worker can try to pick up. By the time
+    // the worker calls PickShard, the shard may already be busy or empty.
+    //
+    rpc ObserveAll(google.protobuf.Empty) returns (stream ShardedWorkAvailable);
+}
+
+// Tells that some shard is free and has work waiting for delivery.
+message ShardedWorkAvailable {
+
+    // Identifies the free shard that had pending work when the server checked.
+    spine.server.delivery.ShardIndex shard = 1 [(required) = true];
 }
 
 // A query to read `InboxMessage`s.
@@ -86,5 +126,6 @@ message PageOfMessages {
 // An optional `InboxMessage` that may or may not have been found in the `InboxStorage`.
 message OptionalInboxMessage {
 
+    // The found Inbox message, or absent when no message matched the request.
     spine.server.delivery.InboxMessage message = 1;
 }

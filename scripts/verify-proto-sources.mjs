@@ -38,6 +38,59 @@ export const queryServiceAdaptation = Object.freeze({
 });
 
 /**
+ * The TS delivery work-observation service added to the pinned server contract.
+ */
+export const deliveryObservationAdaptation = Object.freeze({
+  path: "packages/proto/proto/spine/delivery/message_delivery.proto",
+  kind: "delivery-observation",
+  before: "// A query to read `InboxMessage`s.",
+  after: [
+    "// Reports delivery work to application instances.",
+    "service ShardObservingService {",
+    "",
+    "    // Reports free shards with at least one inbox message in TO_DELIVER status.",
+    "    //",
+    "    // On each connection, the server registers the subscriber before checking",
+    "    // for existing work. It sends the shard identity to each subscriber.",
+    "    // The stream stays open and silent while no shard is available.",
+    "    //",
+    "    // If nobody picks up a shard, the server repeats its notice after the",
+    "    // configured interval (10 seconds by default). Further writes to that",
+    "    // shard do not postpone the reminder. Reminders stop when a worker picks",
+    "    // up the shard or the last pending message is removed.",
+    "    //",
+    "    // When ReleaseSession or ReleaseSessions frees a shard with pending work,",
+    "    // the server reports it again. A reconnecting subscriber gets a notice",
+    "    // for each shard available at that time.",
+    "    //",
+    "    // A notice identifies a shard the worker can try to pick up. By the time",
+    "    // the worker calls PickShard, the shard may already be busy or empty.",
+    "    //",
+    "    rpc ObserveAll(google.protobuf.Empty) returns (stream ShardedWorkAvailable);",
+    "}",
+    "",
+    "// Tells that some shard is free and has work waiting for delivery.",
+    "message ShardedWorkAvailable {",
+    "",
+    "    // Identifies the free shard that had pending work when the server checked.",
+    "    spine.server.delivery.ShardIndex shard = 1 [(required) = true];",
+    "}",
+    "",
+    "// A query to read `InboxMessage`s.",
+  ].join("\n"),
+});
+
+/**
+ * Documents the inherited optional Inbox message field in the TS copy.
+ */
+export const deliveryObservationMessageField = Object.freeze({
+  before: "    spine.server.delivery.InboxMessage message = 1;",
+  after:
+    "    // The found Inbox message, or absent when no message matched the request.\n" +
+    "    spine.server.delivery.InboxMessage message = 1;",
+});
+
+/**
  * Restores upstream bytes from the exact approved TargetFilters delta.
  *
  * @param source Manifest entry with optional local adaptation.
@@ -46,7 +99,11 @@ export const queryServiceAdaptation = Object.freeze({
  */
 export function restoreUpstreamSource(source, contents) {
   if (source.localAdaptation === undefined) return contents;
-  const adaptation = [targetFiltersAdaptation, queryServiceAdaptation].find(
+  const adaptation = [
+    targetFiltersAdaptation,
+    queryServiceAdaptation,
+    deliveryObservationAdaptation,
+  ].find(
     (candidate) =>
       source.localPath === candidate.path && source.localAdaptation.kind === candidate.kind,
   );
@@ -57,7 +114,9 @@ export function restoreUpstreamSource(source, contents) {
   const edits =
     adaptation === targetFiltersAdaptation
       ? [targetFiltersAdaptation]
-      : [queryServiceAdaptation.method, queryServiceAdaptation.imports];
+      : adaptation === queryServiceAdaptation
+        ? [queryServiceAdaptation.method, queryServiceAdaptation.imports]
+        : [deliveryObservationAdaptation, deliveryObservationMessageField];
   for (const { before, after } of edits) {
     if (text.split(after).length !== 2) {
       throw new Error(`${adaptation.kind} adaptation must occur exactly once`);
@@ -211,7 +270,7 @@ function validateSource(source, repoRoot, protoRoot, seenLocalPaths, failures) {
     (adaptation === null ||
       typeof adaptation !== "object" ||
       Array.isArray(adaptation) ||
-      ![targetFiltersAdaptation, queryServiceAdaptation].some(
+      ![targetFiltersAdaptation, queryServiceAdaptation, deliveryObservationAdaptation].some(
         (candidate) => localPath === candidate.path && adaptation.kind === candidate.kind,
       ) ||
       !/^[0-9a-f]{64}$/.test(adaptation.sha256) ||
