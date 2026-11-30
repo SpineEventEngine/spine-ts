@@ -75,19 +75,28 @@ service ShardService {
 // Reports delivery work to application instances.
 service ShardObservingService {
 
-    // Reports free shards that contain at least one inbox message with status TO_DELIVER.
-    // On connection, the server registers the subscriber first, then finds existing work.
-    // Every subscriber receives notices, including a node that joins while other nodes are running.
-    // The stream stays open and silent while all shards are busy or contain no pending messages.
-    // If nobody picks up a shard, the server repeats the notice after the configured interval
-    // (10 seconds by default). Further writes do not postpone that reminder.
-    // Pickup or removal of the last pending message stops reminders. When ReleaseSession or
-    // ReleaseSessions frees the shard, the server reports any pending work. Reconnecting discovers it too.
-    // A notice grants no session. At pickup the shard may already be busy or empty.
+    // Reports free shards with at least one inbox message in TO_DELIVER status.
+    //
+    // On each connection, the server registers the subscriber before checking
+    // for existing work. It sends the shard identity to each subscriber.
+    // The stream stays open and silent while no shard is available.
+    //
+    // If nobody picks up a shard, the server repeats its notice after the
+    // configured interval (10 seconds by default). Further writes to that
+    // shard do not postpone the reminder. Reminders stop when a worker picks
+    // up the shard or the last pending message is removed.
+    //
+    // When ReleaseSession or ReleaseSessions frees a shard with pending work,
+    // the server reports it again. A reconnecting subscriber gets a notice
+    // for each shard available at that time.
+    //
+    // A notice identifies a shard the worker can try to pick up. By the time
+    // the worker calls PickShard, the shard may already be busy or empty.
+    //
     rpc ObserveAll(google.protobuf.Empty) returns (stream ShardedWorkAvailable);
 }
 
-// Identifies one shard where an application worker can try to pick up pending work.
+// Identifies a shard an application worker can try to pick up.
 message ShardedWorkAvailable {
 
     // Identifies the free shard that had pending work when the server checked.
