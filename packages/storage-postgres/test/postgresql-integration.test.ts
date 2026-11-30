@@ -22,6 +22,7 @@ import {
   UserIdSchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -62,11 +63,8 @@ import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { entityStorage } from "./postgres-entity-seam.js";
-import {
-  scope as agentScope,
-  event as agentEvent,
-  occurredAt,
-} from "../../storage/test/entity/agent-history-fixtures.js";
+import { scope as agentScope } from "../../storage/test/entity/agent-history-fixtures.js";
+import * as supportEvents from "../../server/test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 
 import { PostgresStorageFactory, type PostgresTableSpec } from "../src/index.js";
 
@@ -355,15 +353,28 @@ describe("PostgreSQL live storage acceptance", () => {
     await preparation.prepareEntity(entity, "check");
     const history = AgentHistoryStorageFactories.create(factory, agentScope);
     try {
-      const entry = agentEvent(`prepared-${run}`, occurredAt(1_789_000_011n), false);
-      await history.append(`ticket-${run}`, entry);
+      const ticketNumber = `ticket-${run}`;
+      const whenOccurred = create(TimestampSchema, { seconds: 1_789_000_011n });
+      const reply = create(supportEvents.SupportReplyDraftedSchema, {
+        agent: { ticketNumber },
+        reply: "Review this reply.",
+      });
+      const drafted = create(EventSchema, {
+        id: { value: `prepared-${run}` },
+        context: { timestamp: whenOccurred },
+        message: AnyPacker.pack(supportEvents.SupportReplyDraftedSchema, reply),
+      });
+      const entry = create(AgentHistoryEntrySchema, {
+        whenOccurred,
+        item: { case: "domainEvent", value: drafted },
+      });
+      await history.append(ticketNumber, entry);
       const page = await history.read({
-        entityId: `ticket-${run}`,
+        entityId: ticketNumber,
         view: { kind: "full" },
         count: 2,
-        maxBytes: 100_000,
       });
-      expect(page.entries).toEqual([entry]);
+      expect(page.entries).toEqual([{ ...entry, agent: agentScope.agent(ticketNumber) }]);
     } finally {
       history.close();
     }
