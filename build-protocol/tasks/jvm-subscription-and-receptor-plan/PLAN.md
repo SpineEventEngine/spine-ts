@@ -274,16 +274,183 @@ Keep `External<T>` accepted but ineffective for Event receptors if the public de
 
 Treat a wire, client or receptor change as high-risk when it reaches implementation. Freeze the approved contract, use domain-correct Protobuf fixtures, run focused behavior tests and the cheap preflight, collect relevant reviews, then run the release verification profile after convergence. Today’s artifact is the plan. The before examples describe the TS baseline and the after examples describe proposed behavior. JVM #1740 and #1741 are merged. #1754 was open at `ad557f48` when inspected on November 30, 2026. [JVM #1740](https://github.com/SpineEventEngine/core-jvm/pull/1740) · [JVM #1741](https://github.com/SpineEventEngine/core-jvm/pull/1741) · [JVM #1754](https://github.com/SpineEventEngine/core-jvm/pull/1754)
 
-## 7. Questions before runtime implementation
+## 7. Questions
 
-### 7.1 Public client API
+### 7.1 One live subscription for assignments and list state
 
-For a screen watching assignments and a list, should `createSubscription` accept ordered target descriptions with either iterator or callback delivery, and should `postAndSubscribe` add a state selection while keeping its acknowledgement? I recommend this shape. It preserves the current async iterator and admission acknowledgement, and gives applications access to JVM-style callbacks and independent state selections.
+**Today.** Consider a screen built with the To-Do model. It displays an activity feed of task assignments and the current contents of list L. An assignment Event describes one action. The list state is the latest snapshot of many tasks. Today the screen starts and eventually cancels two subscriptions. Here `listTopic` selects list L, and `listQuery` reads that same list after a disconnect.
 
-### 7.2 Server receptor contract
+```ts
+const feed = await request.createSubscription([TaskAssignedSchema], { kind: "event" });
+const list = await request.createSubscription(listTopic, {
+  kind: "entity",
+  authoritativeQuery: () => listQuery,
+});
+await Promise.all([feed.activate(), list.activate()]);
+```
 
-Should a plain `MessagePosted` handler and a custom dispatcher that omits `externalEventSchemas()` both accept local and imported posts by default? May TS adopt #1754’s plain Event parameter and deprecate the Event use of `External<T>` against the inspected draft, with a final upstream comparison before implementation? I recommend deriving state sources from existing Entity registration wherever that identifies the serving Bounded Context. TS's existing state marker classifies a System-bus update and does not establish a remote state feed. Where the source is deployed separately and cannot be inferred, keep the explicit state-source information until the declaration needed for that case is agreed.
+**Proposed.** Give `createSubscription` an ordered list of targets, as JVM #1741 does for its subscription builder. Below, `showAssignment` appends to the feed, `showList` renders a live state, and `replaceListSelection` applies the result of reading the list again after reconnecting.
 
-### 7.3 Subscription error definitions
+```ts
+const id = create(TaskListIdSchema, { value: "L" });
+const listQuery = TaskListQuery.create().byId(id).build().build();
+const target = listQuery.target;
+if (!target) throw new Error("Expected a TaskList target.");
 
-May TS retain the two active validation enums in a dedicated source alongside the refreshed JVM Topic contract? I recommend preserving their full names, numeric codes and public imports so existing clients can recognize a lost subscription and reconnect.
+const live = await request.createSubscription([
+  { kind: "event", schema: TaskAssignedSchema, observe: [showAssignment] },
+  {
+    kind: "entity",
+    schema: TaskListSchema,
+    target,
+    authoritativeQuery: () => listQuery,
+    observe: [showList],
+    onResynchronization: replaceListSelection,
+  },
+]);
+await live.activate();
+// When the screen closes:
+await live.cancel();
+```
+
+With the iterator alternative, the screen supplies the same two ordered targets without callbacks. Application code reads the deliveries. In this example the display functions unpack the corresponding wire payloads:
+
+```ts
+const live = await request.createSubscription([
+  { kind: "event", schema: TaskAssignedSchema },
+  { kind: "entity", schema: TaskListSchema, target, authoritativeQuery: () => listQuery },
+]);
+await live.activate();
+try {
+  for await (const delivery of live.updates) {
+    if (delivery.kind === "resynchronization") replaceListSelection(delivery.response);
+    else if (delivery.update.targetIndex === 0) displayAssignmentUpdate(delivery.update);
+    else if (delivery.update.targetIndex === 1) displayListUpdate(delivery.update);
+  }
+} finally {
+  await live.cancel();
+}
+```
+
+**Decision.** Should TS offer both a single `updates` iterator for mixed targets and the per-target callback form shown here? **I recommend both, with one reader per subscription.** In callback mode the framework reads the stream and dispatches to the screen functions. In iterator mode the application reads it. An iterator-only API would also deliver one network stream, but each screen would have to route assignments and states itself. [Current TS client](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/client-web/src/client/client.ts) · [JVM #1741](https://github.com/SpineEventEngine/core-jvm/pull/1741)
+
+### 7.2 List state in the outcome subscription for one Command
+
+**Today.** The To-Do smoke client posts a `CreateTask` Command with an assignee. It subscribes to `TaskCreated` and `TaskAssigned` before posting so it can see a fast handler's response. The returned acknowledgement tells it whether the server admitted the Command. The smoke client waits for both Events, exercises more assignment Commands, and polls until the list shows two tasks with their expected assignees. The acknowledgement, a matching Event, and a visible change to the list tell the caller three different things. [To-Do smoke client](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/examples/todo/scripts/smoke.mjs)
+
+```ts
+// Current TS. newTask is a generated CreateTask message for list L.
+const result = await request.postAndSubscribe(CreateTaskSchema, newTask, {
+  events: [TaskCreatedSchema, TaskAssignedSchema],
+});
+```
+
+**Proposed.** Add the displayed list as a state target on the same operation. `listQuery` is the generated query for L and `listTarget` is its checked Protobuf target. The helper would activate all three selections, wait for readiness, and post the Command once.
+
+```ts
+const result = await request.postAndSubscribe(CreateTaskSchema, newTask, {
+  events: [TaskCreatedSchema, TaskAssignedSchema],
+  states: [{ schema: TaskListSchema, target: listTarget, authoritativeQuery: () => listQuery }],
+});
+if (result.kind === "accepted") {
+  try {
+    // Application code reads the indexed updates until the requested task appears.
+    await showCreatedTask(result.subscription.updates, newTask.id);
+  } finally {
+    await result.subscription.cancel();
+  }
+}
+```
+
+**Decision.** Should `postAndSubscribe` accept state selections, including a state by itself, and keep its current accepted/refused result and acknowledgement? **I recommend yes.** With a state-only selection the screen still receives the admission acknowledgement and can refresh list L. A matching `TaskCreated` Event identifies the outcome of this particular Command. A change to L can refresh the screen even when someone else changed the list. If the screen needs proof of creation, it must still check the correlated Event. Keeping states in a separate live subscription is a reasonable choice for a screen that already watches L for its entire lifetime. [JVM Command request](https://github.com/SpineEventEngine/core-jvm/blob/0cc6d12830c3108f8b8acbc6b0978b2ec4e790bb/client/src/main/kotlin/io/spine/client/CommandRequest.kt)
+
+### 7.3 The error that lets a TS client recover a lost subscription
+
+**Today.** A browser was watching a list. Its connection drops. During recovery the server reports that it no longer recognizes the subscription ID. TS sends a gRPC `NotFound` status with this structured detail. The client checks the type **and** the code when deciding whether it can try subscribing again.
+
+```ts
+// Values carried by the existing server error.
+const detail = {
+  type: "spine.client.SubscriptionValidationError",
+  code: 3, // UNKNOWN_SUBSCRIPTION
+};
+```
+
+A `NotFound` without that detail can have another cause. Retrying those failures indiscriminately would change current behavior. The second enum, `TopicValidationError`, distinguishes an invalid Topic from an unsupported target during request validation. [Server error construction](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/src/services/read-request-status.ts) · [Client retry decision](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/client-web/src/client/client.ts#L1922)
+
+**Proposed.** JVM #1740 supplies the new multi-target Topic definition. That revision of the file omits both enums that TS currently imports from it. Put the two existing enum definitions in a separate TS-maintained Proto file under the same `spine.client` package. Preserve their values and published imports. For example, the same caller expression would still evaluate to `3` after regeneration:
+
+```ts
+import { SubscriptionValidationError } from "@spine-event-engine/proto/client";
+
+const lostId = SubscriptionValidationError.UNKNOWN_SUBSCRIPTION;
+```
+
+**Decision.** Should TS retain these two error definitions alongside the exact upstream schema? **I recommend yes.** It preserves the distinction between a recoverable lost ID and another missing resource. Dropping the definitions would require choosing a replacement server error and changing the client’s retry rule as a separate public contract. [Current TS schema](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/proto/proto/spine/client/subscription.proto) · [Pinned JVM schema](https://github.com/SpineEventEngine/core-jvm/blob/6d349cb867865e2a84ecae82412402da8c26ded0/client/src/main/proto/spine/client/subscription.proto)
+
+### 7.4 Which posts reach the announcement Projection
+
+**Today.** Message Board counts posts on the announcements board. Its handler uses two independent filters. `@Where` selects the board. The `External<MessagePosted>` parameter selects posts imported from another Bounded Context. The current and proposed signatures below are excerpts from the same handler. Its counting logic stays the same.
+
+```ts
+// Current TS
+@Where({ eventField: "board", equals: '{"value":"announcements"}' })
+@Subscribe
+onAnnouncement(event: External<MessagePosted>, context: EventContext): void { /* count post */ }
+
+// Proposed TS
+@Where({ eventField: "board", equals: '{"value":"announcements"}' })
+@Subscribe
+onAnnouncement(event: MessagePosted, context: EventContext): void { /* count post */ }
+```
+
+**What changes.** Suppose the Projection’s Bounded Context posts one announcement and another Bounded Context posts another. Today the marked parameter counts the imported announcement only. Removing the marker under today’s rules counts the local one only. Under JVM #1754’s proposed rule, the plain parameter counts **both**. An unrelated board still contributes zero. A handler that retains the deprecated marker would receive the same two matching Events.
+
+**Decision.** Should TS adopt that default for server Event handlers and deprecate `External<T>` on Event inputs? **I recommend yes**, with a final comparison against #1754 before implementation because the PR is open. Keeping today’s rule preserves a source distinction but requires two handlers when the domain cares about every announcement. This decision governs server handlers. A browser subscription has its separate serving-Bounded-Context rule. [Message Board handler](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/examples/message-board/view-handlers/src/index.ts#L109) · [JVM receptor proposal](https://github.com/SpineEventEngine/core-jvm/pull/1754)
+
+### 7.5 Which posts reach a custom dispatcher
+
+**Today.** An application can implement `EventDispatcher` directly, without a decorated method. Imagine a diagnostic that logs every `MessagePosted` accepted from its local Bounded Context. Today this declaration receives local posts because it omits `externalEventSchemas()`. Here `logPost` writes the received Event envelope to the diagnostic.
+
+```ts
+const localLog: EventDispatcher = {
+  messageSchemas: () => [MessagePostedSchema],
+  dispatch: logPost,
+};
+```
+
+**Proposed.** Under the JVM-style default, that exact code would also log imported posts. Make a local diagnostic’s choice explicit:
+
+```ts
+const localLog: EventDispatcher = {
+  messageSchemas: () => [MessagePostedSchema],
+  externalEventSchemas: () => [],
+  dispatch: logPost,
+};
+```
+
+| Custom dispatcher declaration | Current TS                                     | Proposed TS                                                                      |
+| ----------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| Omits the method              | Local posts only                               | Local and imported posts of every declared type                                  |
+| Returns an empty list         | Local posts only                               | Local posts only                                                                 |
+| Lists `MessagePostedSchema`   | Ordinarily receives imports only for that type | Receives local and imported posts of that type. Other declared types stay local. |
+
+**Decision.** Should custom dispatchers follow the broader default too, with an empty list as the local-only choice? **I recommend yes.** Use that same declaration when requesting Events from the broker. The publisher that forwards local posts to other Bounded Contexts should explicitly return an empty list so that receiving an imported copy cannot send it back around the route. Retaining the old default is possible, but a plain decorated handler and an equivalent custom dispatcher would then listen to different sources. [TS dispatcher interface](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/src/bus/event-dispatcher.ts) · [Current registry rule](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/src/bus/event-dispatcher-registry.ts#L142)
+
+### 7.6 Which Bounded Context supplies an Entity state to a server handler
+
+**Today.** A server handler can subscribe to the latest state of an Entity. A TS test registers a handler for `ProjectState`. The generated metadata records both its input schema and an origin flag. These are the relevant fields from the test fixture.
+
+```ts
+const handler = {
+  kind: "state-subscription",
+  methodName: "subscribe",
+  input: { schema: ProjectStateSchema, origin: "domestic" },
+};
+```
+
+The standalone dispatcher opens the `EntityStateChanged` System Event and checks whether its new state can be decoded as `ProjectState`. Its dispatch method matches the schema without consulting the handler’s origin flag. The repository-backed path also compares the handler’s origin with the Event’s local/imported flag. An `"external"` flag alone neither identifies a particular remote Bounded Context nor brings its state changes across the network. [TS state subscriber test](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/test/runtime/standalone-handler-runtime.test.ts#L1026) · [Standalone dispatch](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/src/runtime/standalone-handler-runtime.ts#L171) · [Repository dispatch](https://github.com/SpineEventEngine/spine-ts/blob/5567cf64e827b7b41bb2ad7106f1c658caedce1d/packages/server/src/repository/repository.ts#L13638)
+
+**Proposed.** JVM #1754 keeps state subscriptions tied to the Bounded Context serving the Entity. In TS, if application registration says the Projects Bounded Context serves `ProjectState`, use that registration to determine the source. A project rename there should reach the handler. Renaming a second project there also qualifies because the handler selected a state type. A change to a different Entity type does not qualify. If Projects runs in a separate deployment and its registration is unavailable, the framework cannot infer the source from the message type alone. [Pinned JVM state-source rule](https://github.com/SpineEventEngine/core-jvm/blob/ad557f48b470819fe05f70d541d4468a4847021b/docs/migration/receptors-take-events-from-every-context.md)
+
+**Decision.** When the application registers exactly one Bounded Context serving `ProjectState`, should both server subscriber paths use that registration, or should the developer also have to name Projects on each handler? **I recommend using the registration.** When a separate deployment supplies no such registration, defer its remote source declaration and delivery mechanism. Keep the existing origin information in the meantime. This gives a clear rule for the known case without promising remote delivery or broadcasting every state change.

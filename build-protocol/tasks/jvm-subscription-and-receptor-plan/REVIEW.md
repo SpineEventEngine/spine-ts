@@ -27,3 +27,9 @@ Critic pass, all accepted:
 - Removing the existing direct TS Stand state observation method by analogy with the removed JVM overload. The TS operation observes a schema in process and has a different contract.
 
 All seven review findings were incorporated. No reviewer finding was rejected. These are the complete design alternatives declined in this planning task.
+
+## Revised questions
+
+The human requested self-contained examples and consequences for every decision. The orchestrator revises only the questions and this disposition record. A fresh independent proposal reviewer is assigned the documentation concern at gpt-6.2-astra / high, explicitly dispatched without prior conversation. Review the revised decisions in two passes against their source examples and the accepted plan.
+
+Both passes finished. All five findings were accepted. The revision distinguishes standalone schema matching from repository origin filtering, makes inference versus explicit state-source selection actionable, shows the iterator alongside callbacks for a hypothetical screen, corrects the smoke sequence and state-only acknowledgement, and uses bound objects in the TypeScript examples. No suggestion was rejected in this revision.
