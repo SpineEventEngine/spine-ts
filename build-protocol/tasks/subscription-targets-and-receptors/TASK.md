@@ -117,3 +117,10 @@ source analysis before origin information is discarded. The diagnostic names
 both methods. Ordinary unfiltered handlers on one receiver still execute as a
 group, including transactional Agent commit and rollback. The generated registry
 also diagnoses mixed explicit external and ordinary registrations.
+
+The full `pnpm verify:release` profile passed on implementation commit
+`fb7c1f362`. The main Vitest suite passed 7,538 tests and skipped 27. The
+Node suite passed all 48 tests. Global branch coverage was 90.02%. The
+multi-process third-party scenario waits for the observable Delivery queue
+entry before releasing its shard. The To-Do retry diagnostic uses a controlled
+test clock. Both changes preserve the existing deadlines.
