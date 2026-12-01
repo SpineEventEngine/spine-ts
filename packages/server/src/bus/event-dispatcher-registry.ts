@@ -146,7 +146,7 @@ export class EventDispatcherRegistry {
   }
 
   /**
-   * Captures the dispatcher's accepted schemas for local and imported Events.
+   * Captures the dispatcher's accepted schemas for local and external Events.
    *
    * @param dispatcher Event receiver to register.
    * @returns Stable schema registrations for both Event origins.

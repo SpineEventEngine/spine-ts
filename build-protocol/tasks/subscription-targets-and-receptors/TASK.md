@@ -111,3 +111,9 @@ The native To-Do smoke test observes two Events and a Projection through one
 handle. Chromium exercises the Message Board callback examples through the
 Gateway and checks board visibility for signed readers. Two parsed sequence
 diagrams accompany the explanation in chat.
+
+Handlers distinguished only by the old `External<T>` marker are diagnosed during
+source analysis before origin information is discarded. The diagnostic names
+both methods. Ordinary unfiltered handlers on one receiver still execute as a
+group, including transactional Agent commit and rollback. The generated registry
+also diagnoses mixed explicit external and ordinary registrations.

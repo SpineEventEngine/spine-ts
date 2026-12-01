@@ -1005,12 +1005,12 @@ describe("IntegrationBroker module", () => {
       const failures = (error as AggregateError).errors;
       expect(failures).toHaveLength(1);
       expect(failures[0]).toMatchObject({
-        message: "2 imported Event deliveries failed.",
+        message: "2 external Event deliveries failed.",
         cause: { message: "import first failed" },
       });
     }
     expect(delivered).toEqual(["later"]);
-    expect(errors).toEqual(["Imported Event delivery failed.", "Imported Event delivery failed."]);
+    expect(errors).toEqual(["External Event delivery failed.", "External Event delivery failed."]);
   });
 
   it("does not re-export an imported event and creates one subscription per canonical external type", async () => {

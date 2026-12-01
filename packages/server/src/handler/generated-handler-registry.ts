@@ -740,7 +740,7 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
   },
 
   /**
-   * Checks Event role, schema, and filter together within one receiver declaration.
+   * Checks for a legacy origin distinction between otherwise identical Event methods.
    *
    * @param receiver Generated receiver group.
    */
@@ -756,12 +756,17 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
         const where = handler.input.where;
         const predicate = where === undefined ? "" : `${where.eventField}\u0000${where.equals}`;
         const prior = seen.get(predicate);
-        if (prior !== undefined)
+        if (
+          prior !== undefined &&
+          (prior.input.origin === "external") !== (handler.input.origin === "external")
+        )
           throw new HandlerRegistryIngestionError(
             "INVALID_SCHEMA",
-            `Generated receiver has duplicate Event methods ${prior.methodName} and ${handler.methodName}.`,
+            `Generated receiver has conflicting legacy origin methods ` +
+              `${prior.methodName} and ${handler.methodName} for the same Event.`,
           );
-        seen.set(predicate, handler);
+        if (prior === undefined || handler.input.origin === "external")
+          seen.set(predicate, handler);
       }
     }
   },

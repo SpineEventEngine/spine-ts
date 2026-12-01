@@ -148,7 +148,7 @@ function domainHandler(kind: GeneratedHandlerRecordInput["kind"]): GeneratedHand
 }
 
 describe("generated handler registry ingestion", () => {
-  it("names duplicate Event methods on one receiver while keeping independent receivers", () => {
+  it("names conflicting legacy origin methods while keeping ordinary groups and separate receivers", () => {
     class PairSubscriber extends AbstractEventSubscriber {
       first(): void {
         return;
@@ -162,12 +162,12 @@ describe("generated handler registry ingestion", () => {
         return;
       }
     }
-    const handler = (methodName: string, origin: "domestic" | "external", equals?: string) => ({
+    const handler = (methodName: string, origin?: "domestic" | "external", equals?: string) => ({
       kind: "event-subscription" as const,
       methodName,
       input: {
         schema: ReviewStartedSchema,
-        origin,
+        ...(origin === undefined ? {} : { origin }),
         ...(equals === undefined ? {} : { where: { eventField: "id", equals } }),
       },
       outcomes: { returned: [], thrown: [] },
@@ -191,6 +191,11 @@ describe("generated handler registry ingestion", () => {
     ).toThrow(/first.*second/u);
     expect(() =>
       ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first"), handler("second", "external")])],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
         receivers: [
           receiver(PairSubscriber, [
             handler("first", "domestic", "same"),
@@ -206,6 +211,18 @@ describe("generated handler registry ingestion", () => {
             handler("first", "domestic", "one"),
             handler("second", "external", "two"),
           ]),
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first"), handler("second")])],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "domestic"), handler("second", "domestic")]),
         ],
       }),
     ).not.toThrow();
@@ -264,7 +281,7 @@ describe("generated handler registry ingestion", () => {
           },
         ],
       }),
-    ).toThrow(/react.*subscribe/u);
+    ).not.toThrow();
   });
   it("keeps distinct predicates whose message field needs an application stringifier", () => {
     class CustomSubscriber extends AbstractEventSubscriber {

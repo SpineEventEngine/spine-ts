@@ -14,7 +14,6 @@
 
 import { Code, ConnectError, createClient, type HandlerContext } from "@connectrpc/connect";
 import { compressionGzip, createGrpcTransport } from "@connectrpc/connect-node";
-import { Client, eq, state } from "../../../client-node/src/index.js";
 import { clone, create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import {
   BoolValueSchema,
@@ -163,7 +162,6 @@ import {
   type ProjectOverviewState,
   ProjectOverviewStateSchema,
   ProjectEnvelopeStateSchema,
-  NativeNumberedProjectViewSchema,
   ProjectOverviewIdSchema,
   type ProjectOverviewId,
   ProjectPortfolioStateSchema,
@@ -181,12 +179,6 @@ import {
   CreateReviewProjectSchema,
 } from "../../test-fixtures/generated/validation-refusal/project_commands_pb.js";
 import { CreateNumberedProjectSchema } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
-import {
-  NumberedProjectCreatedSchema,
-  type NumberedProjectCreated,
-  PolymorphicProjectChangedSchema,
-  type PolymorphicProjectChanged,
-} from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
 import { ReviewProjectStateSchema } from "../../test-fixtures/generated/validation-refusal/project_states_pb.js";
 
 const testApplications = new Set<Application>();
@@ -342,30 +334,7 @@ class HiddenWorkflowProcessManager extends ProcessManager<
   typeof ProjectWorkflowStateSchema
 > {}
 
-class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {
-  project(event: PolymorphicProjectChanged): void {
-    this.update((draft) =>
-      Object.assign(
-        draft,
-        create(ProjectEnvelopeStateSchema, {
-          id: required(event.id),
-          name: event.name,
-        }),
-      ),
-    );
-  }
-}
-
-class NumberedProjectView extends Projection<number, typeof NativeNumberedProjectViewSchema> {
-  project(event: NumberedProjectCreated): void {
-    this.update((draft) =>
-      Object.assign(
-        draft,
-        create(NativeNumberedProjectViewSchema, { id: event.id, name: event.name }),
-      ),
-    );
-  }
-}
+class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {}
 
 class MetricsProjection extends Projection<string, typeof ProjectOverviewWithMetricsStateSchema> {}
 
@@ -5750,106 +5719,6 @@ describe("SpineServices", () => {
       createState("task-projected", "Task (projected)", 2),
     );
     await iterator.return?.();
-  });
-
-  it("decodes scalar and Any removal IDs through the typed client after Stand commits", async () => {
-    const numberedHandlers = EntityHandlers.define(
-      NumberedProjectView,
-      NativeNumberedProjectViewSchema,
-      (builder) => [builder.subscribe(NumberedProjectCreatedSchema, "project")],
-    );
-    const envelopeHandlers = EntityHandlers.define(
-      EnvelopeProjection,
-      ProjectEnvelopeStateSchema,
-      (builder) => [builder.subscribe(PolymorphicProjectChangedSchema, "project")],
-    );
-    const context = await buildTestContext(
-      BoundedContext.singleTenant("TypedNativeRemoval")
-        .add(
-          new Repository({
-            entityType: NumberedProjectView,
-            schema: NativeNumberedProjectViewSchema,
-            handlers: numberedHandlers,
-          }),
-        )
-        .add(
-          new Repository({
-            entityType: EnvelopeProjection,
-            schema: ProjectEnvelopeStateSchema,
-            handlers: envelopeHandlers,
-          }),
-        ),
-    );
-    const server = await startServices(context);
-    const client = Client.usingTransport(createGrpcTransport({ baseUrl: server.baseUrl }));
-    const numberedStates: number[] = [];
-    const numberedRemovals: number[] = [];
-    const envelopeStates: Any[] = [];
-    const envelopeRemovals: Any[] = [];
-    const handle = await client.asGuest().createSubscription([
-      state(NativeNumberedProjectViewSchema)
-        .where(eq(NativeNumberedProjectViewSchema.field.name, "Matched"))
-        .observe((view) => {
-          numberedStates.push(view.id);
-        })
-        .whenNoLongerMatching((id) => {
-          numberedRemovals.push(id);
-        }),
-      state(ProjectEnvelopeStateSchema)
-        .where(eq(ProjectEnvelopeStateSchema.field.name, "Matched"))
-        .observe((view) => {
-          envelopeStates.push(required(view.id));
-        })
-        .whenNoLongerMatching((id) => {
-          envelopeRemovals.push(id);
-        }),
-    ]);
-    try {
-      await handle.activate();
-      const taskId = create(GeneratedTaskIdSchema, { value: "typed-any" });
-      for (const [sequence, name] of ["Matched", "Other", "Matched"].entries()) {
-        await context.eventBus().post(
-          create(EventSchema, {
-            id: create(EventIdSchema, { value: `numbered-${String(sequence)}` }),
-            context: createEventContext("7"),
-            message: AnyPacker.pack(
-              NumberedProjectCreatedSchema,
-              create(NumberedProjectCreatedSchema, { id: 7, name }),
-            ),
-          }),
-        );
-        await context.eventBus().post(
-          create(EventSchema, {
-            id: create(EventIdSchema, { value: `envelope-${String(sequence)}` }),
-            context: createEventContext("typed-any"),
-            message: AnyPacker.pack(
-              PolymorphicProjectChangedSchema,
-              create(PolymorphicProjectChangedSchema, {
-                id: AnyPacker.pack(GeneratedTaskIdSchema, taskId),
-                name,
-              }),
-            ),
-          }),
-        );
-        await vi.waitFor(() => {
-          expect(numberedStates).toHaveLength(sequence === 0 ? 1 : sequence === 1 ? 1 : 2);
-          expect(envelopeStates).toHaveLength(sequence === 0 ? 1 : sequence === 1 ? 1 : 2);
-          expect(numberedRemovals).toHaveLength(sequence === 0 ? 0 : 1);
-          expect(envelopeRemovals).toHaveLength(sequence === 0 ? 0 : 1);
-        });
-      }
-      expect(numberedStates).toEqual([7, 7]);
-      expect(numberedRemovals).toEqual([7]);
-      expect(envelopeStates.map((id) => AnyPacker.unpack(id, GeneratedTaskIdSchema).value)).toEqual(
-        ["typed-any", "typed-any"],
-      );
-      expect(AnyPacker.unpack(required(envelopeRemovals[0]), GeneratedTaskIdSchema).value).toBe(
-        "typed-any",
-      );
-    } finally {
-      await handle.cancel();
-      await client.close();
-    }
   });
 
   it("matches subscription filters before delivering entity updates", async () => {

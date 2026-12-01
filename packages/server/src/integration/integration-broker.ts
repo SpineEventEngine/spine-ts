@@ -107,12 +107,12 @@ export class IntegrationBroker {
   readonly #acceptedCallbacks = new Set<Promise<void>>();
 
   /**
-   * First imported Event delivery failure awaiting close reporting.
+   * First external Event delivery failure awaiting close reporting.
    */
   #firstImportFailure: unknown;
 
   /**
-   * Number of imported Event delivery failures awaiting close reporting.
+   * Number of external Event delivery failures awaiting close reporting.
    */
   #importFailureCount = 0;
 
@@ -286,7 +286,7 @@ export class IntegrationBroker {
   }
 
   /**
-   * Logs an imported Event failure after transport acknowledgement.
+   * Logs an external Event failure after transport acknowledgement.
    *
    * @param message Failed transport frame.
    * @param error Receiver failure.
@@ -295,7 +295,7 @@ export class IntegrationBroker {
     if (this.#importFailureCount === 0) this.#firstImportFailure = error;
     this.#importFailureCount += 1;
     if (this.#input.logger !== undefined)
-      emitServerError(this.#input.logger, "Imported Event delivery failed.", {
+      emitServerError(this.#input.logger, "External Event delivery failed.", {
         contextName: this.#input.contextName.value,
         eventType: message.originalMessage?.typeUrl ?? "unknown",
         operation: "external-event-intake",
@@ -350,11 +350,11 @@ export class IntegrationBroker {
   }
 
   /**
-   * Decodes and validates an imported Event against its transport channel.
+   * Decodes and validates an external Event against its transport channel.
    *
    * @param message External transport envelope.
    * @param channelType Typed state channel, when used.
-   * @returns Imported Event and its System bus routing decision.
+   * @returns External Event and its System bus routing decision.
    */
   #decodeExternalEvent(
     message: ExternalMessage,
@@ -565,7 +565,7 @@ export class IntegrationBroker {
     await Promise.allSettled([...this.#acceptedCallbacks]);
     if (this.#importFailureCount > 0) {
       errors.push(
-        new Error(`${String(this.#importFailureCount)} imported Event deliveries failed.`, {
+        new Error(`${String(this.#importFailureCount)} external Event deliveries failed.`, {
           cause: this.#firstImportFailure,
         }),
       );
@@ -668,9 +668,9 @@ export interface IntegrationBrokerInput {
   readonly externalEventSchemas: Iterable<MessageSchema>;
 
   /**
-   * Checks whether an imported Event can enter this Bounded Context's tenant mode.
+   * Checks whether an external Event can enter this Bounded Context's tenant mode.
    *
-   * @param event Decoded imported Event.
+   * @param event Decoded external Event.
    * @returns Whether local Event admission should run.
    */
   readonly acceptImported?: (event: Event) => boolean;

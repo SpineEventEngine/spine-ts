@@ -39,6 +39,50 @@ function entityReceivers(analysis: ReturnType<typeof BuildHandlerAnalyzer.analyz
 }
 
 describe("build-time handler analyzer", () => {
+  it("rejects only a legacy External Event collision across Entity families", () => {
+    for (const entityBase of ["Aggregate", "ProcessManager", "Projection"]) {
+      const stateSchema = entityBase === "Aggregate" ? "TaskSchema" : "TaskListSchema";
+      const analyze = (secondType: string) =>
+        analyzeBuildHandlers(
+          programWithSources(
+            "src/legacy-origin.ts",
+            {
+              "src/legacy-origin.ts": handlerFixtureSource(
+                entityBase,
+                stateSchema,
+                `
+                @Subscribe
+                first(event: TaskCreated): void { void event; }
+                @Subscribe
+                second(event: ${secondType}): void { void event; }
+              `,
+                `
+                import { External } from "@spine-event-engine/server";
+                import { type TaskCreated } from "../generated/events_pb.js";
+              `,
+              ),
+              [`generated/${stateSchema === "TaskSchema" ? "task" : "task_list"}_pb.ts`]:
+                generatedModuleWithDescriptorMessages("spine/examples/todo/state.proto", [
+                  {
+                    exportName: stateSchema.replace(/Schema$/u, ""),
+                    descriptorName: stateSchema.replace(/Schema$/u, ""),
+                    entityState: true,
+                  },
+                ]),
+              "generated/events_pb.ts": generatedModule(
+                "spine/examples/todo/events.proto",
+                "TaskCreated",
+              ),
+            },
+            true,
+          ),
+        );
+      expect(analyze("TaskCreated").diagnostics).toEqual([]);
+      const diagnostics = analyze("External<TaskCreated>").diagnostics;
+      expect(diagnostics.map(({ code }) => code)).toEqual(["INVALID_EXTERNAL_ORIGIN"]);
+      expect(diagnostics[0]?.message).toMatch(/first.*second/u);
+    }
+  });
   it("associates grouped and imported generated App Query types with a concrete handler", () => {
     const program = programWithSources("src/top-issues.ts", {
       "src/top-issues.ts": `

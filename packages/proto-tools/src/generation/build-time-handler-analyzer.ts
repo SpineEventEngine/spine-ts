@@ -684,6 +684,7 @@ const HandlerSources = Object.freeze({
     scope: AnalyzerScope,
   ): readonly BuildHandlerRecord[] {
     const handlers: BuildHandlerRecord[] = [];
+    const seen = new Map<string, { readonly method: string; readonly external: boolean }>();
     for (const member of node.members) {
       if (!ts.isMethodDeclaration(member)) continue;
       const handler = HandlerSources.analyzeMethod(
@@ -694,9 +695,69 @@ const HandlerSources = Object.freeze({
         lineage?.receiverKind,
         scope,
       );
-      if (handler !== undefined) handlers.push(handler);
+      if (handler === undefined) continue;
+      if (!HandlerSources.acceptLegacyOrigin(member, handler, className, scope, seen)) continue;
+      handlers.push(handler);
     }
     return handlers;
+  },
+
+  /**
+   * Rejects methods distinguished only by the deprecated External marker.
+   *
+   * @param member Authored handler declaration.
+   * @param handler Analyzed handler record.
+   * @param className Receiver name for diagnostics.
+   * @param scope Analysis context.
+   * @param seen Earlier Event methods on this receiver.
+   * @returns Whether this handler can enter the generated receiver record.
+   */
+  acceptLegacyOrigin(
+    member: ts.MethodDeclaration,
+    handler: BuildHandlerRecord,
+    className: string,
+    scope: AnalyzerScope,
+    seen: Map<string, { readonly method: string; readonly external: boolean }>,
+  ): boolean {
+    const key = HandlerSources.legacyOriginKey(handler);
+    const firstType = member.parameters[0]?.type;
+    const external =
+      firstType !== undefined && HandlerSources.externalMarker(firstType, scope)?.direct === true;
+    const prior = seen.get(key);
+    if (
+      prior !== undefined &&
+      prior.external !== external &&
+      (handler.kind.startsWith("event-") || handler.kind === "command-reaction")
+    ) {
+      HandlerTypes.pushDiagnostic(
+        scope,
+        "INVALID_EXTERNAL_ORIGIN",
+        member,
+        `Methods ${prior.method} and ${handler.methodName} differ only by legacy External<T> origin.`,
+        className,
+        handler.methodName,
+      );
+      return false;
+    }
+    if (prior === undefined || external) seen.set(key, { method: handler.methodName, external });
+    return true;
+  },
+
+  /**
+   * Builds the Event method identity before origin metadata is erased.
+   *
+   * @param handler Analyzed handler record.
+   * @returns Stable role, schema, and predicate identity.
+   */
+  legacyOriginKey(handler: BuildHandlerRecord): string {
+    const { schema, where } = handler.input;
+    return [
+      handler.kind,
+      schema.moduleSpecifier,
+      schema.exportName,
+      where?.eventField ?? "",
+      where?.equals ?? "",
+    ].join("\u0000");
   },
 
   /**

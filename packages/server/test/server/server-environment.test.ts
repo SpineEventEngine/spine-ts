@@ -754,13 +754,15 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const createdPublishers = vi.spyOn(InMemoryTransportFactory.prototype, "createPublisher");
     const createdSubscribers = vi.spyOn(InMemoryTransportFactory.prototype, "createSubscriber");
     const close = vi.spyOn(InMemoryTransportFactory.prototype, "close");
-    const received: unknown[] = [];
+    const received = Promise.withResolvers<unknown>();
     const application = await buildApplication(
       [
         BoundedContext.singleTenant("DefaultChannelConsumer").addEventDispatcher({
           messageSchemas: () => [ServerStartedSchema],
-          externalEventSchemas: () => [ServerStartedSchema],
-          dispatch: (event: unknown) => Promise.resolve(received.push(event)).then(() => undefined),
+          dispatch: (event: unknown) => {
+            received.resolve(event);
+            return Promise.resolve();
+          },
         }),
         BoundedContext.singleTenant("DefaultChannelProducer").addEventDispatcher({
           messageSchemas: () => [ServerStartedSchema],
@@ -784,7 +786,9 @@ describe("ServerEnvironment delivery lifecycle", () => {
         }),
       );
 
-      expect(received).toHaveLength(1);
+      await expect(received.promise).resolves.toMatchObject({
+        id: { value: "default-channel-event" },
+      });
       expect([...createdPublishers.mock.instances, ...createdSubscribers.mock.instances]).toEqual(
         expect.arrayContaining([environment.integrationChannelFactory]),
       );

@@ -33,18 +33,18 @@ export interface EventDispatcher {
   messageSchemas(): readonly MessageSchema[];
 
   /**
-   * Lists accepted schemas whose receptors accept imported Events.
-   * Omission accepts imported Events for every schema in `messageSchemas()`.
+   * Lists accepted schemas whose receptors accept external Events.
+   * Omission accepts external Events for every schema in `messageSchemas()`.
    *
    * @returns schemas accepted when `EventContext.external` is true.
    */
   externalEventSchemas?(): readonly MessageSchema[];
 
   /**
-   * Returns whether this dispatcher accepts Events posted by another Bounded Context.
+   * Returns whether this dispatcher accepts Events emitted by another Bounded Context.
    * The default is `true`; integration publishers return `false` to prevent echo.
    *
-   * @returns Whether imported Events are dispatched.
+   * @returns Whether external Events are dispatched.
    */
   takesEventsOfOtherContexts?(): boolean;
 

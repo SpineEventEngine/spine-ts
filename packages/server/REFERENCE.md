@@ -784,14 +784,15 @@ rejection-consuming `@Subscribe`, `@React`, or `@Command` handler after type
 routing. `eventField` and `equals` are typed string literals; invalid or
 repeated declarations fail closed. It is not an alternative routing mechanism.
 
-Two methods on one receiver cannot subscribe to the same Event type with the
-same filter. For example, this declaration fails at generated registry
-ingestion. The error names both `onFirstPost` and `onSecondPost`.
+One receiver may declare multiple ordinary methods for the same Event type.
+If the only distinction is a legacy `External<T>` marker, analysis rejects
+the declaration and names both methods. This example conflicts because both
+methods subscribe to `MessagePosted` with the same predicate:
 
 <!-- docs-snippet-path: examples/message-board/view-handlers/src/index.ts -->
 
 ```ts
-import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";
+import { AbstractSubscriber, Subscribe, type External } from "@spine-event-engine/server";
 import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 
 class DuplicatePosts extends AbstractSubscriber {
@@ -811,14 +812,15 @@ class DuplicatePosts extends AbstractSubscriber {
    * @param event The posted message.
    */
   @Subscribe
-  onSecondPost(event: MessagePosted): void {
+  onSecondPost(event: External<MessagePosted>): void {
     void event;
   }
 }
 ```
 
 Separate receiver instances may each subscribe to `MessagePosted`. Distinct
-`@Where` values on one receiver also select distinct Events.
+`@Where` values on one receiver also select distinct Events. For ordinary
+methods without the legacy marker, both methods receive a matching Event.
 
 Configure logging through `ServerEnvironment` when assembling the server. The
 server installs that logger into its runtime components, where warnings and

@@ -691,7 +691,7 @@ interface Binding {
   readonly handler: GeneratedHandlerRecordInput;
 
   /**
-   * Whether this registered instance takes imported Events and state updates.
+   * Whether this registered instance takes external Events and state updates.
    */
   readonly takesEventsOfOtherContexts: boolean;
 

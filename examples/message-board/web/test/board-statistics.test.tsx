@@ -50,7 +50,7 @@ describe("board statistics read and Topic lifecycle", () => {
       initialProps: { board: "general" },
     });
     await waitFor(() => expect(query).toHaveBeenCalledOnce());
-    const oldSignal = query.mock.calls[0]?.[1]?.signal as AbortSignal;
+    const oldSignal = query.mock.calls[0]?.[1]?.abortOn as AbortSignal;
     rendered.rerender({ board: "restricted" });
     await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(rendered.result.current.value?.board?.messageCount).toBe(2n));

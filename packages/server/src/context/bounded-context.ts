@@ -4188,26 +4188,26 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Validates and posts an imported Event through a Bounded Context bus.
+   * Validates and dispatches an external Event through a Bounded Context bus.
    *
    * @param context Receiving Bounded Context.
    * @param bus Domain or System Event bus.
-   * @param event Imported Event envelope.
+   * @param event External Event envelope.
    * @returns Completion after local dispatch.
    */
   async postImportedEvent(context: BoundedContext, bus: EventBus, event: Event): Promise<void> {
     const imported = clone(EventSchema, event);
-    if (imported.context === undefined) throw new Error("Imported event requires context.");
+    if (imported.context === undefined) throw new Error("External Event requires an Event context.");
     ContextParts.validateImportedTenant(context, imported);
     imported.context.external = true;
     await bus.post(imported);
   },
 
   /**
-   * Checks whether an imported Event can match this Bounded Context's tenant mode.
+   * Checks whether an external Event can match this Bounded Context's tenant mode.
    *
    * @param context Receiving Bounded Context.
-   * @param event Decoded imported Event.
+   * @param event Decoded external Event.
    * @returns Whether local admission can validate this Event.
    */
   acceptImportedTenant(context: BoundedContext, event: Event): boolean {
