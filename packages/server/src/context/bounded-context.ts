@@ -4197,7 +4197,8 @@ const ContextParts = Object.freeze({
    */
   async postImportedEvent(context: BoundedContext, bus: EventBus, event: Event): Promise<void> {
     const imported = clone(EventSchema, event);
-    if (imported.context === undefined) throw new Error("External Event requires an Event context.");
+    if (imported.context === undefined)
+      throw new Error("External Event requires an Event context.");
     ContextParts.validateImportedTenant(context, imported);
     imported.context.external = true;
     await bus.post(imported);
