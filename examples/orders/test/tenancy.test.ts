@@ -148,7 +148,7 @@ it("routes matching order IDs through queries and subscriptions within their ori
         id: create(TopicIdSchema, {
           value: `topic-${tenantId.kind.case === "value" ? tenantId.kind.value : "invalid"}`,
         }),
-        target,
+        target: [target],
         context: actor(tenantId),
       }),
     );

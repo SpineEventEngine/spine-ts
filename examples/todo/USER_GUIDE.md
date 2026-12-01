@@ -421,7 +421,7 @@ export const TaskListReader: Readonly<{
 ```
 
 For a live view, subscription recovery can use the same built query as its
-`authoritativeQuery`; recovery binds the subscription actor and tenant and
+`queryOnReconnect`; recovery binds the subscription actor and tenant and
 returns complete state before live updates resume.
 
 An OK command Ack does not make projection delivery synchronous. When a query
@@ -430,29 +430,60 @@ deadline, as the checked-in smoke does.
 
 ## Subscribe to Command outcomes
 
-The checked-in [smoke client](scripts/smoke.mjs) demonstrates the complete
-workflow through `Client.connectTo()` and `request.postAndSubscribe()`:
+Creating a task with an assignee emits two Events. `TaskCreated` confirms
+creation and `TaskAssigned` names the assignee. The TaskList Projection
+processes these Events to build the list a reader sees. The [smoke client](scripts/smoke.mjs)
+observes all three through the same Node gRPC subscription. This Node service logs each result as it arrives.
 
-1. Select Event and rejection schemas before posting the Command.
-2. Wait for every selected subscription to become ready.
-3. Post the Command once and inspect its acknowledgement.
-4. Receive continuing updates through the returned subscription.
-5. Cancel when this application has observed the outcomes it needs.
+```ts
+import { create } from "@bufbuild/protobuf";
+import { Client, event, state } from "@spine-event-engine/client-node";
+import { CreateTaskSchema } from "./generated/spine/examples/todo/task_commands_pb.js";
+import {
+  TaskAssignedSchema,
+  TaskCreatedSchema,
+} from "./generated/spine/examples/todo/task_events_pb.js";
+import { TaskIdSchema, TaskListIdSchema } from "./generated/spine/examples/todo/task_id_pb.js";
+import { TaskListSchema } from "./generated/spine/examples/todo/task_list_pb.js";
 
-The helper performs the first three steps. It matches each update to the exact
-Command that caused it, using the complete Origin as Spine JVM does. The
-application supplies generated Command messages and schemas, without preparing
-an envelope or assigning a framework Command ID.
+const client = Client.connectTo("http://127.0.0.1:8080");
+const request = client.onBehalfOf("reader");
+const listId = create(TaskListIdSchema, { value: "inbox" });
+const command = create(CreateTaskSchema, {
+  id: create(TaskIdSchema, { value: "draft" }),
+  taskListId: listId,
+  title: "Write a draft",
+  assignee: { value: "reader" },
+});
 
-The smoke client creates a task with an assignee and receives both `TaskCreated`
-and `TaskAssigned`. It also selects several assignment Events and rejections,
-including a real invalid transition. These arrays identify possible types;
-the helper does not assume that every selected type must occur, or cancel after
-one update. The smoke client decides when its particular scenario is finished.
+const result = await request.postAndSubscribe(CreateTaskSchema, command, [
+  event(TaskCreatedSchema).observe((task) => console.log("Created", task.id?.value)),
+  event(TaskAssignedSchema).observe((task) => console.log("Assigned to", task.assignee?.value)),
+  state(TaskListSchema)
+    .byId(listId)
+    .observe((list) => console.log("List size", list.tasks.length)),
+]);
 
-After receiving Events, the client still queries the TaskList until its expected
-state is visible. An Event notification does not prove that the Projection has
-already processed it.
+if (result.kind === "refused") {
+  console.error(result.acknowledgement);
+  await client.close();
+} else {
+  // The calling service keeps this handle and cancels it at shutdown.
+  const stop = async () => {
+    await result.subscription.cancel();
+    await client.close();
+  };
+  process.once("SIGTERM", stop);
+}
+```
+
+Import `event` and `state` from the client package used to connect. The client
+activates all three targets before it posts the Command once. Each Event must
+match the Command's immediate Origin. The state callback receives visible
+changes to this TaskList, including a change another Command causes.
+Any of the three callbacks can run first. The smoke client waits for all three
+because this particular Command creates a task **with** an assignee. Creating
+an unassigned task can succeed without emitting `TaskAssigned`.
 
 ### Optional timeouts
 
@@ -470,8 +501,17 @@ an outcome and satisfies the first-update timer just as an Event does.
 
 ### Continuing views and cleanup
 
-For a live view, use an ordinary Entity subscription with an authoritative query
-for reconnects. For several Event types, use
+A live view can use `state(TaskListSchema)` with a callback. Suppose a reader
+shows lists L and M and loses the connection. While offline, L is archived.
+Replaying only updates received after reconnect would leave L on screen.
+The state selector can use `.onResynchronization(lists => screen.replaceLists(lists))`.
+The replacement from a successful read contains only M. An empty replacement
+clears the screen. The raw Entity subscription calls the read option
+`queryOnReconnect` and reports a delivery with `kind === "resynchronization"`.
+A state read recovers current rows. It cannot reconstruct Events emitted
+while the connection was down.
+
+For several Event types, use
 `request.createSubscription([EventSchema, OtherEventSchema], { kind: "event" })`.
 That subscription observes the selected types generally; `postAndSubscribe`
 adds the Command-specific Origin filter.

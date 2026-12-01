@@ -86,17 +86,46 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
         );
       }
       if (request.kind !== "query" && request.kind !== "subscribe") return Promise.resolve(false);
-      if (request.kind === "subscribe" && this.authorizesPostOutcome(
-        request.target, request.requestedContext, this.actorFor(principal, request),
-      )) return Promise.resolve(true);
-      if (request.target.type === TypeUrls.derive(MessagePostedSchema))
-        return Promise.resolve(request.kind === "subscribe" && request.target.criterion.case === "includeAll");
-      if (request.target.type === TypeUrls.derive(AnnouncementBoardViewSchema) ||
-        request.target.type === TypeUrls.derive(BoardStatisticsViewSchema)) return Promise.resolve(true);
-      return Promise.resolve(this.authorizesBoard(request.target, boards));
+      const targets = request.kind === "query" ? [request.target] : request.targets;
+      return Promise.resolve(targets.length > 0 && targets.every(target =>
+        this.permitsTarget(target, request, principal, boards)));
     } catch {
       return Promise.resolve(false);
     }
+  }
+
+  /**
+   * Checks the board or the Command Origin in one target.
+   *
+   * @param target The target under consideration.
+   * @param request The operation and its actor context.
+   * @param principal The authenticated reader.
+   * @param boards Names of boards available to the reader.
+   * @returns Whether this target is visible.
+   */
+  private permitsTarget(
+    target: Target,
+    request: Extract<IncomingRequest, { kind: "subscribe" | "query" }>,
+    principal: AuthenticatedPrincipal,
+    boards: readonly string[],
+  ): boolean {
+    if (
+      request.kind === "subscribe" &&
+      this.authorizesPostOutcome(
+        target,
+        request.requestedContext,
+        this.actorFor(principal, request),
+      )
+    )
+      return true;
+    if (target.type === TypeUrls.derive(MessagePostedSchema))
+      return request.kind === "subscribe" && target.criterion.case === "includeAll";
+    if (
+      target.type === TypeUrls.derive(AnnouncementBoardViewSchema) ||
+      target.type === TypeUrls.derive(BoardStatisticsViewSchema)
+    )
+      return true;
+    return this.authorizesBoard(target, boards);
   }
 
   /**

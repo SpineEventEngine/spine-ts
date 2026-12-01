@@ -1,5 +1,4 @@
-// Observes both CreateTask Events through the public Node client, then polls
-// the authoritative TaskList projection to prove the managed To-Do app works.
+// Observes both CreateTask Events and the TaskList Projection through one native gRPC subscription.
 
 import { log } from "node:console";
 import { randomUUID } from "node:crypto";
@@ -8,7 +7,7 @@ import { clearTimeout, setTimeout } from "node:timers";
 import { pathToFileURL } from "node:url";
 
 import { create } from "@bufbuild/protobuf";
-import { Client } from "@spine-event-engine/client-node";
+import { Client, event, state } from "@spine-event-engine/client-node";
 import { AnyPacker } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 
@@ -29,6 +28,7 @@ import {
   TaskIdSchema,
   TaskListIdSchema,
 } from "../dist/generated/spine/examples/todo/task_id_pb.js";
+import { TaskListSchema } from "../dist/generated/spine/examples/todo/task_list_pb.js";
 import { TaskListQuery } from "../dist/generated/spine/examples/todo/task_list_query.js";
 import { SmokeTaskLists } from "../dist/src/smoke-task-lists.js";
 
@@ -49,16 +49,37 @@ if (isEntrypoint()) {
 async function main() {
   let subscription;
   try {
-    const result = await request.postAndSubscribe(CreateTaskSchema, createTask(taskId), {
-      events: [TaskCreatedSchema, TaskAssignedSchema],
-      activationTimeoutMs: commandTimeoutMs,
-      firstUpdateTimeoutMs: eventDeadlineMs,
-      onFirstUpdateTimeout: () => log("to-do smoke is still waiting for its first Event."),
-    });
+    const command = createTask(taskId);
+    const created = Promise.withResolvers();
+    const assigned = Promise.withResolvers();
+    const updated = Promise.withResolvers();
+    const result = await request.postAndSubscribe(
+      CreateTaskSchema,
+      command,
+      [
+        event(TaskCreatedSchema).observe((task) => {
+          if (task.id?.value === taskId) created.resolve();
+        }),
+        event(TaskAssignedSchema).observe((task) => {
+          if (task.id?.value === taskId && task.assignee?.value === "todo-smoke-user")
+            assigned.resolve();
+        }),
+        state(TaskListSchema)
+          .byId(command.taskListId)
+          .observe((list) => {
+            if (list.tasks.some((task) => task.id?.value === taskId)) updated.resolve();
+          }),
+      ],
+      { activationTimeoutMs: commandTimeoutMs },
+    );
     if (result.kind === "refused")
       throw new Error(`CreateTask was refused (${result.acknowledgement.kind}).`);
     subscription = result.subscription;
-    await observeBothEvents(subscription, taskId);
+    await withTimeout(
+      Promise.all([created.promise, assigned.promise, updated.promise]),
+      "TaskCreated, TaskAssigned and the TaskList update",
+      eventDeadlineMs,
+    );
     await subscription.cancel();
     subscription = undefined;
     await exerciseAssignments(taskId);
@@ -81,26 +102,6 @@ function createTask(id) {
     title: "Smoke task",
     assignee: create(UserIdSchema, { value: "todo-smoke-user" }),
   });
-}
-
-async function observeBothEvents(subscription, id) {
-  const expected = new Set([TaskCreatedSchema.typeName, TaskAssignedSchema.typeName]);
-  const updates = subscription.updates[Symbol.asyncIterator]();
-  const deadline = Date.now() + eventDeadlineMs;
-  while (expected.size > 0) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0)
-      throw new Error(`CreateTask Events timed out: ${[...expected].join(", ")}.`);
-    const next = await withTimeout(updates.next(), "CreateTask Events", remaining);
-    if (next.done) throw new Error(`CreateTask Event stream ended: ${[...expected].join(", ")}.`);
-    if (next.value.kind !== "update" || next.value.update.update.case !== "eventUpdates") continue;
-    for (const event of next.value.update.update.value.event) {
-      const created = event.message && AnyPacker.tryUnpack(event.message, TaskCreatedSchema);
-      const assigned = event.message && AnyPacker.tryUnpack(event.message, TaskAssignedSchema);
-      if (created?.id?.value === id) expected.delete(TaskCreatedSchema.typeName);
-      if (assigned?.id?.value === id) expected.delete(TaskAssignedSchema.typeName);
-    }
-  }
 }
 
 async function exerciseAssignments(id) {

@@ -202,9 +202,9 @@ export interface IncomingSubscription {
   readonly topic: Topic;
 
   /**
-   * Carries the topic target.
+   * Lists the ordered targets in the decoded topic.
    */
-  readonly target: Target;
+  readonly targets: readonly Target[];
 
   /**
    * Carries the context requested by the caller.

@@ -33,13 +33,28 @@ export interface EventDispatcher {
   messageSchemas(): readonly MessageSchema[];
 
   /**
-   * Lists accepted schemas whose receptors accept imported events.
-   *
-   * Omission preserves the established domestic-only default.
+   * Lists accepted schemas whose receptors accept imported Events.
+   * Omission accepts imported Events for every schema in `messageSchemas()`.
    *
    * @returns schemas accepted when `EventContext.external` is true.
    */
   externalEventSchemas?(): readonly MessageSchema[];
+
+  /**
+   * Returns whether this dispatcher accepts Events posted by another Bounded Context.
+   * The default is `true`; integration publishers return `false` to prevent echo.
+   *
+   * @returns Whether imported Events are dispatched.
+   */
+  takesEventsOfOtherContexts?(): boolean;
+
+  /**
+   * Lists Entity state schemas whose updates this dispatcher accepts.
+   * Their updates arrive over channels named after the state type.
+   *
+   * @returns Subscribed Entity state schemas.
+   */
+  stateSchemas?(): readonly MessageSchema[];
 
   /**
    * Performs dispatcher-specific acceptance before dispatch.

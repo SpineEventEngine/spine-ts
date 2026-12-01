@@ -60,7 +60,7 @@ const service = "spine.client.SubscriptionService";
 const topic = toBinary(
   TopicSchema,
   create(TopicSchema, {
-    target: create(TargetSchema),
+    target: [create(TargetSchema)],
     context: create(ActorContextSchema, {
       actor: { value: "owner-a" },
       tenantId: tenant("tenant-a"),
@@ -604,10 +604,12 @@ describe("SubscriptionGateway", () => {
       TopicSchema,
       create(TopicSchema, {
         id: { value: "task-created-topic" },
-        target: {
-          type: TypeUrls.derive(TaskCreatedSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(TaskCreatedSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
         context: create(ActorContextSchema, {
           actor: { value: "owner-a" },
           tenantId: tenant("tenant-a"),
@@ -1165,10 +1167,12 @@ describe("SubscriptionGateway", () => {
             id: { value: "backend-owned" },
             topic: create(TopicSchema, {
               id: { value: "backend-topic" },
-              target: create(TargetSchema, {
-                type: "example.Backend",
-                criterion: { case: "includeAll", value: true },
-              }),
+              target: [
+                create(TargetSchema, {
+                  type: "example.Backend",
+                  criterion: { case: "includeAll", value: true },
+                }),
+              ],
             }),
           }),
         }),
@@ -1190,9 +1194,12 @@ describe("SubscriptionGateway", () => {
     const publicSubscription = fromBinary(SubscriptionSchema, wire);
     const emittedSubscription = defined(emitted.subscription, "expected emitted subscription");
     const emittedTopic = defined(emittedSubscription.topic, "expected emitted topic");
-    const emittedTarget = defined(emittedTopic.target, "expected emitted target");
+    const emittedTarget = defined(
+      emittedTopic.target[emitted.targetIndex],
+      "expected emitted target",
+    );
     const publicTopic = defined(publicSubscription.topic, "expected public topic");
-    const publicTarget = defined(publicTopic.target, "expected public target");
+    const publicTarget = defined(publicTopic.target[emitted.targetIndex], "expected public target");
     expect(toBinary(TargetSchema, emittedTarget)).toEqual(toBinary(TargetSchema, publicTarget));
     expect(emitted.subscription).toEqual(publicSubscription);
   });
@@ -1339,6 +1346,27 @@ describe("SubscriptionGateway", () => {
     await subscriptionGateway.close();
   });
 
+  it("refuses a grouped Topic when only its first target is permitted", async () => {
+    const fixture = setup();
+    const seen: string[] = [];
+    fixture.options.authorize = (_principal, incoming) => {
+      if (incoming.kind !== "subscribe") return Promise.resolve(false);
+      const target = incoming.targets[0];
+      if (target === undefined) throw new Error("Missing authorization target.");
+      seen.push(target.type);
+      return Promise.resolve(target.type === "type.example/Visible");
+    };
+    const grouped = fromBinary(TopicSchema, topic);
+    grouped.target = ["type.example/Visible", "type.example/Hidden"].map((type) =>
+      create(TargetSchema, { type, criterion: { case: "includeAll", value: true } }),
+    );
+    await expect(
+      gateway(fixture).handle(request("Subscribe", toBinary(TopicSchema, grouped))),
+    ).resolves.toEqual({ kind: "rejected", reason: "forbidden" });
+    expect(seen).toEqual(["type.example/Visible", "type.example/Hidden"]);
+    expect(fixture.calls).toEqual([]);
+  });
+
   it("rejects terminal, invalid, and unauthorized gateway requests", async () => {
     const closed = gateway(setup());
     await closed.close();
@@ -1436,7 +1464,7 @@ describe("SubscriptionGateway", () => {
     const tenantlessTopic = toBinary(
       TopicSchema,
       create(TopicSchema, {
-        target: create(TargetSchema),
+        target: [create(TargetSchema)],
         context: create(ActorContextSchema, { actor: user("owner-a") }),
       }),
     );
@@ -2031,6 +2059,12 @@ describe("SubscriptionGateway", () => {
     const fabricated = toBinary(
       TopicSchema,
       create(TopicSchema, {
+        target: [
+          create(TargetSchema, {
+            type: "type.example/Visible",
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: create(ActorContextSchema, {
           actor: { value: "other" },
           tenantId: tenant("tenant-a"),
@@ -2076,6 +2110,12 @@ describe("SubscriptionGateway", () => {
     const secondTopic = toBinary(
       TopicSchema,
       create(TopicSchema, {
+        target: [
+          create(TargetSchema, {
+            type: "type.example/Visible",
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: create(ActorContextSchema, {
           actor: { value: "owner-a" },
           tenantId: tenant("tenant-a"),

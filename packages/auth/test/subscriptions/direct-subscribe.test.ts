@@ -33,7 +33,10 @@ const context = create(ActorContextSchema, {
   actor: create(UserIdSchema, { value: "actor" }),
   tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant" } }),
 });
-const topic = toBinary(TopicSchema, create(TopicSchema, { target: create(TargetSchema), context }));
+const topic = toBinary(
+  TopicSchema,
+  create(TopicSchema, { target: [create(TargetSchema)], context }),
+);
 
 describe("direct subscription creation", () => {
   it("creates a canonical public subscription from the trusted topic", async () => {

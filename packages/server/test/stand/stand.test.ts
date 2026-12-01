@@ -121,7 +121,7 @@ describe("Stand", () => {
       /Stand instance/,
     );
     expect(() =>
-      standAccess.observeState(invalid, {} as never, {} as never, {} as never, () => undefined),
+      standAccess.observeState(invalid, {} as never, {} as never, {} as never, () => undefined, 0),
     ).toThrow(/Stand instance/);
     expect(() => standAccess.readCurrent(invalid, ProjectOverviewStateSchema, "task", {})).toThrow(
       /Stand instance/,
@@ -236,10 +236,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "gated-delete" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -275,10 +277,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "gated-close" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -330,10 +334,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: id }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -396,7 +402,10 @@ describe("Stand", () => {
     for (const id of ["detach-one", "detach-two"]) {
       const subscription = create(SubscriptionSchema, {
         id: create(SubscriptionIdSchema, { value: id }),
-        topic: { id: { value: id }, target: { type: TypeUrls.derive(ProjectOverviewStateSchema) } },
+        topic: {
+          id: { value: id },
+          target: [{ type: TypeUrls.derive(ProjectOverviewStateSchema) }],
+        },
       });
       if (subscription.id === undefined) throw new Error("Expected subscription ID.");
       await registry.create(subscription);
@@ -437,10 +446,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "failed-consumer" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -483,10 +494,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "s-1" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     const observed: number[] = [];
@@ -530,10 +543,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "same-millisecond" }),
       topic: {
         id: { value: "first" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -565,10 +580,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "restart" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -614,10 +631,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "shared" }),
       topic: {
         id: { value: "updates" },
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     const observed = { first: 0, second: 0 };
@@ -674,10 +693,12 @@ describe("Stand", () => {
       id: create(SubscriptionIdSchema, { value: "shared-events" }),
       topic: {
         id: { value: "events" },
-        target: {
-          type: TypeUrls.derive(ProjectCreatedSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectCreatedSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
       },
     });
     const observed = { first: 0, second: 0 };

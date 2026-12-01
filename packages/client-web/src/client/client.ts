@@ -12,7 +12,14 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
+import {
+  clone,
+  create,
+  fromBinary,
+  toBinary,
+  type Message,
+  type MessageShape,
+} from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { type Any } from "@bufbuild/protobuf/wkt";
 import {
@@ -66,6 +73,13 @@ import {
   type SubscriptionUpdate,
   type Topic,
 } from "@spine-event-engine/proto/client";
+import {
+  EventReceptor,
+  ReceptorWire,
+  StateReceptor,
+  type Receptor,
+  type ReceptorRoute,
+} from "./receptors.js";
 
 /**
  * The server's admission acknowledgement for a posted Command.
@@ -149,8 +163,10 @@ export interface PostAndSubscribeOptions extends ClientOperationOptions {
 
 /**
  * Reports Command admission separately from continuing Event observation.
+ *
+ * @typeParam Handle The subscription control exposed on acceptance.
  */
-export type PostAndSubscribeResult =
+export type PostAndSubscribeResult<Handle extends ObservationHandle = Subscription> =
   | Readonly<{
       /**
        * Identifies a Command accepted for processing.
@@ -165,7 +181,7 @@ export type PostAndSubscribeResult =
       /**
        * Carries continuing selected Event deliveries for explicit cancellation.
        */
-      readonly subscription: Subscription;
+      readonly subscription: Handle;
     }>
   | Readonly<{
       /**
@@ -180,6 +196,65 @@ export type PostAndSubscribeResult =
     }>;
 
 /**
+ * Controls a callback subscription without exposing a raw update stream.
+ */
+export type ObservationHandle = Pick<Subscription, "activate" | "cancel" | "lifecycle">;
+
+/**
+ * Reports Command admission with a continuing callback handle on acceptance.
+ */
+export type PostAndObserveResult = PostAndSubscribeResult<ObservationHandle>;
+
+/**
+ * Shared error callbacks for decoded Event and Entity state observation.
+ */
+export interface ObservationErrorOptions {
+  /**
+   * Accepts one terminal subscription stream failure.
+   *
+   * @param error The terminal stream error.
+   * @returns Completion after the application observes the error.
+   */
+  readonly onStreamingError?: (error: Error) => void | Promise<void>;
+
+  /**
+   * Accepts a decoded callback failure while delivery continues.
+   *
+   * @param error The failed callback error.
+   * @returns Completion after the application observes the error.
+   */
+  readonly onConsumingError?: (error: Error) => void | Promise<void>;
+}
+
+/**
+ * Configures an inactive decoded callback subscription.
+ */
+export interface ObservationOptions extends ClientOperationOptions, ObservationErrorOptions {
+  /**
+   * Notifies if no matching update arrives after activation.
+   */
+  readonly firstUpdateTimeoutMs?: number;
+
+  /**
+   * Accepts the active callback handle when the first update is overdue.
+   *
+   * @param subscription The active callback handle.
+   * @returns Completion after the application observes the notice.
+   */
+  readonly onFirstUpdateTimeout?: (subscription: ObservationHandle) => void | Promise<void>;
+}
+
+/**
+ * Options for Command posting with decoded callback targets.
+ */
+export interface PostAndObserveOptions extends ObservationOptions {
+  /**
+   * Limits initial activation through the readiness acknowledgement.
+   */
+  readonly activationTimeoutMs?: number;
+}
+
+/**
  * Options shared by client operations.
  */
 export interface ClientOperationOptions {
@@ -188,7 +263,7 @@ export interface ClientOperationOptions {
   /**
    * Cancels the operation when aborted.
    */
-  readonly signal?: AbortSignal;
+  readonly abortOn?: AbortSignal;
 }
 
 /**
@@ -369,7 +444,7 @@ export interface EntitySubscriptionOptions extends ClientOperationOptions {
    *
    * @returns Returns the authoritative entity query.
    */
-  readonly authoritativeQuery: () =>
+  readonly queryOnReconnect: () =>
     | Query
     | {
         /**
@@ -383,6 +458,51 @@ export interface EntitySubscriptionOptions extends ClientOperationOptions {
  * Explicit kind and recovery information required to create a subscription.
  */
 export type CreateSubscriptionOptions = EventSubscriptionOptions | EntitySubscriptionOptions;
+
+/**
+ * Internal callback target selection for a mixed Topic.
+ */
+interface ReceptorSubscriptionOptions {
+  /**
+   * Selects decoded callback delivery.
+   */
+  readonly kind: "receptor";
+
+  /**
+   * Targets in the order used to build the Topic.
+   */
+  readonly receptors: readonly Receptor[];
+
+  /**
+   * Callback destinations for each wire target index.
+   */
+  readonly routes: readonly (readonly ReceptorRoute[])[];
+
+  /**
+   * Reports a terminal stream failure once.
+   */
+  readonly onStreamingError?: (error: Error) => void | Promise<void>;
+
+  /**
+   * Reports a decoded callback failure.
+   */
+  readonly onConsumingError?: (error: Error) => void | Promise<void>;
+
+  /**
+   * Optional first-update notice for a callback Topic.
+   */
+  readonly firstUpdateTimeoutMs?: number;
+
+  /**
+   * Callback for an overdue first update.
+   */
+  readonly onFirstUpdateTimeout?: (subscription: Subscription) => void | Promise<void>;
+
+  /**
+   * Starts the first-update clock when Command posting begins.
+   */
+  readonly deferFirstUpdate?: boolean;
+}
 
 /**
  * A delivered raw wire update or an authoritative entity recovery result.
@@ -792,6 +912,23 @@ export interface ClientRequest {
   ): Promise<PostAndSubscribeResult>;
 
   /**
+   * Activates callback targets before posting one Command.
+   *
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param receptors The selected Event and Entity state callbacks.
+   * @param options Optional cancellation and activation settings.
+   * @returns The admission result and continuing callback handle on acceptance.
+   * @typeParam Schema The generated Command schema.
+   */
+  postAndSubscribe<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    receptors: readonly Receptor[],
+    options?: PostAndObserveOptions,
+  ): Promise<PostAndObserveResult>;
+
+  /**
    * Sends a query after applying this scope's immutable actor context.
    *
    * @param query Supplies a query or its builder.
@@ -843,6 +980,18 @@ export interface ClientRequest {
     schemas: readonly GenMessage<Message>[],
     options: EventSubscriptionOptions,
   ): Promise<Subscription>;
+
+  /**
+   * Creates one inactive callback subscription for independent targets.
+   *
+   * @param receptors The Event and Entity state targets.
+   * @param options Optional cancellation and activation settings.
+   * @returns An inactive callback subscription.
+   */
+  createSubscription(
+    receptors: readonly Receptor[],
+    options?: ObservationOptions,
+  ): Promise<ObservationHandle>;
 }
 
 /**
@@ -913,7 +1062,7 @@ class Request implements ClientRequest {
     message: MessageShape<Schema>,
     options: ClientOperationOptions = {},
   ): Promise<CommandAcknowledgement> {
-    return this.#owner.run(options.signal, async (signal) => {
+    return this.#owner.run(options.abortOn, async (signal) => {
       return this.#postCommand(this.#command(schema, message), signal);
     });
   }
@@ -971,7 +1120,7 @@ class Request implements ClientRequest {
         },
     options: ClientOperationOptions = {},
   ): Promise<QueryResponse> {
-    return this.#owner.run(options.signal, async (signal) => {
+    return this.#owner.run(options.abortOn, async (signal) => {
       const source = "build" in queryOrBuilder ? queryOrBuilder.build() : queryOrBuilder;
       const query = clone(QuerySchema, source);
       query.context = this.#context();
@@ -991,7 +1140,7 @@ class Request implements ClientRequest {
     request: Q & (AppQueryResponseFor<Q> extends never ? never : unknown),
     options: ClientOperationOptions = {},
   ): Promise<AppQueryClientResponse<Q>> {
-    return this.#owner.run(options.signal, async (signal) => {
+    return this.#owner.run(options.abortOn, async (signal) => {
       const schemas = RequestValues.appQuerySchemas(request);
       const input = create(AppQuerySchema, {
         id: create(QueryIdSchema, { value: crypto.randomUUID() }),
@@ -1027,6 +1176,18 @@ class Request implements ClientRequest {
   ): Promise<Subscription>;
 
   /**
+   * Creates one inactive callback subscription for independent targets.
+   *
+   * @param receptors The selected Event and Entity state callbacks.
+   * @param options Optional cancellation and activation settings.
+   * @returns The inactive subscription.
+   */
+  async createSubscription(
+    receptors: readonly Receptor[],
+    options?: ObservationOptions,
+  ): Promise<ObservationHandle>;
+
+  /**
    * Creates an inactive topic subscription or logical Event group.
    *
    * @param topicOrSchemas The topic or generated Event schemas.
@@ -1034,21 +1195,23 @@ class Request implements ClientRequest {
    * @returns The inactive tracked subscription.
    */
   async createSubscription(
-    topicOrSchemas: Topic | readonly GenMessage<Message>[],
-    options: CreateSubscriptionOptions,
-  ): Promise<Subscription> {
-    const validatedOptions = BrowserClientValues.validateSubscriptionOptions(options);
-    if (Array.isArray(topicOrSchemas)) {
-      if (validatedOptions.kind !== "event")
-        throw new TypeError("Grouped subscriptions require kind: 'event'.");
-      const topics = BrowserClientValues.eventTopics(topicOrSchemas, this.#context());
-      return this.#owner.run(validatedOptions.signal, (signal) =>
-        Promise.resolve(
-          new GroupSubscription(this.#owner, topics, signal, validatedOptions, this.#subscriptions),
-        ),
+    topicOrSchemas: Topic | readonly GenMessage<Message>[] | readonly Receptor[],
+    options?: CreateSubscriptionOptions | ObservationOptions,
+  ): Promise<Subscription | ObservationHandle> {
+    if (
+      Array.isArray(topicOrSchemas) &&
+      topicOrSchemas.some((item) => item instanceof EventReceptor || item instanceof StateReceptor)
+    )
+      return this.#createReceptors(
+        topicOrSchemas as readonly Receptor[],
+        options as ObservationOptions | undefined,
       );
-    }
-    return this.#owner.run(validatedOptions.signal, (signal) =>
+    if (options === undefined)
+      throw new TypeError("Subscription kind must be 'event' or 'entity'.");
+    const validatedOptions = BrowserClientValues.validateSubscriptionOptions(options);
+    if (Array.isArray(topicOrSchemas))
+      return this.#createEventGroup(topicOrSchemas, validatedOptions);
+    return this.#owner.run(validatedOptions.abortOn, (signal) =>
       Promise.resolve(
         new TopicSubscription(
           this.#owner,
@@ -1058,6 +1221,97 @@ class Request implements ClientRequest {
           this.#subscriptions,
         ),
       ),
+    );
+  }
+
+  /**
+   * Registers one inactive Topic for selected legacy Event schemas.
+   *
+   * @param schemas The selected Event schemas.
+   * @param options The validated Event options.
+   * @returns The inactive grouped subscription.
+   */
+  #createEventGroup(
+    schemas: readonly GenMessage<Message>[],
+    options: CreateSubscriptionOptions,
+  ): Promise<Subscription> {
+    if (options.kind !== "event")
+      throw new TypeError("Grouped subscriptions require kind: 'event'.");
+    const topics = BrowserClientValues.eventTopics(schemas, this.#context());
+    return this.#owner.run(options.abortOn, (signal) =>
+      Promise.resolve(
+        new GroupSubscription(this.#owner, topics, signal, options, this.#subscriptions),
+      ),
+    );
+  }
+
+  /**
+   * Validates callback targets and registers their inactive Topic.
+   *
+   * @param receptors The selected callbacks.
+   * @param options Optional operation cancellation.
+   * @returns An inactive callback handle.
+   */
+  #createReceptors(
+    receptors: readonly Receptor[],
+    options: ObservationOptions | undefined,
+  ): Promise<ObservationHandle> {
+    if (
+      receptors.length === 0 ||
+      !receptors.every((item) => item instanceof EventReceptor || item instanceof StateReceptor)
+    )
+      throw new TypeError("Callback subscriptions require one or more receptor targets.");
+    BrowserClientValues.validateSubscriptionOptions({ kind: "event", ...options });
+    return this.#owner.run(options?.abortOn, (signal) => {
+      const subscription = this.#receptorSubscription(receptors, signal, options, () =>
+        options?.onFirstUpdateTimeout?.(handle),
+      );
+      const handle = new CallbackHandle(subscription);
+      return Promise.resolve(handle);
+    });
+  }
+
+  /**
+   * Creates one Topic for all callback targets in index order.
+   *
+   * @param receptors The decoded callback targets.
+   * @param signal The combined operation cancellation signal.
+   * @param options Shared callback and timeout settings.
+   * @param onFirstUpdateTimeout Notifies with the public callback handle.
+   * @returns An inactive Topic subscription.
+   */
+  #receptorSubscription(
+    receptors: readonly Receptor[],
+    signal: AbortSignal,
+    options: ObservationOptions | undefined,
+    onFirstUpdateTimeout: () => void | Promise<void>,
+  ): TopicSubscription {
+    const plan = ReceptorWire.plan(receptors);
+    const topic = create(TopicSchema, {
+      id: create(TopicIdSchema, { value: crypto.randomUUID() }),
+      context: this.#context(),
+      target: plan.target,
+    });
+    return new TopicSubscription(
+      this.#owner,
+      topic,
+      signal,
+      {
+        kind: "receptor",
+        receptors,
+        routes: plan.routes,
+        ...(options?.onStreamingError === undefined
+          ? {}
+          : { onStreamingError: options.onStreamingError }),
+        ...(options?.onConsumingError === undefined
+          ? {}
+          : { onConsumingError: options.onConsumingError }),
+        ...(options?.firstUpdateTimeoutMs === undefined
+          ? {}
+          : { firstUpdateTimeoutMs: options.firstUpdateTimeoutMs }),
+        ...(options?.onFirstUpdateTimeout === undefined ? {} : { onFirstUpdateTimeout }),
+      },
+      this.#subscriptions,
     );
   }
 
@@ -1074,14 +1328,178 @@ class Request implements ClientRequest {
     schema: Schema,
     message: MessageShape<Schema>,
     options: PostAndSubscribeOptions,
-  ): Promise<PostAndSubscribeResult> {
+  ): Promise<PostAndSubscribeResult>;
+
+  /**
+   * Activates callback targets before posting a Command.
+   *
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param receptors Event and Entity state callback targets.
+   * @param options Optional timing and cancellation settings.
+   * @returns The Command admission result.
+   * @typeParam Schema The generated Command schema.
+   */
+  async postAndSubscribe<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    receptors: readonly Receptor[],
+    options?: PostAndObserveOptions,
+  ): Promise<PostAndObserveResult>;
+
+  /**
+   * Creates legacy Event streams or callback targets for one Command.
+   *
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param optionsOrReceptors Legacy options or callback targets.
+   * @param callbackOptions Optional callback target timing.
+   * @returns The Command admission result.
+   * @typeParam Schema The generated Command schema.
+   */
+  async postAndSubscribe<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    optionsOrReceptors: PostAndSubscribeOptions | readonly Receptor[],
+    callbackOptions: PostAndObserveOptions = {},
+  ): Promise<PostAndSubscribeResult | PostAndObserveResult> {
+    if (Array.isArray(optionsOrReceptors)) {
+      const receptors = optionsOrReceptors as readonly Receptor[];
+      if (
+        receptors.length === 0 ||
+        !receptors.every((item) => item instanceof EventReceptor || item instanceof StateReceptor)
+      )
+        throw new TypeError("Command observation requires one or more receptor targets.");
+      BrowserClientValues.optionalDuration(
+        callbackOptions.activationTimeoutMs,
+        "activation timeout",
+      );
+      BrowserClientValues.validateSubscriptionOptions({ kind: "event", ...callbackOptions });
+      return this.#owner.run(callbackOptions.abortOn, (signal) =>
+        this.#postReceptors(schema, message, receptors, callbackOptions, signal),
+      );
+    }
+    const options = optionsOrReceptors as PostAndSubscribeOptions;
     BrowserClientValues.optionalDuration(options.activationTimeoutMs, "activation timeout");
     BrowserClientValues.validateSubscriptionOptions({ kind: "event", ...options });
     const schemas = [...(options.events ?? []), ...(options.rejections ?? [])];
     const selected = BrowserClientValues.uniqueSchemas(schemas);
-    return this.#owner.run(options.signal, (signal) =>
+    return this.#owner.run(options.abortOn, (signal) =>
       this.#postSelected(schema, message, selected, options, signal),
     );
+  }
+
+  /**
+   * Activates one mixed Topic before posting its originating Command.
+   *
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param receptors The callback targets.
+   * @param options The activation and first-update options.
+   * @param signal The combined operation cancellation signal.
+   * @returns The Command admission result and active handle on acceptance.
+   * @typeParam Schema The generated Command schema.
+   */
+  async #postReceptors<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    receptors: readonly Receptor[],
+    options: PostAndObserveOptions,
+    signal: AbortSignal,
+  ): Promise<PostAndObserveResult> {
+    const command = this.#command(schema, message);
+    const origin = SignalEnvelopes.originFromCommand(command);
+    const { subscription, handle } = this.#postReceptorTopic(receptors, options, signal, origin);
+    try {
+      await subscription.activate({
+        abortOn: signal,
+        ...(options.activationTimeoutMs === undefined
+          ? {}
+          : { activationTimeoutMs: options.activationTimeoutMs }),
+      });
+      subscription.startFirstUpdateTimer();
+      const acknowledgement = await this.#postCommand(command, signal);
+      if (acknowledgement.kind === "ok")
+        return { kind: "accepted", acknowledgement, subscription: handle };
+      void subscription.cancel().catch(() => undefined);
+      return { kind: "refused", acknowledgement };
+    } catch (error) {
+      void subscription.cancel().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * Builds a Command-correlated callback Topic and its public handle.
+   *
+   * @param receptors The selected callbacks.
+   * @param options The first-update notice options.
+   * @param signal The combined operation cancellation signal.
+   * @param origin The posted Command origin.
+   * @returns The Topic subscription and callback handle.
+   */
+  #postReceptorTopic(
+    receptors: readonly Receptor[],
+    options: PostAndObserveOptions,
+    signal: AbortSignal,
+    origin: import("@spine-event-engine/proto").Origin,
+  ): { subscription: TopicSubscription; handle: CallbackHandle } {
+    const plan = ReceptorWire.plan(receptors, origin);
+    const topic = create(TopicSchema, {
+      id: create(TopicIdSchema, { value: crypto.randomUUID() }),
+      context: this.#context(),
+      target: plan.target,
+    });
+    const subscription: TopicSubscription = new TopicSubscription(
+      this.#owner,
+      topic,
+      signal,
+      this.#callbackSettings(
+        receptors,
+        plan.routes,
+        options,
+        () => options.onFirstUpdateTimeout?.(handle),
+        true,
+      ),
+      this.#subscriptions,
+    );
+    const handle: CallbackHandle = new CallbackHandle(subscription);
+    return { subscription, handle };
+  }
+
+  /**
+   * Connects shared callback options to indexed Topic routes.
+   *
+   * @param receptors The selected callbacks.
+   * @param routes Callback destinations for each target index.
+   * @param options Shared timeout and error callbacks.
+   * @param onTimeout Notifies with the public callback handle.
+   * @param deferFirstUpdate Whether Command posting starts the timer.
+   * @returns Internal callback Topic settings.
+   */
+  #callbackSettings(
+    receptors: readonly Receptor[],
+    routes: readonly (readonly ReceptorRoute[])[],
+    options: ObservationOptions,
+    onTimeout: () => void | Promise<void>,
+    deferFirstUpdate = false,
+  ): ReceptorSubscriptionOptions {
+    return {
+      kind: "receptor",
+      receptors,
+      routes,
+      deferFirstUpdate,
+      ...(options.onStreamingError === undefined
+        ? {}
+        : { onStreamingError: options.onStreamingError }),
+      ...(options.onConsumingError === undefined
+        ? {}
+        : { onConsumingError: options.onConsumingError }),
+      ...(options.firstUpdateTimeoutMs === undefined
+        ? {}
+        : { firstUpdateTimeoutMs: options.firstUpdateTimeoutMs }),
+      ...(options.onFirstUpdateTimeout === undefined ? {} : { onFirstUpdateTimeout: onTimeout }),
+    };
   }
 
   /**
@@ -1110,7 +1528,7 @@ class Request implements ClientRequest {
         ...(options.activationTimeoutMs === undefined
           ? {}
           : { activationTimeoutMs: options.activationTimeoutMs }),
-        signal,
+        abortOn: signal,
       });
       group.startFirstUpdateTimer();
       const acknowledgement = await this.#postCommand(command, signal);
@@ -1490,7 +1908,7 @@ class TopicSubscription implements Subscription {
   /**
    * Subscription kind and optional authoritative Entity recovery query.
    */
-  readonly #options: CreateSubscriptionOptions;
+  readonly #options: CreateSubscriptionOptions | ReceptorSubscriptionOptions;
 
   /**
    * Validated bounded-queue, retry, and scheduler settings.
@@ -1499,7 +1917,11 @@ class TopicSubscription implements Subscription {
 
   readonly #updates: BoundedChannel<SubscriptionDelivery>;
 
-  readonly #lifecycle: BoundedChannel<SubscriptionLifecycle>;
+  #lifecycle: BoundedChannel<SubscriptionLifecycle>;
+
+  #lifecycleObserved = false;
+
+  #latestLifecycle: SubscriptionLifecycle | undefined;
 
   readonly #controller = new AbortController();
 
@@ -1544,7 +1966,7 @@ class TopicSubscription implements Subscription {
     owner: ClientOwner,
     topic: Topic,
     signal: AbortSignal,
-    options: CreateSubscriptionOptions,
+    options: CreateSubscriptionOptions | ReceptorSubscriptionOptions,
     runtime: RequiredSubscriptionRuntimeOptions,
   ) {
     this.#owner = owner;
@@ -1579,6 +2001,18 @@ class TopicSubscription implements Subscription {
    * @returns An iterable of lifecycle notices for this subscription.
    */
   get lifecycle(): AsyncIterable<SubscriptionLifecycle> {
+    if (this.#options.kind === "receptor" && !this.#lifecycleObserved) {
+      this.#lifecycleObserved = true;
+      if (this.#latestLifecycle !== undefined) {
+        if (this.#terminal || this.#cancelled) {
+          this.#lifecycle = new BrowserClientValues.BoundedChannel(
+            "subscription lifecycle",
+            this.#runtime.lifecycleCapacity,
+          );
+          this.#lifecycle.finish(this.#latestLifecycle);
+        } else this.#lifecycle.push(this.#latestLifecycle);
+      }
+    }
     return this.#lifecycle;
   }
 
@@ -1657,7 +2091,7 @@ class TopicSubscription implements Subscription {
    * @returns Completion when the wire stream activates or a failure propagates.
    */
   async #activateOwned(options: SubscriptionActivationOptions): Promise<void> {
-    const signal = options.signal;
+    const signal = options.abortOn;
     if (signal?.aborted) throw signal.reason;
     if (this.#signal.aborted) throw this.#signal.reason;
     const generation = ++this.#generation;
@@ -1681,7 +2115,7 @@ class TopicSubscription implements Subscription {
       }
       this.#pushLifecycle({ state: "connected", generation });
       this.#connectedAt = this.#runtime.scheduler.now();
-      this.startFirstUpdateTimer();
+      this.#startTimerAfterActivation();
       void this.consumeUpdates(iterator, subscription, generation).catch(() => undefined);
     } catch (error) {
       await this.#activationFailure(error, generation);
@@ -1690,6 +2124,14 @@ class TopicSubscription implements Subscription {
       signal?.removeEventListener("abort", abort);
       this.#signal.removeEventListener("abort", abort);
     }
+  }
+
+  /**
+   * Starts the first-update clock at readiness unless Command posting defers it.
+   */
+  #startTimerAfterActivation(): void {
+    if (this.#options.kind !== "receptor" || !this.#options.deferFirstUpdate)
+      this.startFirstUpdateTimer();
   }
 
   /**
@@ -1868,7 +2310,7 @@ class TopicSubscription implements Subscription {
       if (next.done)
         throw new SubscriptionStreamEndedError("subscription stream ended unexpectedly.");
       if (this.#cancelled || generation !== this.#generation) return;
-      this.#acceptStreamUpdate(next.value, subscription, generation);
+      await this.#acceptStreamUpdate(next.value, subscription, generation);
     }
   }
 
@@ -1878,12 +2320,44 @@ class TopicSubscription implements Subscription {
    * @param update The received wire update.
    * @param subscription The accepted subscription.
    * @param generation The connection generation for lifecycle notices.
+   * @returns Completion after the update is delivered.
    */
-  #acceptStreamUpdate(
+  async #acceptStreamUpdate(
     update: SubscriptionUpdate,
     subscription: WireSubscription,
     generation: number,
-  ): void {
+  ): Promise<void> {
+    this.#validateStreamUpdate(update, subscription);
+    if (
+      update.response?.status?.status.case === "error" &&
+      update.response.status.status.value.type === "backend-unavailable" &&
+      update.update.case === undefined
+    ) {
+      this.#pushLifecycle({ state: "gapPossible", generation });
+      return;
+    }
+    if (this.#options.kind === "receptor" && update.response?.status?.status.case === "error")
+      throw new ClientProtocolError("subscription update response is not OK.");
+    if (this.#options.kind === "receptor") {
+      await this.#dispatchReceptor(update);
+      this.#firstUpdateSeen = BrowserClientValues.hasActualUpdate(update);
+      if (this.#firstUpdateSeen) this.#clearFirstUpdateTimer();
+      return;
+    }
+    const delivery = BrowserClientValues.freezeDelivery({
+      kind: "update",
+      update: clone(SubscriptionUpdateSchema, update),
+    });
+    this.#pushUpdate(delivery, toBinary(SubscriptionUpdateSchema, update).byteLength);
+  }
+
+  /**
+   * Checks the accepted subscription and target index before callback dispatch.
+   *
+   * @param update The received wire update.
+   * @param subscription The accepted wire subscription.
+   */
+  #validateStreamUpdate(update: SubscriptionUpdate, subscription: WireSubscription): void {
     const topic = subscription.topic;
     if (topic === undefined)
       throw new ClientProtocolError("accepted subscription topic is missing.");
@@ -1895,19 +2369,127 @@ class TopicSubscription implements Subscription {
     if (update.update.case === undefined && update.response?.status?.status.case === "ok")
       throw new ClientProtocolError("subscription stream sent a duplicate activation ACK.");
     if (
-      update.response?.status?.status.case === "error" &&
-      update.response.status.status.value.type === "backend-unavailable" &&
-      update.update.case === undefined
-    ) {
-      this.#pushLifecycle({ state: "gapPossible", generation });
-      return;
+      !Number.isSafeInteger(update.targetIndex) ||
+      update.targetIndex < 0 ||
+      update.targetIndex >= topic.target.length
+    )
+      throw new ClientProtocolError("subscription update target index is outside the Topic.");
+  }
+
+  /**
+   * Decodes one indexed update and invokes only its matching callback target.
+   *
+   * @param update The validated wire update.
+   * @returns Completion after the target callback finishes.
+   */
+  async #dispatchReceptor(update: SubscriptionUpdate): Promise<void> {
+    if (this.#options.kind !== "receptor") return;
+    const destinations = this.#options.routes[update.targetIndex];
+    if (destinations === undefined || destinations.length === 0)
+      throw new ClientProtocolError("subscription update target index is outside the Topic.");
+    for (const { receptor, schema } of destinations) {
+      if (receptor instanceof EventReceptor) {
+        await this.#dispatchEvents(receptor, schema, update);
+      } else await this.#dispatchStates(receptor, update);
     }
-    const delivery = BrowserClientValues.freezeDelivery({
-      kind: "update",
-      update: clone(SubscriptionUpdateSchema, update),
-    });
-    const bytes = toBinary(SubscriptionUpdateSchema, update).byteLength;
-    this.#pushUpdate(delivery, bytes);
+  }
+
+  /**
+   * Decodes the selected Event payload and invokes its registered callbacks.
+   *
+   * @param receptor The matching Event target.
+   * @param schema The schema selected by its wire target.
+   * @param update The indexed wire update.
+   * @returns Completion after Event callbacks.
+   */
+  async #dispatchEvents(
+    receptor: EventReceptor<readonly GenMessage<Message>[]>,
+    schema: GenMessage<Message> | undefined,
+    update: SubscriptionUpdate,
+  ): Promise<void> {
+    if (update.update.case !== "eventUpdates")
+      throw new ClientProtocolError("Event target received an Entity update.");
+    if (schema === undefined) throw new ClientProtocolError("Event target schema is missing.");
+    for (const event of update.update.value.event) {
+      const packed = event.message;
+      if (packed?.typeUrl !== TypeUrls.derive(schema))
+        throw new ClientProtocolError("Event update type does not match its Topic target.");
+      await this.#invokeReceptor(() =>
+        receptor.callback?.(fromBinary(schema, packed.value), event.context),
+      );
+    }
+  }
+
+  /**
+   * Decodes Entity state updates and removal identifiers for one target.
+   *
+   * @param receptor The matching Entity state target.
+   * @param update The indexed wire update.
+   * @returns Completion after state callbacks.
+   */
+  async #dispatchStates(
+    receptor: StateReceptor<GenMessage<Message>>,
+    update: SubscriptionUpdate,
+  ): Promise<void> {
+    if (update.update.case !== "entityUpdates")
+      throw new ClientProtocolError("Entity target received an Event update.");
+    for (const entity of update.update.value.update) {
+      if (entity.kind.case === "state") {
+        const packed = entity.kind.value;
+        if (packed.typeUrl !== TypeUrls.derive(receptor.schema))
+          throw new ClientProtocolError("Entity update type does not match its Topic target.");
+        await this.#invokeReceptor(() =>
+          receptor.callback?.(fromBinary(receptor.schema, packed.value)),
+        );
+      } else if (entity.kind.case === "noLongerMatching") {
+        const id = this.#decodeStateId(receptor, entity.id);
+        await this.#invokeReceptor(() => receptor.removal?.(id));
+      } else throw new ClientProtocolError("Entity update kind is missing.");
+    }
+  }
+
+  /**
+   * Decodes a removed Entity identifier through the state ID field.
+   *
+   * @param receptor The state target.
+   * @param packed The wire identifier.
+   * @returns The decoded identifier.
+   */
+  #decodeStateId(receptor: StateReceptor<GenMessage<Message>>, packed: Any | undefined): never {
+    if (packed === undefined) throw new ClientProtocolError("Entity update ID is missing.");
+    const field = receptor.schema.fields[0];
+    if (field === undefined) throw new ClientProtocolError("Entity state ID field is missing.");
+    const schema =
+      field.fieldKind === "message"
+        ? (field.message as GenMessage<Message>)
+        : field.fieldKind === "scalar"
+          ? ReceptorWire.scalarSchema(field.scalar)
+          : undefined;
+    if (schema === undefined || packed.typeUrl !== TypeUrls.derive(schema))
+      throw new ClientProtocolError("Entity update ID type does not match its state schema.");
+    const decoded = fromBinary(schema, packed.value);
+    return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
+  }
+
+  /**
+   * Calls the application callback and reports its error without stopping the stream.
+   *
+   * @param callback The selected delivery callback.
+   * @returns Completion after callback delivery or error notification.
+   */
+  async #invokeReceptor(callback: () => void | Promise<void>): Promise<void> {
+    try {
+      await callback();
+    } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      try {
+        if (this.#options.kind === "receptor" && this.#options.onConsumingError !== undefined)
+          await this.#options.onConsumingError(failure);
+        else console.error(failure);
+      } catch (notificationError) {
+        console.error(notificationError);
+      }
+    }
   }
 
   /**
@@ -1994,9 +2576,9 @@ class TopicSubscription implements Subscription {
         this.#pushLifecycle({ state: "connecting", generation, attempt });
         try {
           const { subscription, iterator } = await this.#subscribeWire(generation);
-          if (this.#options.kind === "entity") await this.#resynchronize(generation);
-          if (this.#options.kind === "event")
-            this.#pushLifecycle({ state: "gapPossible", generation });
+          if (this.#options.kind === "entity") await this.#resynchronizeEntity(generation);
+          if (this.#options.kind === "receptor") await this.#resynchronizeReceptors(generation);
+          if (this.#hasEventTarget()) this.#pushLifecycle({ state: "gapPossible", generation });
           this.#pushLifecycle({ state: "connected", generation });
           this.#connectedAt = this.#runtime.scheduler.now();
           void this.consumeUpdates(iterator, subscription, generation).catch(() => undefined);
@@ -2010,6 +2592,19 @@ class TopicSubscription implements Subscription {
     } catch (recoveryError) {
       await this.#recoveryFailure(error, recoveryError, generation);
     }
+  }
+
+  /**
+   * Checks whether a reconnect may have lost selected Events.
+   *
+   * @returns Whether this Topic selects at least one Event target.
+   */
+  #hasEventTarget(): boolean {
+    return (
+      this.#options.kind === "event" ||
+      (this.#options.kind === "receptor" &&
+        this.#options.receptors.some((receptor) => receptor instanceof EventReceptor))
+    );
   }
 
   /**
@@ -2087,17 +2682,16 @@ class TopicSubscription implements Subscription {
    * @param generation The connection generation used to fence late results.
    * @returns Completion after authoritative state enters the update queue.
    */
-  async #resynchronize(generation: number): Promise<void> {
+  async #resynchronizeEntity(generation: number): Promise<void> {
     let query: Query;
     try {
-      const source =
-        this.#options.kind === "entity" ? this.#options.authoritativeQuery() : undefined;
+      const source = this.#options.kind === "entity" ? this.#options.queryOnReconnect() : undefined;
       if (source === undefined) throw new Error("entity recovery query is missing.");
       query = clone(QuerySchema, "build" in source ? source.build() : source);
     } catch (error) {
       throw new ClientProtocolError(`authoritative query could not be prepared: ${String(error)}`);
     }
-    if (!BrowserClientValues.sameTarget(query.target, this.#topic.target))
+    if (!this.#topic.target.some((target) => BrowserClientValues.sameTarget(query.target, target)))
       throw new ClientProtocolError(
         "authoritative query target does not match the subscription topic.",
       );
@@ -2120,6 +2714,68 @@ class TopicSubscription implements Subscription {
       }),
       toBinary(QueryResponseSchema, response).byteLength,
     );
+  }
+
+  /**
+   * Reads every Entity target before invoking any mixed Topic recovery callbacks.
+   *
+   * @param generation The connection generation that fences late query responses.
+   * @returns Completion after every valid current-state callback.
+   */
+  async #resynchronizeReceptors(generation: number): Promise<void> {
+    if (this.#options.kind !== "receptor") return;
+    const stateReceptors = this.#options.receptors.filter(
+      (receptor): receptor is StateReceptor<GenMessage<Message>> =>
+        receptor instanceof StateReceptor,
+    );
+    if (stateReceptors.length === 0) return;
+    this.#pushLifecycle({ state: "resynchronizing", generation });
+    const responses = await Promise.all(
+      stateReceptors.map((receptor) => this.#readReceptor(receptor)),
+    );
+    if (this.#cancelled || generation !== this.#generation) return;
+    const decoded = responses.map(({ receptor, response }) => ({
+      receptor,
+      states: response.message.map(({ state }) => {
+        if (state?.typeUrl !== TypeUrls.derive(receptor.schema))
+          throw new ClientProtocolError(
+            "authoritative state type does not match its Topic target.",
+          );
+        return fromBinary(receptor.schema, state.value);
+      }),
+    }));
+    for (const { receptor, states } of decoded)
+      await this.#invokeReceptor(() => receptor.resynchronization?.(states));
+  }
+
+  /**
+   * Reads current matching state for one Entity target.
+   *
+   * @param receptor The state target to query.
+   * @returns The checked response paired with its target.
+   */
+  async #readReceptor(receptor: StateReceptor<GenMessage<Message>>): Promise<{
+    receptor: StateReceptor<GenMessage<Message>>;
+    response: QueryResponse;
+  }> {
+    const topicContext = this.#topic.context;
+    if (topicContext === undefined)
+      throw new ClientProtocolError("subscription topic context is missing.");
+    const query = ReceptorWire.query(receptor);
+    if (!this.#topic.target.some((target) => BrowserClientValues.sameTarget(query.target, target)))
+      throw new ClientProtocolError(
+        "authoritative query target does not match the subscription topic.",
+      );
+    query.context = clone(ActorContextSchema, topicContext);
+    const response = await ClientTerminalValues.raceTerminal(
+      createClient(QueryService, this.#owner.transport).read(query, {
+        signal: this.#controller.signal,
+      }),
+      this.#controller.signal,
+    );
+    if (response.response?.status?.status.case !== "ok")
+      throw new ClientProtocolError("authoritative query response is not OK.");
+    return { receptor, response };
   }
 
   /**
@@ -2157,6 +2813,10 @@ class TopicSubscription implements Subscription {
    * @param value The lifecycle transition to announce.
    */
   #pushLifecycle(value: SubscriptionLifecycle): void {
+    if (this.#options.kind === "receptor") {
+      this.#latestLifecycle = value;
+      if (!this.#lifecycleObserved) return;
+    }
     const error = this.#lifecycle.push(value);
     if (error !== undefined) throw error;
   }
@@ -2168,15 +2828,28 @@ class TopicSubscription implements Subscription {
    * @param generation The connection generation used to fence late results.
    */
   #failStreams(error: unknown, generation: number): void {
+    if (this.#terminal) return;
     this.#clearFirstUpdateTimer();
     const terminalError = error instanceof Error ? error : new Error(String(error));
+    if (this.#options.kind === "receptor") {
+      void Promise.resolve()
+        .then(() =>
+          this.#options.kind === "receptor"
+            ? this.#options.onStreamingError?.(terminalError)
+            : undefined,
+        )
+        .catch(() => undefined);
+    }
     this.#updates.fail(terminalError);
+    if (this.#options.kind === "receptor") {
+      this.#finishLifecycle({ state: "failed", generation, error: terminalError });
+      return;
+    }
     if (terminalError instanceof SubscriptionBufferOverflowError) {
       this.#terminal = true;
       this.#lifecycle.fail(terminalError);
       return;
     }
-    if (this.#terminal) return;
     this.#terminal = true;
     this.#finishLifecycle({
       state: "failed",
@@ -2191,6 +2864,12 @@ class TopicSubscription implements Subscription {
    * @param value The final closed or failed lifecycle transition.
    */
   #finishLifecycle(value: SubscriptionLifecycle): void {
+    if (this.#options.kind === "receptor") {
+      this.#terminal = true;
+      this.#latestLifecycle = value;
+      if (this.#lifecycleObserved) this.#lifecycle.finish(value);
+      return;
+    }
     if (this.#terminal && value.state === "closed") return;
     this.#terminal = true;
     this.#lifecycle.finish(value);
@@ -2236,6 +2915,50 @@ class TopicSubscription implements Subscription {
     } catch {
       // Local terminal state must not depend on a non-cooperative iterator.
     }
+  }
+}
+
+/**
+ * Exposes callback subscription control without the raw delivery queue.
+ */
+class CallbackHandle implements ObservationHandle {
+  readonly #subscription: TopicSubscription;
+
+  /**
+   * Captures the active Topic subscription.
+   *
+   * @param subscription The callback Topic subscription.
+   */
+  constructor(subscription: TopicSubscription) {
+    this.#subscription = subscription;
+  }
+
+  /**
+   * Exposes lifecycle notices when an application starts reading them.
+   *
+   * @returns The lifecycle stream.
+   */
+  get lifecycle(): AsyncIterable<SubscriptionLifecycle> {
+    return this.#subscription.lifecycle;
+  }
+
+  /**
+   * Activates the callback Topic.
+   *
+   * @param options Optional cancellation and activation deadline.
+   * @returns Completion after readiness.
+   */
+  activate(options?: SubscriptionActivationOptions): Promise<void> {
+    return this.#subscription.activate(options);
+  }
+
+  /**
+   * Cancels the callback Topic.
+   *
+   * @returns Completion after cleanup.
+   */
+  cancel(): Promise<void> {
+    return this.#subscription.cancel();
   }
 }
 
@@ -2395,11 +3118,11 @@ class GroupSubscription implements Subscription {
    * @returns Completion after all member readiness acknowledgements.
    */
   async #activateOwned(options: SubscriptionActivationOptions): Promise<void> {
-    if (options.signal?.aborted) throw options.signal.reason;
+    if (options.abortOn?.aborted) throw options.abortOn.reason;
     const abort = () => {
-      this.#controller.abort(options.signal?.reason);
+      this.#controller.abort(options.abortOn?.reason);
     };
-    options.signal?.addEventListener("abort", abort, { once: true });
+    options.abortOn?.addEventListener("abort", abort, { once: true });
     const timeout =
       options.activationTimeoutMs === undefined
         ? undefined
@@ -2409,7 +3132,7 @@ class GroupSubscription implements Subscription {
     try {
       this.#pushLifecycle({ state: "connecting", generation: 1, attempt: 0 });
       const pending = Promise.all(
-        this.#members.map((member) => member.activate({ signal: this.#controller.signal })),
+        this.#members.map((member) => member.activate({ abortOn: this.#controller.signal })),
       );
       await ClientTerminalValues.raceTerminal(pending, this.#controller.signal);
       if (this.#closed) throw new ClientProtocolError("subscription is cancelled.");
@@ -2424,7 +3147,7 @@ class GroupSubscription implements Subscription {
       throw error;
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
-      options.signal?.removeEventListener("abort", abort);
+      options.abortOn?.removeEventListener("abort", abort);
     }
   }
 
@@ -2686,13 +3409,15 @@ const BrowserClientValues = Object.freeze({
     context: ActorContext,
     origin?: import("@spine-event-engine/proto").Origin,
   ): readonly Topic[] {
-    return BrowserClientValues.uniqueSchemas(schemas).map((schema) =>
+    return [
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: crypto.randomUUID() }),
         context: clone(ActorContextSchema, context),
-        target: this.eventTarget(schema, origin),
+        target: BrowserClientValues.uniqueSchemas(schemas).map((schema) =>
+          this.eventTarget(schema, origin),
+        ),
       }),
-    );
+    ];
   },
 
   /**
@@ -2878,11 +3603,11 @@ const BrowserClientValues = Object.freeze({
     )
       throw new TypeError("Subscription first update timeout requires onFirstUpdateTimeout.");
     if (options.kind === "event") {
-      if ("authoritativeQuery" in options)
+      if ("queryOnReconnect" in options)
         throw new TypeError("Event subscriptions must not provide an authoritative query.");
       return options as EventSubscriptionOptions;
     }
-    if (!("authoritativeQuery" in options) || typeof options.authoritativeQuery !== "function")
+    if (!("queryOnReconnect" in options) || typeof options.queryOnReconnect !== "function")
       throw new TypeError("Entity subscriptions require an authoritative query.");
     return options as EntitySubscriptionOptions;
   },
@@ -3235,8 +3960,8 @@ const BrowserClientValues = Object.freeze({
    * @param right The second value to compare.
    * @returns Whether query and topic targets identify the same subject.
    */
-  sameTarget(left: Query["target"], right: Topic["target"]): boolean {
-    if (left === undefined || right === undefined) return left === right;
+  sameTarget(left: Query["target"], right: Topic["target"][number]): boolean {
+    if (left === undefined) return false;
     const a = toBinary(TargetSchema, left);
     const b = toBinary(TargetSchema, right);
     return a.length === b.length && a.every((value, index) => value === b[index]);

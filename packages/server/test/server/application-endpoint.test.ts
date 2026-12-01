@@ -287,10 +287,12 @@ it("keeps sibling Command, state Query, and active subscription routes after end
     const subscription = await subscriptions.subscribe(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "reviews" }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: actor,
       }),
     );

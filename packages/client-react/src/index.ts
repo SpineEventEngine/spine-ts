@@ -215,15 +215,18 @@ export function useEntityQuery(
   dependencies: readonly unknown[],
 ): RequestObservation<Awaited<ReturnType<ClientRequest["send"]>>> {
   const request = useSpineClient();
-  return useRequest((signal) => request.send(query(), { signal }), [request, ...dependencies]);
+  return useRequest(
+    (signal) => request.send(query(), { abortOn: signal }),
+    [request, ...dependencies],
+  );
 }
 
 /**
  * Creates, activates, and observes an entity subscription after commit.
- * The factory must call the public `createSubscription(topic, { kind: "entity", authoritativeQuery })`
+ * The factory must call the public `createSubscription(topic, { kind: "entity", queryOnReconnect })`
  * contract, which performs the authoritative re-query after reconnect.
  * @param topic Supplies the subscription topic.
- * @param authoritativeQuery Creates the recovery query after reconnect.
+ * @param queryOnReconnect Creates the recovery query after reconnect.
  * @param dependencies Identifies when React must recreate the subscription.
  * @param onDelivery Optionally receives every delivery before React coalesces observation state.
  * @param onLifecycle Optionally receives every lifecycle notice before React coalesces observation state.
@@ -232,7 +235,7 @@ export function useEntityQuery(
  */
 export function useEntitySubscription(
   topic: Topic,
-  authoritativeQuery: EntitySubscriptionOptions["authoritativeQuery"],
+  queryOnReconnect: EntitySubscriptionOptions["queryOnReconnect"],
   dependencies: readonly unknown[],
   onDelivery?: OnSubscriptionDelivery,
   onLifecycle?: OnSubscriptionLifecycle,
@@ -248,13 +251,7 @@ export function useEntitySubscription(
   ];
   const timeoutCallback = SubscriptionObservers.useEntityTimeoutNotice(options, reactive);
   return SubscriptionObservers.use(
-    SubscriptionObservers.entityFactory(
-      request,
-      topic,
-      authoritativeQuery,
-      options,
-      timeoutCallback,
-    ),
+    SubscriptionObservers.entityFactory(request, topic, queryOnReconnect, options, timeoutCallback),
     reactive,
     onDelivery,
     onLifecycle,
@@ -323,7 +320,7 @@ const SubscriptionObservers = Object.freeze({
    * Captures one committed Entity subscription factory.
    * @param request The public client.
    * @param topic The Entity topic.
-   * @param authoritativeQuery Creates the recovery query.
+   * @param queryOnReconnect Creates the recovery query.
    * @param options Configures first-update timing.
    * @param timeoutCallback Reads the current committed callback.
    * @returns A factory for the current render.
@@ -331,7 +328,7 @@ const SubscriptionObservers = Object.freeze({
   entityFactory(
     request: ClientRequest,
     topic: Topic,
-    authoritativeQuery: EntitySubscriptionOptions["authoritativeQuery"],
+    queryOnReconnect: EntitySubscriptionOptions["queryOnReconnect"],
     options: EntityObservationOptions,
     timeoutCallback: () => EntityObservationOptions["onFirstUpdateTimeout"],
   ): () => Promise<Subscription> {
@@ -339,7 +336,7 @@ const SubscriptionObservers = Object.freeze({
       const onFirstUpdateTimeout = timeoutCallback();
       return request.createSubscription(topic, {
         kind: "entity",
-        authoritativeQuery,
+        queryOnReconnect,
         ...(options.firstUpdateTimeoutMs === undefined
           ? {}
           : { firstUpdateTimeoutMs: options.firstUpdateTimeoutMs }),

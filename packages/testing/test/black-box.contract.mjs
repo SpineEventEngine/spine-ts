@@ -1,5 +1,6 @@
 /* global AbortController, clearTimeout, setTimeout */
 
+import { event, state as observeState } from "@spine-event-engine/client-node";
 import { Time } from "@spine-event-engine/core/time";
 import { BoundedContext } from "@spine-event-engine/server";
 import { create } from "@bufbuild/protobuf";
@@ -83,6 +84,38 @@ export function registerBlackBoxContract(test, testing) {
       );
       const first = AnyPacker.tryUnpack(result.message[0]?.state, ProjectOverviewSchema);
       if (first?.name !== "First (projected)") throw new Error("projection was not immutable");
+    } finally {
+      await blackBox.close();
+    }
+  });
+
+  test("observes ProjectCreated and its projected state through one tracked handle", async () => {
+    const blackBox = await BlackBox.from(await projectContext());
+    try {
+      const observed = [];
+      const result = await blackBox
+        .asGuest()
+        .postAndSubscribe(
+          CreateProjectSchema,
+          create(CreateProjectSchema, { id: "shared-project", name: "One" }),
+          [
+            event(ProjectCreatedSchema).observe((project) => {
+              observed.push(project.name);
+            }),
+            observeState(ProjectOverviewSchema)
+              .byId("shared-project")
+              .observe((project) => {
+                observed.push(project.name);
+              }),
+          ],
+        );
+      if (result.kind !== "accepted") throw new Error("Expected CreateProject to be accepted");
+      if ("updates" in result.subscription) throw new Error("Callback handle exposed a raw stream");
+      await blackBox.eventually(
+        () => observed,
+        (rows) => rows.includes("One") && rows.includes("One (projected)"),
+      );
+      await result.subscription.cancel();
     } finally {
       await blackBox.close();
     }
@@ -382,7 +415,7 @@ export function registerBlackBoxContract(test, testing) {
             {
               events: [ProjectObservedSchema],
               firstUpdateTimeoutMs: 10,
-              signal: abort.signal,
+              abortOn: abort.signal,
               onFirstUpdateTimeout: (subscription) => {
                 const cancel = subscription.cancel.bind(subscription);
                 subscription.cancel = async () => {
@@ -1000,15 +1033,17 @@ function query(id) {
   });
 }
 function entityOptions() {
-  return { kind: "entity", authoritativeQuery: () => query() };
+  return { kind: "entity", queryOnReconnect: () => query() };
 }
 function topic(schema) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(schema),
-      criterion: { case: "includeAll", value: true },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(schema),
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
   });
 }
 function state(id, name, priority = 1) {

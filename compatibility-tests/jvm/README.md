@@ -18,8 +18,12 @@ a temporary directory, verifies the extracted source-tree checksum, and makes
 static Java source checks for the expected service capabilities.
 
 The wire check performs a deliberately partial Proto and wire comparison. It
-compares the available closure and reports the current known limitation: these
-six imported Proto files are not present in this repository:
+compares 14 sources byte for byte with the archived JVM revision. The two
+subscription files have advanced to JVM revision `5436f869`. For those files
+the check verifies the historical archive checksums and the new sources against
+their pinned checksums. The TypeScript fixture encodes two targets and an Event
+update addressed to target index 1. Six imported Proto files are missing from
+the historical archive:
 
 - `spine/base/error.proto`
 - `spine/base/field_path.proto`

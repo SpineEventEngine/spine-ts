@@ -1,6 +1,46 @@
 [
   {
     "rule": "semantic-name",
+    "file": "packages/server/src/bus/event-dispatcher.ts",
+    "kind": "MethodSignature",
+    "identity": "MethodSignature:takesEventsOfOtherContexts#1",
+    "name": "takesEventsOfOtherContexts",
+    "disposition": "compatibility-exception",
+    "reason": "The public EventDispatcher hook follows the approved Spine JVM receptor method spelling.",
+    "sourceContract": "Spine JVM io.spine.server.event.EventDispatcher.takesEventsOfOtherContexts method"
+  },
+  {
+    "rule": "semantic-name",
+    "file": "packages/server/src/entity/entity.ts",
+    "kind": "MethodDeclaration",
+    "identity": "MethodDeclaration:takesEventsOfOtherContexts#1",
+    "name": "takesEventsOfOtherContexts",
+    "disposition": "compatibility-exception",
+    "reason": "The Entity instance hook follows the approved Spine JVM receptor method spelling.",
+    "sourceContract": "Spine JVM io.spine.server.entity.Entity.takesEventsOfOtherContexts method"
+  },
+  {
+    "rule": "semantic-name",
+    "file": "packages/server/src/handler/standalone.ts",
+    "kind": "MethodDeclaration",
+    "identity": "MethodDeclaration:takesEventsOfOtherContexts#1",
+    "name": "takesEventsOfOtherContexts",
+    "disposition": "compatibility-exception",
+    "reason": "The standalone subscriber hook follows the approved Spine JVM receptor method spelling.",
+    "sourceContract": "Spine JVM io.spine.server.event.AbstractSubscriber.takesEventsOfOtherContexts method"
+  },
+  {
+    "rule": "semantic-name",
+    "file": "packages/server/src/runtime/standalone-handler-runtime.ts",
+    "kind": "PropertySignature",
+    "identity": "PropertySignature:takesEventsOfOtherContexts#1",
+    "name": "takesEventsOfOtherContexts",
+    "disposition": "compatibility-exception",
+    "reason": "The receiver binding tracks the public Spine JVM receptor hook without renaming it.",
+    "sourceContract": "Spine JVM io.spine.server.event.AbstractSubscriber.takesEventsOfOtherContexts method"
+  },
+  {
+    "rule": "semantic-name",
     "file": "packages/server/src/delivery/delivery-monitor.ts",
     "kind": "MethodDeclaration",
     "identity": "MethodDeclaration:onShardPickUpFailure#1",

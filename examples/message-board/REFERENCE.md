@@ -43,8 +43,8 @@ state, then resumes live updates.
 
 The web UI exposes one lifecycle badge: exact `connected` is `Updating live`;
 all other lifecycle states are `No live updates`. The status describes the board-view subscription, independently of each post.
-The form activates separate outcome subscriptions before sending a Command;
-failed activation prevents posting. The message textarea posts on Command+Enter or
+The form activates one subscription for both possible outcomes before posting
+the Command. If activation fails, the form skips the post. The message textarea posts on Command+Enter or
 Control+Enter, preserves plain Enter for multiline text, and ignores shortcuts
 while IME composition is active.
 

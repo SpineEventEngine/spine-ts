@@ -53,6 +53,123 @@ import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-
 let eventSequence = 0;
 
 describe("SubscriptionObservers", () => {
+  it("reports a separate target index for each matching Event target", async () => {
+    const bus = createBus();
+    const updates: SubscriptionUpdate[] = [];
+    const target = {
+      type: TypeUrls.derive(ReviewTaskAssignedSchema),
+      criterion: { case: "includeAll" as const, value: true },
+    };
+    const subscription = create(SubscriptionSchema, {
+      topic: { target: [target, target] },
+    });
+    const first = SubscriptionObservers.observeEvent(
+      subscription,
+      bus,
+      (update) => updates.push(update),
+      0,
+    );
+    const second = SubscriptionObservers.observeEvent(
+      subscription,
+      bus,
+      (update) => updates.push(update),
+      1,
+    );
+
+    await postProjectionEvent(bus, "two-targets", eventContext());
+
+    expect(updates.map((update) => update.targetIndex)).toEqual([0, 1]);
+    first?.unsubscribe();
+    second?.unsubscribe();
+    await bus.close();
+  });
+
+  it("ignores raw external Events on an application Event target", async () => {
+    const bus = createBus();
+    const updates: SubscriptionUpdate[] = [];
+    const observer = SubscriptionObservers.observeEvent(
+      subscriptionFor(ReviewTaskAssignedSchema),
+      bus,
+      (update) => updates.push(update),
+    );
+    const imported = eventContext();
+    imported.external = true;
+    await postProjectionEvent(bus, "external-event", imported);
+    await postProjectionEvent(bus, "local-event", eventContext());
+
+    expect(updates).toHaveLength(1);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("keeps independent state criteria and removals for two targets", async () => {
+    const bus = createSystemBus();
+    const updates: SubscriptionUpdate[] = [];
+    const type = TypeUrls.derive(ProjectOverviewStateSchema);
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        target: [
+          { type, criterion: { case: "includeAll", value: true } },
+          {
+            type,
+            criterion: {
+              case: "filters",
+              value: {
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["priority"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          Int32ValueSchema,
+                          create(Int32ValueSchema, { value: 1 }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const state = { schema: ProjectOverviewStateSchema, idField: "id" };
+    const first = SubscriptionObservers.observeState(
+      subscription,
+      state,
+      bus,
+      (update) => updates.push(update),
+      0,
+    );
+    const second = SubscriptionObservers.observeState(
+      subscription,
+      state,
+      bus,
+      (update) => updates.push(update),
+      1,
+    );
+
+    await postStateChange(bus, createState("task-independent", "Open", 1));
+    await postStateChange(
+      bus,
+      createState("task-independent", "Closed", 2),
+      createState("task-independent", "Open", 1),
+    );
+
+    expect(updates.map((update) => update.targetIndex)).toEqual([0, 1, 0, 1]);
+    expect(
+      updates[3]?.update.case === "entityUpdates"
+        ? updates[3].update.value.update[0]?.kind.case
+        : undefined,
+    ).toBe("noLongerMatching");
+    first?.unsubscribe();
+    second?.unsubscribe();
+    await bus.close();
+  });
+
   it("keeps event and entity-state observers on their explicitly selected buses", () => {
     expect(
       Object.getOwnPropertyDescriptor(SubscriptionObservers, "observeEvent")?.value,
@@ -71,7 +188,7 @@ describe("SubscriptionObservers", () => {
       () => undefined,
     );
     const emptyTarget = observeSubscription(
-      create(SubscriptionSchema, { topic: { target: { type: "" } } }),
+      create(SubscriptionSchema, { topic: { target: [{ type: "" }] } }),
       undefined,
       () => state,
       () => undefined,
@@ -102,30 +219,32 @@ describe("SubscriptionObservers", () => {
     const received: SubscriptionUpdate[] = [];
     const subscription = create(SubscriptionSchema, {
       topic: {
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: {
-            case: "filters",
-            value: {
-              idFilter: { id: [packString("task-1")] },
-              filter: [
-                create(CompositeFilterSchema, {
-                  operator: CompositeFilter_CompositeOperator.ALL,
-                  filter: [
-                    create(FilterSchema, {
-                      fieldPath: { fieldName: ["priority"] },
-                      operator: Filter_Operator.EQUAL,
-                      value: AnyPacker.pack(
-                        Int32ValueSchema,
-                        create(Int32ValueSchema, { value: 1 }),
-                      ),
-                    }),
-                  ],
-                }),
-              ],
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: {
+              case: "filters",
+              value: {
+                idFilter: { id: [packString("task-1")] },
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["priority"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          Int32ValueSchema,
+                          create(Int32ValueSchema, { value: 1 }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
             },
           },
-        },
+        ],
         fieldMask: { paths: ["name"] },
       },
     });
@@ -170,35 +289,37 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       create(SubscriptionSchema, {
         topic: {
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: {
-              case: "filters",
-              value: {
-                idFilter: { id: [packString("task-either")] },
-                filter: [
-                  create(CompositeFilterSchema, {
-                    operator: CompositeFilter_CompositeOperator.EITHER,
-                    filter: [
-                      create(FilterSchema, {
-                        fieldPath: { fieldName: ["name"] },
-                        operator: Filter_Operator.EQUAL,
-                        value: packString("Named match"),
-                      }),
-                      create(FilterSchema, {
-                        fieldPath: { fieldName: ["priority"] },
-                        operator: Filter_Operator.EQUAL,
-                        value: AnyPacker.pack(
-                          Int32ValueSchema,
-                          create(Int32ValueSchema, { value: 5 }),
-                        ),
-                      }),
-                    ],
-                  }),
-                ],
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: {
+                case: "filters",
+                value: {
+                  idFilter: { id: [packString("task-either")] },
+                  filter: [
+                    create(CompositeFilterSchema, {
+                      operator: CompositeFilter_CompositeOperator.EITHER,
+                      filter: [
+                        create(FilterSchema, {
+                          fieldPath: { fieldName: ["name"] },
+                          operator: Filter_Operator.EQUAL,
+                          value: packString("Named match"),
+                        }),
+                        create(FilterSchema, {
+                          fieldPath: { fieldName: ["priority"] },
+                          operator: Filter_Operator.EQUAL,
+                          value: AnyPacker.pack(
+                            Int32ValueSchema,
+                            create(Int32ValueSchema, { value: 5 }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  ],
+                },
               },
             },
-          },
+          ],
           fieldMask: { paths: [] },
         },
       }),
@@ -245,20 +366,22 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         create(SubscriptionSchema, {
           topic: {
-            target: {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
-              criterion: {
-                case: "filters",
-                value: {
-                  filter: [
-                    create(CompositeFilterSchema, {
-                      operator: CompositeFilter_CompositeOperator.ALL,
-                      filter: [filter],
-                    }),
-                  ],
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: {
+                  case: "filters",
+                  value: {
+                    filter: [
+                      create(CompositeFilterSchema, {
+                        operator: CompositeFilter_CompositeOperator.ALL,
+                        filter: [filter],
+                      }),
+                    ],
+                  },
                 },
               },
-            },
+            ],
           },
         }),
         bus,
@@ -362,10 +485,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -467,7 +592,7 @@ describe("SubscriptionObservers", () => {
     );
 
     expect(received).toHaveLength(2);
-    expect(received[0]?.subscription?.topic?.target?.type).toBe(
+    expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(
       TypeUrls.derive(ProjectOverviewStateSchema),
     );
     expect(
@@ -529,10 +654,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -650,10 +777,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ReviewTaskAssignedSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -711,10 +840,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: domain },
-          target: {
-            type: TypeUrls.derive(ReviewTaskAssignedSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -762,7 +893,7 @@ function observeSubscription(
   ) => { readonly schema: MessageSchema; readonly idField: string } | undefined,
   onUpdate: (update: SubscriptionUpdate) => void,
 ) {
-  const typeUrl = subscription.topic?.target?.type;
+  const typeUrl = subscription.topic?.target[0]?.type;
   if (typeUrl === undefined || typeUrl.length === 0) return undefined;
   const state = findState(typeUrl);
   return state === undefined
@@ -796,10 +927,12 @@ function createBus(schemas: readonly MessageSchema[] = []): EventBus {
 function subscriptionFor(schema: MessageSchema) {
   return create(SubscriptionSchema, {
     topic: {
-      target: {
-        type: TypeUrls.derive(schema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(schema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     },
   });
 }
@@ -807,13 +940,15 @@ function subscriptionFor(schema: MessageSchema) {
 function filteredSubscription(schema: MessageSchema, id: ReturnType<typeof AnyPacker.pack>) {
   return create(SubscriptionSchema, {
     topic: {
-      target: {
-        type: TypeUrls.derive(schema),
-        criterion: {
-          case: "filters",
-          value: { idFilter: { id: [id] } },
+      target: [
+        {
+          type: TypeUrls.derive(schema),
+          criterion: {
+            case: "filters",
+            value: { idFilter: { id: [id] } },
+          },
         },
-      },
+      ],
     },
   });
 }

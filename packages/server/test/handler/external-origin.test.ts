@@ -34,8 +34,8 @@ import {
 } from "../integration/wave13-origin-repository.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 
-describe("Wave 13 external receptor origin", () => {
-  it("RED-03 excludes imported events from a domestic receptor", async () => {
+describe("receptors from every Bounded Context", () => {
+  it("delivers an imported Event to an ordinary generated receptor", async () => {
     const registry = createWave13OriginRegistry();
     Wave13OriginProjection.reset();
     const application = await Application.newBuilder()
@@ -54,10 +54,10 @@ describe("Wave 13 external receptor origin", () => {
       await application.close();
       registry.clear();
     }
-    expect(Wave13OriginProjection.domesticContexts).toEqual([]);
-    expect(Wave13OriginProjection.externalContexts).toHaveLength(1);
+    expect(Wave13OriginProjection.domesticContexts).toHaveLength(1);
+    expect(Wave13OriginProjection.externalContexts).toEqual([]);
   });
-  it("RED-04 excludes domestic events from an external receptor", async () => {
+  it("delivers a local Event to the same generated receptor", async () => {
     const registry = createWave13OriginRegistry();
     Wave13OriginProjection.reset();
     const application = await Application.newBuilder()
@@ -79,29 +79,30 @@ describe("Wave 13 external receptor origin", () => {
     expect(Wave13OriginProjection.domesticContexts).toHaveLength(1);
     expect(Wave13OriginProjection.externalContexts).toEqual([]);
   });
-  it("RED-17 rejects external command receivers while retaining external event command methods", async () => {
+  it("accepts External<Command> as a transparent legacy type alias", async () => {
     expectWave13ContractToCompile(publicOriginContract);
     const server = await import("../../src/index.js");
     expect(server).not.toHaveProperty("External");
     const result = BuildHandlerAnalyzer.analyze(programWithSource(externalCommandSource));
     const records = result.receivers[0]?.handlers;
 
-    expect(result.diagnostics.map(({ code }) => code)).toContain("EXTERNAL_COMMAND_RECEIVER");
-    expect(records?.map(recordOrigin)).toContainEqual(["onEvent", "external"]);
-    expect(records).not.toContainEqual(expect.objectContaining({ methodName: "assign" }));
+    expect(result.diagnostics.map(({ code }) => code)).not.toContain("EXTERNAL_COMMAND_RECEIVER");
+    expect(records?.map((record) => record.methodName)).toEqual(["assign", "onEvent"]);
+    expect(records?.every((record) => !("origin" in record.input))).toBe(true);
   });
-  it("RED-19 emits first-parameter External<T> origin metadata and rejects untrusted shapes", () => {
+  it("omits origin metadata from legacy External<T> and rejects untrusted shapes", () => {
     const result = BuildHandlerAnalyzer.analyze(programWithSource(externalOriginSource));
     const records = result.receivers[0]?.handlers;
 
-    expect(records?.map(recordOrigin)).toEqual(
+    expect(records?.map((record) => record.methodName)).toEqual(
       expect.arrayContaining([
-        ["externalEvent", "external"],
-        ["domesticEvent", "domestic"],
-        ["externalReaction", "external"],
-        ["externalRejection", "external"],
+        "externalEvent",
+        "domesticEvent",
+        "externalReaction",
+        "externalRejection",
       ]),
     );
+    expect(records?.every((record) => !("origin" in record.input))).toBe(true);
     expect(result.diagnostics.map(({ code }) => code)).toEqual([
       "INVALID_EXTERNAL_ORIGIN",
       "INVALID_EXTERNAL_ORIGIN",
@@ -112,8 +113,8 @@ describe("Wave 13 external receptor origin", () => {
     });
     expect(generated).toContain("SpineMetadata");
     expect(generated).toContain("receivers: [");
-    expect(generated).toContain('origin: "external"');
-    expect(generated).toContain('origin: "domestic"');
+    expect(generated).not.toContain('origin: "external"');
+    expect(generated).not.toContain('origin: "domestic"');
     void EventIdSchema;
   });
 
@@ -123,17 +124,10 @@ describe("Wave 13 external receptor origin", () => {
     expect(
       result.receivers
         .flatMap((receiver) => receiver.handlers)
-        .some((record) => record.input.origin === "external"),
+        .some((record) => "origin" in record.input),
     ).toBe(false);
   });
 });
-
-function recordOrigin(record: {
-  readonly methodName: string;
-  readonly input: { readonly origin: string };
-}): readonly [string, string] {
-  return [record.methodName, record.input.origin];
-}
 
 function event(externalOrigin: boolean) {
   const value = `origin-${String(externalOrigin)}`;
@@ -263,13 +257,13 @@ const publicOriginContract = `
     Equal<IsRequired<GeneratedHandlerRegistry, "receivers">, true>
   >;
   type GeneratedOriginIsExact = Assert<
-    Equal<GeneratedHandlerRecordInput["input"]["origin"], "domestic" | "external">
+    Equal<GeneratedHandlerRecordInput["input"]["origin"], "domestic" | "external" | undefined>
   >;
   type CanonicalOriginIsExact = Assert<
     Equal<BaseHandlerMetadata["origin"], "domestic" | "external">
   >;
-  type GeneratedOriginIsRequired = Assert<
-    Equal<IsRequired<GeneratedHandlerRecordInput["input"], "origin">, true>
+  type GeneratedOriginIsOptional = Assert<
+    Equal<IsRequired<GeneratedHandlerRecordInput["input"], "origin">, false>
   >;
   type CanonicalOriginIsRequired = Assert<
     Equal<IsRequired<BaseHandlerMetadata, "origin">, true>
@@ -283,7 +277,7 @@ const publicOriginContract = `
     externalEventSchemas: (): readonly MessageSchema[] => [],
     dispatch: async (_event: Event): Promise<void> => undefined,
   };
-  const generatedOrigin: GeneratedHandlerRecordInput["input"]["origin"] = "external";
+  const generatedOrigin: GeneratedHandlerRecordInput["input"]["origin"] = undefined;
   const canonicalOrigin: BaseHandlerMetadata["origin"] = "domestic";
   void transparentForward;
   void transparentBackward;
@@ -293,6 +287,6 @@ const publicOriginContract = `
   void (undefined as unknown as RegistryReceiversAreRequired);
   void (undefined as unknown as GeneratedOriginIsExact);
   void (undefined as unknown as CanonicalOriginIsExact);
-  void (undefined as unknown as GeneratedOriginIsRequired);
+  void (undefined as unknown as GeneratedOriginIsOptional);
   void (undefined as unknown as CanonicalOriginIsRequired);
 `;

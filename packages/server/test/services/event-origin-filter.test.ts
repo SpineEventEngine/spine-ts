@@ -13,7 +13,7 @@
  */
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { AnySchema } from "@bufbuild/protobuf/wkt";
+import { AnySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -38,9 +38,79 @@ import { describe, expect, it } from "vitest";
 
 import { EventOriginFilters } from "../../src/stand/event-origin-filter.js";
 import { CreateProjectSchema } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
-import { ProjectCreatedSchema } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
+import {
+  ProjectCreatedSchema,
+  ProjectMilestoneAddedSchema,
+} from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
+import { ProjectMilestoneIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 
 describe("Event origin filters", () => {
+  it("matches Event IDs and payload fields together", () => {
+    const filters = create(TargetFiltersSchema, {
+      idFilter: {
+        id: [AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-1" }))],
+      },
+      filter: [
+        create(CompositeFilterSchema, {
+          operator: CompositeFilter_CompositeOperator.ALL,
+          filter: [
+            create(FilterSchema, {
+              fieldPath: { fieldName: ["name"] },
+              operator: Filter_Operator.EQUAL,
+              value: AnyPacker.pack(
+                StringValueSchema,
+                create(StringValueSchema, { value: "First" }),
+              ),
+            }),
+          ],
+        }),
+      ],
+    });
+    const matches = EventOriginFilters.compile(filters, ProjectCreatedSchema);
+    const event = (id: string, name: string) =>
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: id }),
+        message: AnyPacker.pack(
+          ProjectCreatedSchema,
+          create(ProjectCreatedSchema, {
+            id: "project-1",
+            name,
+            priority: 1,
+          }),
+        ),
+      });
+
+    expect(matches(event("event-1", "First"))).toBe(true);
+    expect(matches(event("event-2", "First"))).toBe(false);
+    expect(matches(event("event-1", "Other"))).toBe(false);
+  });
+
+  it("treats an absent nested payload field as a nonmatch", () => {
+    const filters = create(TargetFiltersSchema, {
+      filter: [
+        create(CompositeFilterSchema, {
+          operator: CompositeFilter_CompositeOperator.ALL,
+          filter: [
+            create(FilterSchema, {
+              fieldPath: { fieldName: ["id"] },
+              operator: Filter_Operator.EQUAL,
+              value: AnyPacker.pack(
+                ProjectMilestoneIdSchema,
+                create(ProjectMilestoneIdSchema, { number: 1 }),
+              ),
+            }),
+          ],
+        }),
+      ],
+    });
+    const matches = EventOriginFilters.compile(filters, ProjectMilestoneAddedSchema);
+    const event = create(EventSchema, {
+      message: AnyPacker.pack(ProjectMilestoneAddedSchema, create(ProjectMilestoneAddedSchema)),
+    });
+
+    expect(matches(event)).toBe(false);
+  });
+
   it("matches the complete immediately preceding Origin", () => {
     const expected = create(OriginSchema, {
       message: create(MessageIdSchema, {
@@ -222,7 +292,7 @@ describe("Event origin filters", () => {
           filter: nested.filter,
         }),
       ),
-    ).toThrow("without id_filter");
+    ).toThrow("requires at least one EventId");
     expect(() =>
       EventOriginFilters.compile(
         singleOriginCriterion(
@@ -242,7 +312,7 @@ describe("Event origin filters", () => {
           }),
         ),
       ),
-    ).toThrow("only context.past_message EQUAL Origin");
+    ).toThrow("require supported EQUAL criteria");
     expect(() =>
       EventOriginFilters.compile(
         singleOriginCriterion(create(FilterSchema, { ...criterion, fieldPath: undefined })),
@@ -292,7 +362,7 @@ describe("Event origin filters", () => {
           ],
         }),
       ),
-    ).toThrow("only context.past_message EQUAL Origin");
+    ).toThrow("require supported EQUAL criteria");
   });
 });
 

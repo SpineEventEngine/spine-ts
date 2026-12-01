@@ -24,7 +24,7 @@ import type {
 } from "@spine-event-engine/client-web";
 import type { BoardMessageView } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
 import type { QueryResponse } from "@spine-event-engine/proto/client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 
 import { BoardView } from "./board-view.js";
 import { BoardPayloads } from "./board-payloads.js";
@@ -64,165 +64,226 @@ export interface BoardSyncResult {
  * @returns The ordered rows, lifecycle, and refresh operation.
  */
 export const useBoardSync = (board: string, request: ClientRequest): BoardSyncResult => {
-  const view = useMemo(() => new BoardView(board), [board]);
-  const [applied, setApplied] = useState<readonly BoardMessageView[]>();
-  const [recovered, setRecovered] = useState<QueryResponse>();
-  const [refreshed, setRefreshed] = useState<QueryResponse>();
-  const refreshInFlight = useRef(false);
-  const refreshRequest = useRef(0);
-  const refreshController = useRef<AbortController | undefined>(undefined);
-  const refreshGeneration = useRef(0);
-  const updateGeneration = useRef(0);
-  const activeBoard = useRef(board);
-  const rows = useRef<readonly BoardMessageView[]>([]);
-  const lifecycleRef = useRef<SubscriptionLifecycle | undefined>(undefined);
-  activeBoard.current = board;
-  const query = useEntityQuery(() => view.query(), [view]);
-  const response = recovered ?? refreshed ?? (query.status === "success" ? query.value : undefined);
-  const displayedRows = applied ?? (response === undefined ? [] : view.rows(response));
-  rows.current = displayedRows;
-
-  useEffect(() => {
-    console.info("MessageBoard is activating live updates.", {
-      board,
-      target: view.topic().target,
-    });
-    return () => {
-      console.info("MessageBoard is cancelling live updates.", {
-        board,
-        target: view.topic().target,
-      });
-    };
-  }, [board, view]);
-
+  const [, onChange] = useReducer((value) => value + 1, 0);
+  const feed = useMemo(() => new BoardFeed(board, request, onChange), [board, request]);
+  const query = useEntityQuery(() => feed.view.query(), [feed]);
+  const rows = feed.display(query.status === "success" ? query.value : undefined);
   const refresh = useCallback(() => {
-    refreshRequest.current += 1;
-    if (refreshInFlight.current) return;
-    refreshInFlight.current = true;
-    const controller = new AbortController();
-    const generation = refreshGeneration.current;
-    const capturedBoard = board;
-    refreshController.current = controller;
-    void (async () => {
-      try {
-        let completedRequest: number;
-        do {
-          completedRequest = refreshRequest.current;
-          const capturedUpdate = updateGeneration.current;
-          let response: QueryResponse | undefined;
-          try {
-            response = await request.send(view.query(), { signal: controller.signal });
-          } catch {
-            if (controller.signal.aborted) return;
-          }
-          if (generation !== refreshGeneration.current || capturedBoard !== activeBoard.current)
-            return;
-          if (response !== undefined && capturedUpdate === updateGeneration.current) {
-            rows.current = view.rows(response);
-            setRefreshed(response);
-            setRecovered(undefined);
-            setApplied(undefined);
-          }
-        } while (completedRequest !== refreshRequest.current);
-      } finally {
-        if (generation === refreshGeneration.current) {
-          refreshInFlight.current = false;
-          refreshController.current = undefined;
-        }
-      }
-    })();
-  }, [request, view]);
-
+    feed.refresh();
+  }, [feed]);
   const onDelivery = useCallback(
     (delivery: SubscriptionDelivery) => {
-      if (delivery.kind === "resynchronization") {
-        updateGeneration.current += 1;
-        const recoveredRows = view.rows(delivery.response);
-        rows.current = recoveredRows;
-        console.info("MessageBoard received authoritative board state after reconnecting.", {
-          board,
-          target: view.topic().target,
-          rows: recoveredRows.length,
-        });
-        setRecovered(delivery.response);
-        setRefreshed(undefined);
-        setApplied(undefined);
-        return;
-      }
-      const result = BoardPayloads.apply(board, rows.current, delivery.update);
-      if (result.kind === "applied") {
-        updateGeneration.current += 1;
-        if (refreshInFlight.current) refreshRequest.current += 1;
-        rows.current = result.rows;
-        console.info("MessageBoard applied a server payload.", {
-          board,
-          target: view.topic().target,
-          rows: result.rows.length,
-        });
-        setApplied(result.rows);
-      } else {
-        console.warn("MessageBoard is refreshing after an unusable live update.", {
-          board,
-          target: view.topic().target,
-          reason: result.reason,
-        });
-        refresh();
-      }
+      feed.receive(delivery);
     },
-    [board, refresh, view],
+    [feed],
   );
+  const observed = useRef<SubscriptionLifecycle | undefined>(undefined);
   const onLifecycle = useCallback((next: SubscriptionLifecycle) => {
-    lifecycleRef.current = next;
+    observed.current = next;
   }, []);
   const subscription = useEntitySubscription(
-    view.topic(),
-    () => view.query(),
-    [view],
+    feed.view.topic(),
+    () => feed.view.query(),
+    [feed],
     onDelivery,
     onLifecycle,
   );
   const lifecycle = useSubscriptionLifecycle(subscription);
-  lifecycleRef.current = lifecycle;
+  observed.current = lifecycle;
   const onPosted = useCallback(() => {
-    if (lifecycleRef.current?.state !== "connected") refresh();
+    if (observed.current?.state !== "connected") refresh();
   }, [refresh]);
+  useBoardConnection(feed, lifecycle);
+  return { rows, lifecycle, refresh, onPosted };
+};
 
-  useEffect(
-    () => () => {
-      refreshGeneration.current += 1;
-      updateGeneration.current += 1;
-      refreshController.current?.abort();
-    },
-    [view],
-  );
-
+/**
+ * Updates connection diagnostics and cancels outstanding reads when a board unmounts.
+ *
+ * @param feed The current board's live data.
+ * @param lifecycle The most recent connection notice.
+ */
+const useBoardConnection = (
+  feed: BoardFeed,
+  lifecycle: SubscriptionLifecycle | undefined,
+): void => {
   useEffect(() => {
-    if (lifecycle === undefined) return;
+    feed.start();
+    return () => {
+      feed.stop();
+    };
+  }, [feed]);
+  useEffect(() => {
+    if (lifecycle) feed.lifecycleChanged(lifecycle);
+  }, [feed, lifecycle]);
+};
+
+/**
+ * Applies live updates and refresh reads for one board.
+ * One in-flight read can serve several refresh requests. A newer live update
+ * takes precedence over a read that began before that update.
+ */
+class BoardFeed {
+  readonly view: BoardView;
+
+  private rows: readonly BoardMessageView[] = [];
+
+  private live = false;
+
+  private active = true;
+
+  private revision = 0;
+
+  private requested = 0;
+
+  private reading: AbortController | undefined;
+
+  /**
+   * Binds the board's state and read operations to the current component.
+   *
+   * @param board The displayed board.
+   * @param request The actor allowed to read it.
+   * @param onChange Publishes changed rows to React.
+   */
+  constructor(
+    private readonly board: string,
+    private readonly request: ClientRequest,
+    private readonly onChange: () => void,
+  ) {
+    this.view = new BoardView(board);
+  }
+
+  /**
+   * Returns rows from the initial Query result until a refresh or live update supplies newer rows.
+   *
+   * @param response The initial Query result when available.
+   * @returns The current visible rows.
+   */
+  display(response?: QueryResponse): readonly BoardMessageView[] {
+    if (!this.live && response) this.rows = this.view.rows(response);
+    return this.rows;
+  }
+
+  /**
+   * Marks the component's live view as active.
+   */
+  start(): void {
+    this.active = true;
+    console.info("MessageBoard is activating live updates.", this.details());
+  }
+
+  /**
+   * Cancels the current read on unmount or a board change.
+   */
+  stop(): void {
+    this.active = false;
+    this.reading?.abort();
+    this.reading = undefined;
+    console.info("MessageBoard is cancelling live updates.", this.details());
+  }
+
+  /**
+   * Schedules a refresh for the latest board revision.
+   */
+  refresh(): void {
+    if (!this.active) return;
+    this.requested++;
+    if (this.reading) return;
+    this.reading = new AbortController();
+    void this.read(this.reading);
+  }
+
+  /**
+   * Retries a read when another refresh arrived while the previous one was pending.
+   *
+   * @param controller Cancels this board's in-flight read.
+   * @returns Completion after the last requested read.
+   */
+  private async read(controller: AbortController): Promise<void> {
+    try {
+      let requested: number;
+      do {
+        requested = this.requested;
+        const revision = this.revision;
+        const response = await this.request
+          .send(this.view.query(), { abortOn: controller.signal })
+          .catch(() => undefined);
+        if (controller.signal.aborted) return;
+        if (response && this.revision === revision) this.replace(this.view.rows(response));
+      } while (requested !== this.requested);
+    } finally {
+      if (this.reading === controller) this.reading = undefined;
+    }
+  }
+
+  /**
+   * Applies a matching live delivery, including a complete recovery replacement.
+   *
+   * @param delivery The wire update or replacement Query response.
+   */
+  receive(delivery: SubscriptionDelivery): void {
+    if (delivery.kind === "resynchronization") {
+      this.revision++;
+      this.replace(this.view.rows(delivery.response));
+      console.info("MessageBoard received authoritative board state after reconnecting.", {
+        ...this.details(),
+        rows: this.rows.length,
+      });
+      return;
+    }
+    const result = BoardPayloads.apply(this.board, this.rows, delivery.update);
+    if (result.kind === "applied") {
+      this.revision++;
+      if (this.reading) this.requested++;
+      this.replace(result.rows);
+      console.info("MessageBoard applied a server payload.", {
+        ...this.details(),
+        rows: this.rows.length,
+      });
+    } else {
+      console.warn("MessageBoard is refreshing after an unusable live update.", {
+        ...this.details(),
+        reason: result.reason,
+      });
+      this.refresh();
+    }
+  }
+
+  /**
+   * Records a connection change and refreshes the board when delivery may have stopped.
+   *
+   * @param lifecycle The latest subscription lifecycle notice.
+   */
+  lifecycleChanged(lifecycle: SubscriptionLifecycle): void {
+    const details = { ...this.details(), generation: lifecycle.generation };
     if (lifecycle.state === "connecting") {
-      const details = { board, target: view.topic().target, generation: lifecycle.generation };
       if (lifecycle.attempt === 0)
         console.info("MessageBoard live updates are connecting.", details);
       else console.warn("MessageBoard live updates are reconnecting.", details);
     } else if (lifecycle.state === "connected") {
-      console.info("MessageBoard live updates are connected.", {
-        board,
-        target: view.topic().target,
-        generation: lifecycle.generation,
-      });
+      console.info("MessageBoard live updates are connected.", details);
     } else if (lifecycle.state === "failed") {
-      console.error("MessageBoard live updates failed.", {
-        board,
-        target: view.topic().target,
-        generation: lifecycle.generation,
-      });
-    }
-    if (lifecycle.state === "gapPossible") refresh();
-  }, [board, lifecycle, refresh, view]);
+      console.error("MessageBoard live updates failed.", details);
+    } else if (lifecycle.state === "gapPossible") this.refresh();
+  }
 
-  return {
-    rows: displayedRows,
-    lifecycle,
-    refresh,
-    onPosted,
-  };
-};
+  /**
+   * Publishes the latest visible rows.
+   *
+   * @param rows The complete board after the read or update.
+   */
+  private replace(rows: readonly BoardMessageView[]): void {
+    this.rows = rows;
+    this.live = true;
+    this.onChange();
+  }
+
+  /**
+   * Describes the board and its Topic in browser diagnostics.
+   *
+   * @returns The details shared by this view's status messages.
+   */
+  private details() {
+    return { board: this.board, target: this.view.topic().target };
+  }
+}

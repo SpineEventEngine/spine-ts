@@ -66,6 +66,12 @@ application-imposed limits, and identify the source of required constraints.
 
 ## Wording
 
+Events are emitted. Commands are posted. Use these verbs in explanations,
+documentation and code comments. Preserve actual API identifiers.
+
+Write `@Subscribe` above `@Where` on a filtered subscriber method. The first
+decorator declares the subscription and the second narrows the Events it handles.
+
 Avoid `own`, `owns`, `owned`, `owner`, and `ownership` unless the possession or
 responsibility distinction is necessary for technical accuracy. Prefer direct
 wording that names the responsible class, module, package, agent, or person.

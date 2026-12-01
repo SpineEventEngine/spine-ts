@@ -81,7 +81,7 @@ const query = create(QuerySchema, {
 });
 const topic = create(TopicSchema, {
   id: create(TopicIdSchema, { value: `compose-${runId}` }),
-  target: query.target,
+  target: query.target ? [query.target] : [],
   context,
 });
 
@@ -90,12 +90,12 @@ else if (mode === "distributed-full") await distributedFlow();
 else if (mode === "subscribe") await createSubscription();
 else if (mode === "cancel") await cancelSubscription();
 else if (mode === "assert-cancelled") await assertCancelled();
-else if (mode === "query") await authoritativeQuery();
+else if (mode === "query") await queryOnReconnect();
 else throw new Error(`Unknown Compose RPC client mode: ${mode}.`);
 
 async function fullFlow() {
   await post("initial", "Compose public query");
-  await authoritativeQuery();
+  await queryOnReconnect();
   const subscription = await subscriptions.subscribe(topic);
   const controller = new globalThis.AbortController();
   const updates = subscriptions
@@ -116,7 +116,7 @@ async function fullFlow() {
 
 async function distributedFlow() {
   await post("initial", "Distributed authoritative query");
-  await authoritativeQueryFor(`${runId}-initial`);
+  await queryOnReconnectFor(`${runId}-initial`);
   const subscription = await subscriptions.subscribe(topic);
   const controller = new globalThis.AbortController();
   const updates = subscriptions
@@ -200,11 +200,11 @@ function isCancelledSubscriptionClosure(error) {
   );
 }
 
-async function authoritativeQuery() {
-  await authoritativeQueryFor(undefined);
+async function queryOnReconnect() {
+  await queryOnReconnectFor(undefined);
 }
 
-async function authoritativeQueryFor(id) {
+async function queryOnReconnectFor(id) {
   await eventually(async () => {
     const response = await queries.read(query);
     if (id === undefined) return response.message.length > 0 ? true : undefined;

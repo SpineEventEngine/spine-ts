@@ -120,20 +120,16 @@ test("keeps two stock browser tabs live through alternating posts after the form
     });
   }
   const failures: string[] = [];
-  const cancellationTargets: { readonly id: string; readonly type: string }[] = [];
+  const cancellationTargets: { readonly id: string; readonly types: readonly string[] }[] = [];
   const postedType = TypeUrls.derive(MessagePostedSchema);
   const rejectedType = TypeUrls.derive(MessageAlreadyPostedSchema);
   const expectPostCancellation = async (prior: ReadonlySet<string>): Promise<void> => {
     await expect
       .poll(() => {
         const recent = cancellationTargets.filter((target) => !prior.has(target.id));
-        return [postedType, rejectedType].map(
-          (type) =>
-            new Set(recent.filter((target) => target.type === type).map((target) => target.id))
-              .size,
-        );
+        return recent.map((target) => target.types);
       })
-      .toEqual([1, 1]);
+      .toEqual([[postedType, rejectedType]]);
   };
   for (const browserPage of [page, sender]) {
     browserPage.on("console", (message) => {
@@ -156,7 +152,7 @@ test("keeps two stock browser tabs live through alternating posts after the form
           const subscription = fromBinary(SubscriptionSchema, bytes);
           cancellationTargets.push({
             id: subscription.id?.value ?? "",
-            type: subscription.topic?.target?.type ?? "",
+            types: subscription.topic?.target.map((target) => target.type) ?? [],
           });
         } catch {
           failures.push("Cancel request could not be decoded");
@@ -202,11 +198,14 @@ test("keeps two stock browser tabs live through alternating posts after the form
     await expectPostCancellation(prior);
     await expect(page.getByRole("status")).toHaveText("Updating live");
     await expect(sender.getByRole("status")).toHaveText("Updating live");
-    expect(new Set(cancellationTargets.map((target) => target.id)).size).toBe(18);
+    expect(new Set(cancellationTargets.map((target) => target.id)).size).toBe(9);
     expect(
       cancellationTargets.every(
         (target) =>
-          target.id.length > 0 && (target.type === postedType || target.type === rejectedType),
+          target.id.length > 0 &&
+          target.types.length === 2 &&
+          target.types[0] === postedType &&
+          target.types[1] === rejectedType,
       ),
     ).toBe(true);
     expect(failures).toEqual([]);

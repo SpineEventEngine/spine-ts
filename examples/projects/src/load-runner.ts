@@ -418,7 +418,7 @@ class ProjectManagementUserLoad {
   private createTopic() {
     return create(TopicSchema, {
       id: create(TopicIdSchema, { value: `load-topic-${this.id}` }),
-      target: this.createTarget(),
+      target: [this.createTarget()],
       context: this.actorContext,
     });
   }

@@ -248,10 +248,12 @@ describe.each([
         id: id("reader-race"),
         topic: create(TopicSchema, {
           id: { value: "topic-reader-race" },
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
           context: create(ActorContextSchema, { actor: create(UserIdSchema, { value: "actor" }) }),
         }),
       });

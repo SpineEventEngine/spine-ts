@@ -590,8 +590,8 @@ it("waits for a reconnect scan when a gap supersedes the initial page", async ()
     cancel: () => Promise.resolve(),
   });
   client.send
-    .mockImplementationOnce((_query: unknown, options: { signal: AbortSignal }) =>
-      blockedPage(options.signal),
+    .mockImplementationOnce((_query: unknown, options: { abortOn: AbortSignal }) =>
+      blockedPage(options.abortOn),
     )
     .mockResolvedValueOnce({ message: [] });
   const errors = vi.fn();
@@ -637,8 +637,8 @@ it("ignores an aborted earlier rescan but reports a failed latest rescan", async
   });
   client.send
     .mockResolvedValueOnce({ message: [] })
-    .mockImplementationOnce((_query: unknown, options: { signal: AbortSignal }) =>
-      blockedPage(options.signal),
+    .mockImplementationOnce((_query: unknown, options: { abortOn: AbortSignal }) =>
+      blockedPage(options.abortOn),
     )
     .mockRejectedValueOnce(new Error("latest page failed"));
   const errors = vi.fn();
@@ -688,8 +688,8 @@ it("keeps the private stream ready when two gap notices supersede the same page"
   });
   client.send
     .mockResolvedValueOnce({ message: [] })
-    .mockImplementationOnce((_query: unknown, options: { signal: AbortSignal }) =>
-      blockedPage(options.signal),
+    .mockImplementationOnce((_query: unknown, options: { abortOn: AbortSignal }) =>
+      blockedPage(options.abortOn),
     )
     .mockResolvedValueOnce({ message: [] });
   const errors = vi.fn();

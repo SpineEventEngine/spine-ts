@@ -13,11 +13,11 @@
  */
 
 /**
- * Marks the first parameter of a generated event receptor as accepting an
- * event imported from another bounded context.
+ * Transparent legacy marker for a receptor parameter.
+ * Receptors receive matching Events from every Bounded Context regardless of
+ * this type alias. Remove the alias from new declarations.
  *
- * This is deliberately a transparent type-only marker. The build-time handler
- * analyzer records it in generated metadata; no runtime value or registration
- * API is introduced.
+ * @typeParam Value Receptor parameter message type.
+ * @deprecated The marker has no effect on dispatch.
  */
 export type External<Value> = Value;

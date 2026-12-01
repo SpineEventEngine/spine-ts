@@ -99,13 +99,13 @@ const target = create(TargetSchema, {
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });
 const topic = create(TopicSchema, {
   id: create(TopicIdSchema, { value: "messages" }),
-  target,
+  target: [target],
   context: create(ActorContextSchema, { actor: { value: "alice" } }),
 });
 const response = await request.send(query);
 const subscription = await request.createSubscription(topic, {
   kind: "entity",
-  authoritativeQuery: () => query,
+  queryOnReconnect: () => query,
 });
 await subscription.activate();
 await subscription.cancel();
@@ -247,9 +247,9 @@ void start().catch(console.error);
 ```
 
 This observes those types generally. `postAndSubscribe` additionally selects
-outcomes caused by its particular Command. All selected types share one logical
-subscription; readiness requires every member, and a terminal member failure
-ends the group. No total ordering is promised across separate Event streams.
+outcomes caused by its particular Command. All selected types share one Topic and one remote subscription. The Topic
+keeps each Event target independent, so updates identify the matching target
+with `targetIndex`. No total ordering is promised across different targets.
 
 If remote cleanup fails, retry `subscription.cancel()` or `client.close()`.
 `client.cleanupFailures` exposes retained errors even when failed setup never
@@ -259,7 +259,7 @@ retry and continues to reject new work.
 ## 🔄 Handle reconnects
 
 Subscriptions are useful notifications, not complete history. After an Entity
-reconnect, provide `authoritativeQuery` so the client can re-read current
+reconnect, provide `queryOnReconnect` so the client can re-read current
 state. Event subscriptions report that a gap may have occurred; they do not
 replay missing events.
 

@@ -515,10 +515,12 @@ try {
   const subscription = await client.asGuest().createSubscription(
     create(TopicSchema, {
       id: create(TopicIdSchema, { value: `topic-${database}` }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ProjectCreatedSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
+      target: [
+        create(TargetSchema, {
+          type: TypeUrls.derive(ProjectCreatedSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
     }),
     { kind: "event" },
   );
@@ -848,14 +850,16 @@ try {
       const entitySubscription = await client.asGuest().createSubscription(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `state-topic-${database}` }),
-          target: create(TargetSchema, {
-            type: TypeUrls.derive(ProjectStateSchema),
-            criterion: { case: "includeAll", value: true },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(ProjectStateSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
         }),
         {
           kind: "entity",
-          authoritativeQuery: () =>
+          queryOnReconnect: () =>
             create(QuerySchema, {
               id: create(QueryIdSchema, { value: `query-${database}` }),
               target: create(TargetSchema, {
@@ -958,10 +962,12 @@ try {
         const observer = await client.asGuest().createSubscription(
           create(TopicSchema, {
             id: create(TopicIdSchema, { value: `observer-${database}` }),
-            target: create(TargetSchema, {
-              type: TypeUrls.derive(ProjectCreatedSchema),
-              criterion: { case: "includeAll", value: true },
-            }),
+            target: [
+              create(TargetSchema, {
+                type: TypeUrls.derive(ProjectCreatedSchema),
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
           }),
           { kind: "event" },
         );

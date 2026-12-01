@@ -33,7 +33,11 @@ import type {
   TransportFactory,
 } from "@spine-event-engine/transport";
 
-import { eventBusAccess, EventBus } from "../bus/event-bus.js";
+import { eventBusAccess, EventBus, isSystemEventSchema } from "../bus/event-bus.js";
+// prettier-ignore
+import {
+  EntityStateChangedSchema,
+} from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import { emitServerError } from "../server/server-log.js";
 import type { ILogLayer } from "loglayer";
 import type { EventDispatcher } from "../bus/event-dispatcher.js";
@@ -47,6 +51,7 @@ import {
 
 const onlineType = typeUrl(BoundedContextOnlineSchema);
 const wantedType = typeUrl(ExternalEventsWantedSchema);
+const stateUpdateType = typeUrl(EntityStateChangedSchema);
 
 /**
  * Coordinates private context-owned integration exchanges.
@@ -85,6 +90,16 @@ export class IntegrationBroker {
    * Schemas accepted from external contexts.
    */
   readonly #externalSchemas: readonly MessageSchema[];
+
+  /**
+   * Entity states whose updates this context takes from other Bounded Contexts.
+   */
+  readonly #stateUpdateSchemas: readonly MessageSchema[];
+
+  /**
+   * Entity state types served by this context.
+   */
+  readonly #providedStateTypeUrls: ReadonlySet<string>;
 
   /**
    * Imported Event callbacks still in flight.
@@ -131,6 +146,12 @@ export class IntegrationBroker {
           ) === index,
       ),
     );
+    this.#stateUpdateSchemas = Object.freeze([
+      ...new Map(
+        [...(input.stateUpdateSchemas ?? [])].map((schema) => [typeUrl(schema), schema]),
+      ).values(),
+    ]);
+    this.#providedStateTypeUrls = new Set(input.providedStateTypeUrls ?? []);
   }
 
   /**
@@ -191,6 +212,12 @@ export class IntegrationBroker {
         const targetType = typeUrl(schema);
         this.#resources.push(
           await this.#attach(factory, targetType, (message) => this.#onEvent(message)),
+        );
+      }
+      for (const schema of this.#wantedStateSchemas()) {
+        const targetType = typeUrl(schema);
+        this.#resources.push(
+          await this.#attach(factory, targetType, (message) => this.#onEvent(message, targetType)),
         );
       }
       await this.#publishOnline();
@@ -256,22 +283,12 @@ export class IntegrationBroker {
     await this.#enqueueTransition(async () => this.#replaceWanted(origin, requested));
   }
 
-  async #onEvent(message: ExternalMessage): Promise<void> {
+  async #onEvent(message: ExternalMessage, channelType?: string): Promise<void> {
     if (this.#closed) return;
     if (!this.#accepts(message.boundedContextName)) return;
     let imported: Event;
     try {
-      const original = unpackExternalEvent(message);
-      const typeUrl = original.message?.typeUrl;
-      const schema =
-        typeUrl === undefined
-          ? undefined
-          : (eventBusAccess.schema(this.#input.eventBus, typeUrl) ??
-            (typeUrl === TypeUrls.derive(StringValueSchema) ? StringValueSchema : undefined));
-      if (schema === undefined || original.message === undefined)
-        throw new Error("External event message type is not accepted.");
-      AnyPacker.unpack(original.message, schema);
-      imported = toExternalEvent(original);
+      imported = this.#decodeExternalEvent(message, channelType);
     } catch {
       if (this.#input.logger !== undefined)
         emitServerError(this.#input.logger, "Dropped corrupt external event.", {
@@ -282,29 +299,123 @@ export class IntegrationBroker {
         });
       return;
     }
-    await this.#input.postImported(imported);
+    if (
+      (channelType !== undefined &&
+        this.#wantedStateSchemas().some((schema) => typeUrl(schema) === channelType)) ||
+      imported.message?.typeUrl === stateUpdateType
+    ) {
+      if (this.#input.postImportedState === undefined)
+        throw new Error("IntegrationBroker requires postImportedState for state updates.");
+      await this.#input.postImportedState(imported);
+    } else {
+      await this.#input.postImported(imported);
+    }
+  }
+
+  /**
+   * Decodes and validates an imported Event against its transport channel.
+   *
+   * @param message External transport envelope.
+   * @param channelType Typed state channel, when used.
+   * @returns Imported Event with external origin marked.
+   */
+  #decodeExternalEvent(message: ExternalMessage, channelType?: string): Event {
+    const original = unpackExternalEvent(message);
+    const messageTypeUrl = original.message?.typeUrl;
+    const stateChannel =
+      channelType !== undefined &&
+      this.#wantedStateSchemas().some((schema) => typeUrl(schema) === channelType);
+    const schema = stateChannel
+      ? EntityStateChangedSchema
+      : messageTypeUrl === undefined
+        ? undefined
+        : (eventBusAccess.schema(this.#input.eventBus, messageTypeUrl) ??
+          (this.#input.systemEventBus === undefined
+            ? undefined
+            : eventBusAccess.schema(this.#input.systemEventBus, messageTypeUrl)) ??
+          (messageTypeUrl === stateUpdateType ? EntityStateChangedSchema : undefined) ??
+          (messageTypeUrl === TypeUrls.derive(StringValueSchema) ? StringValueSchema : undefined));
+    if (schema === undefined || original.message === undefined)
+      throw new Error("External event message type is not accepted.");
+    AnyPacker.unpack(original.message, schema);
+    if (stateChannel) {
+      const changed = AnyPacker.unpack(original.message, EntityStateChangedSchema);
+      if (changed.newState?.typeUrl !== channelType || changed.entity?.typeUrl !== channelType)
+        throw new Error("External state update does not match its channel.");
+    }
+    return toExternalEvent(original);
   }
 
   async #replaceWanted(origin: string, next: ReadonlySet<string>): Promise<void> {
     const previous = this.#wantedByOrigin.get(origin) ?? new Set<string>();
-    const add = [...next].flatMap((type) => {
-      const schema = eventBusAccess.schema(this.#input.eventBus, type);
-      if (previous.has(type) || this.#wantedElsewhere(type, origin) || schema === undefined)
-        return [];
-      return [[type, schema] as const];
-    });
+    const add = this.#publishersToAdd(origin, next, previous);
     const removals = [...this.#publishers].filter(
       ([type]) => previous.has(type) && !next.has(type) && !this.#wantedElsewhere(type, origin),
     );
+    const acquired = await this.#acquirePublishers(add);
+    const errors: unknown[] = [];
+    for (const [, publisher] of removals) await collect(() => publisher.close(), errors);
+    if (errors.length) {
+      const failures = await this.#rollbackAcquired(acquired);
+      throw new AggregateError([...errors, ...failures], "Failed to remove domestic publisher.");
+    }
+    this.#wantedByOrigin.set(origin, new Set(next));
+    for (const [targetType] of removals) this.#publishers.delete(targetType);
+    for (const publisher of acquired) this.#publishers.set(publisher.targetType, publisher);
+  }
+
+  /**
+   * Selects requested Event and typed state publishers that no other receiver needs.
+   *
+   * @param origin Requesting Bounded Context name.
+   * @param next Latest requested type URLs.
+   * @param previous Prior requested type URLs.
+   * @returns Publisher targets and their source schemas.
+   */
+  #publishersToAdd(
+    origin: string,
+    next: ReadonlySet<string>,
+    previous: ReadonlySet<string>,
+  ): readonly (readonly [string, MessageSchema, string | undefined])[] {
+    return [...next].flatMap((type) => {
+      const stateType = this.#providedStateTypeUrls.has(type) ? type : undefined;
+      const schema =
+        stateType === undefined
+          ? (eventBusAccess.schema(this.#input.eventBus, type) ??
+            (this.#input.systemEventBus === undefined
+              ? undefined
+              : eventBusAccess.schema(this.#input.systemEventBus, type)) ??
+            (type === stateUpdateType && this.#providedStateTypeUrls.size > 0
+              ? EntityStateChangedSchema
+              : undefined))
+          : EntityStateChangedSchema;
+      if (previous.has(type) || this.#wantedElsewhere(type, origin) || schema === undefined)
+        return [];
+      return [[type, schema, stateType] as const];
+    });
+  }
+
+  /**
+   * Opens requested publishers and rolls them back if acquisition fails.
+   *
+   * @param add Publisher targets selected from a wanted document.
+   * @returns Open publisher adapters.
+   */
+  async #acquirePublishers(
+    add: readonly (readonly [string, MessageSchema, string | undefined])[],
+  ): Promise<DomesticPublisher[]> {
     const acquired: DomesticPublisher[] = [];
     try {
-      for (const [targetType, schema] of add) {
+      for (const [targetType, schema, stateType] of add) {
         const publisher = await DomesticPublisher.create(
-          this.#input.eventBus,
+          stateType !== undefined || isSystemEventSchema(schema)
+            ? (this.#input.systemEventBus ?? this.#input.eventBus)
+            : this.#input.eventBus,
           this.#input.transportFactory,
           targetType,
           this.#input.contextName,
           schema,
+          stateType,
         );
         acquired.push(publisher);
       }
@@ -314,17 +425,7 @@ export class IntegrationBroker {
         throw new AggregateError([error, ...failures], "Integration publisher acquisition failed.");
       throw error;
     }
-    const errors: unknown[] = [];
-    for (const [, publisher] of removals) {
-      await collect(() => publisher.close(), errors);
-    }
-    if (errors.length) {
-      const failures = await this.#rollbackAcquired(acquired);
-      throw new AggregateError([...errors, ...failures], "Failed to remove domestic publisher.");
-    }
-    this.#wantedByOrigin.set(origin, new Set(next));
-    for (const [targetType] of removals) this.#publishers.delete(targetType);
-    for (const publisher of acquired) this.#publishers.set(publisher.targetType, publisher);
+    return acquired;
   }
 
   #wantedElsewhere(targetType: string, exceptOrigin: string): boolean {
@@ -372,7 +473,12 @@ export class IntegrationBroker {
   }
 
   async #publishWanted(): Promise<void> {
-    const types = this.#externalSchemas.map(typeUrl).sort();
+    const types = [
+      ...new Set([
+        ...this.#externalSchemas.map(typeUrl),
+        ...this.#wantedStateSchemas().map(typeUrl),
+      ]),
+    ].sort();
     const publisher = await this.#input.transportFactory.createPublisher(channel(wantedType));
     try {
       const frame = wrapExternalEventsWanted(
@@ -383,6 +489,17 @@ export class IntegrationBroker {
     } finally {
       await this.#closeEphemeral(publisher);
     }
+  }
+
+  /**
+   * Uses the broad System Event channel when the context takes all state updates.
+   *
+   * @returns State schemas that need individual transport channels.
+   */
+  #wantedStateSchemas(): readonly MessageSchema[] {
+    return this.#externalSchemas.some((schema) => typeUrl(schema) === stateUpdateType)
+      ? []
+      : this.#stateUpdateSchemas;
   }
 
   #accepts(
@@ -478,6 +595,21 @@ export interface IntegrationBrokerInput {
   readonly eventBus: EventBus;
 
   /**
+   * Local System Event Bus that emits Entity state updates.
+   */
+  readonly systemEventBus?: EventBus;
+
+  /**
+   * Entity state schemas accepted from other Bounded Contexts.
+   */
+  readonly stateUpdateSchemas?: Iterable<MessageSchema>;
+
+  /**
+   * State type URLs served by this Bounded Context.
+   */
+  readonly providedStateTypeUrls?: Iterable<string>;
+
+  /**
    * Schemas whose external event channels this context consumes.
    */
   readonly externalEventSchemas: Iterable<MessageSchema>;
@@ -489,6 +621,14 @@ export interface IntegrationBrokerInput {
    * @returns Completes when the context has accepted the Event.
    */
   readonly postImported: (event: Event) => Promise<void>;
+
+  /**
+   * Posts an imported Entity state update on the local System Event Bus.
+   *
+   * @param event Imported state-update Event.
+   * @returns Completion after local System Event dispatch.
+   */
+  readonly postImportedState?: (event: Event) => Promise<void>;
 }
 
 /**
@@ -532,6 +672,7 @@ class DomesticPublisher implements Closeable {
    * @param targetType Accepted external Event type.
    * @param origin Source context name.
    * @param schema Generated Event schema.
+   * @param stateType Entity state type for a typed state channel, when present.
    */
   private constructor(
     eventBus: EventBus,
@@ -539,13 +680,24 @@ class DomesticPublisher implements Closeable {
     targetType: string,
     origin: BoundedContextName,
     schema: MessageSchema,
+    stateType?: string,
   ) {
     this.#eventBus = eventBus;
     this.#publisher = publisher;
     this.targetType = targetType;
     this.#dispatcher = {
       messageSchemas: () => [schema],
+      takesEventsOfOtherContexts: () => false,
       dispatch: async (event) => {
+        if (event.context?.external === true) return;
+        if (stateType !== undefined) {
+          const changed =
+            event.message === undefined
+              ? undefined
+              : AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
+          if (changed?.newState?.typeUrl !== stateType || changed.entity?.typeUrl !== stateType)
+            return;
+        }
         const frame = wrapExternalEvent(event, origin);
         await publisher.publish(frame.id, frame);
       },
@@ -560,6 +712,7 @@ class DomesticPublisher implements Closeable {
    * @param targetType Accepted external Event type.
    * @param origin Source context name.
    * @param schema Generated Event schema.
+   * @param stateType Entity state type for a typed state channel, when present.
    * @returns Registered publisher.
    */
   static async create(
@@ -568,9 +721,17 @@ class DomesticPublisher implements Closeable {
     targetType: string,
     origin: BoundedContextName,
     schema: MessageSchema,
+    stateType?: string,
   ): Promise<DomesticPublisher> {
     const publisher = await factory.createPublisher(channel(targetType));
-    const domestic = new DomesticPublisher(eventBus, publisher, targetType, origin, schema);
+    const domestic = new DomesticPublisher(
+      eventBus,
+      publisher,
+      targetType,
+      origin,
+      schema,
+      stateType,
+    );
     eventBus.register(domestic.#dispatcher);
     return domestic;
   }

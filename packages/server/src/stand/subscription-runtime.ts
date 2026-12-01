@@ -18,10 +18,11 @@ import type { ILogLayer } from "loglayer";
 import {
   SubscriptionIdSchema,
   SubscriptionSchema,
+  type Subscription,
   type SubscriptionUpdate,
 } from "@spine-event-engine/proto/client";
 
-import type { EventBus } from "../bus/event-bus.js";
+import { eventBusAccess, type EventBus } from "../bus/event-bus.js";
 import { emitServerWarning } from "../server/server-log.js";
 import { SubscriptionObservers } from "./subscription-observer.js";
 import { standAccess, type Stand, type StandSubscription } from "./stand.js";
@@ -491,30 +492,89 @@ export class SubscriptionRuntime {
     const attached = this.#attachments.get(id);
     if (attached !== undefined && sameEntry(attached.entry, current)) return;
     if (attached !== undefined) this.#retireAttached(id, current);
-    const state = standAccess.observedState(
-      this.#domainStand,
-      current.subscription.topic?.target?.type,
-    );
-    const attachment =
-      state === undefined
-        ? SubscriptionObservers.observeEvent(
-            current.subscription,
-            this.#domainEventBus,
-            (update) => {
-              this.#notify(id, update);
-            },
-          )
-        : standAccess.observeState(
-            this.#systemStand,
-            current.subscription,
-            state,
-            this.#systemEventBus,
-            (update) => {
-              this.#notify(id, update);
-            },
-          );
-    if (attachment !== undefined)
-      this.#attachments.set(id, { entry: current, subscription: attachment });
+    const subscriptions: StandSubscription[] = [];
+    try {
+      for (const [index, target] of (current.subscription.topic?.target ?? []).entries()) {
+        const subscription = this.#observeTarget(id, current.subscription, target.type, index);
+        if (subscription !== undefined) subscriptions.push(subscription);
+      }
+    } catch (error) {
+      const failures = SubscriptionRuntime.#detachAll(subscriptions);
+      throw failures.length === 0 ? error : new AggregateError([error, ...failures]);
+    }
+    if (subscriptions.length > 0)
+      this.#attachments.set(id, {
+        entry: current,
+        subscription: SubscriptionRuntime.#group(subscriptions),
+      });
+  }
+
+  /**
+   * Attaches one target to its local Event or state bus.
+   * @param id Canonical subscription ID.
+   * @param subscription Canonical definition.
+   * @param typeUrl Target type URL.
+   * @param index Target index in the Topic.
+   * @returns Local observer when this target can be attached.
+   */
+  #observeTarget(
+    id: string,
+    subscription: Subscription,
+    typeUrl: string,
+    index: number,
+  ): StandSubscription | undefined {
+    const state = standAccess.observedState(this.#domainStand, typeUrl);
+    const onUpdate = (update: SubscriptionUpdate) => {
+      this.#notify(id, update);
+    };
+    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeUrl) === undefined)
+      return undefined;
+    return state === undefined
+      ? SubscriptionObservers.observeEvent(subscription, this.#domainEventBus, onUpdate, index)
+      : standAccess.observeState(
+          this.#systemStand,
+          subscription,
+          state,
+          this.#systemEventBus,
+          onUpdate,
+          index,
+        );
+  }
+
+  /**
+   * Groups each target attachment behind one durable subscription handle.
+   * @param subscriptions Target observers attached in Topic order.
+   * @returns A handle that detaches every observer.
+   */
+  static #group(subscriptions: readonly StandSubscription[]): StandSubscription {
+    return {
+      get closed() {
+        return subscriptions.every((subscription) => subscription.closed);
+      },
+      unsubscribe() {
+        const failures = SubscriptionRuntime.#detachAll(subscriptions);
+        if (failures.length === 1) throw failures[0];
+        if (failures.length > 1)
+          throw new AggregateError(failures, "Target observer detach failed.");
+      },
+    };
+  }
+
+  /**
+   * Detaches all target observers while retaining each cleanup failure.
+   * @param subscriptions Observers to detach.
+   * @returns Detach failures in observer order.
+   */
+  static #detachAll(subscriptions: readonly StandSubscription[]): unknown[] {
+    const failures: unknown[] = [];
+    for (const subscription of subscriptions) {
+      try {
+        subscription.unsubscribe();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return failures;
   }
 
   /**

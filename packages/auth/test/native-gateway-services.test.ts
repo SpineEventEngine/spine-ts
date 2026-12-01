@@ -83,28 +83,30 @@ function updateWithNestedAny(): Uint8Array {
     create(SubscriptionUpdateSchema, {
       subscription: create(SubscriptionSchema, {
         topic: create(TopicSchema, {
-          target: create(TargetSchema, {
-            type: "example.Target",
-            criterion: {
-              case: "filters",
-              value: create(TargetFiltersSchema, {
-                filter: [
-                  create(CompositeFilterSchema, {
-                    filter: [
-                      create(FilterSchema, {
-                        value: AnyPacker.pack(
-                          TenantIdSchema,
-                          create(TenantIdSchema, {
-                            kind: { case: "value", value: "nested-bytes" },
-                          }),
-                        ),
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-            },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: "example.Target",
+              criterion: {
+                case: "filters",
+                value: create(TargetFiltersSchema, {
+                  filter: [
+                    create(CompositeFilterSchema, {
+                      filter: [
+                        create(FilterSchema, {
+                          value: AnyPacker.pack(
+                            TenantIdSchema,
+                            create(TenantIdSchema, {
+                              kind: { case: "value", value: "nested-bytes" },
+                            }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              },
+            }),
+          ],
         }),
       }),
     }),
@@ -112,7 +114,7 @@ function updateWithNestedAny(): Uint8Array {
 }
 
 function nestedAnyValue(update: SubscriptionUpdate): Uint8Array | undefined {
-  const criterion = update.subscription?.topic?.target?.criterion;
+  const criterion = update.subscription?.topic?.target[update.targetIndex]?.criterion;
   if (criterion?.case !== "filters") return undefined;
   return criterion.value.filter[0]?.filter[0]?.value?.value;
 }

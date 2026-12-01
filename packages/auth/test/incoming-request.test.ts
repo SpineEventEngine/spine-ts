@@ -173,7 +173,7 @@ describe("outer envelope decoding", () => {
       criterion: { case: "includeAll", value: true },
     });
     const query = create(QuerySchema, { context: queryContext, target: queryTarget });
-    const topic = create(TopicSchema, { context: topicContext, target: topicTarget });
+    const topic = create(TopicSchema, { context: topicContext, target: [topicTarget] });
     const subscription = create(SubscriptionSchema, { topic });
     const transport = TransportFacts.from({ service: "spine.client.QueryService", method: "Read" });
 
@@ -192,7 +192,9 @@ describe("outer envelope decoding", () => {
       }),
     ).toMatchObject({
       kind: "subscribe",
-      target: { type: "type.example.test/Topic", criterion: { case: "includeAll", value: true } },
+      targets: [
+        { type: "type.example.test/Topic", criterion: { case: "includeAll", value: true } },
+      ],
       requestedContext: { actor: { value: "topic-actor" } },
     });
     for (const kind of ["activate", "cancel"] as const) {
@@ -252,7 +254,7 @@ describe("fallback request facts", () => {
       }),
     ).toMatchObject({
       kind: "subscribe",
-      target: { type: "" },
+      targets: [],
       requestedContext: { language: 0 },
     });
     for (const kind of ["activate", "cancel"] as const) {

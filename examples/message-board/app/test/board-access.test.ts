@@ -184,15 +184,17 @@ describe("MessageBoard gateway policy", () => {
     ).resolves.toBe(false);
     const unscoped = outcomeRequest(MessagePostedSchema, context);
     if (unscoped.kind !== "subscribe") throw new Error("Expected subscription request.");
+    const [original] = unscoped.targets;
+    if (!original) throw new Error("Expected an Event target.");
     const target = create(TargetSchema, {
-      ...unscoped.target,
+      ...original,
       criterion: { case: "includeAll", value: true },
     });
     await expect(
       policy.authorize(authenticated, {
         ...unscoped,
-        target,
-        topic: create(TopicSchema, { target, context }),
+        targets: [target],
+        topic: create(TopicSchema, { target: [target], context }),
       }),
     ).resolves.toBe(true);
   });
@@ -837,8 +839,8 @@ function outcomeRequest(
   });
   return {
     kind: "subscribe",
-    topic: create(TopicSchema, { target, context }),
-    target,
+    topic: create(TopicSchema, { target: [target], context }),
+    targets: [target],
     requestedContext: context,
     transport: { service: "spine.client.SubscriptionService", method: "Subscribe" },
   };
@@ -881,8 +883,8 @@ function boardRequest(
       }
     : {
         kind,
-        topic: create(TopicSchema, { target, context }),
-        target,
+        topic: create(TopicSchema, { target: [target], context }),
+        targets: [target],
         requestedContext: context,
         transport: { service: "spine.client.SubscriptionService", method: "Subscribe" },
       };
@@ -948,8 +950,8 @@ function nestedBoardRequest(
       }
     : {
         kind,
-        topic: create(TopicSchema, { target, context }),
-        target,
+        topic: create(TopicSchema, { target: [target], context }),
+        targets: [target],
         requestedContext: context,
         transport: { service: "spine.client.SubscriptionService", method: "Subscribe" },
       };

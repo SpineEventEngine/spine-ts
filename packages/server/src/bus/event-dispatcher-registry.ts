@@ -15,18 +15,23 @@
 import { type MessageSchema, TypeUrls } from "@spine-event-engine/core";
 
 import type { EventDispatcher } from "./event-dispatcher.js";
-import { EventDispatcherOriginSchemas } from "./event-dispatcher-origin-schemas.js";
 
 /**
  * Internal multicast registry keyed by canonical Spine event type URL.
  */
 export class EventDispatcherRegistry {
   readonly #dispatchers = new Set<EventDispatcher>();
+
   readonly #snapshots = new Map<EventDispatcher, DispatcherOriginSnapshot>();
+
   readonly #byTypeUrl = new Map<string, EventDispatcher[]>();
+
   readonly #domesticByTypeUrl = new Map<string, EventDispatcher[]>();
+
   readonly #externalByTypeUrl = new Map<string, EventDispatcher[]>();
+
   readonly #dispatcherSchemasByTypeUrl = new Map<string, MessageSchema>();
+
   readonly #schemasByTypeUrl = new Map<string, MessageSchema>();
 
   /**
@@ -139,6 +144,13 @@ export class EventDispatcherRegistry {
   schemas(): readonly MessageSchema[] {
     return Object.freeze([...this.#schemasByTypeUrl.values()]);
   }
+
+  /**
+   * Captures the dispatcher's accepted schemas for local and imported Events.
+   *
+   * @param dispatcher Event receiver to register.
+   * @returns Stable schema registrations for both Event origins.
+   */
   static #snapshot(dispatcher: EventDispatcher): DispatcherOriginSnapshot {
     const all = EventDispatcherRegistry.#schemaRegistrations(dispatcher.messageSchemas());
     const externalRegistrations = EventDispatcherRegistry.#schemaRegistrations(
@@ -152,18 +164,12 @@ export class EventDispatcherRegistry {
         );
       }
     }
-    const privateOrigins = EventDispatcherOriginSchemas.get(dispatcher);
     const effectiveExternal = EventDispatcherRegistry.#schemaRegistrations(
-      privateOrigins?.external ?? externalRegistrations.map(({ schema }) => schema),
+      dispatcher.takesEventsOfOtherContexts?.() === false
+        ? []
+        : (dispatcher.externalEventSchemas?.() ?? all.map(({ schema }) => schema)),
     );
-    const domesticRegistrations = EventDispatcherRegistry.#schemaRegistrations(
-      privateOrigins?.domestic ??
-        all
-          .filter(
-            ({ typeUrl }) => !externalRegistrations.some((entry) => entry.typeUrl === typeUrl),
-          )
-          .map(({ schema }) => schema),
-    );
+    const domesticRegistrations = all;
     for (const domestic of domesticRegistrations) {
       if (!schemas.has(domestic.typeUrl))
         throw new Error("Event dispatcher origin schemas must be a subset of messageSchemas().");

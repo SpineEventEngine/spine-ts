@@ -170,7 +170,7 @@ describe("MessageBoard Projection backend", () => {
     try {
       subscription = await client.asGuest().createSubscription(createBoardTopic("general"), {
         kind: "entity",
-        authoritativeQuery: () => createBoardQuery("general"),
+        queryOnReconnect: () => createBoardQuery("general"),
       });
       await subscription.activate();
       const updates = subscription.updates[Symbol.asyncIterator]();
@@ -265,7 +265,7 @@ describe("MessageBoard Projection backend", () => {
     try {
       subscription = await client.asGuest().createSubscription(createBoardTopic("general"), {
         kind: "entity",
-        authoritativeQuery: () => createBoardQuery("general"),
+        queryOnReconnect: () => createBoardQuery("general"),
       });
       await subscription.activate();
       const updates = subscription.updates[Symbol.asyncIterator]();
@@ -335,7 +335,7 @@ describe("MessageBoard Projection backend", () => {
     try {
       subscription = await client.asGuest().createSubscription(createBoardTopic("general"), {
         kind: "entity",
-        authoritativeQuery: () => createBoardQuery("general"),
+        queryOnReconnect: () => createBoardQuery("general"),
       });
       await subscription.activate();
       const updates = subscription.updates[Symbol.asyncIterator]();
@@ -392,7 +392,7 @@ describe("MessageBoard Projection backend", () => {
       client = Client.connectTo(server.baseUrl);
       subscription = await client.asGuest().createSubscription(createBoardTopic("general"), {
         kind: "entity",
-        authoritativeQuery: () => createBoardQuery("general"),
+        queryOnReconnect: () => createBoardQuery("general"),
       });
       await subscription.activate();
       const rejectedUpdate = subscription.updates[Symbol.asyncIterator]().next();
@@ -495,7 +495,7 @@ function createBoardQuery(board: string): Query {
 function createBoardTopic(board: string) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `topic-${board}` }),
-    target: createBoardQuery(board).target,
+    target: [createBoardQuery(board).target].filter((target) => target !== undefined),
     context: create(ActorContextSchema),
   });
 }

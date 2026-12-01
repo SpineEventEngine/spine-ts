@@ -16,6 +16,13 @@ import { create, type Message } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
 import { AnyPacker } from "@spine-event-engine/core";
 import {
+  eq as webEq,
+  event as webEvent,
+  EventReceptor as WebEventReceptor,
+  state as webState,
+  StateReceptor as WebStateReceptor,
+} from "@spine-event-engine/client-web";
+import {
   AckSchema,
   CommandIdSchema,
   StatusSchema,
@@ -73,7 +80,12 @@ describe("@spine-event-engine/client-node", () => {
     expect(typeof clientRoot.EntityQuery.le).toBe("function");
     expect(typeof clientRoot.EntityQuery.all).toBe("function");
     expect(typeof clientRoot.EntityQuery.either).toBe("function");
-    expect("eq" in clientRoot).toBe(false);
+    expect(typeof clientRoot.eq).toBe("function");
+    expect(clientRoot.eq).toBe(webEq);
+    expect(clientRoot.event).toBe(webEvent);
+    expect(clientRoot.state).toBe(webState);
+    expect(clientRoot.EventReceptor).toBe(WebEventReceptor);
+    expect(clientRoot.StateReceptor).toBe(WebStateReceptor);
     expectTypeOf<"query" extends keyof ClientRoot ? true : false>().toEqualTypeOf<false>();
     expectTypeOf<
       "subscribeToState" extends keyof ClientRoot ? true : false
@@ -88,7 +100,7 @@ describe("@spine-event-engine/client-node", () => {
       asGuest(): ClientRequest;
       close(): Promise<void>;
     }>();
-    expectTypeOf<ClientOperationOptions>().toExtend<{ readonly signal?: AbortSignal }>();
+    expectTypeOf<ClientOperationOptions>().toExtend<{ readonly abortOn?: AbortSignal }>();
     expectTypeOf<ClientOptions["tenant"]>().toEqualTypeOf<string | TenantId | undefined>();
     expectTypeOf<CommandAcknowledgement>().toExtend<{ readonly kind: string }>();
     expectTypeOf<EventSubscriptionOptions>().toEqualTypeOf<

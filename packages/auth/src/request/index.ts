@@ -132,7 +132,7 @@ const IncomingRequestValues = Object.freeze({
     return {
       kind: "subscribe",
       topic,
-      target: topic.target ?? create(TargetSchema),
+      targets: topic.target,
       requestedContext: topic.context ?? create(ActorContextSchema),
       transport: input.transport,
     };

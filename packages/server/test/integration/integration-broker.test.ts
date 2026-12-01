@@ -74,6 +74,19 @@ class ReviewTaskAssignedOriginProjection extends Projection<
     this.externalContexts = [];
   }
 
+  onStateSource(event: ReviewTaskAssigned): void {
+    this.update((draft) =>
+      Object.assign(
+        draft,
+        create(Wave13OriginStateSchema, {
+          id: event.id,
+          name: event.name,
+          priority: 1,
+        }),
+      ),
+    );
+  }
+
   onExternal(event: ReviewTaskAssigned, context: EventContext): void {
     ReviewTaskAssignedOriginProjection.externalContexts.push(context);
     this.update((draft) =>
@@ -229,6 +242,127 @@ function environmentFor(context: BoundedContext): ServerEnvironment {
 describe("Wave 13 IntegrationBroker", () => {
   beforeEach(() => {
     spineMetadataTestAccess.clear();
+  });
+  it("delivers an ordinary Event dispatcher from another Bounded Context", async () => {
+    const seen: Event[] = [];
+    const [consumer, producer] = await buildContexts([
+      BoundedContext.singleTenant("OrdinaryConsumer").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], seen),
+      ),
+      BoundedContext.singleTenant("OrdinaryProducer").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema]),
+      ),
+    ]);
+    if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
+    try {
+      await producer.eventBus().post(event(ReviewTaskAssignedSchema, "ordinary-remote"));
+      expect(seen.map((received) => received.id?.value)).toEqual(["ordinary-remote"]);
+    } finally {
+      await close(producer, consumer);
+    }
+  });
+  it("delivers a Projection state update to a subscriber in another Bounded Context", async () => {
+    class StateSubscriber extends AbstractEventSubscriber {
+      readonly states: string[] = [];
+
+      onState(state: { id: string }): void {
+        this.states.push(state.id);
+      }
+    }
+    const subscriber = new StateSubscriber();
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "entity",
+        receiverType: ReviewTaskAssignedOriginProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema, origin: "domestic" },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+      {
+        receiverKind: "standalone",
+        receiverType: StateSubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: Wave13OriginStateSchema, origin: "domestic" },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const [consumer, producer] = await buildContexts([
+      BoundedContext.singleTenant("StateUpdateConsumer").addEventDispatcher(subscriber),
+      BoundedContext.singleTenant("StateUpdateProducer").add(ReviewTaskAssignedOriginProjection, {
+        eventRouting: taskEventOriginRouting,
+      }),
+    ]);
+    if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
+    try {
+      await producer.eventBus().post(event(ReviewTaskAssignedSchema, "state-across"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(producer));
+      expect(subscriber.states).toEqual(["state-across"]);
+    } finally {
+      await close(producer, consumer);
+    }
+  });
+  it("keeps an Entity instance local-only while another dispatcher takes imported Events", async () => {
+    class LocalProjection extends ReviewTaskAssignedOriginProjection {
+      static calls: string[] = [];
+
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      override onStateSource(event: ReviewTaskAssigned): void {
+        LocalProjection.calls.push(event.id);
+        super.onStateSource(event);
+      }
+    }
+    createEntityGeneratedRegistryRoot([
+      {
+        entityType: LocalProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const seen: Event[] = [];
+    const context = await buildContext(
+      BoundedContext.singleTenant("LocalProjectionWithRemoteDispatcher")
+        .add(LocalProjection, { eventRouting: taskEventOriginRouting })
+        .addEventDispatcher(domestic([ReviewTaskAssignedSchema], seen)),
+    );
+    try {
+      const imported = event(ReviewTaskAssignedSchema, "remote-for-local");
+      if (imported.context === undefined) throw new Error("Expected Event context.");
+      imported.context.external = true;
+      await context.eventBus().post(imported);
+      await context.eventBus().post(event(ReviewTaskAssignedSchema, "local-for-local"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(context));
+      expect(LocalProjection.calls).toEqual(["local-for-local"]);
+      expect(seen.map((received) => received.id?.value)).toEqual([
+        "remote-for-local",
+        "local-for-local",
+      ]);
+    } finally {
+      await context.close();
+    }
   });
   it("RED-01 delivers one requested domestic event once between two same-process contexts", async () => {
     await broker("one producer / one consumer delivery");
@@ -462,7 +596,7 @@ describe("Wave 13 IntegrationBroker", () => {
     await assertWantedLifecycle({
       requesters: 1,
       peerOnline: true,
-      expectedPublishers: 1,
+      expectedPublishers: 2,
       expectedWantedFrames: 2,
     });
   });
@@ -471,7 +605,7 @@ describe("Wave 13 IntegrationBroker", () => {
     await assertWantedLifecycle({
       requesters: 1,
       closeFirst: true,
-      expectedPublishers: 1,
+      expectedPublishers: 2,
       expectedWantedFrames: 2,
       assertCloseOrder: true,
     });
@@ -629,6 +763,7 @@ describe("Wave 13 IntegrationBroker", () => {
           context: { ...original.context, external: true },
         }),
       ]);
+      await p.close();
       const beforeIgnored = seen.length;
       await publishExternalEvent(factory, original, "Red16C");
       await publishExternalEvent(factory, original, "Red16C_System");

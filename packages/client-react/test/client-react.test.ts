@@ -89,9 +89,9 @@ describe("client-react", () => {
   it("forwards an Entity query signal and aborts its active request without late publication", async () => {
     const deferred = Promise.withResolvers<{ message: unknown[] }>();
     let active = 0;
-    const send = vi.fn((_query: unknown, options: { signal: AbortSignal }) => {
+    const send = vi.fn((_query: unknown, options: { abortOn: AbortSignal }) => {
       active++;
-      options.signal.addEventListener("abort", () => active--, { once: true });
+      options.abortOn.addEventListener("abort", () => active--, { once: true });
       return deferred.promise;
     });
     const published = vi.fn();
@@ -109,10 +109,10 @@ describe("client-react", () => {
     await waitFor(() => {
       expect(send).toHaveBeenCalledTimes(1);
     });
-    expect(send.mock.calls[0]?.[1]?.signal.aborted).toBe(false);
+    expect(send.mock.calls[0]?.[1]?.abortOn.aborted).toBe(false);
     expect(active).toBe(1);
     rendered.unmount();
-    expect(send.mock.calls[0]?.[1]?.signal.aborted).toBe(true);
+    expect(send.mock.calls[0]?.[1]?.abortOn.aborted).toBe(true);
     expect(active).toBe(0);
     deferred.resolve({ message: [] });
     await Promise.resolve();
@@ -122,9 +122,9 @@ describe("client-react", () => {
 
   it("retains only the live Strict Mode query request and aborts it on final cleanup", async () => {
     let active = 0;
-    const send = vi.fn((_query: unknown, options: { signal: AbortSignal }) => {
+    const send = vi.fn((_query: unknown, options: { abortOn: AbortSignal }) => {
       active++;
-      options.signal.addEventListener("abort", () => active--, { once: true });
+      options.abortOn.addEventListener("abort", () => active--, { once: true });
       return new Promise<never>(() => undefined);
     });
     function View() {
@@ -314,12 +314,12 @@ describe("client-react", () => {
   it("renders authoritative Entity recovery while event gaps remain lifecycle-only", async () => {
     const entity = subscription();
     const event = subscription();
-    const authoritativeQuery = vi.fn(createQuery);
+    const queryOnReconnect = vi.fn(createQuery);
     const createSubscription = vi.fn(
-      (topic: unknown, options: { authoritativeQuery?: () => unknown }) => {
-        if (options.authoritativeQuery !== undefined) {
+      (topic: unknown, options: { queryOnReconnect?: () => unknown }) => {
+        if (options.queryOnReconnect !== undefined) {
           entity.recover = () => {
-            options.authoritativeQuery?.();
+            options.queryOnReconnect?.();
             entity.emitDelivery({ kind: "resynchronization", response: { message: [] } as never });
           };
           return Promise.resolve(entity);
@@ -328,7 +328,7 @@ describe("client-react", () => {
       },
     );
     function View() {
-      const entityState = useEntitySubscription({} as never, authoritativeQuery, []);
+      const entityState = useEntitySubscription({} as never, queryOnReconnect, []);
       const eventState = useEventSubscription(() => createSubscription({}, {}), []);
       const entityDelivery = useSubscriptionDelivery(entityState);
       const eventLifecycle = useSubscriptionLifecycle(eventState);
@@ -353,7 +353,7 @@ describe("client-react", () => {
     await waitFor(() => {
       expect(screen.getByText("resynchronization:gapPossible")).toBeTruthy();
     });
-    expect(authoritativeQuery).toHaveBeenCalledTimes(1);
+    expect(queryOnReconnect).toHaveBeenCalledTimes(1);
   });
 
   it.each(["throw", "reject"] as const)(
@@ -484,9 +484,9 @@ describe("client-react", () => {
     const createSubscription = vi.fn(() => Promise.resolve(handle));
     const request = { createSubscription } as never;
     const topic = {} as never;
-    const authoritativeQuery = vi.fn(createQuery);
+    const queryOnReconnect = vi.fn(createQuery);
     function View() {
-      useEntitySubscription(topic, authoritativeQuery, []);
+      useEntitySubscription(topic, queryOnReconnect, []);
       return null;
     }
     render(createElement(SpineClientProvider, { request }, createElement(View)));
@@ -495,9 +495,9 @@ describe("client-react", () => {
     });
     expect(createSubscription).toHaveBeenCalledWith(topic, {
       kind: "entity",
-      authoritativeQuery,
+      queryOnReconnect,
     });
-    expect(authoritativeQuery).not.toHaveBeenCalled();
+    expect(queryOnReconnect).not.toHaveBeenCalled();
   });
 
   it("forwards Entity timing and calls only the latest committed first-update callback", async () => {

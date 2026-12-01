@@ -26,7 +26,7 @@ type without importing Server handlers into browser code. The return value has a
 `response` status and a readonly `message` array containing zero or one decoded R.
 An unassociated Q is a TypeScript error; a missing registered pair, extra result,
 wrong type URL, or undecodable result raises `ClientProtocolError`. Transport
-errors retain their Connect status and typed details. The `signal` option cancels
+errors retain their Connect status and typed details. The `abortOn` option cancels
 the call through the selected transport.
 
 In this fixture-backed example, the companion import supplies the TypeScript
@@ -61,9 +61,9 @@ async function readOverview(client: ReturnType<typeof Client.usingTransport>) {
 
 `createSubscription(topic, options)` returns an inactive handle. `activate()` performs Subscribe and waits for a matching response-only successful ACK before reporting `connected`; an idle subscription can therefore become ready without a business update. A malformed, mismatched, failed, or missing ACK never establishes readiness. A duplicate ACK after readiness is a protocol error, not a business update. Cancel during a pending Subscribe or ACK rejects pending `activate()`. `cancel()` ends local iteration immediately and coalesces concurrent remote Cancel attempts. A failed attempt can be retried from the same handle; successful cleanup is terminal and idempotent. `updates` and `lifecycle` are independent single-consumer async streams with no cross-stream ordering guarantee. `client.close()` stops local subscriptions and attempts their remote cleanup. If cleanup fails, it rejects and keeps the transport available; a later explicit `close()` retries unfinished cleanup. New operations remain rejected once closure starts. Concurrent close calls share one attempt. `client.cleanupFailures` reports currently retained cleanup errors, including failures from setup that returned no subscription handle. A failed cancellation does not prove that the remote stream has stopped.
 
-For Entity subscriptions, `authoritativeQuery` may return a generated query value and is evaluated
-during authoritative reads, including recovery after reconnect. Its target must be byte-equivalent
-to the Topic target. The returned query response is delivered as `resynchronization` before held
+For raw Entity subscriptions, `queryOnReconnect` may return a generated query value and is evaluated
+during authoritative reads, including recovery after reconnect. Its target must match one
+Topic target. The returned query response is delivered as `resynchronization` before held
 updates. For event subscriptions, reconnection reports `gapPossible`; events can be missing,
 duplicated, or differently ordered, and no replay, completeness, or cluster-complete guarantee is made.
 An RPC `NotFound` carrying `spine.client.SubscriptionValidationError` with
@@ -76,17 +76,61 @@ The defaults are 64 queued updates, 1,048,576 queued update bytes, 32 lifecycle 
 
 ## Several Event types and Command outcomes
 
-`createSubscription([EventSchema, RejectionSchema, ...], { kind: "event", ... })`
-observes all selected types through one subscription. The existing Topic form
-remains available. Duplicate types are combined; an empty selection is rejected.
-A group becomes ready only after every member is ready. Updates keep arriving
-until cancellation or terminal failure; there is no expected outcome count and
-no automatic completion after the first update. Independent streams have no
-shared total order. If one member terminates, the group reports failure and
-cancels the others; it does not silently continue with fewer selected types.
+`createSubscription([EventSchema, RejectionSchema, ...], { kind: "event" })`
+observes distinct Event types through one Topic and one remote subscription.
+Its raw `updates` stream includes `targetIndex`, which identifies the matching
+entry in `topic.target`. The existing Topic form remains available. A duplicate
+schema is combined, and an empty selection is rejected. Updates continue until
+cancellation or terminal failure.
+
+For decoded callbacks, build targets with the exported `event()`, `state()`, and
+`eq()` functions. Pass the targets to `createSubscription([targets])`, then call
+`activate()` on the returned `ObservationHandle`. That handle exposes `cancel()`
+and `lifecycle`, without a raw update stream. Event callbacks receive the
+decoded Event and its Event context. State callbacks receive the decoded state.
+`state(StateSchema).byId(id).where(eq(StateSchema.field.name, value))` selects
+an Entity state by its typed ID and a generated field. `whenNoLongerMatching`
+receives the decoded ID when a state leaves the selection. `onResynchronization`
+receives the complete current matching state list after a reconnect.
+
+This example uses the Message Board's generated Event and Entity state schemas.
+Replace those imports with your application's generated model:
+
+<!-- docs-snippet-path: examples/message-board/web/src/board-sync.ts -->
+
+```ts
+import { Client, event, state, eq } from "@spine-event-engine/client-web";
+import { MessagePostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
+import { BoardMessageViewSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
+
+const client = Client.forGrpcWeb("http://127.0.0.1:8080");
+const request = client.onBehalfOf("alice");
+const targets = [
+  event(MessagePostedSchema).observe((posted) => console.info(posted.text)),
+  state(BoardMessageViewSchema)
+    .where(eq(BoardMessageViewSchema.field.text, "Hello"))
+    .observe((view) => console.info(view.text))
+    .whenNoLongerMatching((id) => console.info(id)),
+];
+const subscription = await request.createSubscription(targets);
+await subscription.activate();
+await subscription.cancel();
+await client.close();
+```
+
+Each state target is independent. Identical Event targets share one wire target
+and invoke each registered callback once. `event(EventSchema).byId(eventId)`
+accepts a generated `EventId` message and filters by Event envelope ID.
+`.where(eq(EventSchema.field.name, value))` filters
+payload fields. A malformed target index or an Event/Entity kind mismatch ends
+the subscription before dispatch. Pass `onConsumingError` and `onStreamingError`
+in the options alongside the target array. The first runs for each failed
+application callback, and delivery continues to other callbacks. The second
+runs once when the stream fails permanently. Both overloads use the same error
+option names.
 
 `postAndSubscribe(schema, command, options)` accepts `events` and `rejections`
-schema arrays. It constructs one Command internally, activates subscriptions
+schema arrays. It constructs one Command internally, activates one Topic
 filtered by that Command's complete Origin, then posts that same Command once.
 It uses Spine JVM's immediate `Event.context.past_message` comparison, including
 identity and actor context, rather than matching every signal in a causal chain.
@@ -97,9 +141,10 @@ subscription handle. Refusal closes local streams and starts remote cleanup;
 failed cleanup stays available through the client. Setup and transport failures
 reject the call. An uncertain transport failure never triggers automatic repost.
 
-The helper preserves updates that arrive before the acknowledgement. Consume
-its continuing `subscription.updates` stream once, and handle
-`subscription.lifecycle` separately. Application cancellation in a timeout
+The helper preserves updates that arrive before the acknowledgement. The raw
+overload exposes `subscription.updates`; the callback overload accepts an array
+of `event()` and `state()` targets and returns an `ObservationHandle` without
+raw updates. Both expose `subscription.lifecycle`. Application cancellation in a timeout
 callback can close the handle before the accepted result returns.
 
 ## Optional startup timeouts

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
   ActorContextSchema,
@@ -35,10 +35,11 @@ import {
   BoundedContext,
   EnvironmentType,
   HandlerRegistryIngestor,
+  Aggregate,
   Projection,
 } from "@spine-event-engine/server";
 import { registerSpineMetadata } from "@spine-event-engine/server/spi/handler-registry";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ThirdPartyContext as DirectSourceThirdPartyContext } from "../../src/integration/third-party-context.js";
 import { Application as DirectSourceApplication } from "../../src/server/application.js";
@@ -52,10 +53,7 @@ import {
   ProjectOverviewStateSchema,
   type ProjectState,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
-import type {
-  GeneratedHandlerRecordInput,
-  GeneratedHandlerRegistry,
-} from "../../src/handler/generated-handler-registry.js";
+import type { GeneratedHandlerRegistry } from "../../src/handler/generated-handler-registry.js";
 
 const StateSchema = ProjectOverviewStateSchema;
 const SubscribedStateSchema = ProjectStateSchema;
@@ -64,7 +62,30 @@ class ExternalStateProjection extends Projection<string, typeof StateSchema> {
     void state;
   }
 }
-function generatedStateRegistryRoot(): {
+class MissingStateProjection extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+class RemoteStateProjection extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+class QueryStateAggregate extends Aggregate<string, typeof SubscribedStateSchema> {}
+class QueryStateSubscriber extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+function generatedStateRegistryRoot(
+  receiverType:
+    | typeof ExternalStateProjection
+    | typeof MissingStateProjection
+    | typeof RemoteStateProjection
+    | typeof QueryStateSubscriber = ExternalStateProjection,
+  sourceType?: typeof QueryStateAggregate,
+): {
   readonly clear: () => void;
   readonly registry: GeneratedHandlerRegistry;
   readonly root: URL;
@@ -77,18 +98,28 @@ function generatedStateRegistryRoot(): {
     receivers: [
       {
         receiverKind: "entity",
-        receiverType: ExternalStateProjection,
+        receiverType,
         stateSchema: StateSchema,
         handlers: [
           {
             kind: "state-subscription",
             methodName: "onExternalState",
-            input: { schema: SubscribedStateSchema, origin: "external" },
+            input: { schema: SubscribedStateSchema },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
         ],
       },
+      ...(sourceType === undefined
+        ? []
+        : [
+            {
+              receiverKind: "entity" as const,
+              receiverType: sourceType,
+              stateSchema: SubscribedStateSchema,
+              handlers: [],
+            },
+          ]),
     ],
   } satisfies GeneratedHandlerRegistry;
   registerSpineMetadata(registry, slot);
@@ -108,6 +139,88 @@ function generatedStateRegistryRoot(): {
 }
 
 describe("Wave 13 ThirdPartyContext", () => {
+  it("rejects a typed state subscription to a query-only Entity", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(QueryStateSubscriber, QueryStateAggregate);
+    const environment = server.ServerEnvironment.newBuilder().build();
+    try {
+      await expect(
+        server.Application.newBuilder()
+          .setServerEnvironment(environment)
+          .add(server.BoundedContext.singleTenant("QueryStateSource").add(QueryStateAggregate))
+          .add(server.BoundedContext.singleTenant("QueryStateReceiver").add(QueryStateSubscriber))
+          .build(),
+      ).rejects.toThrow(/QueryStateReceiver.*ProjectState.*SUBSCRIBE or FULL/u);
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+  it("rejects a typed state subscription without a source in a private Application", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(MissingStateProjection);
+    const environment = server.ServerEnvironment.newBuilder().build();
+    try {
+      await expect(
+        server.Application.newBuilder()
+          .setServerEnvironment(environment)
+          .add(
+            server.BoundedContext.singleTenant("MissingStateReceiver").add(MissingStateProjection),
+          )
+          .build(),
+      ).rejects.toThrow(/MissingStateReceiver.*ProjectState/u);
+      await expect(environment.close()).resolves.toBeUndefined();
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+
+  it("reports an unresolved local state source while listening on configured transport", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(RemoteStateProjection);
+    const transport = new RecordingTransportFactory();
+    const warn = vi.fn();
+    const withMetadata = vi.fn(() => ({ warn }));
+    try {
+      const application = await server.Application.newBuilder()
+        .setServerEnvironment(
+          server.ServerEnvironment.newBuilder()
+            .under(EnvironmentType.Local, (setting) => {
+              setting.use({
+                integrationChannelFactory: transport,
+                logger: { child: () => ({ withMetadata }) } as never,
+              });
+            })
+            .build(),
+        )
+        .add(server.BoundedContext.singleTenant("RemoteStateReceiver").add(RemoteStateProjection))
+        .build();
+      try {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("RemoteStateReceiver subscribes to Entity state"),
+        );
+        expect(withMetadata).toHaveBeenCalledWith(
+          expect.objectContaining({
+            contextName: "RemoteStateReceiver",
+            entityType: TypeUrls.derive(SubscribedStateSchema),
+            reasonCode: "external_source_unresolved",
+          }),
+        );
+        expect(
+          transport.created.some(
+            ({ channel }) =>
+              (channel as { targetType?: string }).targetType ===
+              TypeUrls.derive(SubscribedStateSchema),
+          ),
+        ).toBe(true);
+      } finally {
+        await application.close();
+      }
+      expect(transport.operations).toContain("factory:close");
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+
   it("publishes generated events through its direct-source broker and closes idempotently", async () => {
     const context = DirectSourceThirdPartyContext.singleTenant("DirectSourceThirdParty");
     const application = await DirectSourceApplication.newBuilder()
@@ -213,6 +326,7 @@ describe("Wave 13 ThirdPartyContext", () => {
       "DirectSourceSingleReceiver",
     ).addEventDispatcher({
       messageSchemas: () => [ReviewTaskAssignedSchema],
+      takesEventsOfOtherContexts: () => false,
       dispatch: () => Promise.resolve(),
     });
     const application = await DirectSourceApplication.newBuilder()
@@ -319,30 +433,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         })),
       }),
     ).toThrow(/origin/u);
-    expect(() =>
-      ingestor.ingest({
-        ...stateRegistry.registry,
-        receivers: stateRegistry.registry.receivers.map((receiver) => ({
-          ...receiver,
-          handlers: receiver.handlers.map((handler) => withoutOrigin(handler)),
-        })),
-      }),
-    ).toThrow(/invalid signal origin/u);
-    expect(() =>
-      ingestor.ingest({
-        ...stateRegistry.registry,
-        receivers: stateRegistry.registry.receivers.map((receiver) => ({
-          ...receiver,
-          handlers: receiver.handlers.map((handler) => ({
-            ...handler,
-            kind: "command-assignment",
-            input: { ...handler.input, origin: "external" },
-          })),
-        })),
-      }),
-    ).toThrow(/external.*command|command.*external|origin/iu);
-    expect(ingestor.ingest(stateRegistry.registry)[0]?.stateSubscriptions[0]?.origin).toBe(
-      "external",
+    expect(ingestor.ingest(stateRegistry.registry)[0]?.stateSubscriptions[0]?.schema).toBe(
+      SubscribedStateSchema,
     );
     const stateBuilder = BoundedContext.singleTenant("Wave13ExternalState")
       .add(ExternalStateProjection);
@@ -417,8 +509,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         return [AnyPacker.unpack(create(AnySchema, original), ExternalEventsWantedSchema)];
       });
       const wantedTypes = wanted.flatMap((document) => document.type);
-      expect(wantedTypes).not.toContainEqual(
-        expect.objectContaining({ typeUrl: `type.spine.io/${StateSchema.typeName}` }),
+      expect(wantedTypes).toContainEqual(
+        expect.objectContaining({ typeUrl: TypeUrls.derive(SubscribedStateSchema) }),
       );
     } finally {
       await application.close();
@@ -428,12 +520,6 @@ describe("Wave 13 ThirdPartyContext", () => {
     await expect(single.emittedEvent(imported, singleActor)).rejects.toThrow();
   });
 });
-
-function withoutOrigin(handler: GeneratedHandlerRecordInput): unknown {
-  const { origin, ...withoutOrigin } = handler.input;
-  void origin;
-  return { ...handler, input: withoutOrigin };
-}
 
 function requiredProducerId(event: Event): Any {
   const value = event.context?.producerId;

@@ -350,7 +350,7 @@ describe("generated handler registry ingestion", () => {
       else expect(ingest).toThrow(HandlerRegistryIngestionError);
     }
   });
-  it("enforces standalone handler input, output, origin, and filter semantics", () => {
+  it("enforces standalone handler input, output, and filter semantics", () => {
     const ingestor = new HandlerRegistryIngestor();
     const standalone =
       (
@@ -469,7 +469,7 @@ describe("generated handler registry ingestion", () => {
         ...stateSubscription,
         input: { ...stateSubscription.input, origin: "external" },
       }),
-    ).toThrow(HandlerRegistryIngestionError);
+    ).not.toThrow();
     expect(
       standalone(Subscriber, {
         ...stateSubscription,

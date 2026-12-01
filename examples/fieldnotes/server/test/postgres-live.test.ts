@@ -259,17 +259,18 @@ it("retains one private Place and its opaque app session across a PostgreSQL hos
           httpVersion: "1.1",
         }),
       );
+      const target = PlaceViewQuery.create()
+        .author()
+        .is(create(UserIdSchema, { value: "persistent-author" }))
+        .build()
+        .build().target;
       retained = await firstSubscriptions.subscribe(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
           context: create(ActorContextSchema, {
             actor: create(UserIdSchema, { value: "persistent-author" }),
           }),
-          target: PlaceViewQuery.create()
-            .author()
-            .is(create(UserIdSchema, { value: "persistent-author" }))
-            .build()
-            .build().target,
+          target: target ? [target] : [],
         }),
         rawHeaders(first, credential),
       );

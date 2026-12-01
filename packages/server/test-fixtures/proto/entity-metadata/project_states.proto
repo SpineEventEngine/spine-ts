@@ -40,6 +40,21 @@ message ProjectState {
   bool archived = 3;
 }
 
+// Aggregate state explicitly available to native subscription tests.
+message NativeSubscribedProjectState {
+  option (entity).kind = AGGREGATE;
+  option (entity).visibility = SUBSCRIBE;
+
+  // Identifies the project.
+  string id = 1 [(set_once) = true];
+
+  // Names the project.
+  string name = 2 [(column) = true];
+
+  // Records whether the project is archived.
+  bool archived = 3;
+}
+
 message ProjectSearchState {
   option (entity).kind = ENTITY;
   option (is).java_type = "example.tags.ASharedTag";

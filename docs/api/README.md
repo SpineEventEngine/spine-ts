@@ -160,18 +160,28 @@ the same error rather than enqueueing `failed`.
 Each reconnect increments the lifecycle generation. Event recovery reports
 `connecting`, `gapPossible`, then `connected` and continues; it does not replay
 or establish cluster-complete delivery, so gaps remain possible. Entity recovery
-evaluates the supplied raw/builder `authoritativeQuery` only on recovery,
+evaluates the raw Entity subscription’s `queryOnReconnect` only on recovery,
 requires a byte-equivalent Topic target, replaces only its request context,
 reports `resynchronizing`, enqueues its authoritative raw `QueryResponse`
 before held wire updates, then reports `connected`. Cancellation/client close
 emits one `closed` notice before lifecycle completion only when no earlier
 terminal state has won. Non-overflow terminal errors emit one `failed` notice
-with the exact error before both streams fail. Signals scope an operation and
+with the exact error before both streams fail. The `abortOn` option takes a JavaScript `AbortSignal` for one operation, and
 injected schedulers control retry timing; neither supplies a durable cursor, cache,
 replay, ordering, or auth/session policy. Browser factories select/create their
 transport but do not provide a platform close hook; `Client.close()` closes
 subscription work created by the client, while an injected `ClientTransport.close()` is called
 when supplied.
+
+The browser and Node clients also accept callback groups. A group such as
+`event(TaskCreatedSchema).observe(showTask)` registers a typed Event callback.
+A group such as `state(TaskListSchema).byId(listId).observe(showList)` limits
+state updates to one TaskList. Both can run on one subscription. Each wire
+update carries the index of its target. The client decodes that target's
+payload before calling the registered function. After a disconnect, state
+callbacks can receive a full replacement through `onResynchronization`.
+For a runnable mixed Event and state example, see the
+[To-Do client](../../examples/todo/scripts/smoke.mjs).
 
 Proto exports include message types, generated schemas, enum values and enum
 descriptors, file descriptors, and the `type_url_prefix` custom option for the
@@ -546,21 +556,20 @@ bounds concurrent unknown-ID cancellation work; it is not a registry or
 distributed quota. The environment's `subscriptionQueueCapacity` defaults to
 100 waiting updates beyond one active update per local stream and closes slow
 delivery when exhausted.
-`Subscribe` accepts registered state targets and event targets exposed by
-built-context event dispatchers. It rejects unknown/private targets, invalid
-criteria, unsupported comparison operators, event filters,
-and unknown subscription field paths with `INVALID_ARGUMENT` before creating an
-definition or attaching a listener. State `Target.include_all = true`
-delivers every activated update. State `Target.filters` supports an optional ID filter plus
-`ALL`/`EITHER` composite `EQUAL` field filters over generated entity state
-fields, including nested message fields; missing ID filters match all IDs.
-Filtered topics deliver matching new states and emit `no_longer_matching` when
-the previous state matched but the new state does not. `Topic.field_mask` is
-ignored; delivered states contain every saved field. Event topics
-support `include_all = true` in this runtime implementation and stream wire-level
-`event_updates` with cloned framework `Event` envelopes. Application handlers
-continue to receive generated domain event messages; framework envelopes remain
-service/runtime data. Client rejection updates redact rejected-command payload
+`Subscribe` accepts an ordered list of targets. The service validates every
+target before it saves the Topic. A state target observes permitted changes
+from the Bounded Context serving that Entity type. An Event target observes
+eligible local emissions across application Bounded Contexts. Delivery through
+another Bounded Context's integration broker cannot generate a second update
+to the client. A raw Event received from a third-party system also stays on
+the integration path.
+
+For example, if target 0 watches list L by ID and target 1 watches lists with
+one open task, L can match both targets. The service emits separate updates
+with the matching index. If L changes from one open task to two, target 0
+receives the new state and target 1 receives `no_longer_matching` for L's ID.
+The deprecated `Topic.field_mask` is ignored. Event targets receive cloned
+`Event` envelopes in `event_updates`. Client rejection updates redact rejected-command payload
 forms and throwable stack; internal generated handlers retain full defensive
 context. Activation is by opaque ID. Definitions live in the configured Stand
 registry: the default registry uses the application storage factory, a builder
@@ -606,23 +615,21 @@ in memory. typeRegistry supplies the complete application schema lookup used by
 ThirdPartyContext. Commands, queries, and subscriptions continue through generated
 services and Buses; integration transport is not another public signal ingress API.
 
-The server root exports `External<T>` (a type-only alias), `HandlerOrigin`,
-`ThirdPartyContext`, `HandlerRegistryIngestor`, and `GeneratedRegistryDiscovery`.
-Generated registry data contracts remain on the `server/spi/handler-registry`
-SPI. The writer emits unversioned receiver records; retired versioned registries
-are rejected and must be regenerated. The canonical
-`External<T>` marker is recognized on a receptor's first parameter and produces
-external metadata; unmarked handlers are domestic. `EventDispatcher` retains
-the complete `messageSchemas()` set and may provide `externalEventSchemas()` as
-the external subset. EventBus and repository dispatch select handlers by the
-incoming `EventContext.external` flag, including per-handler filtering when a
-repository mixes origins for one event type. External command inputs are
-invalid; external events, rejections, and supported state subscriptions are
-valid. See the [server reference](../../packages/server/REFERENCE.md) for
-decorator and generated-registry details.
+A decorated Event subscriber receives matching Events emitted in an application
+Bounded Context. Across Bounded Contexts, the integration brokers exchange
+Events through the configured transport. A typed Entity-state subscriber
+declares the state it observes. Its broker requests the channel for that type;
+a server subscriber does not call the end-user subscription service.
+
+`External<T>` is a transparent type marker. Adding it to a handler parameter
+does not select a different Event source. The generated registry records the
+input schema and the handler's filter. A dispatcher can opt out of foreign
+Events with `takesEventsOfOtherContexts()`. The framework's integration
+publishers use this rule to keep incoming Events from circulating back to the
+transport. See the [server reference](../../packages/server/REFERENCE.md#integration-broker-and-event-origin).
 
 Standalone generated handlers extend one of `AbstractAssignee`,
-`AbstractCommander`, `AbstractEventReactor`, or `AbstractEventSubscriber`.
+`AbstractCommander`, `AbstractEventReactor`, or `AbstractSubscriber`.
 `AsyncCommandHandler` extends `AbstractAssignee` for Commands whose method may
 wait on remote work. Register it with `addAssignee()` and declare its method with
 `@Assign`. Dispatch registers the invocation and returns, allowing another
@@ -819,7 +826,7 @@ decorators to canonical metadata. Their unversioned `receivers` collection
 contains Entity records with entity type and state schema plus standalone
 receiver records matched to registered instances by exact constructor. Each
 record carries handler kind, method name, an `input` record with the
-first-parameter schema and origin, explicit one- or two-argument arity, and an
+first-parameter schema, explicit one- or two-argument arity, and an
 `outcomes` record separating normal returns from declared thrown rejections.
 Build-time analysis derives and
 validates command, event, and distinct rejection roles from generated
@@ -925,7 +932,6 @@ const registry: GeneratedHandlerRegistry = {
           methodName: "approve",
           input: {
             schema: ApproveProjectSchema,
-            origin: "domestic",
           },
           outcomes: {
             returned: [ScheduleProjectSchema],
@@ -1020,10 +1026,9 @@ policy. It reports deterministic registered event message full type names and
 frozen copy-safe metadata for event subscribers, event reactors, and event
 applications grouped by event type. Subscriber and reactor lookups preserve
 Spine fan-out semantics and do not reject multiple receivers for the same event
-type. Origin classification is retained in each handler record: unmarked
-handlers are domestic and canonical first-parameter `External<T>` handlers are
-external. The readiness view exposes the complete event schema set and the
-external subset used by the context's integration broker to request events.
+type. Matching uses the input type and predicate.
+The Bounded Context’s integration broker requests the Event types accepted
+from other Bounded Contexts and the state types observed by typed subscribers.
 This is a read-only view of handler registration; it does not invoke handlers,
 store events, or deliver messages.
 Bus exports include `CommandBus`, `CommandDispatcher`, `EventBus`, and

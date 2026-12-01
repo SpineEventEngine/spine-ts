@@ -235,11 +235,6 @@ export interface BuildHandlerInput {
   readonly schema: SchemaReference;
 
   /**
-   * Origin required for an Event input.
-   */
-  readonly origin: "domestic" | "external";
-
-  /**
    * Optional generated Event field filter.
    */
   readonly where?: BuildWhereOptions;
@@ -305,7 +300,6 @@ export type BuildHandlerDiagnosticCode =
   | "INVALID_SIGNAL_TYPE"
   | "INVALID_APP_QUERY_PAIR"
   | "INVALID_EXTERNAL_ORIGIN"
-  | "EXTERNAL_COMMAND_RECEIVER"
   | "INVALID_SUBSCRIBE_RETURN"
   | "INVALID_THROWS"
   | "INVALID_WHERE"
@@ -811,7 +805,6 @@ const HandlerSources = Object.freeze({
       method,
       returnedSchemas,
       declarations.thrown,
-      origin.value,
       declarations.where,
     );
   },
@@ -888,7 +881,6 @@ const HandlerSources = Object.freeze({
    * @param handler The recognized handler decorator.
    * @param method The handler method name.
    * @param node The syntax node being inspected.
-   * @param origin Whether the input is domestic or external.
    * @param returnedSchemas The generated schemas emitted by the handler.
    * @param signal The resolved input schema and signal kind.
    * @param thrownSchemas The rejection schemas declared by the handler.
@@ -902,13 +894,12 @@ const HandlerSources = Object.freeze({
     method: string,
     returnedSchemas: readonly SchemaReference[],
     thrownSchemas: readonly SchemaReference[],
-    origin: "domestic" | "external",
     where: BuildWhereOptions | undefined,
   ): BuildHandlerRecord {
     return {
       kind: HandlerSources.handlerKind(handler.name, signal.kind),
       methodName: method,
-      input: { schema: signal.reference, origin, ...(where === undefined ? {} : { where }) },
+      input: { schema: signal.reference, ...(where === undefined ? {} : { where }) },
       outcomes: { returned: returnedSchemas, thrown: thrownSchemas },
       parameterCount: node.parameters.length as GeneratedHandlerParameterCount,
     };
@@ -1712,17 +1703,6 @@ const HandlerSources = Object.freeze({
     if (origin === undefined) return true;
     const signal = HandlerSources.schemaUseFromType(origin.type, scope.imports);
     if (signal !== undefined && HandlerSources.acceptsSignalKind(decorator, signal.kind)) {
-      if (origin.value === "external" && signal.kind === "command") {
-        HandlerTypes.pushDiagnostic(
-          scope,
-          "EXTERNAL_COMMAND_RECEIVER",
-          node.parameters[0]?.type ?? node,
-          "Command receivers cannot declare External<Command>.",
-          className,
-          method,
-        );
-        return true;
-      }
       return false;
     }
     HandlerTypes.pushDiagnostic(

@@ -23,6 +23,11 @@ import {
   type CommandAcknowledgement,
   type ClientRequest,
   type Subscription,
+  type ObservationHandle,
+  type ObservationOptions,
+  type PostAndObserveResult,
+  type PostAndObserveOptions,
+  type Receptor,
   type CreateSubscriptionOptions,
   type PostAndSubscribeOptions,
   type PostAndSubscribeResult,
@@ -1135,15 +1140,94 @@ class Request implements BlackBoxScope {
     schema: Schema,
     message: MessageShape<Schema>,
     options: PostAndSubscribeOptions,
-  ): Promise<PostAndSubscribeResult> {
+  ): Promise<PostAndSubscribeResult>;
+
+  /**
+   * Observes all callbacks before posting a Command and tracks their shared handle.
+   *
+   * @typeParam Schema The Command schema.
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param receptors The Event and state callbacks.
+   * @param options The cancellation and timing settings.
+   * @returns Admission and the tracked observation on acceptance.
+   */
+  async postAndSubscribe<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    receptors: readonly Receptor[],
+    options?: PostAndObserveOptions,
+  ): Promise<PostAndObserveResult>;
+
+  /**
+   * Sends the requested targets to the actor's client and tracks the accepted handle.
+   *
+   * @typeParam Schema The Command schema.
+   * @param schema The generated Command schema.
+   * @param message The Command payload.
+   * @param targets The callbacks or selected Event types.
+   * @param settings Options for callback observation.
+   * @returns The posting acknowledgement and any continuing observation.
+   */
+  async postAndSubscribe<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    message: MessageShape<Schema>,
+    targets: readonly Receptor[] | PostAndSubscribeOptions,
+    settings: PostAndObserveOptions = {},
+  ): Promise<PostAndObserveResult | PostAndSubscribeResult> {
     this.#internals.assertOpen();
-    const timeout = this.#trackedTimeout(options.onFirstUpdateTimeout);
+    if (Array.isArray(targets)) {
+      const watches = this.#trackedTimeout<ObservationHandle>(
+        settings.onFirstUpdateTimeout,
+        (handle) => this.#trackObservation(handle),
+      );
+      const options = watches.notify
+        ? { ...settings, onFirstUpdateTimeout: watches.notify }
+        : settings;
+      return this.#postTracked(
+        this.#request.postAndSubscribe(schema, message, targets, options),
+        watches,
+      );
+    }
+    const options = targets as PostAndSubscribeOptions;
+    const timeout = this.#trackedTimeout(options.onFirstUpdateTimeout, (handle) =>
+      this.#trackSubscription(handle),
+    );
+    const forwarded = timeout.notify
+      ? { ...options, onFirstUpdateTimeout: timeout.notify }
+      : options;
+    return this.#postTracked(this.#request.postAndSubscribe(schema, message, forwarded), timeout);
+  }
+
+  /**
+   * Removes pending tracking on failure and exposes a stable handle after acceptance.
+   *
+   * @typeParam Handle The subscription or callback observation returned by the client.
+   * @param posting The pending client operation.
+   * @param timeout Tracking shared with the first-update callback.
+   * @returns The refused acknowledgement or a tracked accepted handle.
+   */
+  async #postTracked<Handle extends ObservationHandle>(
+    posting: Promise<PostAndSubscribeResult<Handle>>,
+    timeout: {
+      /**
+       * Registers a handle with the current test.
+       *
+       * @param handle The underlying client handle.
+       * @returns The tracked handle exposed to test code.
+       */
+      track(handle: Handle): Handle;
+
+      /**
+       * Cancels any handle already passed to the timeout callback.
+       *
+       * @returns Completion of cleanup.
+       */
+      release(): Promise<void>;
+    },
+  ) {
     try {
-      const forwarded =
-        timeout.notify === undefined
-          ? options
-          : { ...options, onFirstUpdateTimeout: timeout.notify };
-      const result = await this.#request.postAndSubscribe(schema, message, forwarded);
+      const result = await posting;
       if (result.kind === "refused") {
         await timeout.release().catch(() => undefined);
         return result;
@@ -1246,17 +1330,43 @@ class Request implements BlackBoxScope {
   ): Promise<Subscription>;
 
   /**
+   * Registers one inactive observation with decoded Event and Entity state callbacks.
+   *
+   * @param receptors The callbacks for matching targets.
+   * @param options The cancellation and activation options.
+   * @returns The tracked observation.
+   */
+  async createSubscription(
+    receptors: readonly Receptor[],
+    options?: ObservationOptions,
+  ): Promise<ObservationHandle>;
+
+  /**
    * Creates and tracks a topic or schema-list subscription.
    * @param topicOrSchemas The topic or selected Event schemas.
    * @param options The subscription settings.
    * @returns The tracked inactive subscription.
    */
   async createSubscription(
-    topicOrSchemas: Topic | readonly GenMessage<Message>[],
-    options: CreateSubscriptionOptions,
-  ): Promise<Subscription> {
+    topicOrSchemas: Topic | readonly GenMessage<Message>[] | readonly Receptor[],
+    options?: CreateSubscriptionOptions | ObservationOptions,
+  ): Promise<ObservationHandle | Subscription> {
     this.#internals.assertOpen();
-    const timeout = this.#trackedTimeout(options.onFirstUpdateTimeout);
+    if (options === undefined || !("kind" in options)) {
+      const timeout = this.#trackedTimeout<ObservationHandle>(
+        options?.onFirstUpdateTimeout,
+        (handle) => this.#trackObservation(handle),
+      );
+      const forwarded = timeout.notify
+        ? { ...options, onFirstUpdateTimeout: timeout.notify }
+        : options;
+      return timeout.track(
+        await this.#request.createSubscription(topicOrSchemas as readonly Receptor[], forwarded),
+      );
+    }
+    const timeout = this.#trackedTimeout(options.onFirstUpdateTimeout, (handle) =>
+      this.#trackSubscription(handle),
+    );
     const forwarded =
       timeout.notify === undefined ? options : { ...options, onFirstUpdateTimeout: timeout.notify };
     const subscription = Array.isArray(topicOrSchemas)
@@ -1270,13 +1380,18 @@ class Request implements BlackBoxScope {
 
   /**
    * Routes first-update notices through the same tracked handle returned to callers.
+   * @typeParam Handle The shared subscription or observation handle.
    * @param callback Optional application notice callback.
+   * @param wrap Registers the handle for cleanup.
    * @returns Stable tracking and callback functions for one logical stream.
    */
-  #trackedTimeout(callback: ((subscription: Subscription) => void | Promise<void>) | undefined) {
-    let tracked: Subscription | undefined;
-    const track = (subscription: Subscription): Subscription => {
-      tracked ??= this.#trackSubscription(subscription);
+  #trackedTimeout<Handle extends ObservationHandle>(
+    callback: ((subscription: Handle) => void | Promise<void>) | undefined,
+    wrap: (subscription: Handle) => Handle,
+  ) {
+    let tracked: Handle | undefined;
+    const track = (subscription: Handle): Handle => {
+      tracked ??= wrap(subscription);
       return tracked;
     };
     return {
@@ -1284,11 +1399,24 @@ class Request implements BlackBoxScope {
       notify:
         callback === undefined
           ? undefined
-          : (subscription: Subscription) => callback(track(subscription)),
+          : (subscription: Handle) => callback(track(subscription)),
       release: async () => {
         await tracked?.cancel();
       },
     };
+  }
+
+  /**
+   * Observes cancellation and lifecycle completion for a callback-only observation.
+   *
+   * @param handle The active or pending observation.
+   * @returns The observation registered with this BlackBox.
+   */
+  #trackObservation(handle: ObservationHandle): ObservationHandle {
+    const tracked = new TrackedObservation(handle, () => {
+      this.#internals.onRelease(tracked);
+    });
+    return this.#internals.track(tracked);
   }
 
   /**
@@ -1307,8 +1435,8 @@ class Request implements BlackBoxScope {
 /**
  * Tracks stream completion and cancellation for BlackBox cleanup.
  */
-class TrackedSubscription implements Subscription {
-  readonly #handle: Subscription;
+class TrackedObservation implements ObservationHandle {
+  readonly #handle: ObservationHandle;
 
   readonly #onRelease: () => void;
 
@@ -1322,18 +1450,9 @@ class TrackedSubscription implements Subscription {
    * @param handle The cancelable handle to track.
    * @param onRelease The callback removing a completed handle from cleanup tracking.
    */
-  constructor(handle: Subscription, onRelease: () => void) {
+  constructor(handle: ObservationHandle, onRelease: () => void) {
     this.#handle = handle;
     this.#onRelease = onRelease;
-  }
-
-  /**
-   * Wraps live updates so terminal iteration releases cleanup tracking.
-   *
-   * @returns An iterable of live updates and authoritative recovery values.
-   */
-  get updates(): AsyncIterable<import("@spine-event-engine/client-node").SubscriptionDelivery> {
-    return this.trackStream(this.#handle.updates);
   }
 
   /**
@@ -1378,49 +1497,45 @@ class TrackedSubscription implements Subscription {
    * @param source The subscription stream whose terminal iteration releases tracking.
    * @returns An iterable that releases tracking on terminal iteration.
    */
-  private trackStream<Value>(source: AsyncIterable<Value>): AsyncIterable<Value> {
-    const onRelease = () => {
-      this.release();
-    };
-    const onCancel = () => this.cancel();
+  protected trackStream<Value>(source: AsyncIterable<Value>): AsyncIterable<Value> {
+    return { [Symbol.asyncIterator]: () => this.trackIterator(source[Symbol.asyncIterator]()) };
+  }
+
+  /**
+   * Removes the handle when its iterator completes and cancels early iteration.
+   *
+   * @typeParam Value The yielded update or lifecycle notice.
+   * @param iterator The iterator started by the caller.
+   * @returns The iterator with test cleanup attached.
+   */
+  private trackIterator<Value>(iterator: AsyncIterator<Value>): AsyncIterator<Value> {
     return {
-      /**
-       * Returns an iterator that releases subscription tracking when it terminates.
-       *
-       * @returns An iterator that releases tracking when it terminates.
-       */
-      [Symbol.asyncIterator](): AsyncIterator<Value> {
-        const iterator = source[Symbol.asyncIterator]();
-        return {
-          next: async () => {
-            try {
-              const result = await iterator.next();
-              if (result.done) onRelease();
-              return result;
-            } catch (error) {
-              onRelease();
-              throw error;
-            }
-          },
-          return: async (value) => {
-            try {
-              await onCancel();
-              const returned = await iterator.return?.(value);
-              return returned ?? { done: true, value: undefined };
-            } finally {
-              onRelease();
-            }
-          },
-          throw: async (error) => {
-            try {
-              await onCancel();
-              if (iterator.throw === undefined) throw error;
-              return await iterator.throw(error);
-            } finally {
-              onRelease();
-            }
-          },
-        };
+      next: async () => {
+        try {
+          const result = await iterator.next();
+          if (result.done) this.release();
+          return result;
+        } catch (error) {
+          this.release();
+          throw error;
+        }
+      },
+      return: async (value) => {
+        try {
+          await this.cancel();
+          return (await iterator.return?.(value)) ?? { done: true, value: undefined };
+        } finally {
+          this.release();
+        }
+      },
+      throw: async (error) => {
+        try {
+          await this.cancel();
+          if (!iterator.throw) throw error;
+          return await iterator.throw(error);
+        } finally {
+          this.release();
+        }
       },
     };
   }
@@ -1432,6 +1547,33 @@ class TrackedSubscription implements Subscription {
     if (this.#released) return;
     this.#released = true;
     this.#onRelease();
+  }
+}
+
+/**
+ * Adds the raw update iterator to the common tracked observation.
+ */
+class TrackedSubscription extends TrackedObservation implements Subscription {
+  readonly #subscription: Subscription;
+
+  /**
+   * Wraps a raw client subscription.
+   *
+   * @param handle The raw handle returned by the client.
+   * @param onRelease Removes a terminal handle from the BlackBox.
+   */
+  constructor(handle: Subscription, onRelease: () => void) {
+    super(handle, onRelease);
+    this.#subscription = handle;
+  }
+
+  /**
+   * Wraps live updates so terminal iteration releases cleanup tracking.
+   *
+   * @returns An iterable of live updates and authoritative recovery values.
+   */
+  get updates(): AsyncIterable<import("@spine-event-engine/client-node").SubscriptionDelivery> {
+    return this.trackStream(this.#subscription.updates);
   }
 }
 

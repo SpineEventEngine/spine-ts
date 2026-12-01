@@ -308,6 +308,7 @@ export {
   type WhereOptions,
 } from "./handler/handler-decorators.js";
 
+// eslint-disable-next-line @typescript-eslint/no-deprecated -- The public marker is deprecated at its declaration.
 export type { External } from "./handler/external.js";
 
 export {
@@ -316,6 +317,7 @@ export {
   AbstractCommander,
   AbstractEventReactor,
   AbstractEventSubscriber,
+  AbstractSubscriber,
 } from "./handler/standalone.js";
 
 export {

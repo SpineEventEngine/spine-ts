@@ -285,10 +285,12 @@ it
       );
       const topic = create(TopicSchema, {
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(ProjectStateSchema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(ProjectStateSchema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: create(ActorContextSchema, {
           tenantId: tenantA,
           actor: create(UserIdSchema, { value: "native-subscriber" }),

@@ -12,11 +12,22 @@
  * the License.
  */
 
-import { equals } from "@bufbuild/protobuf";
+import { equals, ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
+import {
+  BoolValueSchema,
+  BytesValueSchema,
+  DoubleValueSchema,
+  FloatValueSchema,
+  Int32ValueSchema,
+  Int64ValueSchema,
+  StringValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+} from "@bufbuild/protobuf/wkt";
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
-import { OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
+import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { EventIdSchema, OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
   Filter_Operator,
@@ -34,15 +45,27 @@ import {
 export class EventOriginFilters {
   /**
    * Validates one Event filter tree before remote attachment.
+   *
    * @param filters The target filter criteria.
+   * @param schema The registered Event payload schema when payload fields are filtered.
    * @returns A predicate for one domain Event.
    */
-  static compile(filters: TargetFilters): (event: Event) => boolean {
-    if (filters.idFilter !== undefined || filters.filter.length === 0)
-      throw this.#invalid("Event filters require a nonempty field filter without id_filter.");
+  static compile(filters: TargetFilters, schema?: MessageSchema): (event: Event) => boolean {
+    const ids = filters.idFilter?.id.map((value) => {
+      const id = AnyPacker.tryUnpack(value, EventIdSchema);
+      if (id === undefined) throw this.#invalid("Event id_filter must pack spine.core.EventId.");
+      return id.value;
+    });
+    if (ids?.length === 0) throw this.#invalid("Event id_filter requires at least one EventId.");
+    if ((ids?.length ?? 0) === 0 && filters.filter.length === 0)
+      throw this.#invalid("Event filters require a nonempty field or ID filter.");
     const count = { composites: 0, leaves: 0 };
-    const predicates = filters.filter.map((filter) => this.#compileComposite(filter, 1, count));
-    return (event) => predicates.every((predicate) => predicate(event));
+    const predicates = filters.filter.map((filter) =>
+      this.#compileComposite(filter, 1, count, schema),
+    );
+    return (event) =>
+      (ids === undefined || ids.includes(event.id?.value ?? "")) &&
+      predicates.every((predicate) => predicate(event));
   }
 
   /**
@@ -56,6 +79,7 @@ export class EventOriginFilters {
     filter: CompositeFilter,
     depth: number,
     count: { composites: number; leaves: number },
+    schema?: MessageSchema,
   ): (event: Event) => boolean {
     count.composites++;
     if (
@@ -69,9 +93,9 @@ export class EventOriginFilters {
       filter.operator !== CompositeFilter_CompositeOperator.EITHER
     )
       throw this.#invalid("Event filter composite operator is unsupported.");
-    const leaves = filter.filter.map((simple) => this.#compileLeaf(simple, count));
+    const leaves = filter.filter.map((simple) => this.#compileLeaf(simple, count, schema));
     const nested = filter.compositeFilter.map((child) =>
-      this.#compileComposite(child, depth + 1, count),
+      this.#compileComposite(child, depth + 1, count, schema),
     );
     const predicates = [...leaves, ...nested];
     return filter.operator === CompositeFilter_CompositeOperator.ALL
@@ -88,17 +112,14 @@ export class EventOriginFilters {
   static #compileLeaf(
     filter: Filter,
     count: { composites: number; leaves: number },
+    schema?: MessageSchema,
   ): (event: Event) => boolean {
     count.leaves++;
     const path = filter.fieldPath?.fieldName ?? [];
-    if (
-      count.leaves > 16 ||
-      path.length !== 2 ||
-      path[0] !== "context" ||
-      path[1] !== "past_message" ||
-      filter.operator !== Filter_Operator.EQUAL
-    )
-      throw this.#invalid("Event filters support only context.past_message EQUAL Origin.");
+    if (count.leaves > 16 || filter.operator !== Filter_Operator.EQUAL)
+      throw this.#invalid("Event filters require supported EQUAL criteria.");
+    if (path.length !== 2 || path[0] !== "context" || path[1] !== "past_message")
+      return this.#compilePayload(filter, path, schema);
     if (filter.value?.typeUrl !== TypeUrls.derive(OriginSchema))
       throw this.#invalid("Event origin filter must pack spine.core.Origin.");
     let expected: Origin;
@@ -117,6 +138,140 @@ export class EventOriginFilters {
         equals(OriginSchema, origin.value, expected)
       );
     };
+  }
+
+  /**
+   * Compiles equality against a field of the generated Event payload.
+   * @param filter Requested equality criterion.
+   * @param path Proto field names relative to the payload.
+   * @param schema Registered Event payload schema.
+   * @returns Predicate on a domain Event envelope.
+   */
+  static #compilePayload(
+    filter: Filter,
+    path: readonly string[],
+    schema?: MessageSchema,
+  ): (event: Event) => boolean {
+    if (schema === undefined || path.length === 0)
+      throw this.#invalid("Event filters support only context.past_message EQUAL Origin.");
+    const { field, local } = this.#resolvePayloadPath(schema, path);
+    const expected = this.#decodePayloadValue(field, filter);
+    return (event) => this.#matchesPayload(event, schema, field, local, expected);
+  }
+
+  /**
+   * Resolves Proto names to generated field names and the final descriptor.
+   * @param schema Registered Event payload schema.
+   * @param path Proto field names relative to the payload.
+   * @returns Resolved descriptor and generated access path.
+   */
+  static #resolvePayloadPath(
+    schema: MessageSchema,
+    path: readonly string[],
+  ): {
+    field: DescField;
+    local: readonly string[];
+  } {
+    let current = schema;
+    const local: string[] = [];
+    let field: DescField | undefined;
+    for (const [index, name] of path.entries()) {
+      field = current.fields.find((candidate) => candidate.name === name);
+      if (field === undefined) throw this.#invalid(`Unknown Event payload field ${name}.`);
+      local.push(field.localName);
+      if (index < path.length - 1) {
+        if (field.fieldKind !== "message")
+          throw this.#invalid("Event payload filter path crosses a non-message field.");
+        current = field.message as MessageSchema;
+      }
+    }
+    if (field === undefined) throw this.#invalid("Event payload filter path is required.");
+    return { field, local };
+  }
+
+  /**
+   * Decodes the comparison value using the declared payload field type.
+   * @param field Final payload field descriptor.
+   * @param filter Requested equality criterion.
+   * @returns Typed expected value.
+   */
+  static #decodePayloadValue(field: DescField, filter: Filter): unknown {
+    if (filter.value === undefined) throw this.#invalid("Event payload filter value is required.");
+    const valueSchema = this.#valueSchema(field);
+    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrls.derive(valueSchema))
+      throw this.#invalid("Event payload filter value has the wrong type.");
+    const unpacked = AnyPacker.tryUnpack(filter.value, valueSchema);
+    if (unpacked === undefined) throw this.#invalid("Event payload filter value is malformed.");
+    return field.fieldKind === "message"
+      ? unpacked
+      : (unpacked as Message & { value: unknown }).value;
+  }
+
+  /**
+   * Compares one Event payload with a resolved typed field value.
+   * @param event Candidate Event envelope.
+   * @param schema Registered payload schema.
+   * @param field Final payload field descriptor.
+   * @param local Generated field path.
+   * @param expected Typed comparison value.
+   * @returns Whether this Event matches.
+   */
+  static #matchesPayload(
+    event: Event,
+    schema: MessageSchema,
+    field: DescField,
+    local: readonly string[],
+    expected: unknown,
+  ): boolean {
+    const payload = event.message && AnyPacker.tryUnpack(event.message, schema);
+    if (payload === undefined) return false;
+    let actual: unknown = payload;
+    for (const name of local) {
+      if (typeof actual !== "object" || actual === null) return false;
+      actual = Reflect.get(actual, name);
+    }
+    if (field.fieldKind === "message")
+      return actual !== undefined && equals(field.message, actual as Message, expected as Message);
+    if (actual instanceof Uint8Array && expected instanceof Uint8Array)
+      return (
+        actual.length === expected.length && actual.every((byte, index) => byte === expected[index])
+      );
+    return Object.is(actual, expected);
+  }
+
+  /**
+   * Finds the Any payload schema for one supported field value.
+   * @param field Generated payload field descriptor.
+   * @returns A generated message or scalar wrapper schema.
+   */
+  static #valueSchema(field: DescField): MessageSchema | undefined {
+    if (field.fieldKind === "message") return field.message as MessageSchema;
+    if (field.fieldKind === "enum") return Int32ValueSchema;
+    if (field.fieldKind !== "scalar") return undefined;
+    switch (field.scalar) {
+      case ScalarType.STRING:
+        return StringValueSchema;
+      case ScalarType.BOOL:
+        return BoolValueSchema;
+      case ScalarType.BYTES:
+        return BytesValueSchema;
+      case ScalarType.DOUBLE:
+        return DoubleValueSchema;
+      case ScalarType.FLOAT:
+        return FloatValueSchema;
+      case ScalarType.INT64:
+      case ScalarType.SINT64:
+      case ScalarType.SFIXED64:
+        return Int64ValueSchema;
+      case ScalarType.UINT64:
+      case ScalarType.FIXED64:
+        return UInt64ValueSchema;
+      case ScalarType.UINT32:
+      case ScalarType.FIXED32:
+        return UInt32ValueSchema;
+      default:
+        return Int32ValueSchema;
+    }
   }
 
   /**

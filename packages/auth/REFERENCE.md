@@ -19,6 +19,17 @@ Origin, as in Spine JVM. Authorization and context resolution receive isolated
 request views; changes to those views cannot change the forwarded Command.
 Read and subscription Topic requests still receive the resolver's context.
 
+## Authorization of a grouped Topic
+
+A client can observe an Event and a Projection through one subscription.
+For example, a request to watch `MessagePosted` and a private board must pass
+both visibility checks. The gateway calls the policy for each target, with
+a separate view of the Topic containing that target. The target is available
+as `request.targets[0]` when `request.kind === "subscribe"`. If the policy
+denies the board, the gateway rejects the entire request before opening a
+backend subscription. Once authorized, the targets travel together in their
+original order. Updates carry the matching zero-based `targetIndex`.
+
 ## Dynamic subscription membership
 
 A standalone browser Gateway uses one complete membership owner for commands,

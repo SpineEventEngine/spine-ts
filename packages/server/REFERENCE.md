@@ -42,7 +42,7 @@ versioned registries are rejected and must be regenerated.
 ## Standalone handlers
 
 Generated standalone handlers extend `AbstractAssignee`, `AbstractCommander`,
-`AbstractEventReactor`, or `AbstractEventSubscriber`. Register instances with
+`AbstractEventReactor`, or `AbstractSubscriber`. Register instances with
 `addAssignee()`, `addCommandDispatcher()`, or `addEventDispatcher()` as their
 role requires, then use `build()` to load generated receiver metadata and
 match the exact constructor. Assignees consume Commands and produce Events;
@@ -190,17 +190,28 @@ withdrawal. The event exchange uses one logical channel per event message type
 and retains the original Event ID and complete Event. Self-origin and paired
 domain/System Context messages are ignored.
 
-`External<T>` is exported as a transparent type alias (`type External<T> = T`)
-and has no runtime value or brand. The build-time handler analyzer recognizes
-the canonical server declaration only when it is the direct first receptor
-parameter. Missing markers mean `domestic`; a valid marker means `external`.
-External commands are rejected, while external event/rejection handlers and
-the supported state-subscription path are filtered by `EventContext.external`.
-Repository selection applies the filter per handler, including mixed-origin
-repositories. This is also the loop rule: domestic publication and origin
-filtering prevent self-origin and paired-context traffic; no hop count, origin
-ledger, Inbox, retry, replay, deduplication, cursor, fencing, or election is
-added.
+`External<T>` is a deprecated transparent type alias with no dispatch effect.
+The generated handler registry records an input schema without an origin field.
+Ordinary Event receptors take matching Events from every Bounded Context.
+`AbstractSubscriber`, Entity instances, and custom `EventDispatcher` values can
+return `false` from `takesEventsOfOtherContexts()` for local-only intake. The
+broker suppresses publication of imported Events and ignores self-origin and
+paired System Context frames. It adds no hop count, origin ledger, Inbox,
+retry, replay, deduplication, cursor, fencing, or election.
+
+An Entity state subscription advertises its state type. State updates travel as
+`EntityStateChanged` Events on state-type channels and enter the consumer's
+System Event Bus. A broad `EntityStateChanged` dispatcher uses the Event channel
+instead; typed state subscribers filter imported updates by their state type.
+During `Application.build()`, the server resolves each typed state subscription
+against assembled Entity targets. If the default private integration transport
+has no source for a state type, build fails and names the receiving Bounded
+Context and state type. A configured transport can receive from another
+deployment, so the server logs the unresolved local source with those details
+and continues listening. A source Entity must declare `SUBSCRIBE` or `FULL`
+visibility for typed state delivery. Build rejects a typed subscription to an
+assembled `NONE` or `QUERY` source, and the broker publishes typed updates only
+from eligible sources.
 
 Incoming broker frames must contain a valid `ExternalMessage` wrapper and a
 complete `Event`. The server unpacks and validates the event, obtains the
@@ -716,7 +727,7 @@ const registry: GeneratedHandlerRegistry = {
         {
           kind: "command-substitution",
           methodName: "approve",
-          input: { schema: ApproveProjectSchema, origin: "domestic" },
+          input: { schema: ApproveProjectSchema },
           outcomes: { returned: [ScheduleProjectSchema], thrown: [] },
           parameterCount: 2,
         },

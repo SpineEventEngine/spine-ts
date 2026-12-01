@@ -2153,20 +2153,22 @@ function createOpenTaskCountQuery(openTaskCount: number) {
 function createTaskListTopic(id?: string) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: "topic-task-list" }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(TaskListSchema),
-      criterion:
-        id === undefined
-          ? { case: "includeAll", value: true }
-          : {
-              case: "filters",
-              value: create(TargetFiltersSchema, {
-                idFilter: {
-                  id: [AnyPacker.pack(TaskListIdSchema, create(TaskListIdSchema, { value: id }))],
-                },
-              }),
-            },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(TaskListSchema),
+        criterion:
+          id === undefined
+            ? { case: "includeAll", value: true }
+            : {
+                case: "filters",
+                value: create(TargetFiltersSchema, {
+                  idFilter: {
+                    id: [AnyPacker.pack(TaskListIdSchema, create(TaskListIdSchema, { value: id }))],
+                  },
+                }),
+              },
+      }),
+    ],
     context: createActorContext(),
   });
 }
@@ -2174,8 +2176,7 @@ function createTaskListTopic(id?: string) {
 function taskListSubscriptionOptions(id?: string) {
   return {
     kind: "entity" as const,
-    authoritativeQuery: () =>
-      id === undefined ? createTaskListQuery() : createTaskListIdQuery(id),
+    queryOnReconnect: () => (id === undefined ? createTaskListQuery() : createTaskListIdQuery(id)),
   };
 }
 
@@ -2189,10 +2190,12 @@ function createTaskRejectionTopic(
 ) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `topic-${TypeUrls.derive(schema)}` }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(schema),
-      criterion: { case: "includeAll", value: true },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(schema),
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
     context: createActorContext(),
   });
 }

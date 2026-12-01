@@ -79,10 +79,18 @@ your application needs to know the processing outcome.
 ## Receive Events and rejections after a Command
 
 The returned request also provides `postAndSubscribe(schema, command, options)`.
-It activates every selected Event/rejection subscription, posts once, then
+It activates one Topic for all selected Event/rejection targets, posts once, then
 returns an accepted/refused result. On acceptance, consume the returned
 subscription's continuing `updates` stream. Several types may be selected;
 receiving one update does not close the subscription.
+
+For decoded callbacks, import `event`, `state`, and `eq` from this package.
+Pass the configured targets to `request.createSubscription([targets])` or
+`request.postAndSubscribe(CommandSchema, command, [targets])`. The callback
+handle exposes activation, cancellation, and lifecycle notices. It has no raw
+update stream. Entity state callbacks receive current states after reconnect
+through `onResynchronization`; Event callbacks can receive a possible gap notice
+through the lifecycle stream.
 
 `activationTimeoutMs` and `firstUpdateTimeoutMs` are optional, with no defaults.
 The first-update callback is named `onFirstUpdateTimeout`; it notifies once and

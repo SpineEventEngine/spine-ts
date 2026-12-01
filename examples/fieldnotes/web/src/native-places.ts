@@ -95,9 +95,9 @@ export class FieldnotesNativePlaces {
     const subscription = await this.#request.createSubscription(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: `t-${crypto.randomUUID()}` }),
-        target,
+        target: [target],
       }),
-      { kind: "entity", authoritativeQuery: () => query },
+      { kind: "entity", queryOnReconnect: () => query },
     );
     this.#subscription = subscription;
     void this.updates(subscription);
@@ -152,7 +152,7 @@ export class FieldnotesNativePlaces {
     if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
     const response = await this.#request.send(
       query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build(),
-      { signal },
+      { abortOn: signal },
     );
     return response.message.map((entry) => {
       const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);

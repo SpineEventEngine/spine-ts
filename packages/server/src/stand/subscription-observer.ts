@@ -127,6 +127,7 @@ export class SubscriptionObservers {
    * @param subscription Defines the event target and tenant filter.
    * @param domainEventBus Delivers accepted domain events.
    * @param onUpdate Receives the rendered client update.
+   * @param targetIndex Index of this target in the canonical Topic.
    * @returns Returns an attachment when the target is valid.
    * @internal
    */
@@ -134,13 +135,15 @@ export class SubscriptionObservers {
     subscription: Subscription,
     domainEventBus: EventBus | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex = 0,
   ): EventSubscription | undefined {
-    const typeUrl = subscription.topic?.target?.type;
+    const target = subscription.topic?.target[targetIndex];
+    const typeUrl = target?.type;
     if (typeUrl === undefined || typeUrl.length === 0 || domainEventBus === undefined)
       return undefined;
-    const criterion = subscription.topic?.target?.criterion;
+    const criterion = target?.criterion;
     const matches = criterion?.case === "filters"
-      ? EventOriginFilters.compile(criterion.value)
+      ? EventOriginFilters.compile(criterion.value, eventBusAccess.schema(domainEventBus, typeUrl))
       : undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
     return eventBusAccess.subscribe(domainEventBus, typeUrl, {
@@ -148,13 +151,14 @@ export class SubscriptionObservers {
        * Applies tenant and origin filters to a domain Event, then forwards its rendered subscription update.
        */
       onEvent(event) {
+        if (event.context?.external === true) return;
         if (
           tenantId !== undefined &&
           !SubscriptionObservers.#sameTenant(SubscriptionObservers.#eventTenant(event), tenantId)
         )
           return;
         if (matches !== undefined && !matches(event)) return;
-        onUpdate(SubscriptionObservers.#createEventUpdate(subscription, event));
+        onUpdate(SubscriptionObservers.#createEventUpdate(subscription, event, targetIndex));
       },
     });
   }
@@ -166,6 +170,7 @@ export class SubscriptionObservers {
    * @param state Supplies registered entity-state metadata.
    * @param systemEventBus Delivers Entity state and lifecycle System events.
    * @param onUpdate Receives the rendered client update.
+   * @param targetIndex Index of this target in the canonical Topic.
    * @returns Returns an attachment when the System bus is available.
    * @internal
    */
@@ -174,88 +179,132 @@ export class SubscriptionObservers {
     state: StandObservedState,
     systemEventBus: EventBus | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex = 0,
   ): EventSubscription | undefined {
     if (systemEventBus === undefined) return undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
-    const render = SubscriptionObservers.#createStateRenderer(subscription, state);
-    const subscriptions = [
-      eventBusAccess.subscribe(
-        systemEventBus,
-        TypeUrls.derive(EntityLog.EntityStateChangedSchema),
-        {
-          /**
-           * Converts a matching EntityStateChanged System Event into a rendered state subscription update.
-           */
-          onEvent(event) {
-            const update = SubscriptionObservers.#stateChangeUpdate(event, state, tenantId);
-            if (update !== undefined) {
-              const rendered = render(update);
-              if (rendered !== undefined) onUpdate(rendered);
-            }
-          },
-        },
-      ),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityArchivedSchema), {
-        /**
-         * Handles an EntityArchived System Event by emitting removal when the prior state matched.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleRemoval(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityArchivedSchema,
-            subscription,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityDeletedSchema), {
-        /**
-         * Handles an EntityDeleted System Event by emitting removal when the prior state matched.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleRemoval(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityDeletedSchema,
-            subscription,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityUnarchivedSchema), {
-        /**
-         * Handles an EntityUnarchived System Event by rendering the restored current state when it matches.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleState(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityUnarchivedSchema,
-            render,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityRestoredSchema), {
-        /**
-         * Handles an EntityRestored System Event by rendering the restored current state when it matches.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleState(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityRestoredSchema,
-            render,
-            onUpdate,
-          );
-        },
-      }),
-    ];
+    const render = SubscriptionObservers.#createStateRenderer(subscription, state, targetIndex);
+    const subscriptions = [this.#observeChange(systemEventBus, state, tenantId, render, onUpdate)];
+    for (const schema of [EntityLog.EntityArchivedSchema, EntityLog.EntityDeletedSchema])
+      subscriptions.push(
+        this.#observeRemoval(
+          systemEventBus,
+          schema,
+          subscription,
+          state,
+          tenantId,
+          onUpdate,
+          targetIndex,
+        ),
+      );
+    for (const schema of [EntityLog.EntityUnarchivedSchema, EntityLog.EntityRestoredSchema])
+      subscriptions.push(
+        this.#observeRestoration(systemEventBus, schema, state, tenantId, render, onUpdate),
+      );
+    return this.#groupStateSubscriptions(subscriptions);
+  }
+
+  /**
+   * Attaches a state-change observer to the System bus.
+   * @param bus Paired System bus.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param render Target-specific update renderer.
+   * @param onUpdate Receives rendered updates.
+   * @returns Attached Event subscription.
+   */
+  static #observeChange(
+    bus: EventBus,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    render: (update: StandUpdate) => SubscriptionUpdate | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(EntityLog.EntityStateChangedSchema), {
+      /**
+       * Converts a matching state change into one target update.
+       */
+      onEvent(event) {
+        const update = SubscriptionObservers.#stateChangeUpdate(event, state, tenantId);
+        if (update === undefined) return;
+        const rendered = render(update);
+        if (rendered !== undefined) onUpdate(rendered);
+      },
+    });
+  }
+
+  /**
+   * Attaches an archive or delete observer to the System bus.
+   * @param bus Paired System bus.
+   * @param schema Lifecycle Event payload schema.
+   * @param subscription Canonical subscription.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param onUpdate Receives rendered updates.
+   * @param targetIndex Index of this target.
+   * @returns Attached Event subscription.
+   */
+  static #observeRemoval(
+    bus: EventBus,
+    schema: MessageSchema,
+    subscription: Subscription,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+      /**
+       * Emits a removal when the previous state matched this target.
+       */
+      onEvent(event) {
+        SubscriptionObservers.#lifecycleRemoval(
+          event,
+          state,
+          tenantId,
+          schema,
+          subscription,
+          onUpdate,
+          targetIndex,
+        );
+      },
+    });
+  }
+
+  /**
+   * Attaches an unarchive or restore observer to the System bus.
+   * @param bus Paired System bus.
+   * @param schema Lifecycle Event payload schema.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param render Target-specific update renderer.
+   * @param onUpdate Receives rendered updates.
+   * @returns Attached Event subscription.
+   */
+  static #observeRestoration(
+    bus: EventBus,
+    schema: MessageSchema,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    render: (update: StandUpdate) => SubscriptionUpdate | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+      /**
+       * Renders the restored state when it matches this target.
+       */
+      onEvent(event) {
+        SubscriptionObservers.#lifecycleState(event, state, tenantId, schema, render, onUpdate);
+      },
+    });
+  }
+
+  /**
+   * Groups System observers behind one target attachment.
+   * @param subscriptions Attached System observers.
+   * @returns One handle that detaches every observer.
+   */
+  static #groupStateSubscriptions(subscriptions: readonly EventSubscription[]): EventSubscription {
     return {
       /**
        * Reports whether this subscription has stopped receiving events.
@@ -316,6 +365,7 @@ export class SubscriptionObservers {
     schema: MessageSchema,
     subscription: Subscription,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
   ): void {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
@@ -333,14 +383,14 @@ export class SubscriptionObservers {
         : AnyPacker.tryUnpack(lifecycle.lastState, state.schema);
     if (
       lastState === undefined ||
-      SubscriptionObservers.#createMatcher(subscription, state).match({
+      SubscriptionObservers.#createMatcher(subscription, state, targetIndex).match({
         typeUrl: TypeUrls.derive(state.schema),
         id,
         state: lastState,
       }) === undefined
     )
       return;
-    onUpdate(SubscriptionObservers.#removalUpdate(id, state, subscription));
+    onUpdate(SubscriptionObservers.#removalUpdate(id, state, subscription, targetIndex));
   }
 
   /**
@@ -387,10 +437,12 @@ export class SubscriptionObservers {
     id: unknown,
     state: StandObservedState,
     subscription: Subscription,
+    targetIndex: number,
   ): SubscriptionUpdate {
     return create(SubscriptionUpdateSchema, {
       subscription: clone(SubscriptionSchema, subscription),
       response: SubscriptionObservers.#okResponse(),
+      targetIndex,
       update: {
         case: "entityUpdates",
         value: create(EntityUpdatesSchema, {
@@ -411,14 +463,16 @@ export class SubscriptionObservers {
   static #createStateRenderer(
     subscription: Subscription,
     state: StandObservedState,
+    targetIndex: number,
   ): (update: StandUpdate) => SubscriptionUpdate | undefined {
-    const matcher = SubscriptionObservers.#createMatcher(subscription, state);
+    const matcher = SubscriptionObservers.#createMatcher(subscription, state, targetIndex);
     return (update) => {
       const match = matcher.match(update);
       if (match === undefined) return undefined;
       return create(SubscriptionUpdateSchema, {
         subscription: clone(SubscriptionSchema, subscription),
         response: SubscriptionObservers.#okResponse(),
+        targetIndex,
         update: {
           case: "entityUpdates",
           value: create(EntityUpdatesSchema, {
@@ -443,10 +497,15 @@ export class SubscriptionObservers {
   /**
    * Wraps a cloned domain Event in a successful event subscription update.
    */
-  static #createEventUpdate(subscription: Subscription, event: Event): SubscriptionUpdate {
+  static #createEventUpdate(
+    subscription: Subscription,
+    event: Event,
+    targetIndex: number,
+  ): SubscriptionUpdate {
     return create(SubscriptionUpdateSchema, {
       subscription: clone(SubscriptionSchema, subscription),
       response: SubscriptionObservers.#okResponse(),
+      targetIndex,
       update: {
         case: "eventUpdates",
         value: create(EventUpdatesSchema, {
@@ -504,8 +563,12 @@ export class SubscriptionObservers {
   /**
    * Builds the state matcher from optional ID and field filters in a subscription target.
    */
-  static #createMatcher(subscription: Subscription, state: StandObservedState): StateMatcher {
-    const target = subscription.topic?.target;
+  static #createMatcher(
+    subscription: Subscription,
+    state: StandObservedState,
+    targetIndex: number,
+  ): StateMatcher {
+    const target = subscription.topic?.target[targetIndex];
     if (target?.criterion.case !== "filters") return { match: () => "state" };
     const filters = target.criterion.value;
     const idField = SubscriptionObservers.#findField(state.schema, state.idField);

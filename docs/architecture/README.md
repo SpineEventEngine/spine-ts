@@ -174,22 +174,32 @@ channel. Contexts publish complete `ExternalEventsWanted` documents, and produce
 registration is reference-counted by requesting context. The public application
 surface does not construct or access the broker.
 
-Handler origin is build-time metadata. The server exports the type-only marker
-`External<T>`; on the first receptor parameter, the canonical marker unwraps to
-`T` and the unversioned generated receiver registry emits `origin: "external"`. Unmarked handlers emit
-`origin: "domestic"`. `EventDispatcher.messageSchemas()` remains the complete
-schema universe; optional `externalEventSchemas()` declares its external subset,
-from which the domestic complement is derived. Event-bus and repository dispatch
-filter by `EventContext.external`, including mixed-origin handlers for one event
-type. External commands are rejected; external events, rejections, and supported
-state subscriptions use the origin-aware handler path.
+Generated receptor metadata records the input schema without an origin field.
+An ordinary Event receptor takes matching Events from every Bounded Context.
+`EventDispatcher.takesEventsOfOtherContexts()` defaults to `true`; a dispatcher
+can return `false` for local-only intake. `AbstractSubscriber` and Entity
+instances expose the same method. `External<T>` remains a deprecated transparent
+type alias and has no dispatch effect. The analyzer accepts `External<Command>`
+when the underlying Command type is valid.
+
+State subscribers advertise the Entity state types they take. A state update is
+an `EntityStateChanged` Event sent on the channel named after its state type.
+The System Event Bus receives imported updates. If a dispatcher takes broad
+`EntityStateChanged` Events as well as typed states, the broker observes the
+broad channel and filters typed receptors by the state type.
+Application assembly checks each typed state subscription against registered
+Entity state targets. A missing source fails startup with the receiver and
+state type when integration uses the default private transport. With a
+configured transport, the server records the unresolved local source and keeps
+listening for a peer in another deployment. An assembled source needs
+`SUBSCRIBE` or `FULL` visibility for typed delivery; `NONE` and `QUERY` sources
+are rejected, and their updates are not published on state-type channels.
 
 Incoming broker frames are the exact generated `ExternalMessage` Protobuf. The
 receiver validates wrapper identity and payload, obtains the tenant from the
 complete Event origin through the existing `TenantBoundary`, copies only the
-external flag, and posts through the ordinary domain `EventBus`. Corrupt intake
-is logged and dropped. Imported events are delivered to external handlers and
-are never republished as domestic events, which is the loop-prevention boundary.
+external flag, and posts through the domain or System Event Bus. Corrupt intake
+is logged and dropped. Imported Events are not republished, which prevents echo.
 The integration broker does not add Inbox persistence, retry, replay,
 deduplication, fencing, or producer election; the configured message transport
 determines delivery strength. Many bounded contexts may consume an event, while

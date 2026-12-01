@@ -11,9 +11,8 @@ This maintained example assembles one Message Board application from four worksp
 
 [`new ComposedBoardApplication().create(environment)`](src/index.ts) adds the Aggregate and message Projection from
 different packages to **one** Bounded Context. It builds the announcements Bounded
-Context from the view package. The announcement subscriber declares
-`External<MessagePosted>` so the existing integration broker delivers the
-message posted by the other Bounded Context. Its single generated bootstrap import registers
+Context from the view package. The announcement subscriber takes
+`MessagePosted`, including Events emitted in the other Bounded Context. Its single generated bootstrap import registers
 the passive metadata exported by the dependency packages' `./spine` entries.
 The classes passed to `.add()` and the App Query handler instance passed to
 `ServerOptions.appQueries` decide what runs. Normal generation discovers

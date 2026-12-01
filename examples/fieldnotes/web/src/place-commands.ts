@@ -134,7 +134,7 @@ export class FieldnotesPlaceCommands {
         {
           events: [PlaceAddedSchema],
           rejections: addRejections,
-          ...(signal === undefined ? {} : { signal }),
+          ...(signal === undefined ? {} : { abortOn: signal }),
         },
       ),
       id,
@@ -169,7 +169,7 @@ export class FieldnotesPlaceCommands {
         {
           events: [PlaceRenamedSchema],
           rejections: editRejections,
-          ...(signal === undefined ? {} : { signal }),
+          ...(signal === undefined ? {} : { abortOn: signal }),
         },
       ),
       id,
@@ -206,7 +206,7 @@ export class FieldnotesPlaceCommands {
         {
           events: [PlaceMovedSchema],
           rejections: moveRejections,
-          ...(signal === undefined ? {} : { signal }),
+          ...(signal === undefined ? {} : { abortOn: signal }),
         },
       ),
       id,
@@ -241,7 +241,7 @@ export class FieldnotesPlaceCommands {
         {
           events: [PlaceNoteEditedSchema],
           rejections: editRejections,
-          ...(signal === undefined ? {} : { signal }),
+          ...(signal === undefined ? {} : { abortOn: signal }),
         },
       ),
       id,
@@ -269,7 +269,7 @@ export class FieldnotesPlaceCommands {
         {
           events: [PlaceDeletedSchema],
           rejections: editRejections,
-          ...(signal === undefined ? {} : { signal }),
+          ...(signal === undefined ? {} : { abortOn: signal }),
         },
       ),
       id,

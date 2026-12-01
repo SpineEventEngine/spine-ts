@@ -317,6 +317,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
     this.subscriptionQueueCapacity = settings.subscriptionQueueCapacity;
     this.ai = settings.ai;
     this.integrationChannelFactory = settings.integrationChannelFactory;
+    if (settings.privateIntegrationTransport) privateIntegrationTransports.add(this);
     this.typeRegistry = settings.typeRegistry;
     this.#remoteDelivery = settings.delivery;
     this.#deliveryStrategy = settings.deliveryStrategy;
@@ -820,6 +821,7 @@ interface RequiredFacilities {
   readonly subscriptionQueueCapacity: number;
   readonly ai: AiRegistry | undefined;
   readonly integrationChannelFactory: TransportFactory;
+  readonly privateIntegrationTransport: boolean;
   readonly typeRegistry: TypeRegistryLookup;
   readonly delivery: ServerEnvironmentCloseable | undefined;
   readonly deliveryStrategy: DeliveryStrategy | undefined;
@@ -1007,6 +1009,13 @@ interface ServerEnvironmentAccess {
   loggerFor(environment: ServerEnvironment): ILogLayer;
 
   /**
+   * Returns whether this Application alone can provide integration messages.
+   * @param environment Resolved server environment.
+   * @returns True for the default private in-memory transport.
+   */
+  privateIntegrationTransport(environment: ServerEnvironment): boolean;
+
+  /**
    * Records a warning when a production context uses a volatile registry.
    *
    * @param environment Resolved server environment.
@@ -1016,6 +1025,7 @@ interface ServerEnvironmentAccess {
 }
 
 const environmentSetups = new WeakMap<ServerEnvironment, Promise<void>>();
+const privateIntegrationTransports = new WeakSet<ServerEnvironment>();
 const environmentInitializers = new WeakMap<ServerEnvironment, () => Promise<void>>();
 const startupControls = new WeakMap<
   ServerEnvironment,
@@ -1229,7 +1239,7 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
   },
 
   /**
-   * Reports whether this environment uses remote Delivery ports.
+   * Returns whether this environment uses remote Delivery ports.
    */
   remoteObserved(environment: ServerEnvironment): boolean {
     return remoteObservedEnvironments.has(environment);
@@ -1309,7 +1319,7 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
   },
 
   /**
-   * Reports whether a required environment startup phase has failed.
+   * Returns whether a required environment startup phase has failed.
    */
   hasStartupFailure(environment: ServerEnvironment): boolean {
     return startupControls.get(environment)?.failed() ?? false;
@@ -1361,6 +1371,13 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
    */
   loggerFor(environment: ServerEnvironment): ILogLayer {
     return ServerEnvironmentValues.loggerFor(environment);
+  },
+
+  /**
+   * Distinguishes the default private integration bus from a caller-selected transport.
+   */
+  privateIntegrationTransport(environment: ServerEnvironment): boolean {
+    return privateIntegrationTransports.has(environment);
   },
 
   /**
@@ -1583,6 +1600,7 @@ const ServerEnvironmentValues = Object.freeze({
       ai: settings.ai,
       integrationChannelFactory:
         settings.integrationChannelFactory ?? new InMemoryTransportFactory(),
+      privateIntegrationTransport: settings.integrationChannelFactory === undefined,
       typeRegistry: settings.typeRegistry ?? spineCoreRegistry,
       delivery: settings.delivery,
       deliveryStrategy: settings.deliveryStrategy,

@@ -321,7 +321,23 @@ const expectedCoreCodegenExports = [
   "GeneratedEntityQueries",
   "GeneratedQueryBuilder",
 ];
+const expectedObservationExports = [
+  "EqualityCondition",
+  "EventReceptor",
+  "ObservationErrorOptions",
+  "ObservationHandle",
+  "ObservationOptions",
+  "PostAndObserveOptions",
+  "PostAndObserveResult",
+  "Receptor",
+  "StateId",
+  "StateReceptor",
+  "eq",
+  "event",
+  "state",
+];
 const expectedClientExports = [
+  ...expectedObservationExports,
   "AppQueryClientResponse",
   "Client",
   "ClientKernel",
@@ -363,6 +379,7 @@ const expectedClientCodegenExports = [
   "GeneratedEntityColumns",
 ];
 const expectedClientWebExports = [
+  ...expectedObservationExports,
   "AppQueryClientResponse",
   "BearerBrowserSessionOptions",
   "BrowserClientOptions",
@@ -655,6 +672,7 @@ const expectedServerExports = [
   "AbstractCommander",
   "AbstractEventReactor",
   "AbstractEventSubscriber",
+  "AbstractSubscriber",
   "Assign",
   "BaseHandlerMetadata",
   "BoundedContext",

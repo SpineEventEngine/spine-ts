@@ -559,6 +559,16 @@ export abstract class Entity<Id, Schema extends DescriptorMessageSchema> {
   #lifecycleFlagsChanged = false;
 
   /**
+   * Returns whether this Entity receives matching Events and state updates from
+   * other Bounded Contexts. Override and return `false` for local-only intake.
+   *
+   * @returns `true` by default.
+   */
+  takesEventsOfOtherContexts(): boolean {
+    return true;
+  }
+
+  /**
    * Initializes an Entity from its ID, schema, state, Version, and lifecycle flags.
    *
    * @param options Identity, schema, state, version, and lifecycle inputs.

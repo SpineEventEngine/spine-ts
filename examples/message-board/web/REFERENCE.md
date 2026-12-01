@@ -40,9 +40,8 @@ recovered state. Intermediate history is not reconstructed.
 
 The single status badge says `Updating live` only for the exact `connected`
 subscription lifecycle state; every other state, including an absent lifecycle,
-says `No live updates`. This status describes the board view. A post separately activates its outcome
-subscriptions before sending; failed activation prevents that Command from
-being sent. The message textarea posts on Command+Enter
+says `No live updates`. This status describes the board view. Each post activates one subscription for `MessagePosted` and
+`MessageAlreadyPosted`. If activation fails, the form skips the post. The message textarea posts on Command+Enter
 or Control+Enter, keeps plain Enter multiline, and ignores shortcuts during IME
 composition.
 

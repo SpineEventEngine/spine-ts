@@ -79,8 +79,11 @@ are credentials.
 
 Use `post` for Command acceptance and `postAndSubscribe` to observe its selected
 Event and rejection outcomes. Use `send` for queries. `createSubscription`
-accepts either a Topic or a list of Event/rejection schemas; `activate` starts
-the subscription and `cancel` stops it. Commands are never automatically
+accepts callback groups such as `event(MessagePostedSchema).observe(showMessage)`.
+Groups can also observe Entity state. Each group states what to observe and what
+to do when it matches. They share one Topic. Call `activate()` to start watching
+and `cancel()` to stop. The raw Topic and list-of-schemas forms also support
+applications that consume an iterator. Commands are never automatically
 retried. `updates` and `lifecycle` are separate single-consumer streams with no
 cross-stream ordering guarantee.
 
@@ -110,12 +113,16 @@ authoritative state, **not** intermediate history. Event gaps can occur and are
 not replayed. Fixed gateway fan-in is best effort and does not provide
 cluster-complete propagation.
 
-For an entity subscription, provide an `authoritativeQuery`; client-web
-evaluates it only during reconnect, verifies a byte-equivalent Topic target,
-replaces only request context, delivers the `QueryResponse` before held wire
-updates, and emits `resynchronizing`. An event subscription emits
-`gapPossible` then continues. Application code must re-query after reconnect
-or an observed gap when its UI needs authoritative state.
+A screen displaying open lists might show L and M before losing its
+connection. Suppose L closes while the screen is offline. On reconnect, the
+client reads the visible rows for the same state target.
+`.onResynchronization(lists => screen.replaceLists(lists))` receives only M.
+An empty array clears the view. When several states are observed together, the
+client completes all their reads before delivering replacements and buffered
+live updates. The raw Entity API takes `queryOnReconnect` and delivers the
+read as `kind: "resynchronization"`. An Event stream can report the lifecycle
+notice `gapPossible` after a disconnect. That notice means the client could
+have missed an Event. It cannot identify a particular missing Event.
 
 ### Observe updates without blocking the page
 
@@ -128,8 +135,8 @@ application needs connection, gap, or callback-failure notices.
 
 The [browser client walkthrough](../packages/client-web/README.md#observe-command-outcomes)
 contains complete generated-schema examples for ordinary subscriptions and
-`postAndSubscribe`. The helper activates every selected Event/rejection
-subscription before posting one Command. It returns the posting acknowledgement
+`postAndSubscribe`. The helper activates one subscription for every requested target together
+before it posts one Command. It returns the posting acknowledgement
 and a continuing subscription separately; acceptance is not a processing
 outcome. Several Event and rejection types are allowed, and updates continue
 until cancellation or terminal failure.
@@ -138,7 +145,7 @@ until cancellation or terminal failure.
 notifies once through `onFirstUpdateTimeout` if the first actual update is late;
 it does not close the stream or restart between later updates. Neither has a
 default. The helper starts the first-update timer just before posting, after
-all selected subscriptions are ready. Gateway request limits and reconnect
+the subscription is ready. Gateway request limits and reconnect
 budgets remain separate. A delayed or lost notification never makes automatic
 Command resending safe.
 
@@ -345,7 +352,10 @@ subscription Topic contexts still use the gateway resolver's values. None of
 these requests bypasses authentication, authorization, or actor/tenant checks.
 
 Using `postAndSubscribe` also requires the application policy to permit the
-selected Event and rejection subscriptions. Permission to post a Command does
+requested targets. The gateway calls the policy with a one-target Topic for
+each entry. A denied target rejects the complete subscription before it reaches
+the backend. For example, allowing an author to read their PlaceView cannot
+grant access to another author through a second target. Permission to post a Command does
 not automatically grant permission to read Events. The Message Board policy
 shows how to restrict its outcome subscriptions to an exact `PostMessage`
 Origin for the permitted actor, alongside its existing board-view rules.
@@ -381,7 +391,7 @@ const contexts: ContextResolver = {
 void [policy, contexts];
 ```
 
-`IncomingRequest` is the exhaustive union: `command`, `query`, `subscribe`,
+`IncomingRequest` is the exhaustive union: `command`, `query`, `app-query`, `subscribe`,
 `activate`, and `cancel`. Policies receive decoded target/message facts and
 only allowlisted transport facts (`service`, `method`, optional origin,
 request/correlation IDs, peer address, and user agent). Credentials never

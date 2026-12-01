@@ -174,7 +174,6 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import type { ReadSideContext } from "../stand/read-side-filter.js";
 import type { CommandDispatcher } from "../bus/command-dispatcher.js";
 import type { EventDispatcher } from "../bus/event-dispatcher.js";
-import { EventDispatcherOriginSchemas } from "../bus/event-dispatcher-origin-schemas.js";
 import type { Delivery } from "../delivery/delivery.js";
 import { receptionObservation } from "../delivery/reception-observation.js";
 import { deliveryRunScopes } from "../delivery/delivery-run-scope.js";
@@ -205,6 +204,7 @@ import { InboxTargets, type InboxMessage, type InboxMessageInput } from "../deli
 import {
   Aggregate,
   Agent,
+  Entity,
   type EntityOptions,
   type EntityLifecycleFlags,
   ProcessManager,
@@ -2385,8 +2385,6 @@ interface RepositoryDispatchers {
 interface RepositoryRouting<Id = unknown> {
   readonly commandSchemas: readonly MessageSchema[];
   readonly eventSchemas: readonly MessageSchema[];
-  readonly domesticEventSchemas: readonly MessageSchema[];
-  readonly externalEventSchemas: readonly MessageSchema[];
   readonly producedEventSchemas: readonly MessageSchema[];
   readonly producedCommandSchemas: readonly MessageSchema[];
   readonly commandReadiness: CommandRegistrationReadinessLookup | undefined;
@@ -2398,46 +2396,37 @@ interface RepositoryRouting<Id = unknown> {
   >;
 
   /**
-   * Finds Command reactions matching an Event type, fields, and origin.
+   * Finds Command reactions matching an Event type and its fields.
    *
    * @param eventFullTypeName Source Event type name.
    * @param message Decoded Event message.
-   * @param external Whether the Event has external origin.
    * @returns Matching Command reaction handlers.
    */
   commandReactions(
     eventFullTypeName: string,
     message: unknown,
-    external: boolean,
   ): readonly RegisteredHandlerMetadata<CommandReactionHandlerMetadata>[];
 
   /**
-   * Finds Event reactors matching an Event type, fields, and origin.
+   * Finds Event reactors matching an Event type and its fields.
    *
    * @param eventFullTypeName Source Event type name.
    * @param message Decoded Event message.
-   * @param external Whether the Event has external origin.
    * @returns Matching Event reactor handlers.
    */
   eventReactors(
     eventFullTypeName: string,
     message: unknown,
-    external: boolean,
   ): readonly RegisteredHandlerMetadata<EventReactionHandlerMetadata>[];
 
   /**
-   * Finds Event subscribers matching an Event type, fields, and origin.
+   * Finds Event subscribers matching an Event type and its fields.
    *
    * @param eventFullTypeName Source Event type name.
    * @param message Decoded Event message.
-   * @param external Whether the Event has external origin.
    * @returns Matching Event subscribers.
    */
-  eventSubscribers(
-    eventFullTypeName: string,
-    message: unknown,
-    external: boolean,
-  ): RepositoryEventSubscribers;
+  eventSubscribers(eventFullTypeName: string, message: unknown): RepositoryEventSubscribers;
 
   /**
    * Routes a Command to its target Entity without invoking its handler.
@@ -2482,8 +2471,6 @@ interface RepositoryRouting<Id = unknown> {
 interface RoutingSchemas {
   readonly command: readonly MessageSchema[];
   readonly event: readonly MessageSchema[];
-  readonly domesticEvent: readonly MessageSchema[];
-  readonly externalEvent: readonly MessageSchema[];
   readonly state: readonly DescriptorMessageSchema[];
   readonly producedEvent: readonly MessageSchema[];
   readonly producedCommand: readonly MessageSchema[];
@@ -3693,11 +3680,7 @@ class AggregateEventExecution {
     );
     const message = EntityInvocation.unpackRequired(eventMessage, eventSchema, "event");
     const route = acceptedRoute;
-    const reactors = this.#routing.eventReactors(
-      route.messageFullTypeName,
-      message,
-      this.#event.context?.external === true,
-    );
+    const reactors = this.#routing.eventReactors(route.messageFullTypeName, message);
     return Object.freeze({
       message,
       route,
@@ -3723,6 +3706,12 @@ class AggregateEventExecution {
     check?: (loaded: LoadedAggregate) => Promise<void>,
   ): Promise<void> {
     const loaded = await this.#support.loadAggregate(entityId);
+    if (
+      this.#event.context?.external === true &&
+      loaded.entity instanceof Entity &&
+      !loaded.entity.takesEventsOfOtherContexts()
+    )
+      return;
     await check?.(loaded);
     const produced = await this.#invokeHandlers(entityId, loaded, intake);
     await this.#persistProducedEvents(loaded, entityId, produced);
@@ -4083,6 +4072,12 @@ class ProjectionEventExecution {
     const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
     const mode: EntityLoadMode = this.#rebuild ? "rebuild" : "stored";
     const loaded = await this.#loadProjection(entityId, tenantOptions, mode);
+    if (
+      this.#event.context?.external === true &&
+      loaded.entity instanceof Entity &&
+      !loaded.entity.takesEventsOfOtherContexts()
+    )
+      return;
 
     HandlerDispatchPublisher.subscriber(this.#runtime, this.#repository, this.#event, entityId);
     await this.#invokeSubscribers(loaded.entity, subscribers, packedMessage);
@@ -4111,6 +4106,12 @@ class ProjectionEventExecution {
   ): Promise<void> {
     const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
     const loaded = await this.#loadProjection(entityId, tenantOptions, "stored");
+    if (
+      this.#event.context?.external === true &&
+      loaded.entity instanceof Entity &&
+      !loaded.entity.takesEventsOfOtherContexts()
+    )
+      return;
     await this.#invokeStateSubscribers(loaded.entity, subscribers, state);
     await this.#storeIfChanged(
       loaded,
@@ -4140,11 +4141,7 @@ class ProjectionEventExecution {
       "event",
     );
     const message = EntityInvocation.unpackRequired(packedMessage, eventSchema, "event");
-    const subscribers = this.#routing.eventSubscribers(
-      route.messageFullTypeName,
-      message,
-      this.#event.context?.external === true,
-    );
+    const subscribers = this.#routing.eventSubscribers(route.messageFullTypeName, message);
 
     return Object.freeze({
       route,
@@ -7118,16 +7115,8 @@ class ProcessManagerEventExecution {
     );
     const message = EntityInvocation.unpackRequired(eventMessage, eventSchema, "event");
     const route = acceptedRoute;
-    const reactors = this.#routing.eventReactors(
-      route.messageFullTypeName,
-      message,
-      this.#event.context?.external === true,
-    );
-    const commanders = this.#routing.commandReactions(
-      route.messageFullTypeName,
-      message,
-      this.#event.context?.external === true,
-    );
+    const reactors = this.#routing.eventReactors(route.messageFullTypeName, message);
+    const commanders = this.#routing.commandReactions(route.messageFullTypeName, message);
 
     return Object.freeze({
       message,
@@ -7154,6 +7143,7 @@ class ProcessManagerEventExecution {
   ): Promise<void> {
     const tenantOptions = RepositoryTenants.standTenantOptions(this.#runtime.context, this.#event);
     const loaded = await this.#support.load(entityId, tenantOptions);
+    if (!this.#acceptsLoadedEntity(loaded.entity)) return;
     const produced = await this.#invokeHandlers(
       entityId,
       loaded.entity,
@@ -7174,6 +7164,20 @@ class ProcessManagerEventExecution {
       await this.#postEvents(events);
       await this.#postCommands(commands);
     });
+  }
+
+  /**
+   * Checks the loaded Entity's imported-Event setting before invoking receptors.
+   *
+   * @param entity Restored Entity instance.
+   * @returns Whether this Event can reach the instance.
+   */
+  #acceptsLoadedEntity(entity: unknown): boolean {
+    return (
+      this.#event.context?.external !== true ||
+      !(entity instanceof Entity) ||
+      entity.takesEventsOfOtherContexts()
+    );
   }
 
   /**
@@ -9552,23 +9556,6 @@ const RepositoryHandlers = {
   },
 
   /**
-   * Finds handlers for domestic or external Event origin.
-   *
-   * @typeParam Value Handler registration with origin metadata.
-   * @param values Candidate handler registrations.
-   * @param external Whether the source Event is external.
-   * @returns Frozen matching registration list.
-   */
-  forOrigin<Value extends { readonly handler: { readonly origin: "domestic" | "external" } }>(
-    values: readonly Value[],
-    external: boolean,
-  ): readonly Value[] {
-    return Object.freeze(
-      values.filter((value) => (value.handler.origin === "external") === external),
-    );
-  },
-
-  /**
    * Maps readiness-selected handlers by registered message type.
    *
    * @typeParam Value Handler registration returned by readiness lookup.
@@ -9849,7 +9836,7 @@ const RepositoryRoutes = {
   },
 
   /**
-   * Collects accepted, produced, and origin-specific message schemas.
+   * Collects accepted and produced message schemas.
    *
    * @param handlers Registered Entity handler metadata.
    * @param producedEvents Additional Event schemas this repository may emit.
@@ -9862,14 +9849,11 @@ const RepositoryRoutes = {
     entityFamily: EntityFamily,
   ): RoutingSchemas {
     const accepted = RepositoryRoutes.acceptedSchemas(handlers);
-    const origins = RepositoryRoutes.originSchemas(handlers);
     const produced = RepositoryRoutes.producedSchemas(handlers, producedEvents);
     const outcomes = entityFamily === "agent" ? [ModelRepliedSchema, ModelCallFailedSchema] : [];
     return {
       ...accepted,
       event: RepositoryHandlers.uniqueSchemas([...accepted.event, ...outcomes]),
-      ...origins,
-      domesticEvent: RepositoryHandlers.uniqueSchemas([...origins.domesticEvent, ...outcomes]),
       ...produced,
     };
   },
@@ -9900,30 +9884,6 @@ const RepositoryRoutes = {
       ),
     ) as readonly DescriptorMessageSchema[];
     return { command, event, state };
-  },
-
-  /**
-   * Groups domestic and external Event schemas declared by handlers.
-   *
-   * @param handlers Registered Entity handler metadata.
-   * @returns Origin-specific Event schema groups.
-   */
-  originSchemas(handlers: readonly EntityHandlersMetadata[]) {
-    const schemas = (origin: "domestic" | "external") =>
-      RepositoryHandlers.uniqueSchemas(
-        handlers.flatMap((handler) =>
-          handler.handlers
-            .filter(
-              (candidate) =>
-                candidate.origin === origin &&
-                (candidate.kind === "event-subscription" ||
-                  candidate.kind === "event-reaction" ||
-                  candidate.kind === "command-reaction"),
-            )
-            .map((candidate) => candidate.schema),
-        ),
-      );
-    return { domesticEvent: schemas("domestic"), externalEvent: schemas("external") };
   },
 
   /**
@@ -10070,8 +10030,6 @@ const RepositoryRoutes = {
     return Object.freeze({
       commandSchemas: schemas.command,
       eventSchemas: schemas.event,
-      domesticEventSchemas: schemas.domesticEvent,
-      externalEventSchemas: schemas.externalEvent,
       producedEventSchemas: schemas.producedEvent,
       producedCommandSchemas: schemas.producedCommand,
       commandReadiness: readiness.command,
@@ -10100,35 +10058,30 @@ const RepositoryRoutes = {
     filters: RoutingFilters,
   ): Pick<RepositoryRouting, "commandReactions" | "eventReactors" | "eventSubscribers"> {
     return {
-      commandReactions: (typeName, message, external) =>
-        RepositoryRoutes.selectHandlers(filters.commandReactions, typeName, message, external),
-      eventReactors: (typeName, message, external) =>
-        RepositoryRoutes.selectHandlers(filters.eventReactors, typeName, message, external),
-      eventSubscribers: (typeName, message, external) =>
-        RepositoryRoutes.selectHandlers(filters.eventSubscribers, typeName, message, external),
+      commandReactions: (typeName, message) =>
+        RepositoryRoutes.selectHandlers(filters.commandReactions, typeName, message),
+      eventReactors: (typeName, message) =>
+        RepositoryRoutes.selectHandlers(filters.eventReactors, typeName, message),
+      eventSubscribers: (typeName, message) =>
+        RepositoryRoutes.selectHandlers(filters.eventSubscribers, typeName, message),
     };
   },
 
   /**
-   * Finds handlers matching message fields and Event origin.
+   * Finds handlers matching Event message fields.
    *
-   * @typeParam Value Handler registration with origin metadata.
+   * @typeParam Value Handler registration selected by the filter.
    * @param filters Compiled filter plans indexed by Event type.
    * @param typeName Source Event type name.
    * @param message Decoded Event message.
-   * @param external Whether the Event has external origin.
    * @returns Matching handler registrations.
    */
-  selectHandlers<Value extends { readonly handler: { readonly origin: "domestic" | "external" } }>(
+  selectHandlers<Value>(
     filters: ReadonlyMap<string, EventHandlerFilterPlan<Value>>,
     typeName: string,
     message: unknown,
-    external: boolean,
   ): readonly Value[] {
-    return RepositoryHandlers.forOrigin(
-      filters.get(typeName)?.select(message) ?? Object.freeze([]),
-      external,
-    );
+    return filters.get(typeName)?.select(message) ?? Object.freeze([]);
   },
 
   /**
@@ -10631,7 +10584,7 @@ const RepositoryRoutes = {
     const operation = "Repository state-update routing";
     const update = RepositoryRoutes.decodeStateUpdate(event, schemas, operation);
     const candidates = subscriptions.get(update?.schema.typeName ?? "") ?? [];
-    const interested = RepositoryRoutes.originSubscribers(candidates, event);
+    const interested = RepositoryRoutes.stateSubscribers(candidates);
     if (update === undefined || interested.length === 0) return undefined;
     const { schema, state } = update;
     const route = routes.get(schema);
@@ -10655,22 +10608,15 @@ const RepositoryRoutes = {
   },
 
   /**
-   * Finds state subscribers whose origin declaration matches an Event.
+   * Finds subscribers registered for a source state type.
    *
    * @param candidates Subscribers registered for one source state type.
-   * @param event State-update Event carrying the domestic or external origin.
    * @returns Frozen matching subscriber list.
    */
-  originSubscribers(
+  stateSubscribers(
     candidates: readonly RegisteredHandlerMetadata<StateSubscriptionHandlerMetadata>[],
-    event: Event,
   ): readonly RegisteredHandlerMetadata<StateSubscriptionHandlerMetadata>[] {
-    return Object.freeze(
-      candidates.filter(
-        (subscriber) =>
-          (subscriber.handler.origin === "external") === (event.context?.external === true),
-      ),
-    );
+    return Object.freeze([...candidates]);
   },
 
   /**
@@ -13125,10 +13071,9 @@ const InboxDelivery = {
     const packed = EntityInvocation.requireSignalMessage(event.message, "event");
     const schema = RepositoryRoutes.schemaForTypeUrl(routing.eventSchemas, packed.typeUrl, "event");
     const value = EntityInvocation.unpackRequired(packed, schema, "event");
-    const external = event.context?.external === true;
     return [
-      ...routing.eventReactors(typeName, value, external),
-      ...routing.commandReactions(typeName, value, external),
+      ...routing.eventReactors(typeName, value),
+      ...routing.commandReactions(typeName, value),
     ];
   },
 
@@ -13617,31 +13562,24 @@ const InboxDelivery = {
       entityIds,
       messageFullTypeName: schema.typeName,
       state,
-      subscribers: InboxDelivery.stateSubscribers(routing, schema, event),
+      subscribers: InboxDelivery.stateSubscribers(routing, schema),
       invocation: "deferred",
     });
   },
 
   /**
-   * Finds stored state subscribers matching the Event's origin.
+   * Finds stored state subscribers for the source state type.
    *
    * @param routing Registered state subscriptions.
    * @param schema Decoded state schema.
-   * @param event Stored state-update Event.
-   * @returns Frozen origin-compatible subscriber list.
+   * @returns Frozen subscriber list.
    */
   stateSubscribers(
     routing: RepositoryRouting,
     schema: DescriptorMessageSchema,
-    event: Event,
   ): readonly RegisteredHandlerMetadata<StateSubscriptionHandlerMetadata>[] {
     const candidates = routing.stateSubscriptions.get(schema.typeName) ?? [];
-    return Object.freeze(
-      candidates.filter(
-        (subscriber) =>
-          (subscriber.handler.origin === "external") === (event.context?.external === true),
-      ),
-    );
+    return Object.freeze([...candidates]);
   },
 };
 Object.freeze(InboxDelivery);
@@ -13852,7 +13790,7 @@ const RepositoryDispatch = {
    * Creates an Event dispatcher that preserves routes computed during acceptance.
    *
    * @param repository Repository providing Event routes.
-   * @param routing Registered domestic and external Event handlers and schemas.
+   * @param routing Registered Event handlers and schemas.
    * @param accepted Cache of routes between Event acceptance and dispatch.
    * @returns The dispatcher, or undefined when no Event schema is registered.
    */
@@ -13864,7 +13802,7 @@ const RepositoryDispatch = {
     if (routing.eventSchemas.length === 0) return undefined;
     const dispatcher = Object.freeze({
       messageSchemas: () => routing.eventSchemas,
-      externalEventSchemas: () => routing.externalEventSchemas,
+      externalEventSchemas: () => routing.eventSchemas,
       accept: async (event: Event): Promise<void> => {
         accepted.set(event, await repository.routeEvent(event));
       },
@@ -13874,19 +13812,14 @@ const RepositoryDispatch = {
         return RepositoryDispatch.dispatchRepositoryEvent(repository, routing, event, route);
       },
     });
-    const originAware = EventDispatcherOriginSchemas.define(
-      dispatcher,
-      routing.domesticEventSchemas,
-      routing.externalEventSchemas,
-    );
-    return originAware;
+    return dispatcher;
   },
 
   /**
    * Creates a system-Event dispatcher for registered Entity-state subscriptions.
    *
    * @param repository Repository receiving state updates.
-   * @param routing State schemas, subscribers, and origin-aware routing.
+   * @param routing State schemas, subscribers, and routes.
    * @param accepted Cached accepted routes; null records an ignored update.
    * @returns The dispatcher, or undefined when no state schema is registered.
    */
@@ -13896,25 +13829,19 @@ const RepositoryDispatch = {
     accepted: WeakMap<Event, RepositoryStateUpdateRoute | null>,
   ): EventDispatcher | undefined {
     if (routing.stateSchemas.length === 0) return undefined;
-    const hasOrigin = (origin: "domestic" | "external") =>
-      [...routing.stateSubscriptions.values()].some((values) =>
-        values.some((value) => value.handler.origin === origin),
-      );
+    const hasSubscribers = routing.stateSubscriptions.size > 0;
     const schema = EntityLog.EntityStateChangedSchema;
     const dispatcher = Object.freeze({
       messageSchemas: () => Object.freeze([schema]),
-      externalEventSchemas: () => (hasOrigin("external") ? [schema] : []),
+      stateSchemas: () => routing.stateSchemas,
+      externalEventSchemas: () => (hasSubscribers ? [schema] : []),
       accept: async (event: Event): Promise<void> => {
         accepted.set(event, (await repositoryAccess.routeStateUpdate(repository, event)) ?? null);
       },
       dispatch: (event: Event): Promise<void> =>
         RepositoryDispatch.dispatchAcceptedState(repository, routing, event, accepted),
     });
-    return EventDispatcherOriginSchemas.define(
-      dispatcher,
-      hasOrigin("domestic") ? [schema] : [],
-      hasOrigin("external") ? [schema] : [],
-    );
+    return dispatcher;
   },
 
   /**

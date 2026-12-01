@@ -462,7 +462,7 @@ function exerciseRegistry(network, target, origin, image) {
     });
     const subscription = await client.onBehalfOf("ada").createSubscription(topic, {
       kind: "entity",
-      authoritativeQuery: () => query,
+      queryOnReconnect: () => query,
     });
     await subscription.activate();
     await subscription.cancel();

@@ -2867,7 +2867,7 @@ function handlerRecord(
   return {
     kind,
     methodName,
-    input: { schema: inputSchema, origin: "domestic" },
+    input: { schema: inputSchema },
     outcomes: { returned, thrown: [] },
     parameterCount,
   };

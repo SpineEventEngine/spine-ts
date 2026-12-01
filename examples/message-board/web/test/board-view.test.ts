@@ -41,7 +41,7 @@ describe("BoardView", () => {
       { column: "posted_at", direction: OrderBy_Direction.ASCENDING },
     ]);
     expect(topic.id?.value).toBe("message-board-general");
-    expect(topic.target).toEqual(query.target);
+    expect(topic.target).toEqual([query.target]);
   });
 
   it("filters another board and orders valid rows by time, nanos, and identifier", () => {

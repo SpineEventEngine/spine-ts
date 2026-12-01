@@ -286,7 +286,7 @@ async function readEventually(
 function topic(id: string, actorContext: ReturnType<typeof metadata.actorContext>) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `order-topic-${id}` }),
-    target: target(id),
+    target: [target(id)],
     context: actorContext,
   });
 }

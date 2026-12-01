@@ -35,6 +35,7 @@ import { RegisteredTargets } from "../services/registered-targets.js";
 import { ThirdPartyContext, thirdPartyAccess } from "../integration/third-party-context.js";
 import { ServerEnvironment, serverEnvironmentAccess } from "./server-environment.js";
 import { managedApplicationCapture } from "./managed-application-capture.js";
+import { emitServerWarning } from "./server-log.js";
 
 const claims = new WeakSet<ServerEnvironment>();
 const usedBuilders = new WeakSet<BoundedContextBuilder>();
@@ -685,12 +686,49 @@ export class ApplicationBuilder {
         thirdPartyAccess.attach(party, context, environment);
     }
     for (const context of this.#partial) boundedContextAccess.integrate(context, environment);
+    this.#validateStateSources(environment);
     await Promise.all(
       this.#partial.map((context) => boundedContextAccess.integrationReady(context)),
     );
     for (const context of this.#partial)
       await boundedContextAccess.activate(context, environment, options);
     return index;
+  }
+
+  /**
+   * Checks typed state interests against assembled Entity targets before brokers open.
+   *
+   * @param environment Supplies the transport scope and startup logger.
+   */
+  #validateStateSources(environment: ServerEnvironment): void {
+    const targets = this.#targets;
+    if (targets === undefined) throw new Error("Application routes were not installed.");
+    for (const receiver of this.#partial) {
+      for (const stateType of boundedContextAccess.externalStateTypes(receiver)) {
+        const source = targets.find(stateType);
+        if (source !== undefined) {
+          const visibility = source.repository.metadata.visibility;
+          if (visibility !== "subscribe" && visibility !== "full")
+            throw new Error(
+              `Bounded Context ${receiver.name.value} subscribes to Entity state ${stateType}, ` +
+                `but source ${source.context.name.value} requires SUBSCRIBE or FULL visibility.`,
+            );
+          continue;
+        }
+        const detail =
+          `Bounded Context ${receiver.name.value} subscribes to Entity state ${stateType}, ` +
+          "but this Application has no source for it.";
+        if (serverEnvironmentAccess.privateIntegrationTransport(environment))
+          throw new Error(detail);
+        // spine-log-boundary: server.external_state_source_unresolved
+        emitServerWarning(serverEnvironmentAccess.loggerFor(environment), detail, {
+          contextName: receiver.name.value,
+          entityType: stateType,
+          operation: "integration.state-source",
+          reasonCode: "external_source_unresolved",
+        });
+      }
+    }
   }
 
   /**

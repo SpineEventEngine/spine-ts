@@ -241,7 +241,6 @@ export type RegistryIngestionErrorCode =
   | "INVALID_PARAMETER_COUNT"
   | "INVALID_SCHEMA"
   | "INVALID_SIGNAL_ORIGIN"
-  | "EXTERNAL_COMMAND_RECEIVER"
   | "MISSING_EMITTED_SCHEMAS"
   | "UNEXPECTED_EMITTED_SCHEMAS";
 
@@ -425,7 +424,7 @@ export interface GeneratedHandlerRecordInput {
    */
   readonly input: {
     readonly schema: DescriptorMessageSchema;
-    readonly origin: HandlerOrigin;
+    readonly origin?: HandlerOrigin;
     readonly where?: WhereOptions;
   };
 
@@ -547,14 +546,6 @@ interface GeneratedRegistryOperations {
    * @param role Nominal standalone receiver role.
    */
   validateStandaloneOutput(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void;
-
-  /**
-   * Checks standalone input origin for the receiver role.
-   *
-   * @param handler Generated handler declaration.
-   * @param role Nominal standalone receiver role.
-   */
-  validateStandaloneOrigin(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void;
 
   /**
    * Checks the structural shape of a generated handler record.
@@ -768,7 +759,7 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
           thrown: Object.freeze([...handler.outcomes.thrown]),
         }),
         parameterCount: handler.parameterCount,
-        origin: handler.input.origin,
+        origin: handler.input.origin ?? "domestic",
         ...(handler.input.where === undefined
           ? {}
           : { where: Object.freeze({ ...handler.input.where }) }),
@@ -865,7 +856,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
       );
     }
     GeneratedRegistry.validateStandaloneOutput(handler, role);
-    GeneratedRegistry.validateStandaloneOrigin(handler, role);
   },
 
   /**
@@ -883,25 +873,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
       throw new HandlerRegistryIngestionError(
         "INVALID_SCHEMA",
         `Standalone ${role} "${handler.methodName}" must produce Events.`,
-      );
-    }
-  },
-
-  /**
-   * Checks standalone input origin for the receiver role.
-   *
-   * @param handler Generated handler declaration.
-   * @param role Nominal standalone receiver role.
-   */
-  validateStandaloneOrigin(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void {
-    if (
-      role === "subscriber" &&
-      handler.input.origin === "external" &&
-      handler.kind === "state-subscription"
-    ) {
-      throw new HandlerRegistryIngestionError(
-        "INVALID_SIGNAL_ORIGIN",
-        `Standalone state subscriber "${handler.methodName}" cannot accept External state.`,
       );
     }
   },
@@ -1001,19 +972,10 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
    */
   validateOrigin(handler: GeneratedHandlerRecordInput): void {
     const origin: unknown = handler.input.origin;
-    if (origin !== "domestic" && origin !== "external") {
+    if (origin !== undefined && origin !== "domestic" && origin !== "external") {
       throw new HandlerRegistryIngestionError(
         "INVALID_SIGNAL_ORIGIN",
         `Generated handler "${handler.methodName}" declares an invalid signal origin.`,
-      );
-    }
-    if (
-      handler.input.origin === "external" &&
-      (handler.kind === "command-assignment" || handler.kind === "command-substitution")
-    ) {
-      throw new HandlerRegistryIngestionError(
-        "EXTERNAL_COMMAND_RECEIVER",
-        `Generated command receiver "${handler.methodName}" cannot accept external commands.`,
       );
     }
   },

@@ -84,21 +84,21 @@
     },
     {
       "localPath": "packages/proto/proto/spine/client/subscription.proto",
-      "repository": "SpineEventEngine/core-java",
-      "commit": "a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b",
+      "repository": "SpineEventEngine/core-jvm",
+      "commit": "5436f869d3c74a16dfa838b7fe913abc969c2e38",
       "upstreamPath": "client/src/main/proto/spine/client/subscription.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/subscription.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/subscription.proto",
-      "sha256": "412b903043fa11db4416b39ea37a9eaeb2f45164955216109bd88a5fb306baae"
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription.proto",
+      "sha256": "8d86c325c0541a51098179723812d0e698a413608c139238a5e5c9903c5db447"
     },
     {
       "localPath": "packages/proto/proto/spine/client/subscription_service.proto",
-      "repository": "SpineEventEngine/core-java",
-      "commit": "a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b",
+      "repository": "SpineEventEngine/core-jvm",
+      "commit": "5436f869d3c74a16dfa838b7fe913abc969c2e38",
       "upstreamPath": "client/src/main/proto/spine/client/subscription_service.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/subscription_service.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/subscription_service.proto",
-      "sha256": "79afe76dca62a39d9889d223a88634e722632222342f4f36824b0ebae5531655"
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription_service.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription_service.proto",
+      "sha256": "46ee08983b5348bf6162394ae62657bd3845452b6743e7e18f756a3b279619e2"
     },
     {
       "localPath": "packages/proto/proto/spine/core/ack.proto",
@@ -497,6 +497,10 @@
     {
       "localPath": "packages/proto/proto/spine/client/subscription_record.proto",
       "sha256": "614caf2608bf3fc36a419f887305ae6b7b1cfad657800b5bc3a5d886d396bd86"
+    },
+    {
+      "localPath": "packages/proto/proto/spine/client/subscription_validation.proto",
+      "sha256": "4da7fe0da0b29a0bfd1aa1f1305f56f58a738bb95944d2b3483d736c8842bd22"
     },
     {
       "localPath": "packages/proto/proto/spine/deployment/node_discovery.proto",
