@@ -195,12 +195,12 @@ The generated handler registry records an input schema without an origin field.
 Ordinary Event receptors take matching Events from every Bounded Context.
 `AbstractSubscriber`, Entity instances, and custom `EventDispatcher` values can
 return `false` from `takesEventsOfOtherContexts()` for local-only intake. The
-broker suppresses publication of imported Events and ignores self-origin and
+broker suppresses publication of Events received over the transport and ignores self-origin and
 paired System Context frames. It adds no hop count, origin ledger, Inbox,
 retry, replay, deduplication, cursor, fencing, or election.
-Transport acknowledgement does not wait for an imported Event handler to
-finish. The receiving broker tracks admitted work and drains it on close; an
-imported handler failure is logged and reported during broker close. A local
+Transport acknowledgement does not wait for the receiving Event handler to
+finish. The receiving broker tracks admitted work and drains it on close; a
+handler failure is logged and reported during broker close. A local
 `EventBus.post()` completes after local dispatch and transport acceptance, even
 when another Bounded Context is still handling the Event.
 
@@ -230,10 +230,9 @@ domain `EventBus`, whose admitted schemas are the destination's authority for
 incoming payload decoding. Unknown or malformed received payloads are logged safely,
 dropped, and do not stop the broker loop. Zero-byte control messages are valid
 where the Proto contract permits an empty payload.
-An imported Event with no tenant is skipped by a multitenant receiver, and an
-Event with a tenant is skipped by a single-tenant receiver. Eligible imports
-still pass normal tenant validation before dispatch; direct local Event posting
-keeps its tenant rules.
+An external Event with no tenant is skipped by a multitenant receiver, and an
+Event with a tenant is skipped by a single-tenant receiver. The receiving Bounded Context validates eligible Events before dispatch. Direct local emissions
+use the same tenant checks as before.
 
 Malformed, unknown-schema, or undecodable received events emit the fixed ERROR
 message `Dropped corrupt external event.` with safe `contextName`, `eventType`,

@@ -201,9 +201,9 @@ are rejected, and their updates are not published on state-type channels.
 Incoming broker frames are the exact generated `ExternalMessage` Protobuf. The
 receiver validates wrapper identity and payload, obtains the tenant from the
 complete Event origin through the existing `TenantBoundary`, copies only the
-external flag, and posts through the domain or System Event Bus. Corrupt intake
+external flag, and delivers through the domain or System Event Bus. Corrupt intake
 is logged and dropped. Imported Events are not republished, which prevents echo.
-Transport callbacks acknowledge imported Events before destination Event Bus
+Transport callbacks acknowledge Events from another Bounded Context before destination Event Bus
 handlers finish. The receiving broker tracks accepted work and drains it on
 close, so simultaneous emissions in two Bounded Contexts do not wait on each
 other's Event Bus. The broker skips a tenant-ineligible imported recipient

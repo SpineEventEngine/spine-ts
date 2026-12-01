@@ -590,9 +590,8 @@ The broker advertises the Event types accepted by the Bounded Context. An
 Entity state subscriber instead advertises the state type. State updates travel
 as `EntityStateChanged` Events on that state type's channel and enter the
 consumer's System Event Bus. A dispatcher that takes all
-`EntityStateChanged` Events uses the broad Event channel. The broker suppresses
-republication of imported Events and ignores its own and paired System Context
-frames. Each receiving Bounded Context checks the tenant before delivering an external Event.
+`EntityStateChanged` Events uses the broad Event channel. The broker forwards locally emitted Events of the requested types. It ignores frames from the
+same Bounded Context and its paired System Context. Each receiving Bounded Context checks the tenant before delivering an external Event.
 
 Received unknown or malformed broker frames are logged safely, dropped, and
 the broker continues. The transport is best effort: it has no broker retry,
@@ -606,7 +605,7 @@ through this message-channel factory. In production, configure
 `ServerEnvironment` with storage, optional `integrationChannelFactory`, and
 the complete application `typeRegistry`.
 
-To import an event from a third-party producer, use `ThirdPartyContext`. The
+A third-party producer supplies an Event through `ThirdPartyContext`. The
 single-tenant form forbids an actor tenant, the multitenant form requires one,
 and the actor timestamp is preserved. Configure the complete application
 `typeRegistry` containing `MessagePosted`, add the declaration to Application,
