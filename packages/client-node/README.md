@@ -88,9 +88,10 @@ For decoded callbacks, import `event`, `state`, and `eq` from this package.
 Pass the configured targets to `request.createSubscription([targets])` or
 `request.postAndSubscribe(CommandSchema, command, [targets])`. The callback
 handle exposes activation, cancellation, and lifecycle notices. It has no raw
-update stream. Entity state callbacks receive current states after reconnect
-through `onResynchronization`; Event callbacks can receive a possible gap notice
-through the lifecycle stream.
+update stream. An Entity state target with `onResynchronization` receives its
+current matching states after reconnect. The handle’s `lifecycle` stream can
+report `gapPossible` when Event observation was interrupted. Each `observe`
+callback receives decoded data from its target.
 
 `activationTimeoutMs` and `firstUpdateTimeoutMs` are optional, with no defaults.
 The first-update callback is named `onFirstUpdateTimeout`; it notifies once and
