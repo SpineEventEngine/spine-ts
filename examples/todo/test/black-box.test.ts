@@ -204,7 +204,9 @@ describe("@spine-event-engine/example-todo", () => {
     expect(source).not.toContain("new Repository");
   });
 
-  it("reports bounded diagnostics when remote query acceptance expires", async () => {
+  it("reports bounded diagnostics when remote query acceptance expires", async ({
+    onTestFinished,
+  }) => {
     const response = create(QueryResponseSchema, {
       message: [
         create(EntityStateWithVersionSchema, {
@@ -217,9 +219,13 @@ describe("@spine-event-engine/example-todo", () => {
         }),
       ],
     });
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     let reads = 0;
 
-    const failure = await readRemoteEventually(
+    const result = readRemoteEventually(
       {
         read: () => {
           reads += 1;
@@ -232,6 +238,8 @@ describe("@spine-event-engine/example-todo", () => {
       1,
     ).catch((error: unknown) => error);
 
+    await vi.advanceTimersByTimeAsync(20);
+    const failure = await result;
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toContain("query-task-list");
     expect((failure as Error).message).toContain("after 20ms");
