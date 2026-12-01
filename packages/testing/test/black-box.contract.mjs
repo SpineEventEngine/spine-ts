@@ -1,6 +1,6 @@
 /* global AbortController, clearTimeout, setTimeout */
 
-import { event, state as observeState } from "@spine-event-engine/client-node";
+import { eq, event, state as observeState } from "@spine-event-engine/client-node";
 import { Time } from "@spine-event-engine/core/time";
 import { BoundedContext } from "@spine-event-engine/server";
 import { create } from "@bufbuild/protobuf";
@@ -116,6 +116,87 @@ export function registerBlackBoxContract(test, testing) {
         (rows) => rows.includes("One") && rows.includes("One (projected)"),
       );
       await result.subscription.cancel();
+    } finally {
+      await blackBox.close();
+    }
+  });
+
+  test("uses the same callback handle for the first update notice and accepted result", async () => {
+    const blackBox = await BlackBox.from(await projectContext());
+    const notice = Promise.withResolvers();
+    try {
+      const result = await blackBox.asGuest().postAndSubscribe(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "quiet-project", name: "One" }),
+        [
+          event(ProjectCreatedSchema)
+            .where(eq(ProjectCreatedSchema.field.name, "Two"))
+            .observe(() => {
+              throw new Error("Unmatched ProjectCreated reached the callback.");
+            }),
+        ],
+        { firstUpdateTimeoutMs: 1, onFirstUpdateTimeout: notice.resolve },
+      );
+      if (result.kind !== "accepted") throw new Error("Expected CreateProject to be accepted.");
+      if ((await notice.promise) !== result.subscription)
+        throw new Error("Expected the accepted handle.");
+      await result.subscription.cancel();
+    } finally {
+      await blackBox.close();
+    }
+  });
+
+  test("keeps a callback subscription active after its first update notice", async () => {
+    const blackBox = await BlackBox.from(await projectEventContext());
+    try {
+      const scope = blackBox.asGuest();
+      const notice = Promise.withResolvers();
+      const observed = Promise.withResolvers();
+      const handle = await scope.createSubscription(
+        [event(ProjectObservedSchema).observe(observed.resolve)],
+        { firstUpdateTimeoutMs: 1, onFirstUpdateTimeout: notice.resolve },
+      );
+      await handle.activate();
+      if ((await notice.promise) !== handle) throw new Error("Expected the activated handle.");
+      await scope.postEvent(ProjectObservedSchema, create(ProjectObservedSchema, { id: "late" }));
+      if ((await observed.promise).id !== "late")
+        throw new Error("Expected the late ProjectObserved.");
+      await handle.cancel();
+    } finally {
+      await blackBox.close();
+    }
+  });
+
+  test("delivers a Project to both matching views and a second Project to only one", async () => {
+    const blackBox = await BlackBox.from(await projectContext());
+    try {
+      const scope = blackBox.asGuest();
+      const detail = [];
+      const list = [];
+      const handle = await scope.createSubscription([
+        observeState(ProjectOverviewSchema)
+          .byId("first")
+          .observe((view) => {
+            detail.push(view.id);
+          }),
+        observeState(ProjectOverviewSchema)
+          .where(eq(ProjectOverviewSchema.field.name, "Shared (projected)"))
+          .observe((view) => {
+            list.push(view.id);
+          }),
+      ]);
+      await handle.activate();
+      for (const id of ["first", "second"]) {
+        await scope.post(CreateProjectSchema, create(CreateProjectSchema, { id, name: "Shared" }));
+        await blackBox.eventually(
+          () => list,
+          (rows) => rows.includes(id),
+        );
+      }
+      if (detail.join(",") !== "first" || list.join(",") !== "first,second") {
+        throw new Error("The ID and name views received incorrect Project states.");
+      }
+      await handle.cancel();
     } finally {
       await blackBox.close();
     }

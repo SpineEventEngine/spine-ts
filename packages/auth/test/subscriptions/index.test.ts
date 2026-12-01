@@ -1346,6 +1346,61 @@ describe("SubscriptionGateway", () => {
     await subscriptionGateway.close();
   });
 
+  it("refuses an empty Topic before consulting the reader policy or opening a stream", async () => {
+    const fixture = setup();
+    const authorize = vi.fn(() => Promise.resolve(true));
+    fixture.options.authorize = authorize;
+    const empty = fromBinary(TopicSchema, topic);
+    empty.target = [];
+    const subscriptionGateway = gateway(fixture);
+    try {
+      await expect(
+        subscriptionGateway.handle(request("Subscribe", toBinary(TopicSchema, empty))),
+      ).resolves.toEqual({ kind: "rejected", reason: "forbidden" });
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fixture.calls).toEqual([]);
+    } finally {
+      await subscriptionGateway.close();
+    }
+  });
+
+  it("forwards the original grouped Topic after a policy changes its copy", async () => {
+    const fixture = setup();
+    const seen: string[] = [];
+    fixture.options.authorize = (_principal, incoming) => {
+      if (incoming.kind !== "subscribe") return Promise.resolve(true);
+      const target = defined(incoming.targets[0], "expected a single authorization target");
+      seen.push(target.type);
+      target.type = "type.example/ChangedByPolicy";
+      incoming.topic.target.length = 0;
+      return Promise.resolve(true);
+    };
+    const types = ["type.example/ProjectCreated", "type.example/ProjectOverview"];
+    const grouped = fromBinary(TopicSchema, topic);
+    grouped.target = types.map((type) =>
+      create(TargetSchema, { type, criterion: { case: "includeAll", value: true } }),
+    );
+    let forwarded: string[] = [];
+    fixture.options.creator.subscribe = (wire) => {
+      const definition = fromBinary(SubscriptionSchema, wire.bytes);
+      forwarded = defined(definition.topic, "expected the registered Topic").target.map(
+        (target) => target.type,
+      );
+      return Promise.resolve();
+    };
+    const subscriptionGateway = gateway(fixture);
+    try {
+      const result = await subscriptionGateway.handle(
+        request("Subscribe", toBinary(TopicSchema, grouped)),
+      );
+      expect(result.kind).toBe("subscribed");
+      expect(seen).toEqual(types);
+      expect(forwarded).toEqual(types);
+    } finally {
+      await subscriptionGateway.close();
+    }
+  });
+
   it("refuses a grouped Topic when only its first target is permitted", async () => {
     const fixture = setup();
     const seen: string[] = [];
