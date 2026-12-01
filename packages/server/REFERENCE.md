@@ -208,8 +208,8 @@ when another Bounded Context is still handling the Event.
 An Entity state subscription advertises its state type. State updates travel as
 `EntityStateChanged` Events on state-type channels and enter the consumer's
 System Event Bus. A broad `EntityStateChanged` dispatcher uses the Event channel
-instead; typed state subscribers filter imported updates by their state type.
-Other imported System Events also enter the System Event Bus when a System
+instead. Typed state subscribers filter incoming updates by their state type.
+Other external System Events also enter the System Event Bus when a System
 dispatcher asks for them. A local-only typed subscriber still checks the
 visibility of an assembled local source, but it does not request a remote
 source when no local Entity serves that state type.

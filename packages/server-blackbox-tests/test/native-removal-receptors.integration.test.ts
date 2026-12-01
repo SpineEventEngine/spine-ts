@@ -36,7 +36,7 @@ import {
   type NumberedProjectCreated,
   type PolymorphicProjectChanged,
 } from "@spine-event-engine/server-test-fixtures/generated/repository-routing/project_events_pb.js";
-import { ProjectIdSchema } from "@spine-event-engine/server-test-fixtures/generated/repository-routing/project_identifiers_pb.js";
+import * as ids from "@spine-event-engine/server-test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import { expect, it, vi } from "vitest";
 
 class NumberedProjectView extends Projection<number, typeof NativeNumberedProjectViewSchema> {
@@ -117,7 +117,7 @@ it("decodes scalar and Any removals through the public Node client after Stand c
     ]);
     try {
       await subscription.activate();
-      const projectId = create(ProjectIdSchema, { value: "typed-any" });
+      const projectId = create(ids.ProjectIdSchema, { value: "typed-any" });
       for (const [sequence, name] of ["Matched", "Other", "Matched"].entries()) {
         await boundedContext.eventBus().post(
           create(EventSchema, {
@@ -136,7 +136,7 @@ it("decodes scalar and Any removals through the public Node client after Stand c
             message: AnyPacker.pack(
               PolymorphicProjectChangedSchema,
               create(PolymorphicProjectChangedSchema, {
-                id: AnyPacker.pack(ProjectIdSchema, projectId),
+                id: AnyPacker.pack(ids.ProjectIdSchema, projectId),
                 name,
               }),
             ),
@@ -151,11 +151,11 @@ it("decodes scalar and Any removals through the public Node client after Stand c
       }
       expect(numberedStates).toEqual([7, 7]);
       expect(numberedRemovals).toEqual([7]);
-      expect(envelopeStates.map((id) => AnyPacker.unpack(id, ProjectIdSchema).value)).toEqual([
+      expect(envelopeStates.map((id) => AnyPacker.unpack(id, ids.ProjectIdSchema).value)).toEqual([
         "typed-any",
         "typed-any",
       ]);
-      expect(AnyPacker.unpack(requireValue(envelopeRemovals[0]), ProjectIdSchema).value).toBe(
+      expect(AnyPacker.unpack(requireValue(envelopeRemovals[0]), ids.ProjectIdSchema).value).toBe(
         "typed-any",
       );
     } finally {

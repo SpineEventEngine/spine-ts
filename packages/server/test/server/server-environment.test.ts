@@ -775,19 +775,20 @@ describe("ServerEnvironment delivery lifecycle", () => {
     if (consumer === undefined || producer === undefined)
       throw new Error("Expected two Bounded Contexts.");
     try {
-      await producer.eventBus().post(
-        SignalEnvelopes.event({
-          context: create(EventContextSchema, {
-            producerId: Identifiers.pack("string", "server-producer"),
-            version: create(VersionSchema, { number: 1 }),
-          }),
-          schema: ServerStartedSchema,
-          message: create(ServerStartedSchema, { id: "default-channel-event", name: "Producer" }),
+      const emitted = SignalEnvelopes.event({
+        context: create(EventContextSchema, {
+          producerId: Identifiers.pack("string", "server-producer"),
+          version: create(VersionSchema, { number: 1 }),
         }),
-      );
+        schema: ServerStartedSchema,
+        message: create(ServerStartedSchema, { id: "default-channel-event", name: "Producer" }),
+      });
+      await producer.eventBus().post(emitted);
 
       await expect(received.promise).resolves.toMatchObject({
-        id: { value: "default-channel-event" },
+        id: emitted.id,
+        message: emitted.message,
+        context: { external: true },
       });
       expect([...createdPublishers.mock.instances, ...createdSubscribers.mock.instances]).toEqual(
         expect.arrayContaining([environment.integrationChannelFactory]),
