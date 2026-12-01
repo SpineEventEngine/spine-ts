@@ -67,6 +67,14 @@ An already packed polymorphic Any ID is preserved. The typed Node client
 integration test exercises real Projection commits, int32 and polymorphic Any
 removals, and continued delivery after those removals. The dedicated numbered
 Projection and polymorphic Event fixtures represent their domain ID types.
+Legacy state routing tests now register a `FULL`-visible Aggregate source with
+its own domain state fixture. The existing Query-only ProjectState fixtures
+stay Query-only. Generated repository assembly uses a subscription-visible
+Aggregate fixture and a Projection method typed to that state. One subscriber
+now receives both local and external state changes during intake and stored
+delivery. The two complete legacy suites had 507 tests passing; the three
+remaining duplicate Event handler failures are assigned to the receptor
+slice. Tooling typecheck, ESLint, Proto lint, and whitespace checks passed.
 
 ## Client and receptor decisions
 

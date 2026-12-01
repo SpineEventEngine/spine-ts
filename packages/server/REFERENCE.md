@@ -178,8 +178,9 @@ Each `BoundedContext` creates and closes exactly one private integration broker.
 The broker has distinct status, configuration, and event exchanges. Event
 export is requested-only: a context installs a domestic publisher only for
 event types requested by another context, and withdrawal removes only that
-requester's interest. Each event type should have one producing domain and may
-have many consumers; the broker does not enforce that producer restriction.
+requester's interest. Several application Bounded Contexts may emit the same
+Event type. For example, Orders and Returns can each emit `RefundIssued`.
+Reporting can receive both through its integration transport.
 
 The status exchange announces `BoundedContextOnline`; observing a foreign
 announcement resends the local complete wanted-event document. The

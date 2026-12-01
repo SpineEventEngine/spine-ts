@@ -243,6 +243,8 @@ import {
   ProjectQueueStateSchema,
   type ProjectState,
   ProjectStateSchema,
+  type SubscribedProjectState,
+  SubscribedProjectStateSchema,
   ProjectWorkflowStateSchema,
   RegisteredProjectStateSchema,
   NumberedProjectStateSchema,
@@ -358,6 +360,24 @@ async function buildContext(
   return context;
 }
 
+/**
+ * Registers the subscription-visible Aggregate source used by state routing tests.
+ */
+async function buildStateContext(
+  builder: BoundedContextBuilder,
+  setup: TestSetup,
+): Promise<BoundedContext> {
+  return buildContext(
+    builder.add(
+      new Repository({
+        entityType: SubscribedSourceAggregate,
+        schema: SubscribedProjectStateSchema,
+      }),
+    ),
+    setup,
+  );
+}
+
 async function expectMonitoredReception(
   setup: TestSetup,
   post: () => Promise<unknown>,
@@ -422,6 +442,8 @@ const TaskIdSchema = TodoIdSchema;
 const TaskSchema = TodoTaskSchema;
 const TaskCreatedSchema = TodoEvents.TaskCreatedSchema;
 const ProjectSubmissionIdStateSchema = AcceptedProjectSubmissionStateSchema;
+
+class SubscribedSourceAggregate extends Aggregate<string, typeof SubscribedProjectStateSchema> {}
 
 class ProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
   createProject(command: CreateProject): ProjectCreated {
@@ -1475,6 +1497,10 @@ class ExecutingTaskProjection extends Projection<string, typeof ProjectOverviewS
       ),
     );
   }
+
+  subscribeState(state: SubscribedProjectState): void {
+    void state;
+  }
 }
 
 class FilteredTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
@@ -1747,7 +1773,7 @@ class StateObservingProjection extends Projection<string, typeof ProjectOverview
     this.result = undefined;
   }
 
-  subscribeState(state: ProjectState): unknown {
+  subscribeState(state: SubscribedProjectState): unknown {
     StateObservingProjection.lastEntity = this;
     StateObservingProjection.actorIds.push(entityHistoryAccess.currentActor(this)?.actor?.value);
     StateObservingProjection.subscriberCalls++;
@@ -1767,12 +1793,8 @@ class OriginStateProjection extends Projection<string, typeof ProjectOverviewSta
     this.calls = [];
   }
 
-  domesticState(state: ProjectState): void {
-    OriginStateProjection.calls.push(`domestic:${state.id}`);
-  }
-
-  externalState(state: ProjectState): void {
-    OriginStateProjection.calls.push(`external:${state.id}`);
+  receiveState(state: SubscribedProjectState): void {
+    OriginStateProjection.calls.push(state.id);
   }
 }
 
@@ -18951,7 +18973,7 @@ describe("Projection state-update routing", () => {
       ProjectOverviewStateSchema,
       (builder) => [builder.subscribe(ProjectBacklogStateSchema, "subscribeState")],
     );
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("One-way state subscription")
         .add(
           new Repository({
@@ -18976,7 +18998,7 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeTask")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
@@ -18985,15 +19007,21 @@ describe("Projection state-update routing", () => {
     });
 
     expect(
-      await repositoryAccess.routeStateUpdate(repository, createStateChangedEvent("state-1")),
+      await repositoryAccess.routeStateUpdate(
+        repository,
+        createSubscribedStateChangedEvent("state-1"),
+      ),
     ).toMatchObject({
       entityIds: ["state-1"],
-      messageFullTypeName: ProjectStateSchema.typeName,
+      messageFullTypeName: SubscribedProjectStateSchema.typeName,
     });
     expect(
       await repositoryAccess.routeStateUpdate(
         repository,
-        createStateChangedEvent("other", create(ProjectOverviewStateSchema, { id: "other" })),
+        createSubscribedStateChangedEvent(
+          "other",
+          create(ProjectOverviewStateSchema, { id: "other" }),
+        ),
       ),
     ).toBeUndefined();
   });
@@ -19003,10 +19031,10 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const routing = StateUpdateRouting.create(StateObservingProjection).route(
-      ProjectStateSchema,
+      SubscribedProjectStateSchema,
       async (_state, _context, reads) => reads.findIds(ProjectOverviewStateQuery.create().build()),
     );
     const repository = new Repository({
@@ -19015,7 +19043,7 @@ describe("Projection state-update routing", () => {
       handlers,
       stateUpdateRouting: routing,
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("AsyncStateRoute").add(repository),
       setup,
     );
@@ -19028,7 +19056,7 @@ describe("Projection state-update routing", () => {
         );
       const result = await repositoryAccess.routeStateUpdate(
         repository,
-        createStateChangedEvent("source"),
+        createSubscribedStateChangedEvent("source"),
       );
       expect(result?.entityIds).toEqual(["existing"]);
     } finally {
@@ -19050,14 +19078,14 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create(StateObservingProjection).route(
-        ProjectStateSchema,
+        SubscribedProjectStateSchema,
         async () => {
           entered();
           await gate;
@@ -19065,11 +19093,11 @@ describe("Projection state-update routing", () => {
         },
       ),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("SlowStateRoute").add(repository),
       setup,
     );
-    const stateEvent = createStateChangedEvent("state-target");
+    const stateEvent = createSubscribedStateChangedEvent("state-target");
     if (stateEvent.context === undefined) throw new Error("Expected state Event context.");
     stateEvent.context.origin = {
       case: "importContext",
@@ -19101,7 +19129,7 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeTask")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
@@ -19112,9 +19140,9 @@ describe("Projection state-update routing", () => {
     await expect(
       repositoryAccess.routeStateUpdate(
         repository,
-        createStateChangedEvent(
+        createSubscribedStateChangedEvent(
           "empty-id",
-          create(ProjectStateSchema, { id: "", name: "not-an-id" }),
+          create(SubscribedProjectStateSchema, { id: "", name: "not-an-id" }),
         ),
       ),
     ).rejects.toThrow(/state update routing requires an ID compatible with the Entity state/);
@@ -19154,7 +19182,7 @@ describe("Projection state-update routing", () => {
       (
         await repositoryAccess.routeStateUpdate(
           repository,
-          createStateChangedEvent(
+          createSubscribedStateChangedEvent(
             "int64-message",
             create(SequencedProjectSourceStateSchema, { id, name: "Message ID" }),
           ),
@@ -19168,18 +19196,21 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeTask")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, route),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(
+        SubscribedProjectStateSchema,
+        route,
+      ),
     });
 
     const result = await repositoryAccess.routeStateUpdate(
       repository,
-      createStateChangedEvent("source"),
+      createSubscribedStateChangedEvent("source"),
     );
 
     expect(route).toHaveBeenCalledOnce();
@@ -19191,12 +19222,12 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
-    const event = createStateChangedEvent("built-in");
+    const event = createSubscribedStateChangedEvent("built-in");
     const cases = [
       StateUpdateRouting.create<string>()
-        .route(ProjectStateSchema, () => ["exact"])
+        .route(SubscribedProjectStateSchema, () => ["exact"])
         .replaceDefault(() => ["replacement"]),
       StateUpdateRouting.create<string>().replaceDefault(() => ["replacement"]),
     ];
@@ -19222,13 +19253,13 @@ describe("Projection state-update routing", () => {
   });
 
   it("selects a state interface route after exact routes and before the default", async () => {
-    const token = MessageInterfaces.define<object, readonly [typeof ProjectStateSchema]>([
-      ProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
+      SubscribedProjectStateSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
@@ -19240,23 +19271,27 @@ describe("Projection state-update routing", () => {
     });
 
     expect(
-      (await repositoryAccess.routeStateUpdate(repository, createStateChangedEvent("interface")))
-        ?.entityIds,
+      (
+        await repositoryAccess.routeStateUpdate(
+          repository,
+          createSubscribedStateChangedEvent("interface"),
+        )
+      )?.entityIds,
     ).toEqual(["interface"]);
   });
 
   it("awaits async state exact, interface, and replacement default routes in precedence order", async () => {
-    const token = MessageInterfaces.define<object, readonly [typeof ProjectStateSchema]>([
-      ProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
+      SubscribedProjectStateSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const cases = [
       StateUpdateRouting.create<string>()
-        .route(ProjectStateSchema, () => Promise.resolve(["exact"]))
+        .route(SubscribedProjectStateSchema, () => Promise.resolve(["exact"]))
         .route(token, () => Promise.resolve(["interface"]))
         .replaceDefault(() => Promise.resolve(["default"])),
       StateUpdateRouting.create<string>()
@@ -19275,7 +19310,7 @@ describe("Projection state-update routing", () => {
                 handlers,
                 stateUpdateRouting,
               }),
-              createStateChangedEvent("async-state-precedence"),
+              createSubscribedStateChangedEvent("async-state-precedence"),
             )
           )?.entityIds,
       ),
@@ -19287,7 +19322,7 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
@@ -19310,7 +19345,7 @@ describe("Projection state-update routing", () => {
         EntityStateChangedSchema,
         create(EntityStateChangedSchema, {
           newState: create(AnySchema, {
-            typeUrl: TypeUrls.derive(ProjectStateSchema),
+            typeUrl: TypeUrls.derive(SubscribedProjectStateSchema),
             value: new Uint8Array([255]),
           }),
         }),
@@ -19324,15 +19359,18 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, route),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(
+        SubscribedProjectStateSchema,
+        route,
+      ),
     });
-    const event = createStateChangedEvent("source");
+    const event = createSubscribedStateChangedEvent("source");
     event.context = undefined;
 
     await repositoryAccess.routeStateUpdate(repository, event);
@@ -19348,13 +19386,13 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     StateObservingProjection.reset();
     const route = vi.fn(() => ["second", "first", "second"]);
-    const token = MessageInterfaces.define<object, readonly [typeof ProjectStateSchema]>([
-      ProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
+      SubscribedProjectStateSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
@@ -19362,7 +19400,7 @@ describe("Projection state-update routing", () => {
       handlers,
       stateUpdateRouting: StateUpdateRouting.create<string>().route(token, route),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("State updates").add(repository),
       setup,
     );
@@ -19370,9 +19408,9 @@ describe("Projection state-update routing", () => {
     try {
       await boundedContextAccess.postSystemEvent(
         context,
-        createStateChangedEvent(
+        createSubscribedStateChangedEvent(
           "source",
-          create(ProjectStateSchema, { id: "source", name: "Source" }),
+          create(SubscribedProjectStateSchema, { id: "source", name: "Source" }),
         ),
       );
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
@@ -19407,17 +19445,18 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, () => [
-        "target",
-      ]),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(
+        SubscribedProjectStateSchema,
+        () => ["target"],
+      ),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("State updates").add(repository),
       setup,
     );
@@ -19427,7 +19466,10 @@ describe("Projection state-update routing", () => {
       stateSchema: ProjectOverviewStateSchema,
     });
     try {
-      await boundedContextAccess.postSystemEvent(context, createStateChangedEvent("source"));
+      await boundedContextAccess.postSystemEvent(
+        context,
+        createSubscribedStateChangedEvent("source"),
+      );
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       const entries = StateObservingProjection.subscriberCalls;
       expect(entries).toBe(1);
@@ -19464,23 +19506,27 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, () => [
-        "routed-state",
-      ]),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(
+        SubscribedProjectStateSchema,
+        () => ["routed-state"],
+      ),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("State updates").add(repository),
       setup,
     );
 
     try {
-      await boundedContextAccess.postSystemEvent(context, createStateChangedEvent("source-state"));
+      await boundedContextAccess.postSystemEvent(
+        context,
+        createSubscribedStateChangedEvent("source-state"),
+      );
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(decisions).toContainEqual({ id: "routed-state", type: targetTypeUrl });
       expect(StateObservingProjection.subscriberCalls).toBe(1);
@@ -19494,44 +19540,27 @@ describe("Projection state-update routing", () => {
     }
   });
 
-  it("selects state subscribers by EntityStateChanged origin during intake and stored delivery", async () => {
+  it("delivers local and external state changes to one subscriber during intake and stored delivery", async () => {
     const setup = createTestSetup(false);
     OriginStateProjection.reset();
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
-    const handlers = HandlerMetadataValues.defineArity(
+    const handlers = EntityHandlers.define(
       OriginStateProjection,
       ProjectOverviewStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectStateSchema, "domesticState"),
-        builder.subscribe(ProjectStateSchema, "externalState"),
-      ],
-      [
-        {
-          kind: "state-subscription",
-          methodName: "domesticState",
-          parameterCount: 1,
-          origin: "domestic",
-        },
-        {
-          kind: "state-subscription",
-          methodName: "externalState",
-          parameterCount: 1,
-          origin: "external",
-        },
-      ],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "receiveState")],
     );
     const repository = new Repository({
       entityType: OriginStateProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("State origins").add(repository),
       setup,
     );
-    const domestic = createStateChangedEvent("domestic-state");
-    const external = createStateChangedEvent("external-state");
+    const domestic = createSubscribedStateChangedEvent("domestic-state");
+    const external = createSubscribedStateChangedEvent("external-state");
     external.context = create(EventContextSchema, { external: true });
 
     try {
@@ -19539,10 +19568,7 @@ describe("Projection state-update routing", () => {
       await boundedContextAccess.postSystemEvent(context, external);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-      expect(OriginStateProjection.calls).toEqual([
-        "domestic:domestic-state",
-        "external:external-state",
-      ]);
+      expect(OriginStateProjection.calls).toEqual(["domestic-state", "external-state"]);
 
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
       const stored = await delivery.inbox.read(ShardIndex.single(), {
@@ -19552,10 +19578,7 @@ describe("Projection state-update routing", () => {
       OriginStateProjection.reset();
       for (const message of stored) await target.deliver(message);
 
-      expect(OriginStateProjection.calls.toSorted()).toEqual([
-        "domestic:domestic-state",
-        "external:external-state",
-      ]);
+      expect(OriginStateProjection.calls.toSorted()).toEqual(["domestic-state", "external-state"]);
     } finally {
       await context.close();
     }
@@ -19565,15 +19588,15 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     PassiveTaskProjection.reset();
     const route = vi.fn(() => ["target"]);
-    const token = MessageInterfaces.define<object, readonly [typeof ProjectStateSchema]>([
-      ProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
+      SubscribedProjectStateSchema,
     ]);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
     const handlers = EntityHandlers.define(
       PassiveTaskProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: PassiveTaskProjection,
@@ -19581,13 +19604,16 @@ describe("Projection state-update routing", () => {
       handlers,
       stateUpdateRouting: StateUpdateRouting.create<string>().route(token, route),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("Stored state updates").add(repository),
       setup,
     );
 
     try {
-      await boundedContextAccess.postSystemEvent(context, createStateChangedEvent("source"));
+      await boundedContextAccess.postSystemEvent(
+        context,
+        createSubscribedStateChangedEvent("source"),
+      );
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
       const [stored] = await delivery.inbox.read(ShardIndex.single(), {
         statuses: ["TO_DELIVER", "DELIVERED"],
@@ -19602,7 +19628,10 @@ describe("Projection state-update routing", () => {
       await expect(
         target.deliver({
           ...stored,
-          inboxId: { ...stored.inboxId, targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+          inboxId: {
+            ...stored.inboxId,
+            targetTypeUrl: TypeUrls.derive(SubscribedProjectStateSchema),
+          },
         }),
       ).rejects.toThrow(/stored target type/);
       const event = AnyPacker.tryUnpack(stored.signal, EventSchema);
@@ -19633,21 +19662,27 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
       schema: ProjectOverviewStateSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, route),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(
+        SubscribedProjectStateSchema,
+        route,
+      ),
     });
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("Empty state updates").add(repository),
       setup,
     );
 
     try {
-      await boundedContextAccess.postSystemEvent(context, createStateChangedEvent("source"));
+      await boundedContextAccess.postSystemEvent(
+        context,
+        createSubscribedStateChangedEvent("source"),
+      );
 
       expect(route).toHaveBeenCalledOnce();
       expect(StateObservingProjection.subscriberCalls).toBe(0);
@@ -19665,7 +19700,7 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       PassiveTaskProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: PassiveTaskProjection,
@@ -19676,19 +19711,19 @@ describe("Projection state-update routing", () => {
     if (dispatcher === undefined) throw new Error("Expected a repository System dispatcher.");
     const accept = dispatcher.accept?.bind(dispatcher);
     if (accept === undefined) throw new Error("Expected System dispatcher admission.");
-    const related = createStateChangedEvent("direct-system");
+    const related = createSubscribedStateChangedEvent("direct-system");
 
     await dispatcher.dispatch(related);
     await accept(related);
     await dispatcher.dispatch(related);
 
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.singleTenant("Direct state updates").add(repository),
       setup,
     );
     try {
       await dispatcher.dispatch(related);
-      const unrelated = createStateChangedEvent(
+      const unrelated = createSubscribedStateChangedEvent(
         "unrelated-system",
         create(ProjectOverviewStateSchema, { id: "unrelated-system" }),
       );
@@ -19708,9 +19743,9 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
-    const event = createStateChangedEvent("source");
+    const event = createSubscribedStateChangedEvent("source");
 
     for (const route of [(() => new Set(["target"])) as never, () => ["valid", "   "]]) {
       StateObservingProjection.reset();
@@ -19718,9 +19753,12 @@ describe("Projection state-update routing", () => {
         entityType: StateObservingProjection,
         schema: ProjectOverviewStateSchema,
         handlers,
-        stateUpdateRouting: StateUpdateRouting.create<string>().route(ProjectStateSchema, route),
+        stateUpdateRouting: StateUpdateRouting.create<string>().route(
+          SubscribedProjectStateSchema,
+          route,
+        ),
       });
-      const context = await buildContext(
+      const context = await buildStateContext(
         BoundedContext.singleTenant("Invalid state route").add(repository),
         setup,
       );
@@ -19740,7 +19778,7 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
 
     expect(
@@ -19763,9 +19801,9 @@ describe("Projection state-update routing", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
       ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
     );
-    const context = await buildContext(
+    const context = await buildStateContext(
       BoundedContext.multiTenant("Tenant state updates").add(
         new Repository({
           entityType: StateObservingProjection,
@@ -19781,9 +19819,9 @@ describe("Projection state-update routing", () => {
       await requireTenantDirectory(context.tenantIndex).keep(createTenantId("tenant-b"));
       await boundedContextAccess.postSystemEvent(
         context,
-        createStateChangedEvent(
+        createSubscribedStateChangedEvent(
           "shared",
-          create(ProjectStateSchema, { id: "shared", name: "Tenant A" }),
+          create(SubscribedProjectStateSchema, { id: "shared", name: "Tenant A" }),
           "tenant-a",
         ),
       );
@@ -19799,13 +19837,27 @@ describe("Projection state-update routing", () => {
           .read(ProjectOverviewStateSchema, "shared", { tenantId: createTenantId("tenant-b") }),
       ).resolves.toBeUndefined();
       await expect(
-        boundedContextAccess.postSystemEvent(context, createStateChangedEvent("missing-tenant")),
+        boundedContextAccess.postSystemEvent(
+          context,
+          createSubscribedStateChangedEvent("missing-tenant"),
+        ),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
     }
   });
 });
+
+/**
+ * Creates a state change from the subscription-visible Aggregate source.
+ */
+function createSubscribedStateChangedEvent(
+  id: string,
+  state: Message = create(SubscribedProjectStateSchema, { id }),
+  tenantId?: string,
+) {
+  return createStateChangedEvent(id, state, tenantId);
+}
 
 function createStateChangedEvent(
   id: string,
@@ -19815,11 +19867,13 @@ function createStateChangedEvent(
   const stateSchema =
     state.$typeName === ProjectStateSchema.typeName
       ? ProjectStateSchema
-      : state.$typeName === SequencedProjectSourceStateSchema.typeName
-        ? SequencedProjectSourceStateSchema
-        : state.$typeName === ProjectMilestoneSourceStateSchema.typeName
-          ? ProjectMilestoneSourceStateSchema
-          : ProjectOverviewStateSchema;
+      : state.$typeName === SubscribedProjectStateSchema.typeName
+        ? SubscribedProjectStateSchema
+        : state.$typeName === SequencedProjectSourceStateSchema.typeName
+          ? SequencedProjectSourceStateSchema
+          : state.$typeName === ProjectMilestoneSourceStateSchema.typeName
+            ? ProjectMilestoneSourceStateSchema
+            : ProjectOverviewStateSchema;
   const origin =
     tenantId === undefined ? undefined : projectionEventOrigin({ pastMessageTenantId: tenantId });
   if (tenantId !== undefined && origin === undefined) {

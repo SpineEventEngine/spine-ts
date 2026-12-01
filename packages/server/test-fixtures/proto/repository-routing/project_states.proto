@@ -33,6 +33,21 @@ message ProjectState {
   bool archived = 3;
 }
 
+// Aggregate state published to Projection state subscribers in routing tests.
+message SubscribedProjectState {
+  option (entity).kind = AGGREGATE;
+  option (entity).visibility = FULL;
+
+  // Identifies the project.
+  string id = 1 [(set_once) = true];
+
+  // Names the project.
+  string name = 2 [(column) = true];
+
+  // Records whether the project is archived.
+  bool archived = 3;
+}
+
 message RegisteredProjectState {
   option (entity).kind = AGGREGATE;
   ProjectId id = 1 [(set_once) = true];

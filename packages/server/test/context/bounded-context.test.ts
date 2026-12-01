@@ -279,8 +279,11 @@ type ProjectState = Message<"ProjectState"> & {
   archived: boolean;
 };
 
-const { ProjectOverviewStateSchema, ProjectStateSchema } =
+const { NativeSubscribedProjectStateSchema, ProjectOverviewStateSchema, ProjectStateSchema } =
   await import("../../test-fixtures/generated/entity-metadata/project_states_pb.js");
+
+type NativeSubscribedProjectState =
+  import("../../test-fixtures/generated/entity-metadata/project_states_pb.js").NativeSubscribedProjectState;
 
 class TaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
 class DuplicateTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
@@ -311,6 +314,25 @@ class GeneratedTaskAggregate extends Aggregate<string, typeof ProjectStateSchema
     return create(ReviewTaskAssignedSchema, { id: command.id, name: command.name });
   }
 }
+
+class GeneratedSubscribedTaskAggregate extends Aggregate<
+  string,
+  typeof NativeSubscribedProjectStateSchema
+> {
+  assignProjection(command: AssignReviewTask): ReviewTaskAssigned {
+    this.update((draft) =>
+      Object.assign(
+        draft,
+        create(NativeSubscribedProjectStateSchema, {
+          id: command.id,
+          name: command.name,
+          archived: false,
+        }),
+      ),
+    );
+    return create(ReviewTaskAssignedSchema, { id: command.id, name: command.name });
+  }
+}
 class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
   onProjection(event: ProcessManagerState): void {
     this.update((draft) =>
@@ -323,6 +345,14 @@ class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchem
         }),
       ),
     );
+  }
+
+  onSubscribedProject(state: NativeSubscribedProjectState): void {
+    this.update((draft) => {
+      draft.id = state.id;
+      draft.name = state.name;
+      draft.priority = 1;
+    });
   }
 }
 class TaskProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {}
@@ -2179,8 +2209,8 @@ describe("BoundedContext assembly", () => {
     const setup = createTestSetup();
     registerGeneratedMetadata([
       {
-        entityType: GeneratedTaskAggregate,
-        stateSchema: ProjectStateSchema,
+        entityType: GeneratedSubscribedTaskAggregate,
+        stateSchema: NativeSubscribedProjectStateSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -2197,8 +2227,8 @@ describe("BoundedContext assembly", () => {
         handlers: [
           {
             kind: "state-subscription",
-            methodName: "onProjection",
-            input: { schema: ProjectStateSchema, origin: "domestic" },
+            methodName: "onSubscribedProject",
+            input: { schema: NativeSubscribedProjectStateSchema, origin: "domestic" },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
@@ -2208,13 +2238,13 @@ describe("BoundedContext assembly", () => {
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks")
 
-        .add(GeneratedTaskAggregate)
+        .add(GeneratedSubscribedTaskAggregate)
         .add(TaskProjection),
       setup,
     );
 
     expect(context.registeredRepositories().map((repository) => repository.entityType)).toEqual([
-      GeneratedTaskAggregate,
+      GeneratedSubscribedTaskAggregate,
       TaskProjection,
     ]);
     expect(context.commandBus().acceptedCommandTypes()).toEqual([

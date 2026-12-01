@@ -172,6 +172,7 @@ describe("@spine-event-engine/server", () => {
         "AbstractCommander",
         "AbstractEventReactor",
         "AbstractEventSubscriber",
+        "AbstractSubscriber",
         "Application",
         "ApplicationBuilder",
         "Agent",
