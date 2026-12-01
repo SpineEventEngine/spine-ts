@@ -66,6 +66,7 @@ import {
   type SubscriptionUpdate,
   EntityUpdatesSchema,
   EntityStateUpdateSchema,
+  type EntityStateUpdate,
   type Subscription,
   TopicIdSchema,
   TargetSchema,
@@ -175,6 +176,18 @@ describe("Client", () => {
       state(ProjectStateSchema)
         .where(eq(ProjectStateSchema.field.archived, "false"))
         .observe(() => undefined),
+      state(ProjectOverviewStateSchema)
+        .where(eq(ProjectOverviewStateSchema.field.name, 7))
+        .observe(() => undefined),
+      state(ProjectOverviewStateSchema)
+        .where(eq(ProjectOverviewStateSchema.field.priority, 7.5))
+        .observe(() => undefined),
+      state(ProjectProfileStateSchema)
+        .where(eq(ProjectProfileStateSchema.field.fingerprint, "not bytes"))
+        .observe(() => undefined),
+      state(ProjectWorkflowStateSchema)
+        .byId(42 as never)
+        .observe(() => undefined),
     ]) {
       await expect(request.createSubscription([receptor])).rejects.toThrow(TypeError);
     }
@@ -236,6 +249,19 @@ describe("Client", () => {
         ),
       ).rejects.toThrow(/observe/);
     }
+    await expect(
+      request.postAndSubscribe(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "empty-target", name: "Empty" }),
+        [],
+      ),
+    ).rejects.toThrow(/one or more receptor targets/);
+    await expect(
+      request.createSubscription([
+        event(ProjectCreatedSchema).observe(() => undefined),
+        ProjectCreatedSchema as never,
+      ]),
+    ).rejects.toThrow(/one or more receptor targets/);
     expect(calls).toEqual([]);
     await client.close();
   });
@@ -474,6 +500,144 @@ describe("Client", () => {
     logged.mockRestore();
   });
 
+  it.each([
+    [
+      "Event target receives state",
+      "event",
+      (wire: Subscription) => stateOutcome(wire, create(EntityStateUpdateSchema)),
+    ],
+    [
+      "Event payload is absent",
+      "event",
+      (wire: Subscription) =>
+        create(SubscriptionUpdateSchema, {
+          subscription: wire,
+          update: {
+            case: "eventUpdates",
+            value: create(EventUpdatesSchema, {
+              event: [create(EventSchema, { id: create(EventIdSchema, { value: "missing" }) })],
+            }),
+          },
+        }),
+    ],
+    [
+      "Event payload has another Event type",
+      "event",
+      (wire: Subscription) =>
+        create(SubscriptionUpdateSchema, {
+          subscription: wire,
+          update: {
+            case: "eventUpdates",
+            value: create(EventUpdatesSchema, {
+              event: [
+                create(EventSchema, {
+                  id: create(EventIdSchema, { value: "wrong" }),
+                  message: AnyPacker.pack(ProjectRegisteredSchema, create(ProjectRegisteredSchema)),
+                }),
+              ],
+            }),
+          },
+        }),
+    ],
+    [
+      "state target receives Event",
+      "state",
+      (wire: Subscription) => projectOutcome(wire, "wrong-kind"),
+    ],
+    [
+      "state payload has another Entity type",
+      "state",
+      (wire: Subscription) =>
+        stateOutcome(
+          wire,
+          create(EntityStateUpdateSchema, {
+            kind: {
+              case: "state",
+              value: AnyPacker.pack(
+                ProjectStateSchema,
+                create(ProjectStateSchema, { id: "wrong" }),
+              ),
+            },
+          }),
+        ),
+    ],
+    [
+      "state update kind is absent",
+      "state",
+      (wire: Subscription) =>
+        stateOutcome(
+          wire,
+          create(EntityStateUpdateSchema, {
+            id: AnyPacker.pack(
+              StringValueSchema,
+              create(StringValueSchema, { value: "missing-kind" }),
+            ),
+          }),
+        ),
+    ],
+    [
+      "removed state ID is absent",
+      "state",
+      (wire: Subscription) =>
+        stateOutcome(
+          wire,
+          create(EntityStateUpdateSchema, {
+            kind: { case: "noLongerMatching", value: true },
+          }),
+        ),
+    ],
+    [
+      "removed state ID has another scalar type",
+      "state",
+      (wire: Subscription) =>
+        stateOutcome(
+          wire,
+          create(EntityStateUpdateSchema, {
+            id: AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 3 })),
+            kind: { case: "noLongerMatching", value: true },
+          }),
+        ),
+    ],
+  ] as const)("terminates when %s", async (_name, kind, makeUpdate) => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const delivered = vi.fn();
+    const consuming = vi.fn();
+    const streaming = vi.fn();
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "invalid-indexed-update" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const receptor =
+      kind === "event"
+        ? event(ProjectCreatedSchema).observe(delivered)
+        : state(ProjectOverviewStateSchema).observe(delivered).whenNoLongerMatching(delivered);
+    const handle = await client.asGuest().createSubscription([receptor], {
+      onStreamingError: streaming,
+      onConsumingError: consuming,
+    });
+    await handle.activate();
+    pending.resolve(makeUpdate(requireValue(wire, "invalid indexed wire")));
+    await vi.waitFor(() => {
+      expect(streaming).toHaveBeenCalledOnce();
+    });
+    expect(streaming.mock.calls[0]?.[0]).toBeInstanceOf(ClientProtocolError);
+    expect(delivered).not.toHaveBeenCalled();
+    expect(consuming).not.toHaveBeenCalled();
+    await handle.cancel();
+    await client.close();
+  });
+
   it("shares one Event target across callbacks for the same selected Event", async () => {
     let wire: Subscription | undefined;
     const pending = Promise.withResolvers<SubscriptionUpdate>();
@@ -544,7 +708,9 @@ describe("Client", () => {
     const handle = await client.asGuest().createSubscription(
       [
         event(ProjectCreatedSchema).observe(() => {
-          throw new Error("consumer failed");
+          const rejected = Promise.withResolvers<never>();
+          rejected.reject("consumer failed");
+          return rejected.promise;
         }),
         event(ProjectCreatedSchema).observe(() => {
           received.push("second callback");
@@ -774,6 +940,62 @@ describe("Client", () => {
     });
     expect(failures[0]).toBeInstanceOf(ClientProtocolError);
     expect(removed).toHaveLength(1);
+    await handle.cancel();
+    await client.close();
+  });
+
+  it.each([
+    [
+      "message",
+      RegisteredProjectStateSchema,
+      AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "typed-removed" })),
+      create(ProjectIdSchema, { value: "typed-removed" }),
+    ],
+    [
+      "int64",
+      ProjectWorkflowStateSchema,
+      AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: 42n })),
+      42n,
+    ],
+  ] as const)("decodes a removed state with a %s ID", async (_kind, schema, id, expected) => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const removed: unknown[] = [];
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "typed-removal" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client.asGuest().createSubscription([
+      state(schema)
+        .observe(() => undefined)
+        .whenNoLongerMatching((value) => {
+          removed.push(value);
+        }),
+    ]);
+    await handle.activate();
+    pending.resolve(
+      stateOutcome(
+        requireValue(wire, "typed removal wire"),
+        create(EntityStateUpdateSchema, {
+          id,
+          kind: { case: "noLongerMatching", value: true },
+        }),
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(removed).toHaveLength(1);
+    });
+    expect(removed[0]).toEqual(expected);
     await handle.cancel();
     await client.close();
   });
@@ -1019,6 +1241,76 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("returns callback Command refusal with one shared Topic and configured error hooks", async () => {
+    const calls: string[] = [];
+    const topics: Topic[] = [];
+    const streaming = vi.fn();
+    const consuming = vi.fn();
+    const overdue = vi.fn();
+    const client = Client.usingTransport({ transport: groupedTransport(calls, topics, "error") });
+    const result = await client
+      .asGuest()
+      .postAndSubscribe(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "callback-refusal", name: "Refused" }),
+        [event(ProjectCreatedSchema).observe(() => undefined)],
+        {
+          activationTimeoutMs: 1_000,
+          firstUpdateTimeoutMs: 1_000,
+          onFirstUpdateTimeout: overdue,
+          onStreamingError: streaming,
+          onConsumingError: consuming,
+        },
+      );
+    expect(result.kind).toBe("refused");
+    expect("subscription" in result).toBe(false);
+    expect(topics).toHaveLength(1);
+    expect(calls.filter((method) => method === "Post")).toHaveLength(1);
+    await vi.waitFor(() => {
+      expect(calls.filter((method) => method === "Cancel")).toHaveLength(1);
+    });
+    expect(streaming).not.toHaveBeenCalled();
+    expect(consuming).not.toHaveBeenCalled();
+    expect(overdue).not.toHaveBeenCalled();
+    await client.close();
+  });
+
+  it("does not post a Command when callback Topic activation is aborted", async () => {
+    const calls: string[] = [];
+    const subscribed = Promise.withResolvers<undefined>();
+    const controller = new AbortController();
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          calls.push(method.name);
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          subscribed.resolve(undefined);
+          return create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "aborted-callback-post" }),
+            topic: input as Topic,
+          });
+        },
+        undefined,
+        neverEndingUpdates,
+        false,
+      ),
+    });
+    const failure = new Error("stop callback activation");
+    const posting = client
+      .asGuest()
+      .postAndSubscribe(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "aborted-callback", name: "Aborted" }),
+        [event(ProjectCreatedSchema).observe(() => undefined)],
+        { abortOn: controller.signal, activationTimeoutMs: 1_000 },
+      );
+    await subscribed.promise;
+    controller.abort(failure);
+    await expect(posting).rejects.toBe(failure);
+    expect(calls).not.toContain("Post");
+    await client.close();
+  });
+
   it("exposes the latest callback lifecycle when first read after cancellation", async () => {
     const client = Client.usingTransport({ transport: groupedTransport([], []) });
     const handle = await client
@@ -1032,6 +1324,39 @@ describe("Client", () => {
       value: { state: "closed" },
     });
     await expect(lifecycle.next()).resolves.toMatchObject({ done: true });
+    await client.close();
+  });
+
+  it("replays current callback lifecycle when observation starts after activation", async () => {
+    const client = Client.usingTransport({ transport: groupedTransport([], []) });
+    const handle = await client
+      .asGuest()
+      .createSubscription([event(ProjectCreatedSchema).observe(() => undefined)]);
+    await handle.activate();
+    const lifecycle = handle.lifecycle[Symbol.asyncIterator]();
+    await expect(lifecycle.next()).resolves.toMatchObject({
+      done: false,
+      value: { state: "connected" },
+    });
+    await handle.cancel();
+    await expect(lifecycle.next()).resolves.toMatchObject({
+      done: false,
+      value: { state: "closed" },
+    });
+    await client.close();
+  });
+
+  it("streams callback lifecycle transitions when observed before activation", async () => {
+    const client = Client.usingTransport({ transport: groupedTransport([], []) });
+    const handle = await client
+      .asGuest()
+      .createSubscription([event(ProjectCreatedSchema).observe(() => undefined)]);
+    const lifecycle = handle.lifecycle[Symbol.asyncIterator]();
+    await handle.activate();
+    await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connecting" } });
+    await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connected" } });
+    await handle.cancel();
+    await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "closed" } });
     await client.close();
   });
 
@@ -1182,6 +1507,61 @@ describe("Client", () => {
     expect(reads).toBe(1);
     expect(errors).toEqual(["recovery callback failed"]);
     expect(overdue).not.toHaveBeenCalled();
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("reconnects a live-only state and Event Topic without a recovery Read", async () => {
+    let streams = 0;
+    let reads = 0;
+    const seen: string[] = [];
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, { value: `live-only-${String(streams + 1)}` }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema),
+          () => {
+            reads++;
+            return create(QueryResponseSchema);
+          },
+          () =>
+            ++streams === 1
+              ? (async function* () {
+                  await Promise.reject(new ConnectError("offline", Code.Unavailable));
+                  yield undefined as never;
+                })()
+              : neverEndingUpdates(),
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: { now: () => 0, wait: () => Promise.resolve() },
+        },
+      },
+    );
+    const handle = await client.asGuest().createSubscription([
+      event(ProjectCreatedSchema).observe(() => undefined),
+      state(ProjectStateSchema)
+        .where(eq(ProjectStateSchema.field.archived, false))
+        .observe(() => undefined),
+    ]);
+    const listening = (async () => {
+      for await (const notice of handle.lifecycle) {
+        seen.push(notice.state);
+        if (notice.state === "gapPossible") return;
+      }
+    })();
+    await handle.activate();
+    await listening;
+    expect(streams).toBe(2);
+    expect(reads).toBe(0);
+    expect(seen).toContain("gapPossible");
     await handle.cancel();
     await client.close();
   });
@@ -1429,6 +1809,72 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("retries failed remote cancellation of a grouped Event Topic", async () => {
+    const calls: string[] = [];
+    const client = Client.usingTransport({
+      transport: groupedTransport(calls, [], "ok", undefined, { failCancelOnce: true }),
+    });
+    const group = await client
+      .asGuest()
+      .createSubscription([ProjectCreatedSchema, ProjectRegisteredSchema], { kind: "event" });
+    await group.activate();
+    await expect(group.cancel()).rejects.toThrow("Group cancellation failed");
+    expect(client.cleanupFailures).toHaveLength(1);
+    await group.cancel();
+    expect(calls.filter((method) => method === "Cancel")).toHaveLength(2);
+    expect(client.cleanupFailures).toHaveLength(0);
+    await client.close();
+  });
+
+  it("retries failed remote cancellation of a raw Topic subscription", async () => {
+    const calls: string[] = [];
+    const client = Client.usingTransport({
+      transport: groupedTransport(calls, [], "ok", undefined, { failCancelOnce: true }),
+    });
+    const handle = await client.asGuest().createSubscription(eventTopic(), { kind: "event" });
+    await handle.activate();
+    await expect(handle.cancel()).rejects.toThrow("selected Cancel failed");
+    expect(client.cleanupFailures).toHaveLength(1);
+    await handle.cancel();
+    expect(calls.filter((method) => method === "Cancel")).toHaveLength(2);
+    expect(client.cleanupFailures).toHaveLength(0);
+    await client.close();
+  });
+
+  it("limits grouped Event activation while waiting for the readiness ACK", async () => {
+    vi.useFakeTimers();
+    const calls: string[] = [];
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          calls.push(method.name);
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          return create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "group-activation-deadline" }),
+            topic: input as Topic,
+          });
+        },
+        undefined,
+        neverEndingUpdates,
+        false,
+      ),
+    });
+    try {
+      const group = await client
+        .asGuest()
+        .createSubscription([ProjectCreatedSchema, ProjectRegisteredSchema], { kind: "event" });
+      const failure = expect(group.activate({ activationTimeoutMs: 10 })).rejects.toBeInstanceOf(
+        SubscriptionActivationTimeoutError,
+      );
+      await vi.advanceTimersByTimeAsync(10);
+      await failure;
+      expect(calls.filter((method) => method === "Cancel")).toHaveLength(1);
+    } finally {
+      await client.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("activates one Topic for distinct selected Event types before posting a Command", async () => {
     const calls: string[] = [];
     const topics: Topic[] = [];
@@ -1588,6 +2034,46 @@ describe("Client", () => {
     await handle.cancel();
     await client.close();
     vi.useRealTimers();
+  });
+
+  it("keeps a grouped Event first-update timer after an empty live batch", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const overdue = vi.fn();
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "group-empty-live" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client.asGuest().createSubscription([ProjectCreatedSchema], {
+      kind: "event",
+      firstUpdateTimeoutMs: 10,
+      onFirstUpdateTimeout: overdue,
+    });
+    await handle.activate();
+    pending.resolve(
+      create(SubscriptionUpdateSchema, {
+        subscription: requireValue(wire, "empty group wire"),
+        update: { case: "eventUpdates", value: create(EventUpdatesSchema) },
+      }),
+    );
+    await expect(handle.updates[Symbol.asyncIterator]().next()).resolves.toMatchObject({
+      value: { kind: "update" },
+    });
+    await vi.waitFor(() => {
+      expect(overdue).toHaveBeenCalledOnce();
+    });
+    await handle.cancel();
+    await client.close();
   });
 
   it("notifies one grouped first-update delay and keeps late Event delivery live", async () => {
@@ -1997,6 +2483,51 @@ describe("Client", () => {
     await client.close();
     vi.useRealTimers();
   });
+
+  it.each(["callback", "group"] as const)(
+    "normalizes a non-Error %s first-update callback failure",
+    async (form) => {
+      vi.useFakeTimers();
+      const client = Client.usingTransport({ transport: groupedTransport([], []) });
+      try {
+        const notice = () => {
+          const rejected = Promise.withResolvers<never>();
+          rejected.reject("first-update notice rejected");
+          return rejected.promise;
+        };
+        const handle =
+          form === "callback"
+            ? await client
+                .asGuest()
+                .createSubscription([event(ProjectCreatedSchema).observe(() => undefined)], {
+                  firstUpdateTimeoutMs: 1,
+                  onFirstUpdateTimeout: notice,
+                })
+            : await client.asGuest().createSubscription([ProjectCreatedSchema], {
+                kind: "event",
+                firstUpdateTimeoutMs: 1,
+                onFirstUpdateTimeout: notice,
+              });
+        await handle.activate();
+        const lifecycle = handle.lifecycle[Symbol.asyncIterator]();
+        await vi.advanceTimersByTimeAsync(1);
+        let failure: SubscriptionLifecycle | undefined;
+        for (;;) {
+          const next = await lifecycle.next();
+          if (next.done) throw new Error("Expected a notification failure.");
+          if (next.value.state === "notificationFailed") {
+            failure = next.value;
+            break;
+          }
+        }
+        expect(failure).toMatchObject({ error: { message: "first-update notice rejected" } });
+        await handle.cancel();
+      } finally {
+        await client.close();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("limits initial activation through Subscribe and prevents a late accepted stream", async () => {
     vi.useFakeTimers();
@@ -2845,6 +3376,58 @@ describe("Client", () => {
     });
     await subscription.cancel();
     expect(cancelled).toEqual(["read-retry-1", "read-retry-2", "read-retry-3"]);
+    await client.close();
+  });
+
+  it("fails Entity recovery when its query factory returns no query", async () => {
+    let streams = 0;
+    let reads = 0;
+    const target = create(TargetSchema, {
+      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      criterion: { case: "includeAll", value: true },
+    });
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, {
+                    value: `missing-query-${String(streams + 1)}`,
+                  }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema),
+          () => {
+            reads++;
+            return create(QueryResponseSchema);
+          },
+          () =>
+            ++streams === 1
+              ? (async function* () {
+                  await Promise.reject(new ConnectError("offline", Code.Unavailable));
+                  yield undefined as never;
+                })()
+              : neverEndingUpdates(),
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: { now: () => 0, wait: () => Promise.resolve() },
+        },
+      },
+    );
+    const handle = await client
+      .asGuest()
+      .createSubscription(create(TopicSchema, { target: [target] }), {
+        kind: "entity",
+        queryOnReconnect: () => undefined as never,
+      });
+    const updates = handle.updates[Symbol.asyncIterator]();
+    await handle.activate();
+    await expect(updates.next()).rejects.toThrow("authoritative query could not be prepared");
+    expect(reads).toBe(0);
     await client.close();
   });
 
@@ -6255,6 +6838,13 @@ function projectOutcome(wire: Subscription, id: string): SubscriptionUpdate {
         ],
       }),
     },
+  });
+}
+
+function stateOutcome(wire: Subscription, update: EntityStateUpdate): SubscriptionUpdate {
+  return create(SubscriptionUpdateSchema, {
+    subscription: wire,
+    update: { case: "entityUpdates", value: create(EntityUpdatesSchema, { update: [update] }) },
   });
 }
 
