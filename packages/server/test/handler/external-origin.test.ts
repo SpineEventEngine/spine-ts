@@ -103,11 +103,13 @@ describe("receptors from every Bounded Context", () => {
       ]),
     );
     expect(records?.every((record) => !("origin" in record.input))).toBe(true);
-    expect(result.diagnostics.map(({ code }) => code)).toEqual([
-      "INVALID_EXTERNAL_ORIGIN",
-      "INVALID_EXTERNAL_ORIGIN",
-      "INVALID_EXTERNAL_ORIGIN",
+    expect(result.diagnostics.map(({ code, methodName }) => [code, methodName])).toEqual([
+      ["INVALID_EXTERNAL_ORIGIN", "nested"],
+      ["INVALID_EXTERNAL_ORIGIN", "second"],
+      ["INVALID_EXTERNAL_ORIGIN", "indirect"],
+      ["INVALID_EXTERNAL_ORIGIN", "local"],
     ]);
+    expect(result.diagnostics.at(-1)?.message).toContain("Methods externalEvent and local");
     const generated = new GeneratedRegistryWriter().render(result, {
       outputFile: "/tmp/wave13/generated/handler/generated-handler-registry.ts",
     });
