@@ -229,6 +229,30 @@ describe("EventBus", () => {
     );
   });
 
+  it("keeps local-only and cross-Bounded-Context receivers independent on one Event type", async () => {
+    const bus = eventBusAccess.createForgettingBus();
+    const seen: string[] = [];
+    const localOnly = createEventDispatcher([ReviewTaskAssignedSchema], () => {
+      seen.push("local-only");
+      return Promise.resolve();
+    });
+    localOnly.takesEventsOfOtherContexts = () => false;
+    const crossContext = createEventDispatcher([ReviewTaskAssignedSchema], () => {
+      seen.push("cross-context");
+      return Promise.resolve();
+    });
+    bus.register(localOnly);
+    bus.register(crossContext);
+    await bus.post(createReviewTaskAssigned("local-event"));
+    const imported = createReviewTaskAssigned("foreign-event");
+    imported.context = create(EventContextSchema, {
+      external: true,
+      producerId: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "task-1" })),
+    });
+    await bus.post(imported);
+    expect(seen).toEqual(["local-only", "cross-context", "cross-context"]);
+  });
+
   it("rejects system schemas from a domain bus before EventStore access", () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },

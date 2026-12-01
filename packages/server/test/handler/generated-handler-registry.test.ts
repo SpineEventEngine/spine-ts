@@ -196,6 +196,11 @@ describe("generated handler registry ingestion", () => {
     ).toThrow(/first.*second/u);
     expect(() =>
       ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first", "external"), handler("second")])],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
         receivers: [
           receiver(PairSubscriber, [
             handler("first", "domestic", "same"),
@@ -217,6 +222,13 @@ describe("generated handler registry ingestion", () => {
     expect(() =>
       ingestor.ingest({
         receivers: [receiver(PairSubscriber, [handler("first"), handler("second")])],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "external"), handler("second", "external")]),
+        ],
       }),
     ).not.toThrow();
     expect(() =>
@@ -642,6 +654,39 @@ describe("generated handler registry ingestion", () => {
         ...stateSubscription,
         input: {
           ...stateSubscription.input,
+          where: { eventField: "id", equals: "review-1" },
+        },
+      }),
+    ).toThrow(HandlerRegistryIngestionError);
+  });
+  it("rejects malformed or inapplicable generated Event predicates", () => {
+    const invalidPredicates: readonly unknown[] = [
+      null,
+      [],
+      new Date(),
+      { equals: "review-1" },
+      { eventField: "id" },
+      { eventField: " ", equals: "review-1" },
+      { eventField: "id", equals: 1 },
+      { eventField: "id", equals: "review-1", other: true },
+    ];
+    const ingestor = new HandlerRegistryIngestor();
+    const ingest = (handler: GeneratedHandlerRecordInput) =>
+      ingestor.ingest({
+        receivers: [{ receiverKind: "standalone", receiverType: Subscriber, handlers: [handler] }],
+      });
+    for (const where of invalidPredicates) {
+      const handler = domainHandler("event-subscription");
+      expect(() =>
+        ingest({ ...handler, input: { ...handler.input, where: where as never } }),
+      ).toThrow(/invalid Event field filter/u);
+    }
+    const handler = domainHandler("event-subscription");
+    expect(() =>
+      ingest({
+        ...handler,
+        input: {
+          schema: StartReviewSchema,
           where: { eventField: "id", equals: "review-1" },
         },
       }),

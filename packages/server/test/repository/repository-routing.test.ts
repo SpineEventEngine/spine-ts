@@ -993,6 +993,37 @@ class CountingReactorAggregate extends Aggregate<string, typeof ProjectStateSche
   }
 }
 
+class LocalOnlyCountingAggregate extends CountingReactorAggregate {
+  override takesEventsOfOtherContexts(): boolean {
+    return false;
+  }
+
+  override reactProjection(event: ProjectCreated): undefined {
+    super.reactProjection(event);
+    return undefined;
+  }
+}
+
+class LocalOnlyProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+  override takesEventsOfOtherContexts(): boolean {
+    return false;
+  }
+
+  reactTask(event: ProjectCreated): void {
+    this.update((draft) => Object.assign(draft, { id: event.id, queue: event.name }));
+  }
+}
+
+class LocalOnlyProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+  override takesEventsOfOtherContexts(): boolean {
+    return false;
+  }
+
+  subscribeTask(event: ProjectCreated): void {
+    this.update((draft) => Object.assign(draft, { id: event.id, name: event.name }));
+  }
+}
+
 class GuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
   static calls = 0;
 
@@ -1795,6 +1826,16 @@ class OriginStateProjection extends Projection<string, typeof ProjectOverviewSta
 
   receiveState(state: SubscribedProjectState): void {
     OriginStateProjection.calls.push(state.id);
+  }
+}
+
+class LocalOnlyStateProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+  override takesEventsOfOtherContexts(): boolean {
+    return false;
+  }
+
+  subscribeState(state: SubscribedProjectState): void {
+    this.update((draft) => Object.assign(draft, { id: state.id, name: state.id }));
   }
 }
 
@@ -4913,6 +4954,140 @@ describe("repository signal routing", () => {
     await expect(close).resolves.toBe("closed");
     expect(observed).toHaveLength(1);
     expect(observed[0]).toMatch(/.+/);
+  });
+
+  it("keeps a local-only Aggregate unchanged for external Events while another receiver observes them", async () => {
+    const setup = createTestSetup(true);
+    const handlers = new HandlerRegistryIngestor().ingest({
+      receivers: [
+        {
+          receiverKind: "entity",
+          receiverType: LocalOnlyCountingAggregate,
+          stateSchema: ProjectStateSchema,
+          handlers: [
+            {
+              kind: "event-reaction",
+              methodName: "reactProjection",
+              input: { schema: ProjectCreatedSchema },
+              outcomes: { returned: [], thrown: [] },
+              parameterCount: 1,
+            },
+          ],
+        },
+      ],
+    })[0] as EntityHandlersMetadata<LocalOnlyCountingAggregate, typeof ProjectStateSchema>;
+    const repository = new Repository({
+      entityType: LocalOnlyCountingAggregate,
+      schema: ProjectStateSchema,
+      handlers,
+      events: [ProjectRegisteredSchema],
+    });
+    const observed: string[] = [];
+    const context = await buildContext(
+      BoundedContext.singleTenant("LocalOnlyAggregate")
+        .add(repository)
+        .addEventDispatcher({
+          messageSchemas: () => [ProjectCreatedSchema],
+          dispatch: (received) => {
+            observed.push(received.id?.value ?? "missing");
+            return Promise.resolve();
+          },
+        }),
+      setup,
+    );
+    try {
+      const external = createProjectCreated("external-aggregate", "local-only-aggregate");
+      if (external.context === undefined) throw new Error("Expected Event context.");
+      external.context.external = true;
+      await context.eventBus().post(external);
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectStateSchema, "local-only-aggregate"),
+      ).resolves.toBeUndefined();
+
+      await context
+        .eventBus()
+        .post(createProjectCreated("local-aggregate", "local-only-aggregate"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectStateSchema, "local-only-aggregate"),
+      ).resolves.toMatchObject({
+        name: "1",
+      });
+      expect(observed).toEqual(["external-aggregate", "local-aggregate"]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps local-only Process Manager and Projection instances unchanged for external Events", async () => {
+    const setup = createTestSetup(true);
+    const processHandlers = EntityHandlers.define(
+      LocalOnlyProcessManager,
+      ProjectQueueStateSchema,
+      (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
+    );
+    const projectionHandlers = EntityHandlers.define(
+      LocalOnlyProjection,
+      ProjectOverviewStateSchema,
+      (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
+    );
+    const route = EventRouting.create<string>().route(ProjectCreatedSchema, (value) => [value.id]);
+    const processRepository = new Repository({
+      entityType: LocalOnlyProcessManager,
+      schema: ProjectQueueStateSchema,
+      handlers: processHandlers,
+      eventRouting: route,
+    });
+    const projectionRepository = new Repository({
+      entityType: LocalOnlyProjection,
+      schema: ProjectOverviewStateSchema,
+      handlers: projectionHandlers,
+      eventRouting: route,
+    });
+    const observed: string[] = [];
+    const context = await buildContext(
+      BoundedContext.singleTenant("LocalOnlyEntities")
+        .add(processRepository)
+        .add(projectionRepository)
+        .addEventDispatcher({
+          messageSchemas: () => [ProjectCreatedSchema],
+          dispatch: (received) => {
+            observed.push(received.id?.value ?? "missing");
+            return Promise.resolve();
+          },
+        }),
+      setup,
+    );
+    try {
+      const external = createProjectCreated("external-entities", "local-only-entities");
+      if (external.context === undefined) throw new Error("Expected Event context.");
+      external.context.external = true;
+      await context.eventBus().post(external);
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectQueueStateSchema, "local-only-entities"),
+      ).resolves.toBeUndefined();
+      await expect(
+        context.stand().read(ProjectOverviewStateSchema, "local-only-entities"),
+      ).resolves.toBeUndefined();
+
+      await context.eventBus().post(createProjectCreated("local-entities", "local-only-entities"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectQueueStateSchema, "local-only-entities"),
+      ).resolves.toMatchObject({
+        queue: "Task",
+      });
+      await expect(
+        context.stand().read(ProjectOverviewStateSchema, "local-only-entities"),
+      ).resolves.toMatchObject({
+        name: "Task",
+      });
+      expect(observed).toEqual(["external-entities", "local-entities"]);
+    } finally {
+      await context.close();
+    }
   });
 
   it("runs generated aggregate event reactors and wraps returned domain events after commit", async () => {
@@ -19579,6 +19754,47 @@ describe("Projection state-update routing", () => {
       for (const message of stored) await target.deliver(message);
 
       expect(OriginStateProjection.calls.toSorted()).toEqual(["domestic-state", "external-state"]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps a local-only Projection unchanged for an external typed state update", async () => {
+    const setup = createTestSetup(false);
+    const handlers = EntityHandlers.define(
+      LocalOnlyStateProjection,
+      ProjectOverviewStateSchema,
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+    );
+    const repository = new Repository({
+      entityType: LocalOnlyStateProjection,
+      schema: ProjectOverviewStateSchema,
+      handlers,
+    });
+    const context = await buildStateContext(
+      BoundedContext.singleTenant("LocalOnlyTypedState").add(repository),
+      setup,
+    );
+    try {
+      const external = createSubscribedStateChangedEvent("local-only-state");
+      if (external.context === undefined) throw new Error("Expected Event context.");
+      external.context.external = true;
+      await boundedContextAccess.postSystemEvent(context, external);
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectOverviewStateSchema, "local-only-state"),
+      ).resolves.toBeUndefined();
+
+      const local = createSubscribedStateChangedEvent("local-only-state");
+      if (local.id === undefined) throw new Error("Expected state update ID.");
+      local.id.value = "state-change-local-only-state-local";
+      await boundedContextAccess.postSystemEvent(context, local);
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      await expect(
+        context.stand().read(ProjectOverviewStateSchema, "local-only-state"),
+      ).resolves.toMatchObject({
+        name: "local-only-state",
+      });
     } finally {
       await context.close();
     }
