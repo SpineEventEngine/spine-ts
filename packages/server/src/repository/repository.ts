@@ -9532,6 +9532,7 @@ const RepositoryHandlers = {
       readonly handler: {
         readonly schema: DescriptorMessageSchema;
         readonly where?: WhereOptions;
+        readonly methodName?: string;
       };
     },
   >(
@@ -9546,6 +9547,9 @@ const RepositoryHandlers = {
           values.map((value) => ({
             value,
             schema: value.handler.schema,
+            ...(value.handler.methodName === undefined
+              ? {}
+              : { methodName: value.handler.methodName }),
             ...(value.handler.where === undefined ? {} : { where: value.handler.where }),
           })),
           stringifiers,

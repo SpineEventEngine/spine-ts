@@ -572,10 +572,10 @@ the `SINGLE_TENANT` partition of a multitenant Bounded Context. There is no tena
 No matching records means an empty result, not a tenant mismatch. Finding the
 right Bounded Context does not wait for its read-side to catch up with recent Events.
 
-## 7a. Receive Events and state updates from other Bounded Contexts
+## 7a. Event and state subscriptions across Bounded Contexts
 
 An integration broker is created privately for every Bounded Context. An
-ordinary `@Subscribe` method receives matching Events posted locally or by
+ordinary `@Subscribe` method receives matching Events emitted locally or by
 another Bounded Context. For example,
 [`AnnouncementBoardProjection.onAnnouncement`](../examples/message-board/view-handlers/src/index.ts)
 takes `MessagePosted` without an origin marker. Put `@Subscribe` above `@Where`
@@ -592,7 +592,7 @@ as `EntityStateChanged` Events on that state type's channel and enter the
 consumer's System Event Bus. A dispatcher that takes all
 `EntityStateChanged` Events uses the broad Event channel. The broker suppresses
 republication of imported Events and ignores its own and paired System Context
-frames. Tenant validation still runs before imported Events are posted.
+frames. Each receiving Bounded Context checks the tenant before delivering an external Event.
 
 Received unknown or malformed broker frames are logged safely, dropped, and
 the broker continues. The transport is best effort: it has no broker retry,

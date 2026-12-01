@@ -14,6 +14,10 @@
 
 import {
   create,
+  clone,
+  getOption,
+  hasOption,
+  isMessage,
   toBinary,
   type DescField,
   type Message,
@@ -36,6 +40,7 @@ import {
 import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
 import {
   EventIdSchema,
+  column,
   FieldPathSchema,
   OriginSchema,
   type EventContext,
@@ -105,14 +110,12 @@ export class EventReceptor<Schemas extends readonly GenMessage<Message>[]> {
   readonly conditions: EqualityCondition[] = [];
 
   /**
-   * Called for each decoded Event that matches this target.
+   * Called in registration order for each decoded Event that matches this target.
    */
-  callback:
-    | ((
-        event: MessageShape<Schemas[number]>,
-        context: EventContext | undefined,
-      ) => void | Promise<void>)
-    | undefined;
+  readonly callbacks: ((
+    event: MessageShape<Schemas[number]>,
+    context: EventContext | undefined,
+  ) => void | Promise<void>)[] = [];
 
   /**
    * Captures the Event schemas selected by this target.
@@ -149,7 +152,7 @@ export class EventReceptor<Schemas extends readonly GenMessage<Message>[]> {
   }
 
   /**
-   * Registers a decoded Event callback.
+   * Registers an additional decoded Event callback.
    *
    * @param callback Receives the Event and its Event context.
    * @returns This target for subscription creation.
@@ -160,7 +163,7 @@ export class EventReceptor<Schemas extends readonly GenMessage<Message>[]> {
       context: EventContext | undefined,
     ) => void | Promise<void>,
   ): this {
-    this.callback = callback;
+    this.callbacks.push(callback);
     return this;
   }
 }
@@ -208,20 +211,21 @@ export class StateReceptor<Schema extends GenMessage<Message>> {
   readonly conditions: EqualityCondition[] = [];
 
   /**
-   * Called for each decoded state.
+   * Called in registration order for each decoded state.
    */
-  callback: ((state: MessageShape<Schema>) => void | Promise<void>) | undefined;
+  readonly callbacks: ((state: MessageShape<Schema>) => void | Promise<void>)[] = [];
 
   /**
-   * Called when a state stops matching.
+   * Called in registration order when a state stops matching.
    */
-  removal: ((id: StateId<Schema>) => void | Promise<void>) | undefined;
+  readonly removals: ((id: StateId<Schema>) => void | Promise<void>)[] = [];
 
   /**
-   * Called after current states are queried during recovery.
+   * Called in registration order after current states are queried during recovery.
    */
-  resynchronization:
-    ((states: readonly MessageShape<Schema>[]) => void | Promise<void>) | undefined;
+  readonly resynchronizations: ((
+    states: readonly MessageShape<Schema>[],
+  ) => void | Promise<void>)[] = [];
 
   /**
    * Captures the Entity state schema.
@@ -257,29 +261,29 @@ export class StateReceptor<Schema extends GenMessage<Message>> {
   }
 
   /**
-   * Registers a decoded state callback.
+   * Registers an additional decoded state callback.
    *
    * @param callback Receives each matching state.
    * @returns This target.
    */
   observe(callback: (state: MessageShape<Schema>) => void | Promise<void>): this {
-    this.callback = callback;
+    this.callbacks.push(callback);
     return this;
   }
 
   /**
-   * Registers a callback for an Entity that stops matching.
+   * Registers an additional callback for an Entity that stops matching.
    *
    * @param callback Receives the typed Entity identifier.
    * @returns This target.
    */
   whenNoLongerMatching(callback: (id: StateId<Schema>) => void | Promise<void>): this {
-    this.removal = callback;
+    this.removals.push(callback);
     return this;
   }
 
   /**
-   * Registers a callback for the complete current result after a connection gap.
+   * Registers an additional callback for the complete current result after a connection gap.
    *
    * @param callback Receives all current matching states.
    * @returns This target.
@@ -287,7 +291,7 @@ export class StateReceptor<Schema extends GenMessage<Message>> {
   onResynchronization(
     callback: (states: readonly MessageShape<Schema>[]) => void | Promise<void>,
   ): this {
-    this.resynchronization = callback;
+    this.resynchronizations.push(callback);
     return this;
   }
 }
@@ -328,6 +332,10 @@ export type ReceptorRoute = Readonly<{
  * Converts receptor selections into wire targets and recovery queries.
  */
 export const ReceptorWire: Readonly<{
+  capture(receptors: readonly Receptor[]): Receptor[];
+  captureEvent(receptor: EventReceptor<readonly GenMessage<Message>[]>): Receptor;
+  captureState(receptor: StateReceptor<GenMessage<Message>>): Receptor;
+  copyValue(field: DescField, value: unknown): unknown;
   plan(
     receptors: readonly Receptor[],
     origin?: Origin,
@@ -346,7 +354,87 @@ export const ReceptorWire: Readonly<{
   filters(receptor: StateReceptor<GenMessage<Message>>): Target["criterion"];
   pack(field: DescField, value: unknown): Any;
   scalarSchema(scalar: ScalarType): GenMessage<Message>;
+  validScalarValue(scalar: ScalarType, value: unknown): boolean;
 }> = Object.freeze({
+  /**
+   * Captures criteria and callback registrations for one acquired Topic.
+   *
+   * @param receptors The reusable receptor builders.
+   * @returns Independent receptors for this subscription.
+   */
+  capture(receptors: readonly Receptor[]): Receptor[] {
+    return receptors.map((receptor) =>
+      receptor instanceof EventReceptor ? this.captureEvent(receptor) : this.captureState(receptor),
+    );
+  },
+
+  /**
+   * Captures Event selectors and their registered callbacks.
+   *
+   * @param receptor The reusable Event target.
+   * @returns Its independent snapshot.
+   */
+  captureEvent(receptor: EventReceptor<readonly GenMessage<Message>[]>): Receptor {
+    const captured = new EventReceptor([...receptor.schemas]);
+    captured.id = receptor.id === undefined ? undefined : clone(EventIdSchema, receptor.id);
+    captured.conditions.push(
+      ...receptor.conditions.map(({ field, value }) => ({
+        field,
+        value: this.copyValue(field, value),
+      })),
+    );
+    captured.callbacks.push(...receptor.callbacks);
+    return captured;
+  },
+
+  /**
+   * Captures state selectors after checking requested recovery columns.
+   *
+   * @param receptor The reusable state target.
+   * @returns Its independent snapshot.
+   */
+  captureState(receptor: StateReceptor<GenMessage<Message>>): Receptor {
+    if (receptor.resynchronizations.length > 0) {
+      const invalid = receptor.conditions.find(
+        ({ field }) => !hasOption(field, column) || !getOption(field, column),
+      );
+      if (invalid !== undefined)
+        throw new TypeError(
+          `Entity field "${invalid.field.name}" is not a queryable column. ` +
+            "Use a queryable column or observe live updates without onResynchronization.",
+        );
+    }
+    const captured = new StateReceptor(receptor.schema);
+    const idField = receptor.schema.fields[0];
+    captured.id =
+      idField === undefined || receptor.id === undefined
+        ? receptor.id
+        : this.copyValue(idField, receptor.id);
+    captured.conditions.push(
+      ...receptor.conditions.map(({ field, value }) => ({
+        field,
+        value: this.copyValue(field, value),
+      })),
+    );
+    captured.callbacks.push(...receptor.callbacks);
+    captured.removals.push(...receptor.removals);
+    captured.resynchronizations.push(...receptor.resynchronizations);
+    return captured;
+  },
+
+  /**
+   * Copies a selected value so later builder edits cannot change an active Topic.
+   *
+   * @param field The generated selected field.
+   * @param value Its current value.
+   * @returns The independent selected value.
+   */
+  copyValue(field: DescField, value: unknown): unknown {
+    if (field.fieldKind === "message" && isMessage(value, field.message))
+      return clone(field.message, value);
+    return value instanceof Uint8Array ? value.slice() : value;
+  },
+
   /**
    * Groups identical Event targets and keeps Entity state targets independent.
    *
@@ -363,7 +451,7 @@ export const ReceptorWire: Readonly<{
     const eventIndexes = new Map<string, number>();
     for (const receptor of receptors) {
       if (receptor instanceof EventReceptor) {
-        for (const schema of receptor.schemas) {
+        for (const schema of new Set(receptor.schemas)) {
           const selected = this.eventTarget(schema, receptor, origin);
           const key = Array.from(toBinary(TargetSchema, selected)).join(",");
           let index = eventIndexes.get(key);
@@ -394,7 +482,7 @@ export const ReceptorWire: Readonly<{
   targets(receptors: readonly Receptor[], origin?: Origin): Target[] {
     return receptors.flatMap((receptor) =>
       receptor instanceof EventReceptor
-        ? receptor.schemas.map((schema) => this.eventTarget(schema, receptor, origin))
+        ? [...new Set(receptor.schemas)].map((schema) => this.eventTarget(schema, receptor, origin))
         : [
             create(TargetSchema, {
               type: TypeUrls.derive(receptor.schema),
@@ -532,11 +620,19 @@ export const ReceptorWire: Readonly<{
    * @returns A wire Any value.
    */
   pack(field: DescField, value: unknown): Any {
-    if (field.fieldKind === "message")
+    if (field.fieldKind === "message") {
+      if (!isMessage(value, field.message))
+        throw new TypeError("Filter value must match the generated message field.");
       return Identifiers.pack(field.message as GenMessage<Message>, value as Message);
-    if (field.fieldKind === "enum")
-      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: value as number }));
+    }
+    if (field.fieldKind === "enum") {
+      if (typeof value !== "number" || !Number.isInteger(value))
+        throw new TypeError("Enum filter value must be an integer.");
+      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value }));
+    }
     if (field.fieldKind !== "scalar") throw new TypeError("Unsupported state filter field.");
+    if (!this.validScalarValue(field.scalar, value))
+      throw new TypeError("Filter value does not match the generated scalar field.");
     const schema = this.scalarSchema(field.scalar);
     return AnyPacker.pack(schema, create(schema, { value } as never));
   },
@@ -575,6 +671,41 @@ export const ReceptorWire: Readonly<{
         return StringValueSchema;
       default:
         throw new TypeError("Unsupported scalar filter field.");
+    }
+  },
+
+  /**
+   * Checks a primitive filter value against its generated Protobuf scalar kind.
+   *
+   * @param scalar The generated scalar kind.
+   * @param value The value supplied by the caller.
+   * @returns Whether the value has the correct JavaScript representation.
+   */
+  validScalarValue(scalar: ScalarType, value: unknown): boolean {
+    switch (scalar) {
+      case ScalarType.BOOL:
+        return typeof value === "boolean";
+      case ScalarType.BYTES:
+        return value instanceof Uint8Array;
+      case ScalarType.DOUBLE:
+      case ScalarType.FLOAT:
+        return typeof value === "number";
+      case ScalarType.INT64:
+      case ScalarType.SFIXED64:
+      case ScalarType.SINT64:
+      case ScalarType.UINT64:
+      case ScalarType.FIXED64:
+        return typeof value === "bigint";
+      case ScalarType.INT32:
+      case ScalarType.SFIXED32:
+      case ScalarType.SINT32:
+      case ScalarType.UINT32:
+      case ScalarType.FIXED32:
+        return typeof value === "number" && Number.isInteger(value);
+      case ScalarType.STRING:
+        return typeof value === "string";
+      default:
+        return false;
     }
   },
 });

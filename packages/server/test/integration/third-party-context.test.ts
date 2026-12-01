@@ -481,9 +481,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         multi.emittedEvent(imported, create(UserIdSchema, { value: "actor" })),
       ).rejects.toThrow();
       await index.keep(multiTenantId);
-      await expect(multi.emittedEvent(imported, multiActor)).rejects.toThrow(
-        /Single-tenant context.*does not accept tenantId/,
-      );
+      await expect(multi.emittedEvent(imported, multiActor)).resolves.toBeUndefined();
+      await expect.poll(() => received.length).toBe(2);
       expect(received).toHaveLength(2);
       expect(received.every((event) => event.context?.external === true)).toBe(true);
       expect(

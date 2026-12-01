@@ -33,6 +33,8 @@ index, and state targets keep independent matching and removal criteria.
 Cancellation attempts every registry delete even when one fails. Recovered
 records restore all target routes. Event filters match the envelope EventId and
 generated payload fields, including conjunction with immediate Origin filters.
+Event payload and Entity state field filters read active Protobuf oneof branches
+and ignore inactive branches, including when a filter traverses nested fields.
 The local observer excludes Events marked external by the integration path.
 Known domain Event targets route through each tenancy-fitting application
 Bounded Context, including one without a registered Event handler. Generated
@@ -40,6 +42,17 @@ Event descriptors in the application type registry are accepted even when no
 producer or consumer is registered; Command, Entity, internal and SPI schemas
 are excluded. A Bounded Context without the requested tenant is skipped while
 other eligible contexts continue.
+The application Event model supplies a fallback descriptor to each domain
+EventBus, so an otherwise empty Bounded Context can emit a registry-known Event
+and deliver filtered updates. This fallback does not add the Event to the
+legacy `acceptedEventTypes()` listing or admit System, Entity, internal, SPI,
+or Command schemas. Raw external copies still do not enter client updates.
+Recovered mixed subscriptions require the same Entity definition in every
+Entity holder. A conflicting peer definition rejects recovery; an absent
+Event-only holder remains optional.
+When an Entity holder disappears, activation or cancellation by the matching
+reader removes still-matching peer definitions. A foreign reader or conflicting
+successor remains untouched.
 Entity subscription targets require effective `SUBSCRIBE` or `FULL` visibility,
 including on native Subscribe. A private target rejects the entire mixed Topic
 before registry creation. Query routes continue to use their existing admission
@@ -48,11 +61,12 @@ subscriptions.
 The native Aggregate subscription integration fixture now declares `SUBSCRIBE`
 visibility explicitly; the separate Query-only Aggregate fixture remains
 available for QueryService coverage.
-
-Focused server source typechecking, explicit ESLint, and seven affected
-service/Stand suites (317 tests) passed after this slice. The cleanup gate
-passed after the server changes. Repository-wide TSDoc review remains part of
-the combined verification.
+Stand packs removal IDs using each state ID field's declared scalar wrapper,
+including signed and unsigned 32-bit and 64-bit, float, and double values.
+An already packed polymorphic Any ID is preserved. The typed Node client
+integration test exercises real Projection commits, int32 and polymorphic Any
+removals, and continued delivery after those removals. The dedicated numbered
+Projection and polymorphic Event fixtures represent their domain ID types.
 
 ## Client and receptor decisions
 
@@ -69,9 +83,23 @@ application Bounded Context can emit any generated domain Event type. A
 third-party Event can trigger application handling, and only the resulting
 local emissions reach client subscriptions.
 
-Desktop dispatched the client, service and receptor implementation slices
-explicitly with gpt-6-sol / medium. The orchestrator covers the shared protocol,
-adapters, examples and verification. Both independent general/critic reviews
-are explicitly assigned gpt-6.2-astra / high with no conversation inheritance.
-The dispatch profile is visible in Desktop. Service-side scheduling metadata is
-unavailable.
+## Review and verification
+
+Desktop explicitly dispatched the client, service and receptor implementation
+slices with gpt-6-sol / medium. The orchestrator integrated the protocol,
+adapters and examples. Two fresh gpt-6.2-astra / high reviewers completed
+general and critic passes in sequence. Both reviewed the full diff, public
+contracts, reader authorization, reliability, docs and examples. Desktop
+exposes the dispatch settings. Runtime scheduling metadata is unavailable.
+
+Round one corrected Event admission, state visibility and partial registry
+cleanup, System Event delivery, oneof filtering, callback ordering and error
+handling, recovery reads, and the Message Board example. Round two corrected
+cross-Bounded-Context contention and tenant filtering, numeric and Any
+removals, required callbacks, repeated Event schemas and guide terminology.
+The existing Any encoder already preserves packed identifiers.
+
+The native To-Do smoke test observes two Events and a Projection through one
+handle. Chromium exercises the Message Board callback examples through the
+Gateway and checks board visibility for signed readers. Two parsed sequence
+diagrams accompany the explanation in chat.

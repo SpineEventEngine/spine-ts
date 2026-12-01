@@ -1,6 +1,27 @@
 {
   "boundaries": [
     {
+      "id": "server.integration_import_failure",
+      "source": "../../packages/server/src/integration/integration-broker.ts",
+      "operation": "integration.imported_event_delivery",
+      "disposition": "error",
+      "test": "packages/server/test/integration/integration-broker-module.test.ts"
+    },
+    {
+      "id": "server.integration_transition_recovery",
+      "source": "../../packages/server/src/integration/integration-broker.ts",
+      "operation": "integration.transition_recovery",
+      "disposition": "no-log",
+      "test": "packages/server/test/integration/integration-broker-module.test.ts"
+    },
+    {
+      "id": "server.external_state_source_unresolved",
+      "source": "../../packages/server/src/server/application.ts",
+      "operation": "integration.state_source",
+      "disposition": "warn",
+      "test": "packages/server/test/integration/third-party-context.test.ts"
+    },
+    {
       "id": "server.repository_history_prefetch",
       "source": "../../packages/server/src/repository/repository.ts",
       "operation": "repository.history",
@@ -41,13 +62,6 @@
       "operation": "repository.system_follow_up",
       "disposition": "error",
       "test": "packages/server/test/repository/repository-routing.test.ts"
-    },
-    {
-      "id": "server.external_state_source_unresolved",
-      "source": "../../packages/server/src/server/application.ts",
-      "operation": "integration.state-source",
-      "disposition": "warn",
-      "test": "packages/server/test/integration/third-party-context.test.ts"
     },
     {
       "id": "server.subscription_cleanup_failure",

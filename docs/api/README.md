@@ -179,7 +179,7 @@ A group such as `state(TaskListSchema).byId(listId).observe(showList)` limits
 state updates to one TaskList. Both can run on one subscription. Each wire
 update carries the index of its target. The client decodes that target's
 payload before calling the registered function. After a disconnect, state
-callbacks can receive a full replacement through `onResynchronization`.
+callbacks can request a full replacement through `onResynchronization`. In that form, field filters use declared query columns. A live-only state callback resumes after reconnection without reading past changes.
 For a runnable mixed Event and state example, see the
 [To-Do client](../../examples/todo/scripts/smoke.mjs).
 

@@ -42,6 +42,7 @@ import type {
 import { DeclaredRejections } from "../handler/declared-rejections.js";
 import {
   EventHandlerFilters,
+  type EventHandlerFilterCandidate,
   type EventHandlerFilterPlan,
 } from "../handler/event-handler-filter.js";
 import { SignalMetadata } from "./signal-metadata.js";
@@ -192,6 +193,19 @@ export class StandaloneHandlerRuntime {
         }
       },
     };
+  }
+
+  /**
+   * Lists every locally declared typed state subscription, including local-only receivers.
+   *
+   * @returns Unique subscribed Entity state schemas.
+   */
+  stateSubscriptionSchemas(): readonly MessageSchema[] {
+    return Object.freeze(
+      StandaloneHandlerRuntime.schemas(
+        this.#bindings.filter(({ handler }) => handler.kind === "state-subscription"),
+      ),
+    );
   }
 
   /**
@@ -580,19 +594,28 @@ export class StandaloneHandlerRuntime {
             {
               schema: first.handler.input.schema,
               filter: EventHandlerFilters.compile(
-                candidates.map((binding) => ({
-                  value: binding,
-                  schema: binding.handler.input.schema,
-                  ...(binding.handler.input.where === undefined
-                    ? {}
-                    : { where: binding.handler.input.where }),
-                })),
+                candidates.map((binding) => StandaloneHandlerRuntime.filterCandidate(binding)),
               ),
             },
           ];
         });
       }),
     );
+  }
+
+  /**
+   * Builds a named Event filter candidate from one standalone method.
+   *
+   * @param binding Bound standalone method.
+   * @returns Candidate consumed by Event filter compilation.
+   */
+  static filterCandidate(binding: Binding): EventHandlerFilterCandidate<Binding> {
+    return {
+      value: binding,
+      schema: binding.handler.input.schema,
+      methodName: binding.handler.methodName,
+      ...(binding.handler.input.where === undefined ? {} : { where: binding.handler.input.where }),
+    };
   }
 
   /**

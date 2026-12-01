@@ -1362,8 +1362,8 @@ describe("build-time handler analyzer", () => {
         observeExternalState(state: External<Task>): void {
           void state;
         }
-        @Where({ eventField: "id", equals: "task-1" })
         @Subscribe
+        @Where({ eventField: "id", equals: "task-1" })
         observeFilteredState(state: Task): void {
           void state;
         }
@@ -1754,8 +1754,8 @@ describe("build-time handler analyzer", () => {
 
   it("records Where declarations for all Event-consuming handler kinds", () => {
     const methods = `
-      @Where({ eventField: "board", equals: "announcements" })
       @Subscribe
+      @Where({ eventField: "board", equals: "announcements" })
       observe(event: TaskCreated): void { void event; }
 
       @Where({ eventField: "board", equals: "archive" })
@@ -1799,37 +1799,37 @@ describe("build-time handler analyzer", () => {
 
   it("rejects every non-static or unsupported Where declaration", () => {
     const methods = `
-      @Where(filter)
       @Subscribe
+      @Where(filter)
       variable(event: TaskCreated): void { void event; }
 
-      @Where({ ...filter })
       @Subscribe
+      @Where({ ...filter })
       spread(event: TaskCreated): void { void event; }
 
-      @Where({ ["eventField"]: "board", equals: "one" })
       @Subscribe
+      @Where({ ["eventField"]: "board", equals: "one" })
       computed(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board" })
       @Subscribe
+      @Where({ eventField: "board" })
       missing(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", eventField: "other", equals: "one" })
       @Subscribe
+      @Where({ eventField: "board", eventField: "other", equals: "one" })
       duplicate(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", equals: "one", unexpected: "value" })
       @Subscribe
+      @Where({ eventField: "board", equals: "one", unexpected: "value" })
       unknown(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", equals: 42 })
       @Subscribe
+      @Where({ eventField: "board", equals: 42 })
       nonString(event: TaskCreated): void { void event; }
 
+      @Subscribe
       @Where({ eventField: "board", equals: "one" })
       @Where({ eventField: "board", equals: "two" })
-      @Subscribe
       multiple(event: TaskCreated): void { void event; }
 
       @Where({ eventField: "board", equals: "one" })
@@ -1886,8 +1886,8 @@ describe("build-time handler analyzer", () => {
           "Projection",
           "TaskListSchema",
           `
-            @Where({ eventField: "id", equals: "one" })
             @Subscribe
+            @Where({ eventField: "id", equals: "one" })
             state(state: ObservedState): void { void state; }
           `,
           `import { type ObservedState } from "../generated/state_pb.js";`,

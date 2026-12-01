@@ -18,10 +18,13 @@ import {
   BoolValueSchema,
   BytesValueSchema,
   DoubleValueSchema,
+  FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
   TimestampSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
 import {
@@ -48,6 +51,8 @@ import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/ser
 import {
   type ProjectOverviewState,
   ProjectOverviewStateSchema,
+  ProjectDraftStateSchema,
+  ProjectEnvelopeStateSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 let eventSequence = 0;
@@ -167,6 +172,74 @@ describe("SubscriptionObservers", () => {
     ).toBe("noLongerMatching");
     first?.unsubscribe();
     second?.unsubscribe();
+    await bus.close();
+  });
+
+  it("matches only the active oneof branch in an Entity state filter", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        target: [
+          {
+            type: TypeUrls.derive(ProjectDraftStateSchema),
+            criterion: {
+              case: "filters",
+              value: {
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["explicit_id"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          StringValueSchema,
+                          create(StringValueSchema, { value: "draft-1" }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const observer = SubscriptionObservers.observeState(
+      subscription,
+      { schema: ProjectDraftStateSchema, idField: "explicitId" },
+      bus,
+      (update) => received.push(update),
+    );
+    for (const [id, identifier] of [
+      ["draft-1", { case: "explicitId", value: "draft-1" }],
+      ["draft-2", { case: undefined }],
+    ] as const) {
+      await bus.post(
+        create(EventSchema, {
+          id: { value: `draft-event-${id}` },
+          context: eventContext(),
+          message: AnyPacker.pack(
+            EntityLog.EntityStateChangedSchema,
+            create(EntityLog.EntityStateChangedSchema, {
+              entity: { id: packString(id), typeUrl: TypeUrls.derive(ProjectDraftStateSchema) },
+              signalId: [
+                { id: packString(`signal-${id}`), typeUrl: TypeUrls.derive(StringValueSchema) },
+              ],
+              newState: AnyPacker.pack(
+                ProjectDraftStateSchema,
+                create(ProjectDraftStateSchema, { identifier }),
+              ),
+            }),
+          ),
+        }),
+      );
+    }
+
+    expect(received).toHaveLength(1);
+    observer?.unsubscribe();
     await bus.close();
   });
 
@@ -401,8 +474,12 @@ describe("SubscriptionObservers", () => {
     const cases = [
       { schema: StringValueSchema, value: "text", rendered: StringValueSchema },
       { schema: BoolValueSchema, value: true, rendered: BoolValueSchema },
-      { schema: Int32ValueSchema, value: 7, rendered: DoubleValueSchema },
+      { schema: Int32ValueSchema, value: 7, rendered: Int32ValueSchema },
+      { schema: UInt32ValueSchema, value: 8, rendered: UInt32ValueSchema },
       { schema: Int64ValueSchema, value: 9n, rendered: Int64ValueSchema },
+      { schema: UInt64ValueSchema, value: 10n, rendered: UInt64ValueSchema },
+      { schema: FloatValueSchema, value: 1.5, rendered: FloatValueSchema },
+      { schema: DoubleValueSchema, value: 2.5, rendered: DoubleValueSchema },
       { schema: BytesValueSchema, value: new Uint8Array([1, 2]), rendered: BytesValueSchema },
     ] as const;
     const bus = createSystemBus();
@@ -449,25 +526,31 @@ describe("SubscriptionObservers", () => {
       BytesValueSchema,
       create(BytesValueSchema, { value: new Uint8Array([4, 6]) }),
     );
-    const observers = [anyId, otherAnyId, bytesId, otherBytesId].map((id) =>
+    const observers = [
+      { schema: ProjectEnvelopeStateSchema, id: anyId },
+      { schema: ProjectEnvelopeStateSchema, id: otherAnyId },
+      { schema: BytesValueSchema, id: bytesId },
+      { schema: BytesValueSchema, id: otherBytesId },
+    ].map(({ schema, id }) =>
       observeSubscription(
-        filteredSubscription(StringValueSchema, id),
+        filteredSubscription(schema, id),
         bus,
-        () => ({ schema: StringValueSchema, idField: "value" }),
+        (typeUrl) =>
+          typeUrl === TypeUrls.derive(schema) ? { schema, idField: "value" } : undefined,
         (update) => received.push(update),
       ),
     );
 
     await postObservedStateChange(
       bus,
-      StringValueSchema,
-      create(StringValueSchema, { value: "Any ID" }),
+      ProjectEnvelopeStateSchema,
+      create(ProjectEnvelopeStateSchema, { id: anyId, name: "Any ID" }),
       anyId,
     );
     await postObservedStateChange(
       bus,
-      StringValueSchema,
-      create(StringValueSchema, { value: "Bytes ID" }),
+      BytesValueSchema,
+      create(BytesValueSchema, { value: new Uint8Array([4, 5]) }),
       bytesId,
     );
 

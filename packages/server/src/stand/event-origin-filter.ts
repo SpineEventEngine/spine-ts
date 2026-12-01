@@ -154,31 +154,31 @@ export class EventOriginFilters {
   ): (event: Event) => boolean {
     if (schema === undefined || path.length === 0)
       throw this.#invalid("Event filters support only context.past_message EQUAL Origin.");
-    const { field, local } = this.#resolvePayloadPath(schema, path);
+    const { field, fields } = this.#resolvePayloadPath(schema, path);
     const expected = this.#decodePayloadValue(field, filter);
-    return (event) => this.#matchesPayload(event, schema, field, local, expected);
+    return (event) => this.#matchesPayload(event, schema, field, fields, expected);
   }
 
   /**
    * Resolves Proto names to generated field names and the final descriptor.
    * @param schema Registered Event payload schema.
    * @param path Proto field names relative to the payload.
-   * @returns Resolved descriptor and generated access path.
+   * @returns Resolved descriptor and generated field path.
    */
   static #resolvePayloadPath(
     schema: MessageSchema,
     path: readonly string[],
   ): {
     field: DescField;
-    local: readonly string[];
+    fields: readonly DescField[];
   } {
     let current = schema;
-    const local: string[] = [];
+    const fields: DescField[] = [];
     let field: DescField | undefined;
     for (const [index, name] of path.entries()) {
       field = current.fields.find((candidate) => candidate.name === name);
       if (field === undefined) throw this.#invalid(`Unknown Event payload field ${name}.`);
-      local.push(field.localName);
+      fields.push(field);
       if (index < path.length - 1) {
         if (field.fieldKind !== "message")
           throw this.#invalid("Event payload filter path crosses a non-message field.");
@@ -186,7 +186,7 @@ export class EventOriginFilters {
       }
     }
     if (field === undefined) throw this.#invalid("Event payload filter path is required.");
-    return { field, local };
+    return { field, fields };
   }
 
   /**
@@ -212,7 +212,7 @@ export class EventOriginFilters {
    * @param event Candidate Event envelope.
    * @param schema Registered payload schema.
    * @param field Final payload field descriptor.
-   * @param local Generated field path.
+   * @param fields Generated field descriptors along the payload path.
    * @param expected Typed comparison value.
    * @returns Whether this Event matches.
    */
@@ -220,15 +220,22 @@ export class EventOriginFilters {
     event: Event,
     schema: MessageSchema,
     field: DescField,
-    local: readonly string[],
+    fields: readonly DescField[],
     expected: unknown,
   ): boolean {
     const payload = event.message && AnyPacker.tryUnpack(event.message, schema);
     if (payload === undefined) return false;
     let actual: unknown = payload;
-    for (const name of local) {
+    for (const part of fields) {
       if (typeof actual !== "object" || actual === null) return false;
-      actual = Reflect.get(actual, name);
+      if (part.oneof === undefined) {
+        actual = Reflect.get(actual, part.localName);
+      } else {
+        const selected: unknown = Reflect.get(actual, part.oneof.localName);
+        if (typeof selected !== "object" || selected === null) return false;
+        if (Reflect.get(selected, "case") !== part.localName) return false;
+        actual = Reflect.get(selected, "value");
+      }
     }
     if (field.fieldKind === "message")
       return actual !== undefined && equals(field.message, actual as Message, expected as Message);

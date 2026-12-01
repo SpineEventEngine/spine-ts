@@ -198,11 +198,20 @@ return `false` from `takesEventsOfOtherContexts()` for local-only intake. The
 broker suppresses publication of imported Events and ignores self-origin and
 paired System Context frames. It adds no hop count, origin ledger, Inbox,
 retry, replay, deduplication, cursor, fencing, or election.
+Transport acknowledgement does not wait for an imported Event handler to
+finish. The receiving broker tracks admitted work and drains it on close; an
+imported handler failure is logged and reported during broker close. A local
+`EventBus.post()` completes after local dispatch and transport acceptance, even
+when another Bounded Context is still handling the Event.
 
 An Entity state subscription advertises its state type. State updates travel as
 `EntityStateChanged` Events on state-type channels and enter the consumer's
 System Event Bus. A broad `EntityStateChanged` dispatcher uses the Event channel
 instead; typed state subscribers filter imported updates by their state type.
+Other imported System Events also enter the System Event Bus when a System
+dispatcher asks for them. A local-only typed subscriber still checks the
+visibility of an assembled local source, but it does not request a remote
+source when no local Entity serves that state type.
 During `Application.build()`, the server resolves each typed state subscription
 against assembled Entity targets. If the default private integration transport
 has no source for a state type, build fails and names the receiving Bounded
@@ -221,6 +230,10 @@ domain `EventBus`, whose admitted schemas are the destination's authority for
 incoming payload decoding. Unknown or malformed received payloads are logged safely,
 dropped, and do not stop the broker loop. Zero-byte control messages are valid
 where the Proto contract permits an empty payload.
+An imported Event with no tenant is skipped by a multitenant receiver, and an
+Event with a tenant is skipped by a single-tenant receiver. Eligible imports
+still pass normal tenant validation before dispatch; direct local Event posting
+keeps its tenant rules.
 
 Malformed, unknown-schema, or undecodable received events emit the fixed ERROR
 message `Dropped corrupt external event.` with safe `contextName`, `eventType`,
@@ -770,6 +783,42 @@ One `@Where({ eventField, equals })` equality filter may narrow an event- or
 rejection-consuming `@Subscribe`, `@React`, or `@Command` handler after type
 routing. `eventField` and `equals` are typed string literals; invalid or
 repeated declarations fail closed. It is not an alternative routing mechanism.
+
+Two methods on one receiver cannot subscribe to the same Event type with the
+same filter. For example, this declaration fails at generated registry
+ingestion. The error names both `onFirstPost` and `onSecondPost`.
+
+<!-- docs-snippet-path: examples/message-board/view-handlers/src/index.ts -->
+
+```ts
+import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";
+import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
+
+class DuplicatePosts extends AbstractSubscriber {
+  /**
+   * Observes a posted message.
+   *
+   * @param event The posted message.
+   */
+  @Subscribe
+  onFirstPost(event: MessagePosted): void {
+    void event;
+  }
+
+  /**
+   * Observes the same posted message.
+   *
+   * @param event The posted message.
+   */
+  @Subscribe
+  onSecondPost(event: MessagePosted): void {
+    void event;
+  }
+}
+```
+
+Separate receiver instances may each subscribe to `MessagePosted`. Distinct
+`@Where` values on one receiver also select distinct Events.
 
 Configure logging through `ServerEnvironment` when assembling the server. The
 server installs that logger into its runtime components, where warnings and

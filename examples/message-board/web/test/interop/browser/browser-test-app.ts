@@ -16,7 +16,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { Client, event, type Subscription } from "@spine-event-engine/client-web";
+import { Client, eq, event, state, type Subscription } from "@spine-event-engine/client-web";
 import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
@@ -24,6 +24,7 @@ import {
   CompositeFilter_CompositeOperator,
   FilterSchema,
   Filter_Operator,
+  QueryIdSchema,
   QuerySchema,
   SubscriptionSchema,
   SubscriptionService,
@@ -67,6 +68,7 @@ const client = (
 });
 const request = client.onBehalfOf(actor);
 const query = create(QuerySchema, {
+  id: create(QueryIdSchema, { value: "read-board" }),
   target: create(TargetSchema, {
     type: TypeUrls.derive(BoardMessageViewSchema),
     criterion: {
@@ -184,25 +186,27 @@ const postAndConfirm = async () => {
 };
 
 const subscribe = async () => {
-  const subscription = await request.createSubscription(topic, {
-    kind: "entity",
-    queryOnReconnect: () => query,
-  });
-  await subscription.activate();
-  const updates = subscription.updates[Symbol.asyncIterator]();
+  const command = nextPost();
+  const general = create(BoardIdSchema, { value: board });
+  const emitted = Promise.withResolvers<string>();
+  const projected = Promise.withResolvers<string>();
+  const subscription = await request.createSubscription([
+    event(MessagePostedSchema).observe((posted) => {
+      if (posted.id?.value === command.id?.value) emitted.resolve(posted.text);
+    }),
+    state(BoardMessageViewSchema)
+      .where(eq(BoardMessageViewSchema.field.board, general))
+      .observe((view) => {
+        if (view.id?.value === command.id?.value) projected.resolve(view.text);
+      }),
+  ]);
   try {
-    const next = updates.next();
-    for (let probe = 0; probe < 10; probe += 1) {
-      await post();
-      const update = await Promise.race([
-        next,
-        new Promise<undefined>((resolve) => setTimeout(resolve, 200)),
-      ]);
-      if (update !== undefined) return update;
-    }
-    throw new Error("subscription update timeout");
+    await subscription.activate();
+    const acknowledgement = await request.post(PostMessageSchema, command);
+    if (acknowledgement.kind !== "ok") throw new Error("Message post was refused.");
+    const [eventText, stateText] = await Promise.all([emitted.promise, projected.promise]);
+    return { eventText, stateText };
   } finally {
-    await updates.return?.();
     await subscription.cancel();
     await client.close();
   }

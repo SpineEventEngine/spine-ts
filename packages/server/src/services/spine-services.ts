@@ -20,8 +20,6 @@ import {
   clone,
   create,
   equals,
-  getOption,
-  hasOption,
   toBinary,
   ScalarType,
   type DescField,
@@ -57,9 +55,6 @@ import {
   TenantIdSchema,
   ValidationErrorSchema,
   VersionSchema,
-  SPI_type,
-  internal_all,
-  internal_type,
 } from "@spine-event-engine/proto";
 import { ErrorSchema } from "@spine-event-engine/proto";
 import { CommandService } from "@spine-event-engine/proto/client";
@@ -110,8 +105,8 @@ import {
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { BoundedContext, boundedContextAccess } from "../context/bounded-context.js";
-import { isEntitySchema } from "../entity/entity-metadata.js";
-import { RejectionSources } from "../handler/rejection-source.js";
+import { DomainEventSchemas } from "../context/domain-event-schema.js";
+import { isSystemEventSchema } from "../bus/event-bus.js";
 import { EffectiveTenants } from "../context/effective-tenant.js";
 import { CommandValidationError } from "../bus/command-errors.js";
 import type { EntityFamily } from "../entity/entity.js";
@@ -336,6 +331,12 @@ export class SpineServices {
         known.set(typeUrl, schema ?? known.get(typeUrl));
       }
     }
+    const model = [...known.values()].filter(
+      (schema): schema is MessageSchema =>
+        schema !== undefined && DomainEventSchemas.isVisible(schema),
+    );
+    for (const context of ServiceValues.uniqueContexts(this.#contexts))
+      boundedContextAccess.addEventModelSchemas(context, model);
     for (const [typeUrl, schema] of known) {
       this.#eventRoutes.set(
         typeUrl,
@@ -359,7 +360,14 @@ export class SpineServices {
    */
   #registryEventRoutes(typeUrl: string): readonly EventRoute[] {
     const schema = this.#typeRegistry.findByTypeUrl(typeUrl)?.schema;
-    if (schema === undefined || !ServiceValues.isVisibleDomainEvent(schema)) return [];
+    if (
+      schema === undefined ||
+      !DomainEventSchemas.isVisible(schema) ||
+      isSystemEventSchema(schema)
+    )
+      return [];
+    for (const context of ServiceValues.uniqueContexts(this.#contexts))
+      boundedContextAccess.addEventModelSchemas(context, [schema]);
     const routes: EventRoute[] = ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
       context,
       kind: "event",
@@ -1260,7 +1268,7 @@ export class SpineServices {
     reader: ReaderIdentity,
     signal?: AbortSignal,
   ): Promise<SubscriptionRecord | undefined> {
-    const record = this.#subscriptions.get(id) ?? (await this.#findSubscription(id));
+    const record = this.#subscriptions.get(id) ?? (await this.#findSubscription(id, reader));
     if (record === undefined) throw ReadRequestStatus.unknownSubscription();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
     let attached: SubscriptionRecord | undefined;
@@ -1439,7 +1447,7 @@ export class SpineServices {
    */
   async #cancelKnown(id: string, reader: ReaderIdentity): Promise<Response> {
     const live = this.#subscriptions.get(id);
-    const record = live ?? (await this.#findSubscription(id));
+    const record = live ?? (await this.#findSubscription(id, reader));
     if (record === undefined) return ServiceValues.okResponse();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
     await this.#requireSubscriptionTenant(record, async () => {
@@ -1779,14 +1787,17 @@ export class SpineServices {
    *
    * @param id The stable identifier for this record.
    * @returns The retained record, if present.
-   */ async #findSubscription(id: string): Promise<SubscriptionRecord | undefined> {
+   */ async #findSubscription(
+    id: string,
+    reader: ReaderIdentity,
+  ): Promise<SubscriptionRecord | undefined> {
     const subscriptionId = create(SubscriptionIdSchema, { value: id });
     for (const context of ServiceValues.uniqueContexts(this.#contexts)) {
       let entry: Awaited<ReturnType<StandSubscriptionRegistry["get"]>>;
       await this.#registryOperation(context, async () => {
         entry = await boundedContextAccess.subscriptionRegistry(context).get(subscriptionId);
       });
-      const record = await this.#recordFromEntry(id, context, entry);
+      const record = await this.#recordFromEntry(id, context, entry, reader);
       if (record !== undefined) return record;
     }
     return undefined;
@@ -1797,12 +1808,14 @@ export class SpineServices {
    * @param id Canonical subscription ID.
    * @param context Registry containing this entry.
    * @param entry Stored definition and reader binding.
+   * @param reader Admitted actor attempting recovery.
    * @returns Recovered delivery record when every target is still routable.
    */
   #recordFromEntry(
     id: string,
     context: BoundedContext,
     entry: StandSubscriptionEntry | undefined,
+    reader: ReaderIdentity,
   ): Promise<SubscriptionRecord | undefined> {
     const subscription = entry?.subscription;
     const topic = subscription?.topic;
@@ -1812,7 +1825,7 @@ export class SpineServices {
     const candidates = this.#subscriptionRoutes(canonicalTopic);
     if (!ServiceValues.routeContexts(candidates).includes(context))
       return Promise.resolve(undefined);
-    return this.#recoverRecord(id, context, entry, canonicalTopic, candidates);
+    return this.#recoverRecord(id, context, entry, canonicalTopic, candidates, reader);
   }
 
   /**
@@ -1822,6 +1835,7 @@ export class SpineServices {
    * @param entry Discovered durable entry.
    * @param canonicalTopic Detached Topic.
    * @param candidates Routes inferred from application schemas.
+   * @param reader Admitted actor attempting recovery.
    * @returns Recovered delivery record.
    */
   async #recoverRecord(
@@ -1830,21 +1844,20 @@ export class SpineServices {
     entry: StandSubscriptionEntry,
     canonicalTopic: Topic,
     candidates: readonly TargetRoute[],
+    reader: ReaderIdentity,
   ): Promise<SubscriptionRecord | undefined> {
     const available = await this.#retainedContexts(id, context, entry, candidates);
+    if (available === undefined) return undefined;
+    if (candidates.some(({ route }) => route.kind === "state" && !available.has(route.context))) {
+      await this.#cleanupPartialRecord(id, entry, available, reader);
+      return undefined;
+    }
     const routes = candidates.filter(({ route }) => available.has(route.context));
     const first = routes[0];
     const target = first === undefined ? undefined : canonicalTopic.target[first.index];
     if (first === undefined || target === undefined) return undefined;
     const tenantId = ServiceValues.topicTenant(canonicalTopic);
-    if (
-      ServiceValues.routeContexts(routes).some(
-        (source) =>
-          ServiceValues.tenantMismatch(source.isMultitenant, tenantId, "subscription") !==
-          undefined,
-      )
-    )
-      return undefined;
+    if (!this.#recoveredTenantFits(routes, tenantId)) return undefined;
     return ServiceValues.createSubscriptionRecord({
       id,
       subscription: clone(SubscriptionSchema, entry.subscription),
@@ -1857,19 +1870,52 @@ export class SpineServices {
   }
 
   /**
+   * Checks each retained route's tenant mode against the original Topic.
+   * @param routes Retained Event and Entity routes.
+   * @param tenantId Effective Topic tenant.
+   * @returns Whether every retained route accepts this tenant mode.
+   */
+  #recoveredTenantFits(routes: readonly TargetRoute[], tenantId: TenantId | undefined): boolean {
+    return ServiceValues.routeContexts(routes).every(
+      (source) =>
+        ServiceValues.tenantMismatch(source.isMultitenant, tenantId, "subscription") === undefined,
+    );
+  }
+
+  /**
+   * Removes matching partial entries for the admitted reader after an Entity holder disappears.
+   *
+   * @param id Canonical subscription ID.
+   * @param entry Original retained definition.
+   * @param available Contexts retaining that same definition.
+   * @param reader Admitted actor attempting recovery.
+   * @returns Completion after eligible partial entries are removed.
+   */
+  async #cleanupPartialRecord(
+    id: string,
+    entry: StandSubscriptionEntry,
+    available: ReadonlySet<BoundedContext>,
+    reader: ReaderIdentity,
+  ): Promise<void> {
+    if (!ReaderIdentities.matches(entry.reader, reader)) return;
+    const failures = await this.#deleteFromContexts(id, [...available], reader, entry.subscription);
+    if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
+  }
+
+  /**
    * Finds target contexts retaining the same definition after a service restart.
    * @param id Canonical subscription ID.
    * @param context Registry containing the discovered entry.
    * @param entry Discovered durable entry.
    * @param candidates Routes inferred from application schemas.
-   * @returns Contexts with matching retained entries.
+   * @returns Contexts with matching retained entries, or nothing after a conflicting definition.
    */
   async #retainedContexts(
     id: string,
     context: BoundedContext,
     entry: StandSubscriptionEntry,
     candidates: readonly TargetRoute[],
-  ): Promise<ReadonlySet<BoundedContext>> {
+  ): Promise<ReadonlySet<BoundedContext> | undefined> {
     const available = new Set<BoundedContext>([context]);
     for (const candidate of ServiceValues.routeContexts(candidates)) {
       if (candidate === context) continue;
@@ -1879,8 +1925,9 @@ export class SpineServices {
           .subscriptionRegistry(candidate)
           .get(create(SubscriptionIdSchema, { value: id }));
       });
-      if (peer !== undefined && equals(SubscriptionSchema, peer.subscription, entry.subscription))
-        available.add(candidate);
+      if (peer === undefined) continue;
+      if (!equals(SubscriptionSchema, peer.subscription, entry.subscription)) return undefined;
+      available.add(candidate);
     }
     return available;
   }
@@ -3682,31 +3729,6 @@ const VALUE_DECODERS = Object.freeze([
  * Groups non-public service contract, query, and subscription operations.
  */
 const ServiceValues = Object.freeze({
-  /**
-   * Checks a registry Event descriptor while excluding Entity, internal, and SPI messages.
-   *
-   * @param schema Generated payload schema.
-   * @returns Whether clients may request this domain Event type.
-   */
-  isVisibleDomainEvent(schema: MessageSchema): boolean {
-    const fileName = schema.file.name.split(/[\\/]/u).at(-1);
-    const eventFile =
-      fileName === "events" ||
-      fileName === "events.proto" ||
-      fileName?.endsWith("_events") === true ||
-      fileName?.endsWith("_events.proto") === true ||
-      fileName === "rejections" ||
-      fileName?.endsWith("_rejections") === true ||
-      RejectionSources.matches(schema.file.name);
-    return (
-      eventFile &&
-      !isEntitySchema(schema) &&
-      !(hasOption(schema, internal_type) && getOption(schema, internal_type)) &&
-      !(hasOption(schema, SPI_type) && getOption(schema, SPI_type)) &&
-      !(hasOption(schema.file, internal_all) && getOption(schema.file, internal_all))
-    );
-  },
-
   /**
    * Maps supported Topic shape errors to structured public failures.
    *

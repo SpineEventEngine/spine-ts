@@ -13,7 +13,7 @@
  */
 
 import { clone, create, equals } from "@bufbuild/protobuf";
-import { AnyPacker, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrls, Validate, type MessageSchema } from "@spine-event-engine/core";
 import { EventContextSchema, EventSchema, type Event } from "@spine-event-engine/proto";
 import * as AgentInteraction from "@spine-event-engine/proto/agent";
 import type { EventStore } from "@spine-event-engine/storage";
@@ -29,6 +29,7 @@ import type { ServerEnvironment } from "../server/server-environment.js";
 import { EventDispatcherRegistry } from "./event-dispatcher-registry.js";
 import type { EventDispatcher } from "./event-dispatcher.js";
 import { emitServerError } from "../server/server-log.js";
+import { DomainEventSchemas } from "../context/domain-event-schema.js";
 
 const storedDispatchers = new WeakMap<EventBus, (event: Event) => Promise<void>>();
 const eventBusRuntimes = new WeakMap<EventBus, SingleProcessServerRuntime>();
@@ -53,6 +54,11 @@ const eventSchemaLists = new WeakMap<EventBus, () => readonly MessageSchema[]>()
 const eventSchemaRegistrars = new WeakMap<EventBus, (schemas: Iterable<MessageSchema>) => void>();
 const dispatcherUnregistrars = new WeakMap<EventBus, (dispatcher: EventDispatcher) => void>();
 const eventSchemaFinders = new WeakMap<EventBus, (typeUrl: string) => MessageSchema | undefined>();
+const eventSchemaFallbacks = new WeakMap<
+  EventBus,
+  (typeUrl: string) => MessageSchema | undefined
+>();
+const eventModelSchemas = new WeakMap<EventBus, Map<string, MessageSchema>>();
 const eventBusCloseStarters = new WeakMap<EventBus, () => void>();
 const eventBusDrainers = new WeakMap<EventBus, () => Promise<void>>();
 const eventBusCloseFinishers = new WeakMap<EventBus, () => Promise<void>>();
@@ -195,6 +201,13 @@ interface EventBusAccess {
   registerSchemas(eventBus: EventBus, schemas: Iterable<MessageSchema>): void;
 
   /**
+   * Adds application Event descriptors as lookup fallbacks without changing registered type listings.
+   * @param eventBus Application domain EventBus.
+   * @param schemas Known Event payload descriptors from the assembled application.
+   */
+  addModelSchemas(eventBus: EventBus, schemas: Iterable<MessageSchema>): void;
+
+  /**
    * Removes a dispatcher from this bus.
    * @param eventBus Target bus.
    * @param dispatcher Dispatcher to remove.
@@ -313,7 +326,13 @@ export class EventBus {
     dispatcherUnregistrars.set(this, (dispatcher) => {
       this.#registry.unregister(dispatcher);
     });
-    eventSchemaFinders.set(this, (typeUrl) => this.#registry.schema(typeUrl));
+    eventSchemaFinders.set(
+      this,
+      (typeUrl) =>
+        this.#registry.schema(typeUrl) ??
+        eventModelSchemas.get(this)?.get(typeUrl) ??
+        eventSchemaFallbacks.get(this)?.(typeUrl),
+    );
     this.#registerCloseHooks();
 
     for (const dispatcher of dispatchers) {
@@ -567,7 +586,7 @@ export class EventBus {
     ) {
       throw new Error("EventBus requires a non-default event.context.");
     }
-    const schema = this.#registry.schema(typeUrl);
+    const schema = eventSchemaFinders.get(this)?.(typeUrl);
 
     if (schema === undefined) {
       throw new Error(`No event schema registered for "${typeUrl}".`);
@@ -876,6 +895,16 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
     if (runtime === undefined)
       throw new TypeError("Framework binding requires an EventBus instance.");
     runtimeAccess.bindFrameworkEnvironment(runtime, environment);
+    if ((eventBusRoles.get(eventBus) ?? "domain") === "domain") {
+      eventSchemaFallbacks.set(eventBus, (typeUrl) => {
+        const schema = environment.typeRegistry.findByTypeUrl(typeUrl)?.schema;
+        return schema !== undefined &&
+          DomainEventSchemas.isVisible(schema) &&
+          !isSystemEventSchema(schema)
+          ? schema
+          : undefined;
+      });
+    }
   },
 
   /**
@@ -1026,6 +1055,20 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
       EventBusRoles.validateSchema(eventBusRoles.get(eventBus) ?? "domain", schema);
     }
     registerSchemas(checked);
+  },
+
+  /**
+   * Adds genuine application Event descriptors to the domain bus lookup without registering handlers.
+   */
+  addModelSchemas(eventBus: EventBus, schemas: Iterable<MessageSchema>): void {
+    if (!eventSchemaFinders.has(eventBus) || (eventBusRoles.get(eventBus) ?? "domain") !== "domain")
+      throw new TypeError("Application Event descriptors require a domain EventBus.");
+    const known = eventModelSchemas.get(eventBus) ?? new Map<string, MessageSchema>();
+    for (const schema of schemas) {
+      if (!DomainEventSchemas.isVisible(schema) || isSystemEventSchema(schema)) continue;
+      known.set(TypeUrls.derive(schema), schema);
+    }
+    eventModelSchemas.set(eventBus, known);
   },
 
   /**

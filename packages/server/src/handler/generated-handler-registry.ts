@@ -510,6 +510,20 @@ interface GeneratedRegistryOperations {
   validateReceiver(receiver: unknown): asserts receiver is GeneratedReceiver;
 
   /**
+   * Checks handler declarations on one validated receiver.
+   *
+   * @param receiver Validated receiver group.
+   */
+  validateReceiverHandlers(receiver: GeneratedReceiver): void;
+
+  /**
+   * Rejects two indistinguishable Event methods on one receiver.
+   *
+   * @param receiver Validated generated receiver group.
+   */
+  validateDuplicateEventHandlers(receiver: GeneratedReceiver): void;
+
+  /**
    * Checks entity support for generated Command handlers.
    *
    * @param entity Generated entity handler group.
@@ -695,12 +709,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
         "Generated receiver must declare a constructor.",
       );
     }
-    if (!Array.isArray(value.handlers)) {
-      throw new HandlerRegistryIngestionError(
-        "INVALID_SCHEMA",
-        "Generated receiver must declare a handlers array.",
-      );
-    }
     if (
       value.receiverKind === "entity" &&
       (value.stateSchema === undefined || value.stateSchema === null)
@@ -710,9 +718,52 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
         "Generated Entity receiver must declare a state schema.",
       );
     }
-    value.handlers.forEach((handler) => {
-      GeneratedRegistry.validateHandler(handler as GeneratedHandlerRecordInput);
-    });
+    GeneratedRegistry.validateReceiverHandlers(value as unknown as GeneratedReceiver);
+  },
+
+  /**
+   * Checks each handler and compares Event declarations on one receiver.
+   *
+   * @param receiver Validated receiver shape.
+   */
+  validateReceiverHandlers(receiver: GeneratedReceiver): void {
+    if (!Array.isArray(receiver.handlers)) {
+      throw new HandlerRegistryIngestionError(
+        "INVALID_SCHEMA",
+        "Generated receiver must declare a handlers array.",
+      );
+    }
+    for (const handler of receiver.handlers as readonly GeneratedHandlerRecordInput[]) {
+      GeneratedRegistry.validateHandler(handler);
+    }
+    GeneratedRegistry.validateDuplicateEventHandlers(receiver);
+  },
+
+  /**
+   * Checks Event role, schema, and filter together within one receiver declaration.
+   *
+   * @param receiver Generated receiver group.
+   */
+  validateDuplicateEventHandlers(receiver: GeneratedReceiver): void {
+    const handlers = receiver.handlers.filter(
+      ({ kind }) =>
+        kind === "command-reaction" || kind === "event-reaction" || kind === "event-subscription",
+    );
+    const groups = Map.groupBy(handlers, ({ kind, input }) => `${kind}:${input.schema.typeName}`);
+    for (const group of groups.values()) {
+      const seen = new Map<string, GeneratedHandlerRecordInput>();
+      for (const handler of group) {
+        const where = handler.input.where;
+        const predicate = where === undefined ? "" : `${where.eventField}\u0000${where.equals}`;
+        const prior = seen.get(predicate);
+        if (prior !== undefined)
+          throw new HandlerRegistryIngestionError(
+            "INVALID_SCHEMA",
+            `Generated receiver has duplicate Event methods ${prior.methodName} and ${handler.methodName}.`,
+          );
+        seen.set(predicate, handler);
+      }
+    }
   },
 
   /**

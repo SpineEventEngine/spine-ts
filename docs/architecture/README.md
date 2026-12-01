@@ -187,6 +187,9 @@ an `EntityStateChanged` Event sent on the channel named after its state type.
 The System Event Bus receives imported updates. If a dispatcher takes broad
 `EntityStateChanged` Events as well as typed states, the broker observes the
 broad channel and filters typed receptors by the state type.
+Other imported System Events enter the System Event Bus if a System dispatcher
+requests their type. Local-only typed state subscribers still check an assembled
+source's visibility, and they make no transport request for an absent source.
 Application assembly checks each typed state subscription against registered
 Entity state targets. A missing source fails startup with the receiver and
 state type when integration uses the default private transport. With a
@@ -200,6 +203,12 @@ receiver validates wrapper identity and payload, obtains the tenant from the
 complete Event origin through the existing `TenantBoundary`, copies only the
 external flag, and posts through the domain or System Event Bus. Corrupt intake
 is logged and dropped. Imported Events are not republished, which prevents echo.
+Transport callbacks acknowledge imported Events before destination Event Bus
+handlers finish. The receiving broker tracks accepted work and drains it on
+close, so simultaneous emissions in two Bounded Contexts do not wait on each
+other's Event Bus. The broker skips a tenant-ineligible imported recipient
+before local admission; eligible imports and direct local Events retain tenant
+validation.
 The integration broker does not add Inbox persistence, retry, replay,
 deduplication, fencing, or producer election; the configured message transport
 determines delivery strength. Many bounded contexts may consume an event, while

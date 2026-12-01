@@ -13,7 +13,7 @@
  */
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { AnySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
+import { AnySchema, BoolValueSchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -43,6 +43,7 @@ import {
   ProjectMilestoneAddedSchema,
 } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
 import { ProjectMilestoneIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
+import { EntityDeletedSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 
 describe("Event origin filters", () => {
   it("matches Event IDs and payload fields together", () => {
@@ -109,6 +110,46 @@ describe("Event origin filters", () => {
     });
 
     expect(matches(event)).toBe(false);
+  });
+
+  it("matches only the active oneof branch in an Event payload", () => {
+    const filters = create(TargetFiltersSchema, {
+      filter: [
+        create(CompositeFilterSchema, {
+          operator: CompositeFilter_CompositeOperator.ALL,
+          filter: [
+            create(FilterSchema, {
+              fieldPath: { fieldName: ["marked_as_deleted"] },
+              operator: Filter_Operator.EQUAL,
+              value: AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: true })),
+            }),
+            create(FilterSchema, {
+              fieldPath: { fieldName: ["entity", "type_url"] },
+              operator: Filter_Operator.EQUAL,
+              value: AnyPacker.pack(
+                StringValueSchema,
+                create(StringValueSchema, { value: "type.googleapis.com/example.State" }),
+              ),
+            }),
+          ],
+        }),
+      ],
+    });
+    const matches = EventOriginFilters.compile(filters, EntityDeletedSchema);
+    const event = (deletion: { case: "markedAsDeleted" | "removedFromStorage"; value: boolean }) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          EntityDeletedSchema,
+          create(EntityDeletedSchema, {
+            entity: create(MessageIdSchema, { typeUrl: "type.googleapis.com/example.State" }),
+            deletion,
+          }),
+        ),
+      });
+
+    expect(matches(event({ case: "markedAsDeleted", value: true }))).toBe(true);
+    expect(matches(event({ case: "removedFromStorage", value: true }))).toBe(false);
+    expect(matches(event({ case: "markedAsDeleted", value: false }))).toBe(false);
   });
 
   it("matches the complete immediately preceding Origin", () => {

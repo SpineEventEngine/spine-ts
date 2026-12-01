@@ -21,7 +21,7 @@ import {
   type MessageShape,
 } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { type Any } from "@bufbuild/protobuf/wkt";
+import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
 import {
   Code,
   ConnectError,
@@ -1261,6 +1261,8 @@ class Request implements ClientRequest {
       !receptors.every((item) => item instanceof EventReceptor || item instanceof StateReceptor)
     )
       throw new TypeError("Callback subscriptions require one or more receptor targets.");
+    if (receptors.some((receptor) => receptor.callbacks.length === 0))
+      throw new TypeError("Each callback target requires an observe() callback.");
     BrowserClientValues.validateSubscriptionOptions({ kind: "event", ...options });
     return this.#owner.run(options?.abortOn, (signal) => {
       const subscription = this.#receptorSubscription(receptors, signal, options, () =>
@@ -1286,7 +1288,8 @@ class Request implements ClientRequest {
     options: ObservationOptions | undefined,
     onFirstUpdateTimeout: () => void | Promise<void>,
   ): TopicSubscription {
-    const plan = ReceptorWire.plan(receptors);
+    const captured = ReceptorWire.capture(receptors);
+    const plan = ReceptorWire.plan(captured);
     const topic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: crypto.randomUUID() }),
       context: this.#context(),
@@ -1298,7 +1301,7 @@ class Request implements ClientRequest {
       signal,
       {
         kind: "receptor",
-        receptors,
+        receptors: captured,
         routes: plan.routes,
         ...(options?.onStreamingError === undefined
           ? {}
@@ -1370,6 +1373,8 @@ class Request implements ClientRequest {
         !receptors.every((item) => item instanceof EventReceptor || item instanceof StateReceptor)
       )
         throw new TypeError("Command observation requires one or more receptor targets.");
+      if (receptors.some((receptor) => receptor.callbacks.length === 0))
+        throw new TypeError("Each callback target requires an observe() callback.");
       BrowserClientValues.optionalDuration(
         callbackOptions.activationTimeoutMs,
         "activation timeout",
@@ -1444,7 +1449,8 @@ class Request implements ClientRequest {
     signal: AbortSignal,
     origin: import("@spine-event-engine/proto").Origin,
   ): { subscription: TopicSubscription; handle: CallbackHandle } {
-    const plan = ReceptorWire.plan(receptors, origin);
+    const captured = ReceptorWire.capture(receptors);
+    const plan = ReceptorWire.plan(captured, origin);
     const topic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: crypto.randomUUID() }),
       context: this.#context(),
@@ -1455,7 +1461,7 @@ class Request implements ClientRequest {
       topic,
       signal,
       this.#callbackSettings(
-        receptors,
+        captured,
         plan.routes,
         options,
         () => options.onFirstUpdateTimeout?.(handle),
@@ -2339,9 +2345,11 @@ class TopicSubscription implements Subscription {
     if (this.#options.kind === "receptor" && update.response?.status?.status.case === "error")
       throw new ClientProtocolError("subscription update response is not OK.");
     if (this.#options.kind === "receptor") {
+      if (BrowserClientValues.hasActualUpdate(update)) {
+        this.#firstUpdateSeen = true;
+        this.#clearFirstUpdateTimer();
+      }
       await this.#dispatchReceptor(update);
-      this.#firstUpdateSeen = BrowserClientValues.hasActualUpdate(update);
-      if (this.#firstUpdateSeen) this.#clearFirstUpdateTimer();
       return;
     }
     const delivery = BrowserClientValues.freezeDelivery({
@@ -2414,9 +2422,9 @@ class TopicSubscription implements Subscription {
       const packed = event.message;
       if (packed?.typeUrl !== TypeUrls.derive(schema))
         throw new ClientProtocolError("Event update type does not match its Topic target.");
-      await this.#invokeReceptor(() =>
-        receptor.callback?.(fromBinary(schema, packed.value), event.context),
-      );
+      const decoded = this.#decodeReceptor(schema, packed.value);
+      for (const callback of receptor.callbacks)
+        await this.#invokeReceptor(() => callback(decoded, event.context));
     }
   }
 
@@ -2438,12 +2446,12 @@ class TopicSubscription implements Subscription {
         const packed = entity.kind.value;
         if (packed.typeUrl !== TypeUrls.derive(receptor.schema))
           throw new ClientProtocolError("Entity update type does not match its Topic target.");
-        await this.#invokeReceptor(() =>
-          receptor.callback?.(fromBinary(receptor.schema, packed.value)),
-        );
+        const decoded = this.#decodeReceptor(receptor.schema, packed.value);
+        for (const callback of receptor.callbacks)
+          await this.#invokeReceptor(() => callback(decoded));
       } else if (entity.kind.case === "noLongerMatching") {
         const id = this.#decodeStateId(receptor, entity.id);
-        await this.#invokeReceptor(() => receptor.removal?.(id));
+        for (const callback of receptor.removals) await this.#invokeReceptor(() => callback(id));
       } else throw new ClientProtocolError("Entity update kind is missing.");
     }
   }
@@ -2459,6 +2467,15 @@ class TopicSubscription implements Subscription {
     if (packed === undefined) throw new ClientProtocolError("Entity update ID is missing.");
     const field = receptor.schema.fields[0];
     if (field === undefined) throw new ClientProtocolError("Entity state ID field is missing.");
+    if (field.fieldKind === "message" && field.message.typeName === AnySchema.typeName) {
+      if (
+        typeof packed.typeUrl !== "string" ||
+        packed.typeUrl.length === 0 ||
+        !(packed.value instanceof Uint8Array)
+      )
+        throw new ClientProtocolError("Entity update Any ID is malformed.");
+      return packed as never;
+    }
     const schema =
       field.fieldKind === "message"
         ? (field.message as GenMessage<Message>)
@@ -2467,8 +2484,27 @@ class TopicSubscription implements Subscription {
           : undefined;
     if (schema === undefined || packed.typeUrl !== TypeUrls.derive(schema))
       throw new ClientProtocolError("Entity update ID type does not match its state schema.");
-    const decoded = fromBinary(schema, packed.value);
+    const decoded = this.#decodeReceptor(schema, packed.value);
     return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
+  }
+
+  /**
+   * Decodes a wire payload and rejects malformed bytes as a protocol failure.
+   *
+   * @typeParam Schema The generated payload schema.
+   * @param schema The expected payload schema.
+   * @param bytes The received Protobuf bytes.
+   * @returns The decoded payload.
+   */
+  #decodeReceptor<Schema extends GenMessage<Message>>(
+    schema: Schema,
+    bytes: Uint8Array,
+  ): MessageShape<Schema> {
+    try {
+      return fromBinary(schema, bytes);
+    } catch {
+      throw new ClientProtocolError("subscription payload has invalid Protobuf bytes.");
+    }
   }
 
   /**
@@ -2726,7 +2762,7 @@ class TopicSubscription implements Subscription {
     if (this.#options.kind !== "receptor") return;
     const stateReceptors = this.#options.receptors.filter(
       (receptor): receptor is StateReceptor<GenMessage<Message>> =>
-        receptor instanceof StateReceptor,
+        receptor instanceof StateReceptor && receptor.resynchronizations.length > 0,
     );
     if (stateReceptors.length === 0) return;
     this.#pushLifecycle({ state: "resynchronizing", generation });
@@ -2741,11 +2777,14 @@ class TopicSubscription implements Subscription {
           throw new ClientProtocolError(
             "authoritative state type does not match its Topic target.",
           );
-        return fromBinary(receptor.schema, state.value);
+        return this.#decodeReceptor(receptor.schema, state.value);
       }),
     }));
+    this.#firstUpdateSeen = true;
+    this.#clearFirstUpdateTimer();
     for (const { receptor, states } of decoded)
-      await this.#invokeReceptor(() => receptor.resynchronization?.(states));
+      for (const callback of receptor.resynchronizations)
+        await this.#invokeReceptor(() => callback(states));
   }
 
   /**
@@ -2832,13 +2871,14 @@ class TopicSubscription implements Subscription {
     this.#clearFirstUpdateTimer();
     const terminalError = error instanceof Error ? error : new Error(String(error));
     if (this.#options.kind === "receptor") {
-      void Promise.resolve()
-        .then(() =>
-          this.#options.kind === "receptor"
-            ? this.#options.onStreamingError?.(terminalError)
-            : undefined,
-        )
-        .catch(() => undefined);
+      const callback = this.#options.onStreamingError;
+      if (callback === undefined) console.error(terminalError);
+      else
+        void Promise.resolve()
+          .then(() => callback(terminalError))
+          .catch((notificationError: unknown) => {
+            console.error(notificationError);
+          });
     }
     this.#updates.fail(terminalError);
     if (this.#options.kind === "receptor") {

@@ -972,21 +972,45 @@ describe("IntegrationBroker module", () => {
     expect(calls).toBe(0);
   });
 
-  it("propagates a postImported failure after an external event decodes", async () => {
+  it("reports repeated import failures while continuing later delivery", async () => {
     const factory = new RecordingTransportFactory();
+    const errors: string[] = [];
+    const delivered: string[] = [];
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: "downstream-failure" }),
       transportFactory: factory,
       eventBus: registeredEventBus(),
       externalEventSchemas: [ReviewTaskAssignedSchema],
-      postImported: () => Promise.reject(new Error("import downstream failed")),
+      postImported: (imported) => {
+        const id = imported.id?.value ?? "";
+        if (id !== "later") return Promise.reject(new Error(`import ${id} failed`));
+        delivered.push(id);
+        return Promise.resolve();
+      },
+      logger: {
+        withMetadata: () => ({ error: (message: string) => errors.push(message) }),
+      } as never,
     });
     brokers.push(broker);
     await broker.open();
 
-    await expect(publishExternal(factory, event("downstream"), "source")).rejects.toThrow(
-      "import downstream failed",
-    );
+    await expect(publishExternal(factory, event("first"), "source")).resolves.toBeUndefined();
+    await expect(publishExternal(factory, event("second"), "source")).resolves.toBeUndefined();
+    await expect(publishExternal(factory, event("later"), "source")).resolves.toBeUndefined();
+    try {
+      await broker.close();
+      throw new Error("Expected import failures at close.");
+    } catch (error) {
+      expect(error).toBeInstanceOf(AggregateError);
+      const failures = (error as AggregateError).errors;
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({
+        message: "2 imported Event deliveries failed.",
+        cause: { message: "import first failed" },
+      });
+    }
+    expect(delivered).toEqual(["later"]);
+    expect(errors).toEqual(["Imported Event delivery failed.", "Imported Event delivery failed."]);
   });
 
   it("does not re-export an imported event and creates one subscription per canonical external type", async () => {

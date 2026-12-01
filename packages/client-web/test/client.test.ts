@@ -14,10 +14,15 @@
 
 import { create, toBinary, type Message } from "@bufbuild/protobuf";
 import {
+  AnySchema,
+  BoolValueSchema,
+  BytesValueSchema,
   FieldMaskSchema,
   Int32ValueSchema,
+  Int64ValueSchema,
   StringValueSchema,
   TimestampSchema,
+  type Any,
 } from "@bufbuild/protobuf/wkt";
 import {
   Code,
@@ -84,7 +89,10 @@ import {
 } from "../src/index.js";
 import {
   ProjectOverviewStateSchema,
+  ProjectEnvelopeStateSchema,
+  ProjectProfileStateSchema,
   ProjectStateSchema,
+  ProjectWorkflowStateSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ProjectCreatedSchema,
@@ -131,18 +139,20 @@ describe("Client", () => {
     const eventTarget = event(ProjectCreatedSchema);
     const stringState = state(ProjectOverviewStateSchema);
     const messageState = state(RegisteredProjectStateSchema);
+    const anyState = state(ProjectEnvelopeStateSchema);
     expect(eventTarget.schemas[0]).toBe(ProjectCreatedSchema);
     expect(stringState.schema).toBe(ProjectOverviewStateSchema);
     expect(messageState.schema).toBe(RegisteredProjectStateSchema);
+    expect(anyState.schema).toBe(ProjectEnvelopeStateSchema);
     expectTypeOf<Parameters<typeof eventTarget.byId>[0]>().toEqualTypeOf<EventId>();
     expectTypeOf<Parameters<typeof stringState.byId>[0]>().toEqualTypeOf<string>();
     expectTypeOf<Parameters<typeof messageState.byId>[0]>().toEqualTypeOf<ProjectId>();
+    expectTypeOf<Parameters<typeof anyState.byId>[0]>().toEqualTypeOf<Any>();
   });
 
   it("rejects unrelated fields and empty Event IDs before an RPC", async () => {
     const calls: string[] = [];
     const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
-    const request = client.asGuest();
     expect(() => event(ProjectCreatedSchema).byId(create(EventIdSchema))).toThrow(TypeError);
     expect(() =>
       event(ProjectCreatedSchema).where(eq(ProjectStateSchema.field.archived, true)),
@@ -158,13 +168,74 @@ describe("Client", () => {
     const calls: string[] = [];
     const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
     const request = client.asGuest();
+    for (const receptor of [
+      state(ProjectOverviewStateSchema)
+        .where(eq(ProjectOverviewStateSchema.field.priority, "seven"))
+        .observe(() => undefined),
+      state(ProjectStateSchema)
+        .where(eq(ProjectStateSchema.field.archived, "false"))
+        .observe(() => undefined),
+    ]) {
+      await expect(request.createSubscription([receptor])).rejects.toThrow(TypeError);
+    }
     await expect(
       request.createSubscription([
-        state(ProjectOverviewStateSchema)
-          .where(eq(ProjectOverviewStateSchema.field.priority, "seven"))
+        state(RegisteredProjectStateSchema)
+          .byId(create(UserIdSchema, { value: "wrong-id" }) as never)
           .observe(() => undefined),
       ]),
     ).rejects.toThrow(TypeError);
+    await expect(
+      request.createSubscription([
+        state(ProjectProfileStateSchema)
+          .where(eq(ProjectProfileStateSchema.field.tags, ["wrong-operator"]))
+          .observe(() => undefined),
+      ]),
+    ).rejects.toThrow(TypeError);
+    expect(calls).toEqual([]);
+    await client.close();
+  });
+
+  it("rejects non-column recovery filters at both callback entry points", async () => {
+    const calls: string[] = [];
+    const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
+    const request = client.asGuest();
+    const selected = state(ProjectStateSchema)
+      .where(eq(ProjectStateSchema.field.archived, false))
+      .observe(() => undefined)
+      .onResynchronization(() => undefined);
+    await expect(request.createSubscription([selected])).rejects.toThrow(
+      /archived.*not a queryable column/,
+    );
+    await expect(
+      request.postAndSubscribe(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "no-query", name: "No Query" }),
+        [selected],
+      ),
+    ).rejects.toThrow(/archived.*not a queryable column/);
+    expect(calls).toEqual([]);
+    await client.close();
+  });
+
+  it("requires observe callbacks before acquiring either callback handle", async () => {
+    const calls: string[] = [];
+    const client = Client.usingTransport({ transport: groupedTransport(calls, []) });
+    const request = client.asGuest();
+    for (const receptor of [
+      event(ProjectCreatedSchema),
+      state(ProjectOverviewStateSchema).whenNoLongerMatching(() => undefined),
+      state(ProjectOverviewStateSchema).onResynchronization(() => undefined),
+    ]) {
+      await expect(request.createSubscription([receptor])).rejects.toThrow(/observe/);
+      await expect(
+        request.postAndSubscribe(
+          CreateProjectSchema,
+          create(CreateProjectSchema, { id: "missing-observe", name: "Missing" }),
+          [receptor],
+        ),
+      ).rejects.toThrow(/observe/);
+    }
     expect(calls).toEqual([]);
     await client.close();
   });
@@ -188,16 +259,22 @@ describe("Client", () => {
       ),
     });
     const scope = client.asGuest();
+    const selected = event(ProjectCreatedSchema).observe((event) => {
+      received.push(event.name);
+    });
     const handle = await scope.createSubscription([
-      event(ProjectCreatedSchema).observe((event) => {
-        received.push(event.name);
-      }),
+      selected,
       event(ProjectRegisteredSchema).observe((event) => {
         received.push(event.name);
       }),
     ]);
+    selected.where(eq(ProjectCreatedSchema.field.name, "late change"));
+    selected.observe(() => {
+      received.push("late callback");
+    });
     await handle.activate();
     expect(wire?.topic?.target).toHaveLength(2);
+    expect(wire?.topic?.target[0]?.criterion.case).toBe("includeAll");
     pending.resolve({
       ...projectOutcome(requireValue(wire, "receptor wire"), "matched"),
       targetIndex: 0,
@@ -209,10 +286,199 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("counts the first Event on receipt while its callback is still running", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const started = Promise.withResolvers<undefined>();
+    const finish = Promise.withResolvers<undefined>();
+    const overdue = vi.fn();
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "slow-callback" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client.asGuest().createSubscription(
+      [
+        event(ProjectCreatedSchema).observe(async () => {
+          started.resolve(undefined);
+          await finish.promise;
+        }),
+      ],
+      { firstUpdateTimeoutMs: 10, onFirstUpdateTimeout: overdue },
+    );
+    await handle.activate();
+    pending.resolve(projectOutcome(requireValue(wire, "slow callback wire"), "first"));
+    await started.promise;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(overdue).not.toHaveBeenCalled();
+    finish.resolve(undefined);
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("keeps the first-update timer running after an empty live Event batch", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const overdue = vi.fn();
+    const delivered = vi.fn();
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "empty-live" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client
+      .asGuest()
+      .createSubscription([event(ProjectCreatedSchema).observe(delivered)], {
+        firstUpdateTimeoutMs: 10,
+        onFirstUpdateTimeout: overdue,
+      });
+    await handle.activate();
+    pending.resolve(
+      create(SubscriptionUpdateSchema, {
+        subscription: requireValue(wire, "empty live wire"),
+        update: { case: "eventUpdates", value: create(EventUpdatesSchema) },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(overdue).toHaveBeenCalledOnce();
+    });
+    expect(delivered).not.toHaveBeenCalled();
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("treats malformed Event bytes as a stream failure before callback handling", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const delivered = vi.fn();
+    const consuming = vi.fn();
+    const streaming = vi.fn(() => {
+      throw new Error("stream notice failed");
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "bad-event-bytes" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client
+      .asGuest()
+      .createSubscription([event(ProjectCreatedSchema).observe(delivered)], {
+        onConsumingError: consuming,
+        onStreamingError: streaming,
+      });
+    await handle.activate();
+    const update = projectOutcome(requireValue(wire, "malformed Event wire"), "invalid");
+    if (update.update.case !== "eventUpdates") throw new Error("Expected Event update.");
+    const packed = update.update.value.event[0]?.message;
+    if (packed === undefined) throw new Error("Expected Event payload.");
+    packed.value = new Uint8Array([0xff]);
+    pending.resolve(update);
+    await vi.waitFor(() => {
+      expect(streaming).toHaveBeenCalledOnce();
+    });
+    await vi.waitFor(() => {
+      expect(logged).toHaveBeenCalledOnce();
+    });
+    expect(logged.mock.calls[0]?.[0]).toMatchObject({ message: "stream notice failed" });
+    expect(consuming).not.toHaveBeenCalled();
+    expect(delivered).not.toHaveBeenCalled();
+    await handle.cancel();
+    await client.close();
+    logged.mockRestore();
+  });
+
+  it("rejects malformed state bytes even without an observe callback", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const consuming = vi.fn();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "bad-state-bytes" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () => delayedOutcomeThenIdle(pending.promise),
+      ),
+    });
+    const handle = await client.asGuest().createSubscription(
+      [
+        state(ProjectOverviewStateSchema)
+          .observe(() => undefined)
+          .whenNoLongerMatching(() => undefined),
+      ],
+      { onConsumingError: consuming },
+    );
+    await handle.activate();
+    const malformed = AnyPacker.pack(
+      ProjectOverviewStateSchema,
+      create(ProjectOverviewStateSchema, { id: "id" }),
+    );
+    malformed.value = new Uint8Array([0xff]);
+    pending.resolve(
+      create(SubscriptionUpdateSchema, {
+        subscription: requireValue(wire, "malformed state wire"),
+        update: {
+          case: "entityUpdates",
+          value: create(EntityUpdatesSchema, {
+            update: [
+              create(EntityStateUpdateSchema, {
+                id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "id" })),
+                kind: { case: "state", value: malformed },
+              }),
+            ],
+          }),
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(logged).toHaveBeenCalledOnce();
+    });
+    expect(logged.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect(consuming).not.toHaveBeenCalled();
+    await handle.cancel();
+    await client.close();
+    logged.mockRestore();
+  });
+
   it("shares one Event target across callbacks for the same selected Event", async () => {
     let wire: Subscription | undefined;
     const pending = Promise.withResolvers<SubscriptionUpdate>();
     const received: string[] = [];
+    const errors: string[] = [];
     const client = Client.usingTransport({
       transport: unaryTransport(
         (method, input) => {
@@ -227,20 +493,32 @@ describe("Client", () => {
         () => delayedOutcomeThenIdle(pending.promise),
       ),
     });
-    const handle = await client.asGuest().createSubscription([
-      event(ProjectCreatedSchema).observe(() => {
-        received.push("first");
-      }),
-      event(ProjectCreatedSchema).observe(() => {
-        received.push("second");
-      }),
-    ]);
+    const handle = await client.asGuest().createSubscription(
+      [
+        event(ProjectCreatedSchema, ProjectCreatedSchema)
+          .observe(() => {
+            throw new Error("first failed");
+          })
+          .observe(() => {
+            received.push("first");
+          }),
+        event(ProjectCreatedSchema).observe(() => {
+          received.push("second");
+        }),
+      ],
+      {
+        onConsumingError: (error) => {
+          errors.push(error.message);
+        },
+      },
+    );
     await handle.activate();
     expect(wire?.topic?.target).toHaveLength(1);
     pending.resolve(projectOutcome(requireValue(wire, "shared Event wire"), "shared"));
     await vi.waitFor(() => {
       expect(received).toEqual(["first", "second"]);
     });
+    expect(errors).toEqual(["first failed"]);
     await handle.cancel();
     await client.close();
   });
@@ -329,6 +607,7 @@ describe("Client", () => {
     const pending = Promise.withResolvers<SubscriptionUpdate>();
     const states: string[] = [];
     const removed: string[] = [];
+    const errors: string[] = [];
     const client = Client.usingTransport({
       transport: unaryTransport(
         (method, input) => {
@@ -344,17 +623,30 @@ describe("Client", () => {
       ),
     });
     const scope = client.asGuest();
-    const handle = await scope.createSubscription([
-      event(ProjectCreatedSchema).observe(() => undefined),
-      state(ProjectOverviewStateSchema)
-        .byId("project-1")
-        .observe((state) => {
-          states.push(state.name);
-        })
-        .whenNoLongerMatching((id) => {
-          removed.push(id);
-        }),
-    ]);
+    const handle = await scope.createSubscription(
+      [
+        event(ProjectCreatedSchema).observe(() => undefined),
+        state(ProjectOverviewStateSchema)
+          .byId("project-1")
+          .observe(() => {
+            throw new Error("state failed");
+          })
+          .observe((state) => {
+            states.push(state.name);
+          })
+          .whenNoLongerMatching(() => {
+            throw new Error("removal failed");
+          })
+          .whenNoLongerMatching((id) => {
+            removed.push(id);
+          }),
+      ],
+      {
+        onConsumingError: (error) => {
+          errors.push(error.message);
+        },
+      },
+    );
     await handle.activate();
     expect(wire?.topic?.target).toHaveLength(2);
     pending.resolve(
@@ -396,6 +688,92 @@ describe("Client", () => {
     await vi.waitFor(() => {
       expect(removed).toEqual(["project-1"]);
     });
+    expect(errors).toEqual(["state failed", "removal failed"]);
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("delivers an Any-valued Entity ID without wrapping its payload again", async () => {
+    let wire: Subscription | undefined;
+    const pending = Promise.withResolvers<SubscriptionUpdate>();
+    const invalid = Promise.withResolvers<SubscriptionUpdate>();
+    const removed: unknown[] = [];
+    const failures: Error[] = [];
+    const client = Client.usingTransport({
+      transport: unaryTransport(
+        (method, input) => {
+          if (method.name !== "Subscribe") return create(ResponseSchema);
+          wire = create(SubscriptionSchema, {
+            id: create(SubscriptionIdSchema, { value: "any-id" }),
+            topic: input as Topic,
+          });
+          return wire;
+        },
+        undefined,
+        () =>
+          (async function* () {
+            yield await pending.promise;
+            yield await invalid.promise;
+          })(),
+      ),
+    });
+    const handle = await client.asGuest().createSubscription(
+      [
+        state(ProjectEnvelopeStateSchema)
+          .observe(() => undefined)
+          .whenNoLongerMatching((id) => {
+            removed.push(id);
+          }),
+      ],
+      {
+        onStreamingError: (error) => {
+          failures.push(error);
+        },
+      },
+    );
+    await handle.activate();
+    const id = AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "any-project" }));
+    pending.resolve(
+      create(SubscriptionUpdateSchema, {
+        subscription: requireValue(wire, "Any ID wire"),
+        update: {
+          case: "entityUpdates",
+          value: create(EntityUpdatesSchema, {
+            update: [
+              create(EntityStateUpdateSchema, {
+                id,
+                kind: { case: "noLongerMatching", value: true },
+              }),
+            ],
+          }),
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(removed).toHaveLength(1);
+    });
+    expect(removed[0]).toBe(id);
+    invalid.resolve(
+      create(SubscriptionUpdateSchema, {
+        subscription: requireValue(wire, "Any ID wire"),
+        update: {
+          case: "entityUpdates",
+          value: create(EntityUpdatesSchema, {
+            update: [
+              create(EntityStateUpdateSchema, {
+                id: create(AnySchema),
+                kind: { case: "noLongerMatching", value: true },
+              }),
+            ],
+          }),
+        },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(failures).toHaveLength(1);
+    });
+    expect(failures[0]).toBeInstanceOf(ClientProtocolError);
+    expect(removed).toHaveLength(1);
     await handle.cancel();
     await client.close();
   });
@@ -508,6 +886,69 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("packs message Entity IDs and boolean fields from generated schemas", async () => {
+    const topics: Topic[] = [];
+    const client = Client.usingTransport({ transport: groupedTransport([], topics) });
+    const projectId = create(ProjectIdSchema, { value: "typed-project" });
+    const handle = await client.asGuest().createSubscription([
+      state(RegisteredProjectStateSchema)
+        .byId(projectId)
+        .observe(() => undefined),
+      state(ProjectStateSchema)
+        .where(eq(ProjectStateSchema.field.archived, false))
+        .observe(() => undefined),
+    ]);
+    projectId.value = "changed-after-acquisition";
+    await handle.activate();
+    const [identified, archived] = topics[0]?.target ?? [];
+    expect(identified?.criterion.case).toBe("filters");
+    expect(archived?.criterion.case).toBe("filters");
+    if (identified?.criterion.case === "filters") {
+      const packedId = identified.criterion.value.idFilter?.id[0];
+      expect(
+        AnyPacker.unpack(requireValue(packedId, "typed Entity ID"), ProjectIdSchema).value,
+      ).toBe("typed-project");
+    }
+    if (archived?.criterion.case === "filters") {
+      const packedBoolean = archived.criterion.value.filter[0]?.filter[0]?.value;
+      expect(
+        AnyPacker.unpack(requireValue(packedBoolean, "boolean filter"), BoolValueSchema).value,
+      ).toBe(false);
+    }
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("packs byte comparisons and 64-bit Entity IDs without scalar coercion", async () => {
+    const topics: Topic[] = [];
+    const client = Client.usingTransport({ transport: groupedTransport([], topics) });
+    const fingerprint = new Uint8Array([0, 7, 255]);
+    const handle = await client.asGuest().createSubscription([
+      state(ProjectProfileStateSchema)
+        .where(eq(ProjectProfileStateSchema.field.fingerprint, fingerprint))
+        .observe(() => undefined),
+      state(ProjectWorkflowStateSchema)
+        .byId(42n)
+        .observe(() => undefined),
+    ]);
+    await handle.activate();
+    const [profile, workflow] = topics[0]?.target ?? [];
+    if (profile?.criterion.case === "filters") {
+      const packed = profile.criterion.value.filter[0]?.filter[0]?.value;
+      expect(
+        AnyPacker.unpack(requireValue(packed, "fingerprint filter"), BytesValueSchema).value,
+      ).toEqual(fingerprint);
+    } else throw new Error("Expected a profile filter.");
+    if (workflow?.criterion.case === "filters") {
+      const packed = workflow.criterion.value.idFilter?.id[0];
+      expect(AnyPacker.unpack(requireValue(packed, "workflow ID"), Int64ValueSchema).value).toBe(
+        42n,
+      );
+    } else throw new Error("Expected a workflow ID filter.");
+    await handle.cancel();
+    await client.close();
+  });
+
   it("rejects a failed callback update response before dispatch", async () => {
     let wire: Subscription | undefined;
     const pending = Promise.withResolvers<SubscriptionUpdate>();
@@ -597,6 +1038,7 @@ describe("Client", () => {
   it("queries current state before resuming mixed callback updates", async () => {
     let streams = 0;
     const calls: string[] = [];
+    let readTarget: Query["target"];
     const client = Client.usingTransport(
       {
         transport: unaryTransport(
@@ -608,8 +1050,9 @@ describe("Client", () => {
               topic: input as Topic,
             });
           },
-          () => {
+          (query) => {
             calls.push("Read");
+            readTarget = (query as Query).target;
             return create(QueryResponseSchema, {
               response: create(ResponseSchema, {
                 status: create(StatusSchema, { status: { case: "ok", value: {} } }),
@@ -645,19 +1088,100 @@ describe("Client", () => {
     );
     const scope = client.asGuest();
     const rows: string[][] = [];
+    const selected = state(ProjectOverviewStateSchema)
+      .observe(() => undefined)
+      .onResynchronization((states) => {
+        rows.push(states.map((state) => state.name));
+      });
     const handle = await scope.createSubscription([
       event(ProjectCreatedSchema).observe(() => undefined),
-      state(ProjectOverviewStateSchema)
-        .observe(() => undefined)
-        .onResynchronization((states) => {
-          rows.push(states.map((state) => state.name));
-        }),
+      selected,
     ]);
+    selected.where(eq(ProjectOverviewStateSchema.field.name, "late change"));
+    selected.onResynchronization(() => {
+      rows.push(["late callback"]);
+    });
     await handle.activate();
     await vi.waitFor(() => {
       expect(rows).toEqual([["Recovered"]]);
     });
     expect(calls.filter((name) => name === "Read")).toHaveLength(1);
+    expect(readTarget?.criterion.case).toBe("includeAll");
+    await handle.cancel();
+    await client.close();
+  });
+
+  it("accepts live-only non-column filters and counts empty recovery as the first update", async () => {
+    let streams = 0;
+    let reads = 0;
+    const rows: number[] = [];
+    const errors: string[] = [];
+    const overdue = vi.fn();
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, { value: `empty-${String(streams + 1)}` }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema),
+          () => {
+            reads++;
+            return create(QueryResponseSchema, {
+              response: create(ResponseSchema, {
+                status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+              }),
+            });
+          },
+          () =>
+            ++streams === 1
+              ? (async function* () {
+                  await Promise.reject(new ConnectError("offline", Code.Unavailable));
+                  yield undefined as never;
+                })()
+              : emptyUpdates(),
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: { now: () => 0, wait: () => Promise.resolve() },
+        },
+      },
+    );
+    const handle = await client.asGuest().createSubscription(
+      [
+        event(ProjectCreatedSchema).observe(() => undefined),
+        state(ProjectStateSchema)
+          .where(eq(ProjectStateSchema.field.archived, false))
+          .observe(() => undefined),
+        state(ProjectOverviewStateSchema)
+          .observe(() => undefined)
+          .onResynchronization(() => {
+            throw new Error("recovery callback failed");
+          })
+          .onResynchronization((states) => {
+            rows.push(states.length);
+          }),
+      ],
+      {
+        firstUpdateTimeoutMs: 10,
+        onFirstUpdateTimeout: overdue,
+        onConsumingError: (error) => {
+          errors.push(error.message);
+        },
+      },
+    );
+    await handle.activate();
+    await vi.waitFor(() => {
+      expect(rows).toEqual([0]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(reads).toBe(1);
+    expect(errors).toEqual(["recovery callback failed"]);
+    expect(overdue).not.toHaveBeenCalled();
     await handle.cancel();
     await client.close();
   });
@@ -802,12 +1326,16 @@ describe("Client", () => {
     const scope = client.asGuest();
     const handle = await scope.createSubscription(
       [
-        state(ProjectOverviewStateSchema).onResynchronization(() => {
-          callbacks.push("first");
-        }),
-        state(ProjectStateSchema).onResynchronization(() => {
-          callbacks.push("second");
-        }),
+        state(ProjectOverviewStateSchema)
+          .observe(() => undefined)
+          .onResynchronization(() => {
+            callbacks.push("first");
+          }),
+        state(ProjectStateSchema)
+          .observe(() => undefined)
+          .onResynchronization(() => {
+            callbacks.push("second");
+          }),
       ],
       {
         onStreamingError: (error) => {

@@ -119,10 +119,10 @@ describe("Event handler field filtering", () => {
     ).toThrow(/duplicate canonical value/);
     expect(() =>
       EventHandlerFilters.compile([
-        candidate("one", "id", '{"value":"same"}'),
-        candidate("two", "id", '{ "value": "same" }'),
+        { ...candidate("one", "id", '{"value":"same"}'), methodName: "first" },
+        { ...candidate("two", "id", '{ "value": "same" }'), methodName: "second" },
       ]),
-    ).toThrow(/duplicate canonical value/);
+    ).toThrow(/duplicate canonical value.*first.*second/u);
     expect(() =>
       EventHandlerFilters.compile([
         candidate("filtered", "id.value", "filtered"),

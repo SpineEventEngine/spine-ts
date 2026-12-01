@@ -508,6 +508,13 @@ The state selector can use `.onResynchronization(lists => screen.replaceLists(li
 The replacement from a successful read contains only M. An empty replacement
 clears the screen. The raw Entity subscription calls the read option
 `queryOnReconnect` and reports a delivery with `kind === "resynchronization"`.
+For a callback subscription, adding `onResynchronization` asks the client to
+run the replacement read. With only `observe`, the subscription resumes live
+updates after reconnect. The read uses the same ID and equality conditions as
+the live target. For example, `TaskList.open_task_count` declares `(column)`
+and can be used in both. The client checks fields when a replacement callback
+is requested, so a filter that only supports live observation is caught before
+the subscription starts.
 A state read recovers current rows. It cannot reconstruct Events emitted
 while the connection was down.
 

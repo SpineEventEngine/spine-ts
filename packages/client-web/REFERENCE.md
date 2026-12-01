@@ -92,34 +92,53 @@ decoded Event and its Event context. State callbacks receive the decoded state.
 an Entity state by its typed ID and a generated field. `whenNoLongerMatching`
 receives the decoded ID when a state leaves the selection. `onResynchronization`
 receives the complete current matching state list after a reconnect.
+For a state whose ID field is `google.protobuf.Any`, a removal callback receives
+that `Any` value with its original type URL and bytes.
+Every Event and state target must register at least one `observe()` callback.
+Removal and resynchronization callbacks supplement state observation.
+Each call to `observe()`, `whenNoLongerMatching()`, or `onResynchronization()`
+adds a callback in registration order. A failed callback invokes
+`onConsumingError` and does not stop the next callback. If no error callback is
+configured, the client logs the failure. The client also logs terminal stream
+failures when `onStreamingError` is absent, and logs a failure thrown by either
+error callback.
 
 This example uses the Message Board's generated Event and Entity state schemas.
 Replace those imports with your application's generated model:
 
-<!-- docs-snippet-path: examples/message-board/web/src/board-sync.ts -->
+In Message Board, the reader has access to the general board. The Gateway accepts
+a MessagePosted Event target and requires the state target to name a permitted
+board. The generated board field is a queryable column. The caller supplies its
+configured request and cancels the returned handle when the view closes.
+
+<!-- docs-snippet-path: examples/message-board/web/test/interop/browser/browser-test-app.ts -->
 
 ```ts
-import { Client, event, state, eq } from "@spine-event-engine/client-web";
+import { create } from "@bufbuild/protobuf";
+import { event, state, eq, type ClientRequest } from "@spine-event-engine/client-web";
 import { MessagePostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
-import { BoardMessageViewSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
+import {
+  BoardIdSchema,
+  BoardMessageViewSchema,
+} from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
 
-const client = Client.forGrpcWeb("http://127.0.0.1:8080");
-const request = client.onBehalfOf("alice");
-const targets = [
-  event(MessagePostedSchema).observe((posted) => console.info(posted.text)),
-  state(BoardMessageViewSchema)
-    .where(eq(BoardMessageViewSchema.field.text, "Hello"))
-    .observe((view) => console.info(view.text))
-    .whenNoLongerMatching((id) => console.info(id)),
-];
-const subscription = await request.createSubscription(targets);
-await subscription.activate();
-await subscription.cancel();
-await client.close();
+async function observeGeneralBoard(request: ClientRequest) {
+  const general = create(BoardIdSchema, { value: "general" });
+  const subscription = await request.createSubscription([
+    event(MessagePostedSchema).observe((posted) => console.info(posted.text)),
+    state(BoardMessageViewSchema)
+      .where(eq(BoardMessageViewSchema.field.board, general))
+      .observe((view) => console.info(view.text))
+      .whenNoLongerMatching((id) => console.info("Removed", id.value)),
+  ]);
+  await subscription.activate();
+  return subscription;
+}
 ```
 
 Each state target is independent. Identical Event targets share one wire target
-and invoke each registered callback once. `event(EventSchema).byId(eventId)`
+and invoke each registered callback once. Repeating an Event schema within one
+`event()` target still delivers once to each callback. `event(EventSchema).byId(eventId)`
 accepts a generated `EventId` message and filters by Event envelope ID.
 `.where(eq(EventSchema.field.name, value))` filters
 payload fields. A malformed target index or an Event/Entity kind mismatch ends
@@ -128,6 +147,16 @@ in the options alongside the target array. The first runs for each failed
 application callback, and delivery continues to other callbacks. The second
 runs once when the stream fails permanently. Both overloads use the same error
 option names.
+
+Acquiring a callback handle captures its filters and callback registrations.
+Later changes to the same builder affect only subsequently acquired handles.
+State targets without `onResynchronization()` receive live updates and make no
+recovery Read; their `where()` fields may be any supported state field. A state
+target with `onResynchronization()` queries current matching states after a
+reconnect, including a zero-row result. Its `where()` fields must be generated
+queryable columns marked `(column)` in Proto. An unmarked field fails handle
+creation with a `TypeError`; use a queryable column or observe live updates
+without `onResynchronization()`.
 
 `postAndSubscribe(schema, command, options)` accepts `events` and `rejections`
 schema arrays. It constructs one Command internally, activates one Topic

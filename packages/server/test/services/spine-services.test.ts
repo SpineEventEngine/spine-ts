@@ -14,6 +14,7 @@
 
 import { Code, ConnectError, createClient, type HandlerContext } from "@connectrpc/connect";
 import { compressionGzip, createGrpcTransport } from "@connectrpc/connect-node";
+import { Client, eq, state } from "../../../client-node/src/index.js";
 import { clone, create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import {
   BoolValueSchema,
@@ -162,6 +163,7 @@ import {
   type ProjectOverviewState,
   ProjectOverviewStateSchema,
   ProjectEnvelopeStateSchema,
+  NativeNumberedProjectViewSchema,
   ProjectOverviewIdSchema,
   type ProjectOverviewId,
   ProjectPortfolioStateSchema,
@@ -179,6 +181,12 @@ import {
   CreateReviewProjectSchema,
 } from "../../test-fixtures/generated/validation-refusal/project_commands_pb.js";
 import { CreateNumberedProjectSchema } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
+import {
+  NumberedProjectCreatedSchema,
+  type NumberedProjectCreated,
+  PolymorphicProjectChangedSchema,
+  type PolymorphicProjectChanged,
+} from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
 import { ReviewProjectStateSchema } from "../../test-fixtures/generated/validation-refusal/project_states_pb.js";
 
 const testApplications = new Set<Application>();
@@ -334,7 +342,30 @@ class HiddenWorkflowProcessManager extends ProcessManager<
   typeof ProjectWorkflowStateSchema
 > {}
 
-class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {}
+class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {
+  project(event: PolymorphicProjectChanged): void {
+    this.update((draft) =>
+      Object.assign(
+        draft,
+        create(ProjectEnvelopeStateSchema, {
+          id: required(event.id),
+          name: event.name,
+        }),
+      ),
+    );
+  }
+}
+
+class NumberedProjectView extends Projection<number, typeof NativeNumberedProjectViewSchema> {
+  project(event: NumberedProjectCreated): void {
+    this.update((draft) =>
+      Object.assign(
+        draft,
+        create(NativeNumberedProjectViewSchema, { id: event.id, name: event.name }),
+      ),
+    );
+  }
+}
 
 class MetricsProjection extends Projection<string, typeof ProjectOverviewWithMetricsStateSchema> {}
 
@@ -580,6 +611,116 @@ describe("SpineServices", () => {
     await handlers.cancel(allowed);
   });
 
+  it.each(["missing", "different"] as const)(
+    "rejects recovery when a mixed Topic has a %s Entity holder",
+    async (holder) => {
+      const contexts = await buildTestContexts([
+        BoundedContext.singleTenant("RequiredStateHolder").add(
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        ),
+        BoundedContext.singleTenant("EventOnlyHolder").addEventDispatcher(
+          createDomainEventDispatcher(TaskCreatedSchema),
+        ),
+      ]);
+      const stateContext = required(contexts[0]);
+      const eventContext = required(contexts[1]);
+      const handlers = registeredSubscriptionHandlers(stateContext);
+      const topic = createTopic();
+      topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+      const subscription = await handlers.subscribe(topic);
+      const id = required(subscription.id);
+      expect(await boundedContextAccess.subscriptionRegistry(eventContext).get(id)).toBeDefined();
+      const stateRegistry = boundedContextAccess.subscriptionRegistry(stateContext);
+      await stateRegistry.delete(id);
+      if (holder === "different") {
+        const successor = clone(SubscriptionSchema, subscription);
+        if (successor.topic === undefined) throw new Error("Expected successor Topic.");
+        successor.topic.id = create(TopicIdSchema, { value: "different-topic" });
+        await stateRegistry.create(successor, { kind: "anonymous" });
+      }
+
+      const recovered = registeredSubscriptionHandlers(stateContext);
+      const failure = await recovered
+        .activate(subscription)
+        [Symbol.asyncIterator]()
+        .next()
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(failure).toBeInstanceOf(ConnectError);
+      expect((failure as ConnectError).code).toBe(Code.NotFound);
+      expect((failure as ConnectError).findDetails(ErrorSchema)[0]).toMatchObject({
+        type: "spine.client.SubscriptionValidationError",
+        code: SubscriptionValidationError.UNKNOWN_SUBSCRIPTION,
+      });
+      if (holder === "missing") {
+        expect(
+          await boundedContextAccess.subscriptionRegistry(eventContext).get(id),
+        ).toBeUndefined();
+      } else {
+        expect(await stateRegistry.get(id)).toBeDefined();
+      }
+    },
+  );
+
+  it("recovers an Event target after an optional peer holder disappears", async () => {
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("RetainedEventHolder").addEventDispatcher(
+        createDomainEventDispatcher(TaskCreatedSchema),
+      ),
+      BoundedContext.singleTenant("OptionalEventHolder"),
+    ]);
+    const first = required(contexts[0]);
+    const optional = required(contexts[1]);
+    const subscription = await registeredSubscriptionHandlers(first).subscribe(createEventTopic());
+    await boundedContextAccess.subscriptionRegistry(optional).delete(required(subscription.id));
+
+    const recovered = registeredSubscriptionHandlers(first);
+    const iterator = recovered.activate(subscription)[Symbol.asyncIterator]();
+    await iterator.next();
+    const next = iterator.next();
+    await first.eventBus().post(createAggregateEvent("retained-event", "task-1", "Retained"));
+    const update = (await withTimeout(next, "retained Event holder")).value as
+      SubscriptionUpdate | undefined;
+    expect(
+      update?.update.case === "eventUpdates" ? update.update.value.event[0]?.id?.value : undefined,
+    ).toBe("retained-event");
+    await iterator.return?.();
+  });
+
+  it.each(["same", "foreign"] as const)(
+    "cancels a partial mixed Topic only for the %s reader",
+    async (reader) => {
+      const contexts = await buildTestContexts([
+        BoundedContext.singleTenant("CancelPartialState").add(
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        ),
+        BoundedContext.singleTenant("CancelPartialEvent").addEventDispatcher(
+          createDomainEventDispatcher(TaskCreatedSchema),
+        ),
+      ]);
+      const state = required(contexts[0]);
+      const event = required(contexts[1]);
+      const topic = createTopic();
+      topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+      const subscription = await registeredSubscriptionHandlers(state).subscribe(topic);
+      const id = required(subscription.id);
+      const eventRegistry = boundedContextAccess.subscriptionRegistry(event);
+      if (reader === "foreign") {
+        await eventRegistry.delete(id);
+        await eventRegistry.create(subscription, { kind: "principal", id: "another-reader" });
+      }
+      await boundedContextAccess.subscriptionRegistry(state).delete(id);
+
+      await registeredSubscriptionHandlers(state).cancel(subscription);
+
+      const peer = await eventRegistry.get(id);
+      if (reader === "same") expect(peer).toBeUndefined();
+      else expect(peer?.reader).toEqual({ kind: "principal", id: "another-reader" });
+    },
+  );
+
   it("attaches a known Event across application contexts without Event handlers", async () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("KnownEventType").addEventDispatcher(
@@ -617,6 +758,22 @@ describe("SpineServices", () => {
     expect(
       update?.update.case === "eventUpdates" ? update.update.value.event[0]?.id?.value : undefined,
     ).toBe("produced-no-handler");
+    const fromUnregistered = iterator.next();
+    await unregistered.eventBus().post(
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: "unregistered-local-event" }),
+        context: createEventContext("project-2"),
+        message: AnyPacker.pack(
+          ProjectSubmissionCreatedSchema,
+          create(ProjectSubmissionCreatedSchema, { id: "project-2", name: "Project" }),
+        ),
+      }),
+    );
+    const second = (await withTimeout(fromUnregistered, "unregistered local Event")).value as
+      SubscriptionUpdate | undefined;
+    expect(
+      second?.update.case === "eventUpdates" ? second.update.value.event[0]?.id?.value : undefined,
+    ).toBe("unregistered-local-event");
     await iterator.return?.();
   });
 
@@ -5088,12 +5245,57 @@ describe("SpineServices", () => {
     );
     const handlers = registeredSubscriptionHandlers(context);
 
-    const subscription = await handlers.subscribe(createEventTopic());
+    const topic = createEventTopic();
+    required(topic.target[0]).criterion = {
+      case: "filters",
+      value: create(TargetFiltersSchema, {
+        filter: [
+          create(CompositeFilterSchema, {
+            operator: CompositeFilter_CompositeOperator.ALL,
+            filter: [
+              create(FilterSchema, {
+                fieldPath: { fieldName: ["title"] },
+                operator: Filter_Operator.EQUAL,
+                value: AnyPacker.pack(
+                  StringValueSchema,
+                  create(StringValueSchema, { value: "Matched" }),
+                ),
+              }),
+            ],
+          }),
+        ],
+      }),
+    };
+    const subscription = await handlers.subscribe(topic);
     expect(subscription.topic?.target[0]?.type).toBe(TypeUrls.derive(TaskCreatedSchema));
     expect(() => handlers.subscribe(createEventTopic(undefined, CreateTaskSchema))).toThrow(
       "Unsupported subscription target.",
     );
-    await handlers.cancel(subscription);
+    const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
+    await iterator.next();
+    const next = iterator.next();
+    await context.eventBus().post(createAggregateEvent("registry-only", "task-1", "Matched"));
+    const update = (await withTimeout(next, "registry Event emission")).value as
+      SubscriptionUpdate | undefined;
+    expect(update?.targetIndex).toBe(0);
+    expect(
+      update?.update.case === "eventUpdates" ? update.update.value.event[0]?.id?.value : undefined,
+    ).toBe("registry-only");
+    const afterExternal = iterator.next();
+    const external = createAggregateEvent("external-copy", "task-1", "Matched");
+    if (external.context === undefined) throw new Error("Expected Event context.");
+    external.context.external = true;
+    await context.eventBus().post(external);
+    await context.eventBus().post(createAggregateEvent("after-external", "task-1", "Matched"));
+    const local = (await withTimeout(afterExternal, "local Event after external copy")).value as
+      SubscriptionUpdate | undefined;
+    expect(
+      local?.update.case === "eventUpdates" ? local.update.value.event[0]?.id?.value : undefined,
+    ).toBe("after-external");
+    expect(context.eventBus().acceptedEventTypes()).not.toContain(
+      TypeUrls.derive(TaskCreatedSchema),
+    );
+    await iterator.return?.();
   });
 
   it("keeps a closed event subscription detached when best-effort cleanup rejects", async () => {
@@ -5548,6 +5750,106 @@ describe("SpineServices", () => {
       createState("task-projected", "Task (projected)", 2),
     );
     await iterator.return?.();
+  });
+
+  it("decodes scalar and Any removal IDs through the typed client after Stand commits", async () => {
+    const numberedHandlers = EntityHandlers.define(
+      NumberedProjectView,
+      NativeNumberedProjectViewSchema,
+      (builder) => [builder.subscribe(NumberedProjectCreatedSchema, "project")],
+    );
+    const envelopeHandlers = EntityHandlers.define(
+      EnvelopeProjection,
+      ProjectEnvelopeStateSchema,
+      (builder) => [builder.subscribe(PolymorphicProjectChangedSchema, "project")],
+    );
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("TypedNativeRemoval")
+        .add(
+          new Repository({
+            entityType: NumberedProjectView,
+            schema: NativeNumberedProjectViewSchema,
+            handlers: numberedHandlers,
+          }),
+        )
+        .add(
+          new Repository({
+            entityType: EnvelopeProjection,
+            schema: ProjectEnvelopeStateSchema,
+            handlers: envelopeHandlers,
+          }),
+        ),
+    );
+    const server = await startServices(context);
+    const client = Client.usingTransport(createGrpcTransport({ baseUrl: server.baseUrl }));
+    const numberedStates: number[] = [];
+    const numberedRemovals: number[] = [];
+    const envelopeStates: Any[] = [];
+    const envelopeRemovals: Any[] = [];
+    const handle = await client.asGuest().createSubscription([
+      state(NativeNumberedProjectViewSchema)
+        .where(eq(NativeNumberedProjectViewSchema.field.name, "Matched"))
+        .observe((view) => {
+          numberedStates.push(view.id);
+        })
+        .whenNoLongerMatching((id) => {
+          numberedRemovals.push(id);
+        }),
+      state(ProjectEnvelopeStateSchema)
+        .where(eq(ProjectEnvelopeStateSchema.field.name, "Matched"))
+        .observe((view) => {
+          envelopeStates.push(required(view.id));
+        })
+        .whenNoLongerMatching((id) => {
+          envelopeRemovals.push(id);
+        }),
+    ]);
+    try {
+      await handle.activate();
+      const taskId = create(GeneratedTaskIdSchema, { value: "typed-any" });
+      for (const [sequence, name] of ["Matched", "Other", "Matched"].entries()) {
+        await context.eventBus().post(
+          create(EventSchema, {
+            id: create(EventIdSchema, { value: `numbered-${String(sequence)}` }),
+            context: createEventContext("7"),
+            message: AnyPacker.pack(
+              NumberedProjectCreatedSchema,
+              create(NumberedProjectCreatedSchema, { id: 7, name }),
+            ),
+          }),
+        );
+        await context.eventBus().post(
+          create(EventSchema, {
+            id: create(EventIdSchema, { value: `envelope-${String(sequence)}` }),
+            context: createEventContext("typed-any"),
+            message: AnyPacker.pack(
+              PolymorphicProjectChangedSchema,
+              create(PolymorphicProjectChangedSchema, {
+                id: AnyPacker.pack(GeneratedTaskIdSchema, taskId),
+                name,
+              }),
+            ),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(numberedStates).toHaveLength(sequence === 0 ? 1 : sequence === 1 ? 1 : 2);
+          expect(envelopeStates).toHaveLength(sequence === 0 ? 1 : sequence === 1 ? 1 : 2);
+          expect(numberedRemovals).toHaveLength(sequence === 0 ? 0 : 1);
+          expect(envelopeRemovals).toHaveLength(sequence === 0 ? 0 : 1);
+        });
+      }
+      expect(numberedStates).toEqual([7, 7]);
+      expect(numberedRemovals).toEqual([7]);
+      expect(envelopeStates.map((id) => AnyPacker.unpack(id, GeneratedTaskIdSchema).value)).toEqual(
+        ["typed-any", "typed-any"],
+      );
+      expect(AnyPacker.unpack(required(envelopeRemovals[0]), GeneratedTaskIdSchema).value).toBe(
+        "typed-any",
+      );
+    } finally {
+      await handle.cancel();
+      await client.close();
+    }
   });
 
   it("matches subscription filters before delivering entity updates", async () => {

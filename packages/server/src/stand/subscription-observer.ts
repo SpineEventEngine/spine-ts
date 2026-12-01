@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
+import { clone, create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import {
   AnySchema,
@@ -94,8 +94,17 @@ interface StateMatcher {
  * Contains local field names resolved from a filter path and metadata for its leaf field.
  */
 interface ResolvedPath {
-  readonly local: readonly string[];
-  readonly leaf: { readonly localName: string; readonly message?: MessageSchema } | undefined;
+  readonly local: readonly {
+    readonly localName: string;
+    readonly oneof?: { readonly localName: string };
+  }[];
+  readonly leaf:
+    | {
+        readonly localName: string;
+        readonly message?: MessageSchema;
+        readonly oneof?: { readonly localName: string };
+      }
+    | undefined;
 }
 
 /**
@@ -647,12 +656,12 @@ export class SubscriptionObservers {
    */
   static #resolvePath(schema: MessageSchema, names: readonly string[]): ResolvedPath {
     let current: MessageSchema | undefined = schema;
-    let leaf: { readonly localName: string; readonly message?: MessageSchema } | undefined;
-    const local: string[] = [];
+    let leaf: ResolvedPath["leaf"];
+    const local: NonNullable<ResolvedPath["leaf"]>[] = [];
     for (const name of names) {
       leaf = SubscriptionObservers.#findField(current, name);
       if (leaf === undefined) return { local: [], leaf: undefined };
-      local.push(leaf.localName);
+      local.push(leaf);
       current = leaf.message;
     }
     return { local, leaf };
@@ -661,16 +670,14 @@ export class SubscriptionObservers {
   /**
    * Finds a schema field by protobuf name or local property name.
    */
-  static #findField(
-    schema: MessageSchema | undefined,
-    name: string,
-  ): { readonly localName: string; readonly message?: MessageSchema } | undefined {
+  static #findField(schema: MessageSchema | undefined, name: string): ResolvedPath["leaf"] {
     return (
       schema?.fields as
         | readonly {
             readonly name: string;
             readonly localName: string;
             readonly message?: MessageSchema;
+            readonly oneof?: { readonly localName: string };
           }[]
         | undefined
     )?.find((field) => field.name === name || field.localName === name);
@@ -679,11 +686,18 @@ export class SubscriptionObservers {
   /**
    * Reads a nested property path safely, returning undefined when an intermediate value is not an object.
    */
-  static #readPath(value: unknown, path: readonly string[]): unknown {
+  static #readPath(value: unknown, path: ResolvedPath["local"]): unknown {
     let current = value;
     for (const part of path) {
       if (typeof current !== "object" || current === null) return undefined;
-      current = Reflect.get(current, part);
+      if (part.oneof === undefined) {
+        current = Reflect.get(current, part.localName);
+      } else {
+        const selected: unknown = Reflect.get(current, part.oneof.localName);
+        if (typeof selected !== "object" || selected === null) return undefined;
+        if (Reflect.get(selected, "case") !== part.localName) return undefined;
+        current = Reflect.get(selected, "value");
+      }
     }
     return current;
   }
@@ -756,20 +770,77 @@ export class SubscriptionObservers {
    */
   static #packEntityId(state: StandObservedState, id: unknown): Any | undefined {
     if (SubscriptionObservers.#isAny(id)) return clone(AnySchema, id);
-    const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    if (idSchema !== undefined && SubscriptionObservers.#isMessage(id))
-      return AnyPacker.pack(idSchema, id);
-    if (id instanceof Uint8Array)
-      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
-    if (typeof id === "string")
+    const field = state.schema.fields.find(
+      (candidate) => candidate.name === state.idField || candidate.localName === state.idField,
+    );
+    if (field?.fieldKind === "message") {
+      return SubscriptionObservers.#isMessage(id)
+        ? AnyPacker.pack(field.message as MessageSchema, id)
+        : undefined;
+    }
+    if (field?.fieldKind !== "scalar") return undefined;
+    return SubscriptionObservers.#packScalarId(field.scalar, id);
+  }
+
+  /**
+   * Packs an Entity ID with the wrapper prescribed by its declared scalar type.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The ID value to pack.
+   * @returns The packed ID, or nothing when the value does not match the type.
+   */
+  static #packScalarId(scalar: ScalarType, id: unknown): Any | undefined {
+    if (scalar === ScalarType.STRING && typeof id === "string")
       return AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }));
-    if (typeof id === "boolean")
+    if (scalar === ScalarType.BOOL && typeof id === "boolean")
       return AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: id }));
-    if (typeof id === "number")
+    if (scalar === ScalarType.BYTES && id instanceof Uint8Array)
+      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
+    if (typeof id === "number") return SubscriptionObservers.#packNumberId(scalar, id);
+    if (typeof id === "bigint") return SubscriptionObservers.#packBigIntId(scalar, id);
+    return undefined;
+  }
+
+  /**
+   * Packs a 32-bit or floating-point Entity ID with its declared scalar wrapper.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The numeric ID value.
+   * @returns The packed ID, or nothing when this is not a numeric scalar type.
+   */
+  static #packNumberId(scalar: ScalarType, id: number): Any | undefined {
+    if (scalar === ScalarType.DOUBLE)
       return AnyPacker.pack(DoubleValueSchema, create(DoubleValueSchema, { value: id }));
-    return typeof id === "bigint"
-      ? AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }))
-      : undefined;
+    if (scalar === ScalarType.FLOAT)
+      return AnyPacker.pack(FloatValueSchema, create(FloatValueSchema, { value: id }));
+    if (scalar === ScalarType.UINT32 || scalar === ScalarType.FIXED32)
+      return AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: id }));
+    if (
+      scalar === ScalarType.INT32 ||
+      scalar === ScalarType.SINT32 ||
+      scalar === ScalarType.SFIXED32
+    )
+      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: id }));
+    return undefined;
+  }
+
+  /**
+   * Packs a 64-bit Entity ID with its declared signedness.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The 64-bit ID value.
+   * @returns The packed ID, or nothing when this is not a 64-bit scalar type.
+   */
+  static #packBigIntId(scalar: ScalarType, id: bigint): Any | undefined {
+    if (scalar === ScalarType.UINT64 || scalar === ScalarType.FIXED64)
+      return AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: id }));
+    if (
+      scalar === ScalarType.INT64 ||
+      scalar === ScalarType.SINT64 ||
+      scalar === ScalarType.SFIXED64
+    )
+      return AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }));
+    return undefined;
   }
 
   /**

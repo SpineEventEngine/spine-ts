@@ -1406,7 +1406,16 @@ describe("Server", () => {
           .catch(() => undefined);
         const subscriptions = createClient(SubscriptionService, transport);
         const subscription = await subscriptions.subscribe(
-          create(TopicSchema, { context: create(ActorContextSchema, { actor }) }),
+          create(TopicSchema, {
+            id: { value: "project-view" },
+            context: { actor },
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: { case: "includeAll", value: true },
+              },
+            ],
+          }),
           { headers },
         );
         // This raw path probe returns an empty backend stream; the protocol ACK is covered below.
@@ -1546,7 +1555,16 @@ describe("Server", () => {
       let stage = "subscribe";
       try {
         const subscription = await client.subscribe(
-          create(TopicSchema, { context: create(ActorContextSchema, { actor }) }),
+          create(TopicSchema, {
+            id: { value: "project-view" },
+            context: { actor },
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: { case: "includeAll", value: true },
+              },
+            ],
+          }),
           { headers },
         );
         stage = "activate";

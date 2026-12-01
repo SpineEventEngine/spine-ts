@@ -704,7 +704,8 @@ export class ApplicationBuilder {
     const targets = this.#targets;
     if (targets === undefined) throw new Error("Application routes were not installed.");
     for (const receiver of this.#partial) {
-      for (const stateType of boundedContextAccess.externalStateTypes(receiver)) {
+      const remoteTypes = new Set(boundedContextAccess.externalStateTypes(receiver));
+      for (const stateType of boundedContextAccess.declaredStateTypes(receiver)) {
         const source = targets.find(stateType);
         if (source !== undefined) {
           const visibility = source.repository.metadata.visibility;
@@ -715,6 +716,7 @@ export class ApplicationBuilder {
             );
           continue;
         }
+        if (!remoteTypes.has(stateType)) continue;
         const detail =
           `Bounded Context ${receiver.name.value} subscribes to Entity state ${stateType}, ` +
           "but this Application has no source for it.";
