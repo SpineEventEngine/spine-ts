@@ -13,7 +13,17 @@
  */
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { AnySchema, BoolValueSchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
+import {
+  AnySchema,
+  BoolValueSchema,
+  BytesValueSchema,
+  DoubleValueSchema,
+  Int32ValueSchema,
+  Int64ValueSchema,
+  StringValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+} from "@bufbuild/protobuf/wkt";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -41,11 +51,252 @@ import { CreateProjectSchema } from "../../test-fixtures/generated/repository-ro
 import {
   ProjectCreatedSchema,
   ProjectMilestoneAddedSchema,
+  ProjectWorkflowScheduledSchema,
 } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
 import { ProjectMilestoneIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
+import * as routing from "../../test-fixtures/generated/repository-routing/project_routing_events_pb.js";
 import { EntityDeletedSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
+import {
+  AgentAiOperationFailedSchema,
+  AgentAiOperationStartedSchema,
+  AgentModelAttemptFinishedSchema,
+} from "@spine-event-engine/proto/generated/spine/agent/interaction_events_pb.js";
+import {
+  AiFailureCode,
+  AiModelRequestLimitSchema,
+  AiOperationLimitsSchema,
+  AiTokenCountSchema,
+  AiUsageSchema,
+} from "@spine-event-engine/proto/generated/spine/agent/model_pb.js";
 
 describe("Event origin filters", () => {
+  it("matches declared int32, int64, and double Event payload fields", () => {
+    const cases = [
+      {
+        schema: ProjectCreatedSchema,
+        field: "priority",
+        packed: AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 3 })),
+        payload: create(ProjectCreatedSchema, { id: "project", priority: 3 }),
+      },
+      {
+        schema: ProjectWorkflowScheduledSchema,
+        field: "id",
+        packed: AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: 4n })),
+        payload: create(ProjectWorkflowScheduledSchema, { id: 4n, queue: "ready" }),
+      },
+      {
+        schema: routing.ProjectPriorityChangedSchema,
+        field: "id",
+        packed: AnyPacker.pack(DoubleValueSchema, create(DoubleValueSchema, { value: 5.5 })),
+        payload: create(routing.ProjectPriorityChangedSchema, { id: 5.5 }),
+      },
+    ] as const;
+    for (const { schema, field, packed, payload } of cases) {
+      const matches = EventOriginFilters.compile(payloadCriterion([field], packed), schema);
+      expect(matches(create(EventSchema, { message: AnyPacker.pack(schema, payload) }))).toBe(true);
+      expect(matches(create(EventSchema))).toBe(false);
+    }
+  });
+
+  it("rejects malformed payload paths and values before attaching an Event target", () => {
+    const text = AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "First" }));
+    const valid = payloadCriterion(["name"], text);
+    expect(() =>
+      EventOriginFilters.compile(payloadCriterion(["missing"], text), ProjectCreatedSchema),
+    ).toThrow("Unknown Event payload field");
+    expect(() =>
+      EventOriginFilters.compile(payloadCriterion(["name", "value"], text), ProjectCreatedSchema),
+    ).toThrow("crosses a non-message field");
+    expect(() =>
+      EventOriginFilters.compile(payloadCriterion(["name"], undefined), ProjectCreatedSchema),
+    ).toThrow("value is required");
+    expect(() =>
+      EventOriginFilters.compile(
+        payloadCriterion(
+          ["name"],
+          AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 1 })),
+        ),
+        ProjectCreatedSchema,
+      ),
+    ).toThrow("wrong type");
+    expect(() =>
+      EventOriginFilters.compile(
+        payloadCriterion(
+          ["name"],
+          create(AnySchema, {
+            typeUrl: TypeUrls.derive(StringValueSchema),
+            value: Uint8Array.of(0xff),
+          }),
+        ),
+        ProjectCreatedSchema,
+      ),
+    ).toThrow("malformed");
+    const matches = EventOriginFilters.compile(valid, ProjectCreatedSchema);
+    expect(
+      matches(
+        create(EventSchema, {
+          message: AnyPacker.pack(
+            ProjectWorkflowScheduledSchema,
+            create(ProjectWorkflowScheduledSchema, { id: 1n }),
+          ),
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("compares a message-valued Event field and rejects an absent nested field", () => {
+    const id = create(ProjectMilestoneIdSchema, { number: 12 });
+    const matches = EventOriginFilters.compile(
+      payloadCriterion(["id"], AnyPacker.pack(ProjectMilestoneIdSchema, id)),
+      ProjectMilestoneAddedSchema,
+    );
+    expect(
+      matches(
+        create(EventSchema, {
+          message: AnyPacker.pack(
+            ProjectMilestoneAddedSchema,
+            create(ProjectMilestoneAddedSchema, { id, name: "Ready" }),
+          ),
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      matches(
+        create(EventSchema, {
+          message: AnyPacker.pack(
+            ProjectMilestoneAddedSchema,
+            create(ProjectMilestoneAddedSchema, { name: "Missing" }),
+          ),
+        }),
+      ),
+    ).toBe(false);
+    const nested = EventOriginFilters.compile(
+      payloadCriterion(
+        ["id", "number"],
+        AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 12 })),
+      ),
+      ProjectMilestoneAddedSchema,
+    );
+    expect(
+      nested(
+        create(EventSchema, {
+          message: AnyPacker.pack(
+            ProjectMilestoneAddedSchema,
+            create(ProjectMilestoneAddedSchema, { name: "Missing ID" }),
+          ),
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects an ID filter packed as a different domain identifier", () => {
+    const filters = create(TargetFiltersSchema, {
+      idFilter: {
+        id: [
+          AnyPacker.pack(ProjectMilestoneIdSchema, create(ProjectMilestoneIdSchema, { number: 7 })),
+        ],
+      },
+    });
+    expect(() => EventOriginFilters.compile(filters, ProjectCreatedSchema)).toThrow(
+      "must pack spine.core.EventId",
+    );
+  });
+
+  it("matches an enum field of a generated Agent failure Event", () => {
+    const matches = EventOriginFilters.compile(
+      payloadCriterion(
+        ["failure"],
+        AnyPacker.pack(
+          Int32ValueSchema,
+          create(Int32ValueSchema, { value: AiFailureCode.INVALID_INPUT }),
+        ),
+      ),
+      AgentAiOperationFailedSchema,
+    );
+    const event = (failure: AiFailureCode) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          AgentAiOperationFailedSchema,
+          create(AgentAiOperationFailedSchema, { failure }),
+        ),
+      });
+    expect(matches(event(AiFailureCode.INVALID_INPUT))).toBe(true);
+    expect(matches(event(AiFailureCode.UNSUPPORTED_CAPABILITY))).toBe(false);
+  });
+
+  it("matches nested unsigned token and request counts in Agent Events", () => {
+    const requestCount = EventOriginFilters.compile(
+      payloadCriterion(
+        ["limits", "model_requests", "value"],
+        AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: 3 })),
+      ),
+      AgentAiOperationStartedSchema,
+    );
+    const started = (value: number) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          AgentAiOperationStartedSchema,
+          create(AgentAiOperationStartedSchema, {
+            limits: create(AiOperationLimitsSchema, {
+              modelRequests: create(AiModelRequestLimitSchema, { value }),
+            }),
+          }),
+        ),
+      });
+    expect(requestCount(started(3))).toBe(true);
+    expect(requestCount(started(4))).toBe(false);
+
+    const tokenCount = EventOriginFilters.compile(
+      payloadCriterion(
+        ["usage", "input_tokens", "value"],
+        AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: 8n })),
+      ),
+      AgentModelAttemptFinishedSchema,
+    );
+    const finished = (value: bigint) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          AgentModelAttemptFinishedSchema,
+          create(AgentModelAttemptFinishedSchema, {
+            usage: create(AiUsageSchema, { inputTokens: create(AiTokenCountSchema, { value }) }),
+          }),
+        ),
+      });
+    expect(tokenCount(finished(8n))).toBe(true);
+    expect(tokenCount(finished(9n))).toBe(false);
+  });
+
+  it("compares the packed bytes of an Entity lifecycle Event identifier", () => {
+    const id = AnyPacker.pack(
+      ProjectMilestoneIdSchema,
+      create(ProjectMilestoneIdSchema, { number: 12 }),
+    );
+    const matches = EventOriginFilters.compile(
+      payloadCriterion(
+        ["entity", "id", "value"],
+        AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id.value })),
+      ),
+      EntityDeletedSchema,
+    );
+    const deleted = (value: Uint8Array) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          EntityDeletedSchema,
+          create(EntityDeletedSchema, {
+            entity: create(MessageIdSchema, {
+              id: create(AnySchema, { typeUrl: id.typeUrl, value }),
+              typeUrl: "type.googleapis.com/example.Project",
+            }),
+            deletion: { case: "markedAsDeleted", value: true },
+          }),
+        ),
+      });
+    expect(matches(deleted(id.value))).toBe(true);
+    expect(matches(deleted(Uint8Array.of(...id.value, 0)))).toBe(false);
+    expect(matches(deleted(id.value.map((byte, index) => (index === 0 ? byte ^ 1 : byte))))).toBe(
+      false,
+    );
+  });
   it("matches Event IDs and payload fields together", () => {
     const filters = create(TargetFiltersSchema, {
       idFilter: {
@@ -406,6 +657,23 @@ describe("Event origin filters", () => {
     ).toThrow("require supported EQUAL criteria");
   });
 });
+
+function payloadCriterion(path: string[], value: ReturnType<typeof AnyPacker.pack> | undefined) {
+  return create(TargetFiltersSchema, {
+    filter: [
+      create(CompositeFilterSchema, {
+        operator: CompositeFilter_CompositeOperator.ALL,
+        filter: [
+          create(FilterSchema, {
+            fieldPath: { fieldName: path },
+            operator: Filter_Operator.EQUAL,
+            value,
+          }),
+        ],
+      }),
+    ],
+  });
+}
 
 function singleOriginCriterion(filter: Filter) {
   return create(TargetFiltersSchema, {

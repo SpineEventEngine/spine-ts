@@ -497,6 +497,148 @@ describe("SpineServices", () => {
     expect(await succeeding.get(id)).toBeUndefined();
   });
 
+  it("preserves a foreign reader when a mixed target is denied after its peer activates", async () => {
+    const firstRegistry = new InMemorySubscriptionRegistry();
+    const secondRegistry = new InMemorySubscriptionRegistry();
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("DeniedStateTarget")
+        .withSubscriptionRegistry(firstRegistry)
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+      BoundedContext.singleTenant("DeniedEventTarget")
+        .withSubscriptionRegistry(secondRegistry)
+        .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
+    ]);
+    const topic = createTopic();
+    topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    const handlers = registeredSubscriptionHandlers(required(contexts[0]));
+    const subscription = await handlers.subscribe(topic);
+    const id = required(subscription.id);
+    const activate = secondRegistry.activate.bind(secondRegistry);
+    vi.spyOn(secondRegistry, "activate").mockImplementationOnce(async (requested, reader) => {
+      await secondRegistry.delete(requested, reader);
+      await secondRegistry.create(subscription, { kind: "principal", id: "independent" });
+      return activate(requested, reader);
+    });
+
+    const failure = await handlers
+      .activate(subscription)
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeDefined();
+    expect(await firstRegistry.get(id)).toBeUndefined();
+    expect((await secondRegistry.get(id))?.reader).toEqual({
+      kind: "principal",
+      id: "independent",
+    });
+  });
+
+  it("preserves a changed mixed target definition after the first registry activates", async () => {
+    const firstRegistry = new InMemorySubscriptionRegistry();
+    const secondRegistry = new InMemorySubscriptionRegistry();
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("ChangedStateTarget")
+        .withSubscriptionRegistry(firstRegistry)
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+      BoundedContext.singleTenant("ChangedEventTarget")
+        .withSubscriptionRegistry(secondRegistry)
+        .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
+    ]);
+    const topic = createTopic();
+    topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    const handlers = registeredSubscriptionHandlers(required(contexts[0]));
+    const subscription = await handlers.subscribe(topic);
+    const id = required(subscription.id);
+    const successor = clone(SubscriptionSchema, subscription);
+    if (successor.topic === undefined) throw new Error("Expected a Topic.");
+    successor.topic.id = create(TopicIdSchema, { value: "successor-definition" });
+    const activate = secondRegistry.activate.bind(secondRegistry);
+    vi.spyOn(secondRegistry, "activate").mockImplementationOnce(async (requested, reader) => {
+      await secondRegistry.delete(requested, reader);
+      await secondRegistry.create(successor, reader);
+      return activate(requested, reader);
+    });
+
+    const failure = await handlers
+      .activate(subscription)
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(ConnectError);
+    expect(await firstRegistry.get(id)).toBeUndefined();
+    expect((await secondRegistry.get(id))?.subscription.topic?.id?.value).toBe(
+      "successor-definition",
+    );
+  });
+
+  it("continues mixed-target rollback after one registry cleanup fails", async () => {
+    const failing = new FailingDeleteRegistry();
+    const missing = new InertActivationRegistry("missing");
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("RollbackStateTarget")
+        .withSubscriptionRegistry(failing)
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+      BoundedContext.singleTenant("RollbackEventTarget")
+        .withSubscriptionRegistry(missing)
+        .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
+    ]);
+    const topic = createTopic();
+    topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    const handlers = registeredSubscriptionHandlers(required(contexts[0]));
+    const subscription = await handlers.subscribe(topic);
+    const id = required(subscription.id);
+
+    const failure = await handlers
+      .activate(subscription)
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).message).toBe("Subscription activation and cleanup failed.");
+    expect(failing.deletions).toBe(1);
+    expect(await missing.get(id)).toBeUndefined();
+  });
+
+  it("reports both creation and cleanup failures for a mixed target without creating its peer", async () => {
+    const failingCleanup = new FailingDeleteRegistry();
+    const failingCreate = new InMemorySubscriptionRegistry();
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("CreateFirstTarget")
+        .withSubscriptionRegistry(failingCleanup)
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+      BoundedContext.singleTenant("CreateSecondTarget")
+        .withSubscriptionRegistry(failingCreate)
+        .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
+    ]);
+    vi.spyOn(failingCreate, "create").mockRejectedValueOnce(new Error("peer creation failed"));
+    const topic = createTopic();
+    topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    const handlers = registeredSubscriptionHandlers(required(contexts[0]));
+
+    const failure = await Promise.resolve()
+      .then(() => handlers.subscribe(topic))
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect(failingCleanup.deletions).toBe(1);
+    expect(await failingCreate.snapshot()).toEqual([]);
+  });
+
   it("routes an Event target only through tenancy-fitting Bounded Contexts", async () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("SingleEventTarget").addEventDispatcher(
@@ -656,6 +798,34 @@ describe("SpineServices", () => {
       update?.update.case === "eventUpdates" ? update.update.value.event[0]?.id?.value : undefined,
     ).toBe("retained-event");
     await iterator.return?.();
+  });
+
+  it("rejects recovery of a persisted Entity target with incompatible tenancy", async () => {
+    const registry = new InMemorySubscriptionRegistry();
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("RecoveredTenantMismatch")
+        .withSubscriptionRegistry(registry)
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+    );
+    const subscription = create(SubscriptionSchema, {
+      id: create(SubscriptionIdSchema, { value: "persisted-wrong-tenant" }),
+      topic: createTopic("tenant-a"),
+    });
+    await registry.create(subscription, { kind: "anonymous" });
+    const handlers = registeredSubscriptionHandlers(context);
+
+    const failure = await handlers
+      .activate(subscription)
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(failure).toBeInstanceOf(ConnectError);
+    expect((failure as ConnectError).code).toBe(Code.NotFound);
+    expect(await registry.get(required(subscription.id))).toBeDefined();
   });
 
   it.each(["same", "foreign"] as const)(
@@ -6123,6 +6293,42 @@ describe("SpineServices", () => {
       withTimeout(iterator.next(), "missing subscription ID activation"),
     ).rejects.toMatchObject({ code: Code.InvalidArgument });
     expect(() => handlers.cancel(create(SubscriptionSchema))).toThrow(ConnectError);
+  });
+
+  it("rejects lifecycle requests without a Topic or with no targets", () => {
+    for (const request of [
+      create(SubscriptionSchema),
+      create(SubscriptionSchema, { topic: create(TopicSchema) }),
+    ]) {
+      expect(() => {
+        ReadRequestStatus.checkLifecycleCriterion(request);
+      }).toThrow("Subscription requires a target.");
+    }
+  });
+
+  it("preserves recognized transport failures and sanitizes other read failures", () => {
+    for (const code of [
+      Code.Canceled,
+      Code.Unauthenticated,
+      Code.PermissionDenied,
+      Code.Unavailable,
+    ]) {
+      expect(
+        ReadRequestStatus.technical(new ConnectError("private detail", code), "Read failed."),
+      ).toMatchObject({
+        code,
+        rawMessage: "Read failed.",
+      });
+    }
+    expect(
+      ReadRequestStatus.technical(
+        new ConnectError("private detail", Code.InvalidArgument),
+        "Read failed.",
+      ).code,
+    ).toBe(Code.Internal);
+    expect(ReadRequestStatus.technical(new Error("private detail"), "Read failed.").code).toBe(
+      Code.Internal,
+    );
   });
 
   it("reports registry-missing and expired subscriptions with the structured unknown reason", async () => {

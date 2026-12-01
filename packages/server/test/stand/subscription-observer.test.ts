@@ -53,11 +53,45 @@ import {
   ProjectOverviewStateSchema,
   ProjectDraftStateSchema,
   ProjectEnvelopeStateSchema,
+  ProjectOverviewIdSchema,
+  ProjectPortfolioStateSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 let eventSequence = 0;
 
 describe("SubscriptionObservers", () => {
+  it("matches message-valued Entity IDs and preserves their declared wire type", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const selected = create(ProjectOverviewIdSchema, { value: "selected" });
+    const observer = observeSubscription(
+      filteredSubscription(
+        ProjectPortfolioStateSchema,
+        AnyPacker.pack(ProjectOverviewIdSchema, selected),
+      ),
+      bus,
+      (typeUrl) =>
+        typeUrl === TypeUrls.derive(ProjectPortfolioStateSchema)
+          ? { schema: ProjectPortfolioStateSchema, idField: "id" }
+          : undefined,
+      (update) => received.push(update),
+    );
+    for (const value of ["other", "selected"]) {
+      const id = create(ProjectOverviewIdSchema, { value });
+      await postObservedStateChange(
+        bus,
+        ProjectPortfolioStateSchema,
+        create(ProjectPortfolioStateSchema, { id, name: value }),
+        AnyPacker.pack(ProjectOverviewIdSchema, id),
+      );
+    }
+    expect(received).toHaveLength(1);
+    expect(AnyPacker.unpack(entityUpdateId(received[0]), ProjectOverviewIdSchema)).toEqual(
+      selected,
+    );
+    observer?.unsubscribe();
+    await bus.close();
+  });
   it("reports a separate target index for each matching Event target", async () => {
     const bus = createBus();
     const updates: SubscriptionUpdate[] = [];
@@ -684,6 +718,97 @@ describe("SubscriptionObservers", () => {
           update.update.case === "entityUpdates" && update.update.value.update[0]?.kind.case,
       ),
     ).toEqual(["noLongerMatching", "noLongerMatching"]);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("keeps state subscriptions unchanged when lifecycle Events omit optional states", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const observer = observeSubscription(
+      subscriptionFor(ProjectOverviewStateSchema),
+      bus,
+      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      (update) => received.push(update),
+    );
+    const entity = {
+      id: packString("task-without-state"),
+      typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+    };
+    const signalId = [
+      { id: packString("lifecycle-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+    ];
+    await bus.post(
+      create(EventSchema, {
+        id: { value: "archive-without-state" },
+        context: eventContext(),
+        message: AnyPacker.pack(
+          EntityLog.EntityArchivedSchema,
+          create(EntityLog.EntityArchivedSchema, { entity, signalId }),
+        ),
+      }),
+    );
+    await bus.post(
+      create(EventSchema, {
+        id: { value: "restore-without-state" },
+        context: eventContext(),
+        message: AnyPacker.pack(
+          EntityLog.EntityRestoredSchema,
+          create(EntityLog.EntityRestoredSchema, { entity, signalId }),
+        ),
+      }),
+    );
+    expect(received).toEqual([]);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("restores only the selected tenant when lifecycle version is absent", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
+      },
+    });
+    const observer = observeSubscription(
+      subscription,
+      bus,
+      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      (update) => received.push(update),
+    );
+    for (const tenantId of ["tenant-b", "tenant-a"]) {
+      await bus.post(
+        create(EventSchema, {
+          id: { value: `restore-${tenantId}` },
+          context: tenantContext(tenantId),
+          message: AnyPacker.pack(
+            EntityLog.EntityRestoredSchema,
+            create(EntityLog.EntityRestoredSchema, {
+              entity: {
+                id: packString("task-restored"),
+                typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              },
+              signalId: [
+                { id: packString("restore-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+              ],
+              state: AnyPacker.pack(
+                ProjectOverviewStateSchema,
+                createState("task-restored", "Restored", 1),
+              ),
+            }),
+          ),
+        }),
+      );
+    }
+    expect(received).toHaveLength(1);
+    expect(received[0]?.update.case).toBe("entityUpdates");
     observer?.unsubscribe();
     await bus.close();
   });
