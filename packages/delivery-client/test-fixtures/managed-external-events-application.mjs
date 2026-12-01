@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { rename, writeFile } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { clearInterval, setInterval } from "node:timers";
 import process from "node:process";
@@ -138,7 +138,6 @@ const managed = await ManagedServerApplication.run({
         }),
         create(UserIdSchema, { value: "t0210-third-party" }),
       );
-      await writeFile(join(thirdPartyDirectory, "third-party-complete"), "");
     };
     timer = setInterval(() => {
       void importThirdParty();

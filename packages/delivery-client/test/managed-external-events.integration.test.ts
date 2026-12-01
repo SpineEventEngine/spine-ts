@@ -14,7 +14,7 @@
 
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm, watch, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import * as http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -53,6 +53,7 @@ const children = new Set<ChildProcess>();
 const deliveries = new Set<DeliveryListener>();
 const triggerDirectories = new Set<string>();
 const metadata = new SignalMetadata();
+const operationTimeoutMs = 8_000;
 
 afterEach(async () => {
   await Promise.all([...children].map(stop));
@@ -153,15 +154,18 @@ it(
     });
     if (held === undefined) throw new Error("Expected the remote shard to be available.");
     try {
-      const completed = fileAppears(directory, "third-party-complete");
       await writeFile(join(directory, "third-party-request"), "");
-      await bounded(completed, "remote ThirdParty reception completion");
-      const pending = (await rawClient.readPage(shard)).filter(
-        (message) => message.status === "TO_DELIVER",
-      );
-      expect(pending).toHaveLength(1);
-      expect(pending[0]?.shard).toEqual(shard);
-      expect(typeof pending[0]?.signalId).toBe("string");
+      await expect
+        .poll(
+          async () => {
+            const messages = await rawClient.readPage(shard);
+            return messages
+              .filter((message) => message.status === "TO_DELIVER")
+              .map((message) => ({ shard: message.shard, signalIdType: typeof message.signalId }));
+          },
+          { timeout: operationTimeoutMs },
+        )
+        .toEqual([{ shard, signalIdType: "string" }]);
     } finally {
       await rawClient.release(held);
       rawClient.close();
@@ -217,20 +221,6 @@ async function start(): Promise<{
   const ready = await receive(child, "managed-ready");
   expect(ready.members).toHaveLength(2);
   return { child, delivery, directory, endpoint: String(ready.endpoint) };
-}
-
-async function fileAppears(directory: string, name: string): Promise<void> {
-  const pending = watch(directory);
-  try {
-    try {
-      await access(join(directory, name));
-      return;
-    } catch {
-      for await (const event of pending) if (event.filename === name) return;
-    }
-  } finally {
-    if (pending.return !== undefined) await pending.return();
-  }
 }
 
 function externalStateTopic() {
@@ -363,7 +353,11 @@ function listen(server: http2.Http2Server): Promise<number> {
   });
 }
 
-function bounded<T>(work: Promise<T>, description: string, timeout = 8_000): Promise<T> {
+function bounded<T>(
+  work: Promise<T>,
+  description: string,
+  timeout = operationTimeoutMs,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     work,
