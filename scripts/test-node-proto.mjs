@@ -12,9 +12,9 @@
  * the License.
  */
 
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
-import { testApplicationProto } from "./test-application-proto.mjs";
+const require = createRequire(import.meta.url);
 
 const core = new URL("../packages/core/", import.meta.url).href;
 let catalog;
@@ -23,7 +23,11 @@ let catalog;
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "#spine-application-proto" && context.parentURL?.startsWith(core)) {
-      catalog ??= pathToFileURL(testApplicationProto(process.env.SPINE_CORE_FIXTURES === "1")).href;
+      catalog ??= pathToFileURL(
+        require("./test-application-proto.mjs").testApplicationProto(
+          process.env.SPINE_CORE_FIXTURES === "1",
+        ),
+      ).href;
       return { shortCircuit: true, url: catalog };
     }
     return nextResolve(specifier, context);

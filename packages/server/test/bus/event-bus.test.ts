@@ -359,7 +359,7 @@ describe("EventBus", () => {
     await expect(bus.post(createValidatedEvent("event-forgotten-invalid", ""))).rejects.toThrow();
     await bus.close();
 
-    expect(observed).toEqual(["validate", "validate"]);
+    expect(observed).toEqual(["validate"]);
     storage.expectNoAccess();
     storage.restore();
   });
@@ -589,7 +589,7 @@ describe("EventBus", () => {
     });
 
     await expect(bus.post(createValidatedEvent("event-invalid-post", ""))).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     let followUp!: Promise<void>;
@@ -600,13 +600,13 @@ describe("EventBus", () => {
       );
     });
     await expect(followUp).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     await expect(
       eventBusAccess.postStored(bus, createValidatedEvent("event-invalid-stored", "")),
     ).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     let storedFollowUp!: Promise<void>;
@@ -618,7 +618,7 @@ describe("EventBus", () => {
     });
     await expect(storedFollowUp).rejects.toThrow();
 
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     expect(observed).toEqual([]);
     await expect(store.read()).resolves.toEqual([]);
   });

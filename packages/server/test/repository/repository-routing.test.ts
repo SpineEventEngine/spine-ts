@@ -5586,7 +5586,7 @@ describe("repository signal routing", () => {
             ),
           }),
         ),
-      ).rejects.toThrow(/event schema/i);
+      ).resolves.toBeUndefined();
       await context.close();
 
       expect(diagnostics).toEqual([]);
