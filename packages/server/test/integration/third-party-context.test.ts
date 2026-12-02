@@ -243,6 +243,69 @@ describe("Wave 13 ThirdPartyContext", () => {
     await expect(context.emittedEvent(event, user)).rejects.toThrow("ThirdPartyContext is closed.");
   });
 
+  it("acknowledges an imported Event before a receptor finishes and drains it on close", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const receiver = DirectSourceBoundedContext.singleTenant(
+      "GatedImportReceiver",
+    ).addEventDispatcher({
+      messageSchemas: () => [ReviewTaskAssignedSchema],
+      externalEventSchemas: () => [ReviewTaskAssignedSchema],
+      dispatch: async () => {
+        started.resolve(undefined);
+        await release.promise;
+      },
+    });
+    const source = DirectSourceThirdPartyContext.singleTenant("GatedImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
+      .add(receiver)
+      .add(source)
+      .build();
+    try {
+      const emission = source.emittedEvent(
+        reviewEvent("gated"),
+        create(UserIdSchema, { value: "actor" }),
+      );
+      await started.promise;
+      await expect(emission).resolves.toBeUndefined();
+      const closing = application.close();
+      let closed = false;
+      void closing.then(() => {
+        closed = true;
+      });
+      await Promise.resolve();
+      expect(closed).toBe(false);
+      release.resolve(undefined);
+      await closing;
+    } finally {
+      release.resolve(undefined);
+      await application.close();
+    }
+  });
+
+  it("reports a failed third-party receptor during Application close", async () => {
+    const failure = new Error("imported Event receptor failed");
+    const receiver = DirectSourceBoundedContext.singleTenant(
+      "FailedImportReceiver",
+    ).addEventDispatcher({
+      messageSchemas: () => [ReviewTaskAssignedSchema],
+      externalEventSchemas: () => [ReviewTaskAssignedSchema],
+      dispatch: () => Promise.reject(failure),
+    });
+    const source = DirectSourceThirdPartyContext.singleTenant("FailedImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
+      .add(receiver)
+      .add(source)
+      .build();
+    await expect(
+      source.emittedEvent(reviewEvent("failed"), create(UserIdSchema, { value: "actor" })),
+    ).resolves.toBeUndefined();
+    const error = await application.close().catch((reason: unknown) => reason);
+    expect(containsError(error, failure)).toBe(true);
+  });
+
   it("copies a current UserId actor timestamp into the imported event context", async () => {
     const received: Event[] = [];
     const receiver = DirectSourceBoundedContext.singleTenant(
@@ -499,6 +562,14 @@ function requiredProducerId(event: Event): Any {
   const value = event.context?.producerId;
   if (value === undefined) throw new Error("Imported event is missing producer identity.");
   return value;
+}
+
+function containsError(reason: unknown, expected: Error): boolean {
+  if (reason === expected) return true;
+  return (
+    reason instanceof AggregateError &&
+    reason.errors.some((error) => containsError(error, expected))
+  );
 }
 
 const thirdPartyPublicContract = `

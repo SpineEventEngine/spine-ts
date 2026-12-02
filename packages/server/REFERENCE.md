@@ -261,8 +261,11 @@ declaration does nothing.
 `emittedEvent(event, actor)` accepts a registered generated Protobuf message used as an event
 payload and `ActorContext` (or a
 `UserId` in the single-tenant form), preserves actor identity and timestamp,
-and publishes through its hidden context. An unknown local schema throws; a
-valid event with no interested external receptor is simply not delivered.
+and publishes through its hidden Bounded Context. The call resolves after the
+private transport accepts the Event. A receptor may still be processing it;
+Application close waits for that work and reports receptor failures. An unknown
+local schema throws; a valid Event with no interested external receptor is
+simply not delivered. Imported Events do not enter client Event subscriptions.
 
 ## Server environment facilities
 

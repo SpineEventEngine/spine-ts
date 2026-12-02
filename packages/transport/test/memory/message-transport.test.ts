@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import {
   BoundedContextNameSchema,
@@ -210,6 +210,38 @@ describe("InMemoryTransportFactory", () => {
       "In-memory message transport is closed",
     );
     expect(received).toEqual(["memory-test"]);
+  });
+
+  it("delivers every accepted frame to every receiver and reports failures once", async () => {
+    const factory = new InMemoryTransportFactory();
+    const channel = create(ChannelIdSchema, { targetType: "type.spine.io/wave13.FanoutFailure" });
+    const subscriber = await factory.createSubscriber(channel);
+    const failure = new Error("first receiver failed");
+    const secondFailure = new Error("second receiver failed");
+    const received: string[] = [];
+    await subscriber.addConsumer((message) => {
+      const value =
+        message.id === undefined ? "" : fromBinary(StringValueSchema, message.id.value).value;
+      if (value === "first") throw failure;
+    });
+    await subscriber.addConsumer((message) => {
+      const value =
+        message.id === undefined ? "" : fromBinary(StringValueSchema, message.id.value).value;
+      if (value === "first") throw secondFailure;
+    });
+    await subscriber.addConsumer((message) => {
+      received.push(message.boundedContextName?.value ?? "");
+    });
+    const publisher = await factory.createPublisher(channel);
+    await publisher.publish(frame("first"), externalMessage("first"));
+    await publisher.publish(frame("second"), externalMessage("second"));
+
+    const closing = factory.close();
+    const error = await closing.catch((reason: unknown) => reason);
+    expect(received).toEqual(["memory-test", "memory-test"]);
+    expect(error).toBeInstanceOf(AggregateError);
+    expect((error as AggregateError).errors).toEqual([failure, secondFailure]);
+    await expect(publisher.close()).rejects.toThrow("Accepted message processing failed");
   });
 
   it("defensively copies frames before consumer delivery", async () => {

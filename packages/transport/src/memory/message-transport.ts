@@ -154,19 +154,15 @@ class MemoryTransportState {
   async #closeAll(): Promise<void> {
     const publishers = [...this.#publishers];
     const subscribers = [...this.#subscribers.values()].flatMap((group) => [...group]);
-    const results = await Promise.allSettled([
+    await Promise.allSettled([
       ...publishers.map((publisher) => publisher.close()),
       ...subscribers.map((subscriber) => subscriber.close()),
     ]);
     await this.pendingMessages();
     this.#publishers.clear();
     this.#subscribers.clear();
-    const failures = results
-      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map((result) => result.reason as unknown);
-    failures.push(...this.#failures);
-    if (failures.length > 0)
-      throw new AggregateError(failures, "Failed to close in-memory message transport.");
+    if (this.#failures.length > 0)
+      throw new AggregateError(this.#failures, "Failed to close in-memory message transport.");
   }
 
   /**
@@ -183,14 +179,24 @@ class MemoryTransportState {
     const receivers = subscribers.flatMap((subscriber) => subscriber.receivers());
     const previous = this.#tails.get(targetType) ?? Promise.resolve();
     const processing = previous.then(async () => {
-      for (const receive of receivers) await receive(clone(ExternalMessageSchema, snapshot));
+      const failures: unknown[] = [];
+      for (const receive of receivers) {
+        try {
+          await receive(clone(ExternalMessageSchema, snapshot));
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0)
+        throw new AggregateError(failures, "Accepted message processing failed.");
     });
     publisher.track(processing);
     for (const subscriber of subscribers) subscriber.track(processing);
     const settled = processing.then(
       () => undefined,
       (error: unknown) => {
-        this.#failures.push(error);
+        if (error instanceof AggregateError) this.#failures.push(...(error.errors as unknown[]));
+        else this.#failures.push(error);
       },
     );
     this.#tails.set(targetType, settled);

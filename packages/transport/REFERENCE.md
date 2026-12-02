@@ -11,7 +11,9 @@ its channels idempotently.
 `Publisher.publish()` resolves when the copied message enters the in-memory
 queue. Receiver processing continues independently in channel order. Closing a
 publisher or subscriber waits for messages it already accepted. Closing the
-factory waits for all accepted receiver work and reports processing failures.
+factory waits for all accepted receiver work and reports each processing failure
+once. A failing receiver does not prevent other receivers from seeing that frame
+or later accepted frames.
 
 `TransportFactory.initialize()` is required before bounded-context channels are
 assembled. It validates factory configuration and awaits shared resources that

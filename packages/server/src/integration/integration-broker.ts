@@ -77,6 +77,11 @@ export class IntegrationBroker {
   readonly #publishers = new Map<string, DomesticPublisher>();
 
   /**
+   * Transport publishers retained for accepted third-party imports.
+   */
+  readonly #importPublishers = new Map<string, Publisher>();
+
+  /**
    * Active transport resources.
    */
   readonly #resources: Closeable[] = [];
@@ -193,13 +198,15 @@ export class IntegrationBroker {
     if (![...this.#wantedByOrigin.values()].some((types) => types.has(targetType))) {
       return;
     }
-    const publisher = await this.#input.transportFactory.createPublisher(channel(targetType));
-    try {
+    await this.#enqueueTransition(async () => {
+      let publisher = this.#importPublishers.get(targetType);
+      if (publisher === undefined) {
+        publisher = await this.#input.transportFactory.createPublisher(channel(targetType));
+        this.#importPublishers.set(targetType, publisher);
+      }
       const frame = wrapExternalEvent(event, this.#input.contextName);
       await publisher.publish(frame.id, frame);
-    } finally {
-      await this.#closeEphemeral(publisher);
-    }
+    });
   }
 
   async #openOnce(): Promise<void> {
@@ -513,6 +520,7 @@ export class IntegrationBroker {
     await collect(() => this.#publishEmptyWanted(), errors);
     const publisherFailures = await closeRetained(this.#retainedCloseables);
     errors.push(...publisherFailures);
+    await this.#closeImportedPublishers(errors);
     for (const [type, publisher] of this.#publishers) {
       const failures: unknown[] = [];
       await collect(() => publisher.close(), failures);
@@ -524,6 +532,21 @@ export class IntegrationBroker {
     if (errors.length) {
       this.#close = undefined;
       throw new AggregateError(errors, "IntegrationBroker close failed.");
+    }
+  }
+
+  /**
+   * Drains accepted third-party publications before transport subscribers close.
+   *
+   * @param errors Collects publisher close failures.
+   * @returns Completion after every retained import publisher closes.
+   */
+  async #closeImportedPublishers(errors: unknown[]): Promise<void> {
+    for (const [type, publisher] of this.#importPublishers) {
+      const failures: unknown[] = [];
+      await collect(() => publisher.close(), failures);
+      if (failures.length === 0) this.#importPublishers.delete(type);
+      else errors.push(...failures);
     }
   }
 
