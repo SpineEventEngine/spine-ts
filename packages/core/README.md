@@ -124,28 +124,34 @@ import { UserIdSchema } from "@spine-event-engine/proto";
 
 const userId = create(UserIdSchema, { value: "ava" });
 const packed = AnyPacker.pack(UserIdSchema, userId);
-const unpacked = AnyPacker.tryUnpack(packed, UserIdSchema);
+const decoded = AnyPacker.unpack(packed);
+console.log(decoded.$typeName); // spine.core.UserId
+
+const user = AnyPacker.unpack(packed, UserIdSchema);
+console.log(user.value); // ava
 ```
 
 `AnyPacker.pack(existingAny)` returns the same envelope unchanged.
 
-## 🗂️ Build a schema registry
+## 🗂️ Application schemas
 
-`KnownTypes.instance()` resolves generated application and framework schemas
-from the build catalog. A standalone integration can create a separate registry.
+The Spine build finds Proto files in the application and its installed model
+packages, including transitive dependencies. It generates a catalog that both
+the Node program and the browser bundle can read. A module that receives a
+type name can look up the schema before a server or client has started.
 
 ```ts
-import { TypeRegistry } from "@spine-event-engine/core";
-import { UserIdSchema } from "@spine-event-engine/proto";
+import { KnownTypes } from "@spine-event-engine/core";
 
-const registry = new TypeRegistry([UserIdSchema]);
-const user = registry.getByFullName("spine.core.UserId");
+const types = KnownTypes.instance();
+const user = types.getByFullName("spine.core.UserId");
 console.log(user.typeUrl);
 ```
 
-`spineCoreRegistry` is a read-only registry of the Spine schemas supplied by
-`@spine-event-engine/proto`. Use `TypeRegistry.spineCore()` if registrations
-must be added.
+Use `getByTypeUrl(packed.typeUrl)` when the input is a Protobuf `Any`. To read
+its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
+The reference describes `TypeRegistry` for code that explicitly constructs a
+separate set of schemas.
 
 ## 🔤 Turn message IDs into storage values
 
