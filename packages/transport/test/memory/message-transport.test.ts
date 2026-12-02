@@ -179,7 +179,8 @@ describe("InMemoryTransportFactory", () => {
     });
     const publisher = await factory.createPublisher(channel);
     await publisher.publish(frame("failed"), externalMessage("failed"));
-    await expect(publisher.close()).rejects.toThrow("Accepted message processing failed");
+    await expect(publisher.close()).resolves.toBeUndefined();
+    await expect(publisher.close()).resolves.toBeUndefined();
 
     await consumer.close();
     const received: string[] = [];
@@ -241,7 +242,7 @@ describe("InMemoryTransportFactory", () => {
     expect(received).toEqual(["memory-test", "memory-test"]);
     expect(error).toBeInstanceOf(AggregateError);
     expect((error as AggregateError).errors).toEqual([failure, secondFailure]);
-    await expect(publisher.close()).rejects.toThrow("Accepted message processing failed");
+    await expect(publisher.close()).resolves.toBeUndefined();
   });
 
   it("defensively copies frames before consumer delivery", async () => {

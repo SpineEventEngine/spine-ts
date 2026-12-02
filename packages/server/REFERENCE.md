@@ -243,11 +243,12 @@ message `Dropped corrupt external event.` with safe `contextName`, `eventType`,
 dropped, and later valid events continue. Application intake failures after a
 valid decode remain observable.
 
-Context readiness includes broker open. Close gates new EventBus intake before
-awaiting transport work, broadcasts an empty wanted document, detaches domestic
+Context readiness includes broker open. Close immediately gates new public Command
+and Event posts, then broadcasts an empty wanted document, detaches domestic
 publishers and external subscribers, drains accepted work, and closes acquired
-channels. Failed cleanup remains retryable and concurrent close callers share
-one attempt.
+channels. Imported Events already accepted by transport can still enter the
+receiver during this drain. Failed provider cleanup remains retryable and
+concurrent close callers share one attempt.
 
 `ThirdPartyContext` is the sole public third-party import API. Its
 `singleTenant()` form forbids an actor tenant; `multiTenant()` requires one.
@@ -263,7 +264,9 @@ payload and `ActorContext` (or a
 `UserId` in the single-tenant form), preserves actor identity and timestamp,
 and publishes through its hidden Bounded Context. The call resolves after the
 private transport accepts the Event. A receptor may still be processing it;
-Application close waits for that work and reports receptor failures. An unknown
+Application close waits for that work and reports receptor failures through the
+transport factory. Closing the third-party source can succeed after a receptor
+failure because its publisher has been released. An unknown
 local schema throws; a valid Event with no interested external receptor is
 simply not delivered. Imported Events do not enter client Event subscriptions.
 

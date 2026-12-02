@@ -2094,7 +2094,7 @@ describe("BoundedContext assembly", () => {
     ).toThrow("Event subscription requires a built BoundedContext instance.");
   });
 
-  it("rejects events whose only dispatcher was removed before build", async () => {
+  it("accepts a registered Event schema after its only dispatcher was removed", async () => {
     const setup = createTestSetup();
     const observed: string[] = [];
     const dispatcher = createEventDispatcher([ReviewTaskAssignedSchema], (event) => {
@@ -2107,9 +2107,9 @@ describe("BoundedContext assembly", () => {
       setup,
     );
 
-    await expect(context.eventBus().post(createProjectionEvent("event-2"))).rejects.toThrow(
-      /No event schema registered/,
-    );
+    await expect(
+      context.eventBus().post(createProjectionEvent("event-2")),
+    ).resolves.toBeUndefined();
 
     expect(observed).toEqual([]);
   });

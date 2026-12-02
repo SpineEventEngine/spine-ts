@@ -1918,12 +1918,6 @@ export class BoundedContext {
   #beginClose(): void {
     closingContexts.add(this);
     this.#preparationController.abort(new Error("Bounded Context closed."));
-  }
-
-  /**
-   * Fences local buses after accepted integration messages enter them.
-   */
-  #fenceLocalWork(): void {
     this.#publisher.beginClose();
     commandBusAccess.beginClose(this.#commandBus);
     eventBusAccess.beginClose(this.#eventBus);
@@ -1939,7 +1933,6 @@ export class BoundedContext {
     this.#beginClose();
     const errors: unknown[] = [];
     await this.#closePart(() => ContextParts.closeIntegration(this), errors);
-    this.#fenceLocalWork();
     await this.#closePart(() => this.#drainAcceptedWork(), errors);
     if (errors.length > 0) throw new AggregateError(errors, "BoundedContext drain failed.");
   }
@@ -4191,7 +4184,7 @@ const ContextParts = Object.freeze({
       throw new Error("External Event requires an Event context.");
     ContextParts.validateImportedTenant(context, imported);
     imported.context.external = true;
-    await bus.post(imported);
+    await eventBusAccess.postFollowUp(bus, imported);
   },
 
   /**

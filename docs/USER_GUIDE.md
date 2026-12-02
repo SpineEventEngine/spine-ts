@@ -608,6 +608,8 @@ Another Bounded Context may still be processing that Event when the call to
 `publish()` returns. All receivers registered when the frame is accepted get a chance to
 process it, even if another receiver fails. Closing the Application waits for
 accepted frames to finish and reports processing failures.
+Calling `BoundedContext.close()` immediately rejects new public Command and Event
+posts while accepted imported Events drain.
 
 A third-party producer supplies an Event through `ThirdPartyContext`. The
 single-tenant form forbids an actor tenant, the multitenant form requires one,

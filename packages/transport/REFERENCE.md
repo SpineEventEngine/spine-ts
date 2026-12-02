@@ -13,7 +13,9 @@ queue. Receiver processing continues independently in channel order. Closing a
 publisher or subscriber waits for messages it already accepted. Closing the
 factory waits for all accepted receiver work and reports each processing failure
 once. A failing receiver does not prevent other receivers from seeing that frame
-or later accepted frames.
+or later accepted frames. Publisher close releases its handle after the drain;
+receiver failures are reported by factory close, leaving provider close failures
+available for retry.
 
 `TransportFactory.initialize()` is required before bounded-context channels are
 assembled. It validates factory configuration and awaits shared resources that

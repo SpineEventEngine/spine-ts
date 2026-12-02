@@ -250,8 +250,6 @@ class MemoryPublisher implements Publisher {
 
   readonly #pendingMessages = new Set<Promise<void>>();
 
-  readonly #failures: unknown[] = [];
-
   #close: Promise<void> | undefined;
 
   readonly #targetType: string;
@@ -319,9 +317,7 @@ class MemoryPublisher implements Publisher {
   track(processing: Promise<void>): void {
     const settled = processing.then(
       () => undefined,
-      (error: unknown) => {
-        this.#failures.push(error);
-      },
+      () => undefined,
     );
     this.#pendingMessages.add(settled);
     void settled.then(() => {
@@ -341,14 +337,12 @@ class MemoryPublisher implements Publisher {
   }
 
   /**
-   * Waits for accepted messages and reports receiver failures.
+   * Waits for accepted messages while factory close reports receiver failures.
    * @returns Completion after accepted messages settle.
    */
   async #closeAfterDrain(): Promise<void> {
     try {
       await Promise.all([...this.#pendingMessages]);
-      if (this.#failures.length > 0)
-        throw new AggregateError(this.#failures, "Accepted message processing failed.");
     } finally {
       this.#factory.removePublisher(this);
     }
