@@ -40,7 +40,7 @@ function markerId(root) {
   }
 }
 
-function treeContents(root) {
+function treeContents(root, excludeHandlerOutput = false) {
   const files = [];
   const pending = [[root, 0]];
   let entries = 0;
@@ -54,6 +54,18 @@ function treeContents(root) {
       const path = join(directory, entry.name);
       if (lstatSync(path).isSymbolicLink())
         throw new Error("generated TypeScript traversal must not contain symlinks");
+      if (
+        excludeHandlerOutput &&
+        directory === root &&
+        [
+          "spine-bootstrap.ts",
+          "spine-metadata.ts",
+          "spine-dependencies.d.ts",
+          "spine-dependencies.js",
+          "spine-dependencies.json",
+        ].includes(entry.name)
+      )
+        continue;
       if (entry.isDirectory()) pending.push([path, depth + 1]);
       else if (entry.isFile() && entry.name !== generationMarkerFile)
         files.push([relative(root, path).split(sep).join("/"), readFileSync(path, "utf8")]);
@@ -84,8 +96,12 @@ export function reusableGenerationId(liveManifestPath, liveRoot, stagedManifest,
     const liveManifest = JSON.parse(readFileSync(liveManifestPath, "utf8"));
     const { generationId: liveGenerationId, ...liveContents } = liveManifest;
     const { generationId: stagedGenerationId, ...stagedContents } = stagedManifest;
-    const liveTree = treeContents(liveRoot);
-    const stagedTree = treeContents(stagedRoot);
+    const excludeHandlerOutput =
+      lstatSync(join(liveRoot, "spine-bootstrap.ts"), {
+        throwIfNoEntry: false,
+      })?.isFile() ?? false;
+    const liveTree = treeContents(liveRoot, excludeHandlerOutput);
+    const stagedTree = treeContents(stagedRoot, excludeHandlerOutput);
     if (
       liveManifest.formatVersion !== 2 ||
       typeof liveGenerationId !== "string" ||

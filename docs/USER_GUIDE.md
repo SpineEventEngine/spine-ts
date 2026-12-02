@@ -604,8 +604,10 @@ once when the environment closes. IntegrationBroker exchange is process-local
 through this message-channel factory. In production, configure
 `ServerEnvironment` with storage and an optional `integrationChannelFactory`.
 The in-memory transport queues a copied Event frame before `publish()` completes.
-Another Bounded Context may still be processing that Event when the posting call
-returns. Closing the Application waits for accepted frames to finish.
+Another Bounded Context may still be processing that Event when the call to
+`publish()` returns. All receivers registered when the frame is accepted get a chance to
+process it, even if another receiver fails. Closing the Application waits for
+accepted frames to finish and reports processing failures.
 
 A third-party producer supplies an Event through `ThirdPartyContext`. The
 single-tenant form forbids an actor tenant, the multitenant form requires one,
@@ -632,6 +634,10 @@ const application = await Application.newBuilder()
 await imported.emittedEvent(messagePosted, actorContext);
 await application.close();
 ```
+
+`emittedEvent()` returns when the private transport accepts the Event. A receiving
+Bounded Context may process it later; `application.close()` waits for accepted
+work. Imported Events do not appear in client Event subscriptions.
 
 Unknown local generated message schemas fail clearly; a valid event with no interested
 external receptor is simply not delivered. See the [server reference](../packages/server/REFERENCE.md)

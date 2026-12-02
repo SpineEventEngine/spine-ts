@@ -21,6 +21,8 @@ import {
   realpathSync,
   writeFileSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -223,6 +225,24 @@ describe("application descriptor catalog", () => {
     expect(webpack(configuration)).toBe(configuration);
     expect(configuration.resolve.alias).toEqual({ existing: "/example/existing", ...alias });
     expect(configuration.resolve.extensionAlias[".js"]).toEqual([".js", ".ts"]);
+    expect(applicationProtoVitePlugin(root).config().test.server.deps.inline).toBe(true);
+  });
+
+  it("preserves Webpack alias arrays and string extension aliases", () => {
+    const root = "/example/application";
+    const configure = ApplicationCatalog.webpack(root);
+    const configuration = {
+      resolve: {
+        alias: [{ name: "existing", alias: "/example/existing" }],
+        extensionAlias: { ".js": ".js" },
+      },
+    };
+    expect(configure(configuration)).toBe(configuration);
+    expect(configuration.resolve.alias).toEqual([
+      { name: "existing", alias: "/example/existing" },
+      { name: "#spine-application-proto", alias: applicationProtoPath(root) },
+    ]);
+    expect(configuration.resolve.extensionAlias[".js"]).toEqual([".js", ".ts"]);
   });
 
   it("uses configured local paths without a modelPackages list", () => {
@@ -294,6 +314,21 @@ describe("application descriptor catalog", () => {
     roots.push(root);
     packageAt(root, "@example/mixed-app", { "@example/raw": "1.0.0" });
     writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "@example/mixed-app",
+        version: "1.0.0",
+        dependencies: { "@example/raw": "1.0.0" },
+        exports: {
+          "./spine-proto-manifest.json": "./spine-proto-manifest.json",
+          "./generated/*.js": {
+            types: "./dist/generated/*.d.ts",
+            default: "./dist/generated/*.js",
+          },
+        },
+      }),
+    );
+    writeFileSync(
       join(root, "spine-proto.json"),
       JSON.stringify({
         formatVersion: 1,
@@ -334,6 +369,197 @@ describe("application descriptor catalog", () => {
     expect(existsSync(join(root, "generated/application-proto.ts"))).toBe(false);
     expect(applicationProtoAlias(root)["#spine-application-proto"]).toBe(
       applicationProtoPath(root),
+    );
+  });
+
+  it("refreshes model schemas when source content changes without a newer timestamp", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-model-refresh-"));
+    roots.push(root);
+    packageAt(root, "@example/model");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "@example/model",
+        version: "1.0.0",
+        exports: {
+          "./spine-proto-manifest.json": "./spine-proto-manifest.json",
+          "./generated/*.js": {
+            types: "./dist/generated/*.d.ts",
+            default: "./dist/generated/*.js",
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(root, "spine-proto.json"),
+      JSON.stringify({
+        formatVersion: 1,
+        mode: "model",
+        packageName: "@example/model",
+        protoRoot: "proto",
+        generatedRoot: "generated",
+        exportRoot: "generated",
+        dependencies: [],
+        moduleExport: "exampleProtoModule",
+      }),
+    );
+    sourceAt(root, "example/item.proto");
+    const source = join(root, "proto/example/item.proto");
+    const generated = join(root, "generated/example/item_pb.ts");
+    writeFileSync(
+      source,
+      'syntax = "proto3";\npackage example;\n// An item.\nmessage Item {\n  // Its label.\n  string label = 1;\n}\n',
+    );
+    const preservedTime = new Date("2020-01-01T00:00:00.000Z");
+    utimesSync(source, preservedTime, preservedTime);
+    utimesSync(generated, preservedTime, preservedTime);
+    ApplicationCatalog.generate(root);
+    const first = readFileSync(generated, "utf8");
+    expect(first).toContain("ItemSchema");
+    const firstManifest = readFileSync(join(root, "spine-proto-manifest.json"), "utf8");
+    writeFileSync(
+      source,
+      [
+        'syntax = "proto3";',
+        "package example;",
+        "// An item.",
+        "message Item {",
+        "  // Its label.",
+        "  string label = 1;",
+        "  // Edit count.",
+        "  int32 edit_count = 2;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    utimesSync(source, preservedTime, preservedTime);
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(generated, "utf8")).not.toBe(first);
+    const changedManifest = readFileSync(join(root, "spine-proto-manifest.json"), "utf8");
+    expect(changedManifest).not.toBe(firstManifest);
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(join(root, "spine-proto-manifest.json"), "utf8")).toBe(changedManifest);
+  });
+
+  it("keeps handler output and the model generation ID on an unchanged catalog build", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-model-handlers-"));
+    roots.push(root);
+    packageAt(root, "@example/model");
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "@example/model",
+        version: "1.0.0",
+        exports: {
+          "./spine-proto-manifest.json": "./spine-proto-manifest.json",
+          "./generated/*.js": {
+            types: "./dist/generated/*.d.ts",
+            default: "./dist/generated/*.js",
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(root, "spine-proto.json"),
+      JSON.stringify({
+        formatVersion: 1,
+        mode: "model",
+        packageName: "@example/model",
+        protoRoot: "proto",
+        generatedRoot: "generated",
+        exportRoot: "generated",
+        dependencies: [],
+        moduleExport: "exampleProtoModule",
+      }),
+    );
+    sourceAt(root, "example/item.proto");
+    ApplicationCatalog.generate(root);
+    const manifest = readFileSync(join(root, "spine-proto-manifest.json"), "utf8");
+    const bootstrap = "export const bootstrap = true;\n";
+    const metadata = "export const metadata = true;\n";
+    const dependencyDeclarations = "export {};\n";
+    const dependencyModule = "export {};\n";
+    const dependencyChecksums = '{"formatVersion":2,"inputs":[]}\n';
+    writeFileSync(join(root, "generated/spine-bootstrap.ts"), bootstrap);
+    writeFileSync(join(root, "generated/spine-metadata.ts"), metadata);
+    writeFileSync(join(root, "generated/spine-dependencies.d.ts"), dependencyDeclarations);
+    writeFileSync(join(root, "generated/spine-dependencies.js"), dependencyModule);
+    writeFileSync(join(root, "generated/spine-dependencies.json"), dependencyChecksums);
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(join(root, "generated/spine-bootstrap.ts"), "utf8")).toBe(bootstrap);
+    expect(readFileSync(join(root, "generated/spine-metadata.ts"), "utf8")).toBe(metadata);
+    expect(readFileSync(join(root, "generated/spine-dependencies.d.ts"), "utf8")).toBe(
+      dependencyDeclarations,
+    );
+    expect(readFileSync(join(root, "generated/spine-dependencies.js"), "utf8")).toBe(
+      dependencyModule,
+    );
+    expect(readFileSync(join(root, "generated/spine-dependencies.json"), "utf8")).toBe(
+      dependencyChecksums,
+    );
+    expect(readFileSync(join(root, "spine-proto-manifest.json"), "utf8")).toBe(manifest);
+    writeFileSync(
+      join(root, "proto/example/item.proto"),
+      [
+        'syntax = "proto3";',
+        "package example;",
+        "// An item.",
+        "message Item {",
+        "  // Its label.",
+        "  string label = 1;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(join(root, "generated/example/item_pb.ts"), "utf8")).toContain(
+      "ItemSchema",
+    );
+    expect(readFileSync(join(root, "generated/spine-bootstrap.ts"), "utf8")).toBe(bootstrap);
+    expect(readFileSync(join(root, "generated/spine-metadata.ts"), "utf8")).toBe(metadata);
+    expect(readFileSync(join(root, "generated/spine-dependencies.json"), "utf8")).toBe(
+      dependencyChecksums,
+    );
+    expect(readFileSync(join(root, "spine-proto-manifest.json"), "utf8")).not.toBe(manifest);
+  });
+
+  it("uses a public in-place JavaScript schema for a local Proto import", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-in-place-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@example/parent": "1.0.0" });
+    const parent = join(root, "node_modules/@example/parent");
+    packageAt(parent, "@example/parent");
+    writeFileSync(
+      join(parent, "package.json"),
+      JSON.stringify({
+        name: "@example/parent",
+        exports: { "./generated/*": "./generated/*" },
+      }),
+    );
+    sourceAt(parent, "example/shared.proto");
+    rmSync(join(parent, "generated/example/shared_pb.ts"));
+    writeFileSync(
+      join(parent, "generated/example/shared_pb.js"),
+      "export const file_example_shared = {kind: 'file'};\n",
+    );
+    mkdirSync(join(root, "proto/example"), { recursive: true });
+    writeFileSync(
+      join(root, "proto/example/child.proto"),
+      [
+        'syntax = "proto3";',
+        'import "example/shared.proto";',
+        "package example;",
+        "// A child.",
+        "message Child {",
+        "  // Its label.",
+        "  string label = 1;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(join(root, "generated/example/child_pb.ts"), "utf8")).toContain(
+      "@example/parent/generated/example/shared_pb.js",
     );
   });
 
@@ -383,6 +609,59 @@ describe("application descriptor catalog", () => {
     );
     ApplicationCatalog.generate(root);
     expect(readFileSync(schema, "utf8")).not.toBe(first);
+  });
+
+  it("rejects a linked nested local schema destination", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-local-link-"));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    sourceAt(root, "example/item.proto");
+    const outside = mkdtempSync(join(tmpdir(), "spine-catalog-outside-"));
+    roots.push(outside);
+    rmSync(join(root, "generated/example"), { recursive: true });
+    symlinkSync(outside, join(root, "generated/example"), "dir");
+    expect(() => {
+      ApplicationCatalog.generate(root);
+    }).toThrow("symbolic link in application path");
+    expect(existsSync(join(outside, "item_pb.ts"))).toBe(false);
+  });
+
+  it("rejects a linked local schema file destination", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-local-file-link-"));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    sourceAt(root, "example/item.proto");
+    const outside = join(root, "outside.txt");
+    writeFileSync(outside, "unchanged");
+    const generated = join(root, "generated/example/item_pb.ts");
+    rmSync(generated);
+    symlinkSync(outside, generated);
+    expect(() => {
+      ApplicationCatalog.generate(root);
+    }).toThrow("symbolic link in application path");
+    expect(readFileSync(outside, "utf8")).toBe("unchanged");
+  });
+
+  it("rejects a linked nested raw dependency schema destination", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-raw-link-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@example/raw": "1.0.0" });
+    const dependency = join(root, "node_modules/@example/raw");
+    packageAt(dependency, "@example/raw");
+    mkdirSync(join(dependency, "proto/example"), { recursive: true });
+    writeFileSync(
+      join(dependency, "proto/example/item.proto"),
+      'syntax = "proto3";\npackage example;\n// An item.\nmessage Item {\n  // Its label.\n  string label = 1;\n}\n',
+    );
+    const outside = mkdtempSync(join(tmpdir(), "spine-catalog-outside-"));
+    roots.push(outside);
+    const raw = join(root, "generated/dependency-proto/example");
+    mkdirSync(join(raw, ".."), { recursive: true });
+    symlinkSync(outside, raw, "dir");
+    expect(() => {
+      ApplicationCatalog.generate(root);
+    }).toThrow("symbolic link in application path");
+    expect(existsSync(join(outside, "item_pb.ts"))).toBe(false);
   });
 
   it("loads relocated public catalog and local schemas through one descriptor graph", async () => {
@@ -702,7 +981,10 @@ describe("application descriptor catalog", () => {
       },
       plugins: [applicationProtoEsbuildPlugin(root)],
     });
-    const result = spawnSync(process.execPath, [join(root, "main.js")], { encoding: "utf8" });
+    const result = spawnSync(process.execPath, [join(root, "main.js")], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: "" },
+    });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe("1:native asset");
   });

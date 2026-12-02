@@ -36,7 +36,9 @@ whose `spine-proto.json` it should read:
   array of application and installed dependency file descriptors;
 - `spine-proto build <entry> <outfile>` generates that catalog and links a Node
   ESM entry point with its application schemas. It generates local application
-  Proto sources before linking;
+  Proto sources before linking. For a model package that also has handler output,
+  it refreshes model schemas while preserving the generated handler bootstrap,
+  metadata, and dependency checksums;
 - `spine-proto vite dev`, `spine-proto vite build`, and `spine-proto vite test`
   generate the catalog, load the existing Vite or Vitest config, and run the
   selected tool with the application alias installed;

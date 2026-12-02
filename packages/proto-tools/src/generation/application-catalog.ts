@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { existsSync, lstatSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "esbuild";
@@ -22,9 +22,10 @@ import { ManifestFile } from "../io/atomic-manifest.js";
 import { ApplicationNodeLinker } from "./application-node-linker.js";
 import { ApplicationLocalProto } from "./application-local-proto.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
+import { ApplicationPaths } from "./application-paths.js";
+import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
 import { generatedSource } from "./generated-source-policy.js";
-import { InstalledPackages } from "./installed-packages.js";
-import { RawDependencySchemas, mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
+import { mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
 
 /**
 
@@ -63,12 +64,12 @@ interface ApplicationWebpackConfiguration {
     /**
      * Existing Webpack module aliases.
      */
-    alias?: Record<string, string>;
+    alias?: Record<string, string> | { name: string; alias: string }[];
 
     /**
      * Existing extension resolution order.
      */
-    extensionAlias?: Record<string, readonly string[]>;
+    extensionAlias?: Record<string, string | readonly string[]>;
   };
 }
 
@@ -133,11 +134,15 @@ export function applicationProtoVitePlugin(
   readonly name: string;
   readonly config: () => {
     resolve: { alias: Readonly<Record<"#spine-application-proto", string>> };
+    test: { server: { deps: { inline: true } } };
   };
 } {
   return {
     name: "spine-application-proto",
-    config: () => ({ resolve: { alias: applicationProtoAlias(packageRoot, options) } }),
+    config: () => ({
+      resolve: { alias: applicationProtoAlias(packageRoot, options) },
+      test: { server: { deps: { inline: true } } },
+    }),
   };
 }
 
@@ -164,7 +169,11 @@ export function applicationProtoEsbuildPlugin(
 
  */
 export const ApplicationCatalog: Readonly<{
-  generate(packageRoot: string, options?: ApplicationCatalogOptions): void;
+  generate(
+    packageRoot: string,
+    options?: ApplicationCatalogOptions,
+    snapshot?: ApplicationBuildSnapshot,
+  ): void;
   webpack(packageRoot: string, options?: ApplicationCatalogOptions): ApplicationWebpackAdapter;
 }> = Object.freeze({
   /**
@@ -172,8 +181,13 @@ export const ApplicationCatalog: Readonly<{
    *
    * @param packageRoot Root of the application package.
    * @param options Optional paths for local schemas and catalog output.
+   * @param snapshot Installed schema selections for the enclosing build.
    */
-  generate(packageRoot: string, options: ApplicationCatalogOptions = {}): void {
+  generate(
+    packageRoot: string,
+    options: ApplicationCatalogOptions = {},
+    snapshot?: ApplicationBuildSnapshot,
+  ): void {
     const root = realpathSync(resolve(packageRoot));
     const config = catalogInternals.readConfig(root);
     const protoRoot = options.protoRoot ?? config?.protoRoot ?? "proto";
@@ -185,9 +199,11 @@ export const ApplicationCatalog: Readonly<{
     if (!catalogOutput.endsWith(".ts")) throw new Error("catalogOutput must name a .ts file");
     for (const path of [protoRoot, generatedRoot, catalogOutput])
       catalogInternals.assertNoSymlinkPath(root, path);
-    ApplicationLocalProto.generate(root, options);
+    const selected = snapshot ?? new ApplicationBuildSnapshot(root);
+    ApplicationLocalProto.generate(root, options, selected);
     const state: CatalogState = {
       root,
+      snapshot: selected,
       modules: new Map(),
       protoNames: new Map(),
       priorities: new Map(),
@@ -225,6 +241,11 @@ interface CatalogState {
    * Application package directory.
    */
   readonly root: string;
+
+  /**
+   * Installed package and raw schema selections for this build.
+   */
+  readonly snapshot: ApplicationBuildSnapshot;
 
   /**
 
@@ -265,10 +286,18 @@ class CatalogInternals {
     alias: Readonly<Record<"#spine-application-proto", string>>,
   ): void {
     configuration.resolve ??= {};
-    configuration.resolve.alias ??= {};
-    Object.assign(configuration.resolve.alias, alias);
+    if (Array.isArray(configuration.resolve.alias))
+      configuration.resolve.alias.push({
+        name: "#spine-application-proto",
+        alias: alias["#spine-application-proto"],
+      });
+    else {
+      configuration.resolve.alias ??= {};
+      Object.assign(configuration.resolve.alias, alias);
+    }
     configuration.resolve.extensionAlias ??= {};
-    const js = configuration.resolve.extensionAlias[".js"] ?? [".js"];
+    const existing = configuration.resolve.extensionAlias[".js"] ?? ".js";
+    const js = typeof existing === "string" ? [existing] : existing;
     configuration.resolve.extensionAlias[".js"] = js.includes(".ts") ? js : [...js, ".ts"];
   }
 
@@ -278,7 +307,7 @@ class CatalogInternals {
    * @param state Current catalog selections.
    */
   collectRaw(state: CatalogState): void {
-    for (const proto of RawDependencySchemas.sources(state.root).keys()) {
+    for (const proto of state.snapshot.raw.keys()) {
       const generated = join(
         state.root,
         ApplicationGeneratedPaths.raw(state.root),
@@ -330,7 +359,7 @@ class CatalogInternals {
    * @param state Current catalog selections.
    */
   collectDependencies(state: CatalogState): void {
-    for (const real of InstalledPackages.roots(state.root)) {
+    for (const real of state.snapshot.packages) {
       const manifest = this.readPackage(real);
       if (existsSync(join(real, "spine-proto-manifest.json"))) this.collectManifest(state, real);
       else this.collectMixed(state, real, manifest);
@@ -479,16 +508,7 @@ class CatalogInternals {
    * @param path Path value.
    */
   assertNoSymlinkPath(root: string, path: string): void {
-    let current = root;
-    for (const component of path.split("/")) {
-      current = join(current, component);
-      try {
-        if (lstatSync(current).isSymbolicLink())
-          throw new Error(`spine-proto: symbolic link in application path ${path}`);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
-    }
+    ApplicationPaths.assertContained(root, join(root, path));
   }
 
   /**

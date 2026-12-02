@@ -689,6 +689,7 @@ const protoGeneration = Object.freeze({
       manifest = ProtoManifest.create(packageRoot, undefined, generationId);
       protoGeneration.writeGenerationMarker(output, generationId);
     }
+    protoGeneration.preserveHandlerOutputs(target, output);
     assertSourceViewCurrent(sourceView);
     if (operations.livePackageRoot !== undefined) writeViewRecord(packageRoot, sourceView);
     protoGeneration.publish(
@@ -699,6 +700,30 @@ const protoGeneration = Object.freeze({
       operations.rename,
       operations.manifestOperations,
     );
+  },
+
+  /**
+   * Copies handler output into the staged model tree before replacing the shared directory.
+   *
+   * @param target Published generated directory.
+   * @param output Staged generated directory.
+   */
+  preserveHandlerOutputs(target: string, output: string): void {
+    const bootstrap = join(target, "spine-bootstrap.ts");
+    if (!existsSync(bootstrap)) return;
+    for (const name of [
+      "spine-bootstrap.ts",
+      "spine-metadata.ts",
+      "spine-dependencies.d.ts",
+      "spine-dependencies.js",
+      "spine-dependencies.json",
+    ]) {
+      const source = join(target, name);
+      if (!existsSync(source)) continue;
+      if (!lstatSync(source).isFile())
+        throw new Error(`spine-proto: unsafe handler output ${source}`);
+      copyFileSync(source, join(output, name));
+    }
   },
 
   /**

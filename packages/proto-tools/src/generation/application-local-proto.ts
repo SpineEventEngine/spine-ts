@@ -29,10 +29,11 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 
 import { ProtoGeneration } from "./generator.js";
 import { ProtoManifest } from "../index.js";
-import { InstalledPackages } from "./installed-packages.js";
-import { RawDependencySchemas } from "./raw-dependencies.js";
-import { protoSourcesUnder } from "./raw-dependencies.js";
+import { mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
+import { ApplicationPaths } from "./application-paths.js";
+import { ProtoImports } from "./proto-imports.js";
+import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
 
 /**
 
@@ -40,46 +41,38 @@ import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
 
  */
 export const ApplicationLocalProto: Readonly<{
-  generate(packageRoot: string, options?: { protoRoot?: string; generatedRoot?: string }): void;
+  generate(
+    packageRoot: string,
+    options?: { protoRoot?: string; generatedRoot?: string },
+    snapshot?: ApplicationBuildSnapshot,
+  ): void;
 }> = Object.freeze({
   /**
    * Generates schemas for application-local Proto files using installed dependency sources.
    *
    * @param packageRoot Root of the application package.
    * @param options Optional application-local source and output directories.
+   * @param snapshot Installed schema selections for the enclosing build.
    */
   generate(
     packageRoot: string,
     options: { protoRoot?: string; generatedRoot?: string } = {},
+    snapshot: ApplicationBuildSnapshot = new ApplicationBuildSnapshot(packageRoot),
   ): void {
     const root = realpathSync(resolve(packageRoot));
     const config = localProtoFiles.readConfig(root);
     if (config?.mode === "model") LocalProtoGeneration.generateModel(root, config);
-    const raw = RawDependencySchemas.sources(root);
+    const raw = snapshot.raw;
     const rawGeneratedRoot = join(root, ApplicationGeneratedPaths.raw(root));
-    LocalProtoGeneration.generateRaw(root, raw, rawGeneratedRoot);
+    ApplicationPaths.assertContained(root, rawGeneratedRoot);
+    LocalProtoGeneration.generateRaw(root, raw, rawGeneratedRoot, snapshot.packages);
     if (config?.mode === "model") return;
-    const protoRoot = join(root, options.protoRoot ?? config?.protoRoot ?? "proto");
-    if (!existsSync(protoRoot)) return;
-    const local = localProtoFiles.listProto(protoRoot);
-    if (local.length === 0) return;
-    const generatedRoot = join(root, options.generatedRoot ?? config?.generatedRoot ?? "generated");
-    const sources = LocalProtoGeneration.collect(root, protoRoot, local, raw, rawGeneratedRoot);
-    const staging = mkdtempSync(join(tmpdir(), "spine-application-proto-"));
-    try {
-      LocalProtoGeneration.stage(staging, sources);
-      LocalProtoGeneration.compile(staging, local);
-      LocalProtoGeneration.publish(staging, generatedRoot, local, sources);
-    } finally {
-      rmSync(staging, { recursive: true, force: true });
-    }
+    LocalProtoGeneration.generateLocal(root, config, options, snapshot, rawGeneratedRoot);
   },
 });
 
 /**
-
  * Local or installed Proto source paired with its generated schema path.
-
  */
 interface ProtoSource {
   readonly path: string;
@@ -87,34 +80,78 @@ interface ProtoSource {
 }
 
 /**
-
  * Internal generation steps for application-local Proto files.
-
  */
 const LocalProtoGeneration = Object.freeze({
+  /**
+   * Builds application-local schemas from their import closure.
+   *
+   * @param root Application package directory.
+   * @param config Optional package Proto paths.
+   * @param options Optional caller path overrides.
+   * @param snapshot Installed schema selections for this build.
+   * @param rawGeneratedRoot Generated raw dependency schema directory.
+   */
+  generateLocal(
+    root: string,
+    config: { protoRoot?: string; generatedRoot?: string } | undefined,
+    options: { protoRoot?: string; generatedRoot?: string },
+    snapshot: ApplicationBuildSnapshot,
+    rawGeneratedRoot: string,
+  ): void {
+    const protoRoot = join(root, options.protoRoot ?? config?.protoRoot ?? "proto");
+    ApplicationPaths.assertContained(root, protoRoot);
+    if (!existsSync(protoRoot)) return;
+    const local = localProtoFiles.listProto(protoRoot);
+    if (local.length === 0) return;
+    const generatedRoot = join(root, options.generatedRoot ?? config?.generatedRoot ?? "generated");
+    ApplicationPaths.assertContained(root, generatedRoot);
+    const sources = LocalProtoGeneration.collect(
+      protoRoot,
+      local,
+      snapshot.raw,
+      rawGeneratedRoot,
+      snapshot.packages,
+    );
+    const staging = mkdtempSync(join(tmpdir(), "spine-application-proto-"));
+    try {
+      LocalProtoGeneration.stage(staging, sources);
+      LocalProtoGeneration.compile(staging, local);
+      LocalProtoGeneration.publish(root, staging, generatedRoot, local, sources);
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  },
+
   /**
    * Builds raw dependency schemas against the canonical installed source graph.
    *
    * @param root Application package directory.
    * @param raw Unique raw dependency Proto sources.
    * @param generatedRoot Output directory for compiled raw dependency schemas.
+   * @param packages Installed package roots for dependency import resolution.
    */
-  generateRaw(root: string, raw: ReadonlyMap<string, string>, generatedRoot: string): void {
+  generateRaw(
+    root: string,
+    raw: ReadonlyMap<string, string>,
+    generatedRoot: string,
+    packages: readonly string[],
+  ): void {
     if (raw.size === 0) return;
     for (const proto of [...raw.keys()].sort()) {
       const sources = LocalProtoGeneration.collect(
-        root,
         join(root, "proto"),
         [],
         raw,
         generatedRoot,
+        packages,
         [proto],
       );
       const staging = mkdtempSync(join(tmpdir(), "spine-raw-dependency-proto-"));
       try {
         LocalProtoGeneration.stage(staging, sources);
         LocalProtoGeneration.compile(staging, [proto]);
-        LocalProtoGeneration.publish(staging, generatedRoot, [proto], sources);
+        LocalProtoGeneration.publish(root, staging, generatedRoot, [proto], sources);
       } finally {
         rmSync(staging, { recursive: true, force: true });
       }
@@ -122,7 +159,7 @@ const LocalProtoGeneration = Object.freeze({
   },
 
   /**
-   * Builds missing model schemas before catalog generation.
+   * Builds model schemas through the generator's content comparison.
    *
    * @param root Root value.
    * @param config Config value.
@@ -130,35 +167,30 @@ const LocalProtoGeneration = Object.freeze({
   generateModel(root: string, config: { protoRoot?: string; generatedRoot?: string }): void {
     const sourceRoot = join(root, config.protoRoot ?? "proto");
     const outputRoot = join(root, config.generatedRoot ?? "generated");
-    if (
-      !existsSync(sourceRoot) ||
-      localProtoFiles
-        .listProto(sourceRoot)
-        .some((proto) => !existsSync(join(outputRoot, proto.replace(/\.proto$/u, "_pb.ts"))))
-    )
-      ProtoGeneration.generate(root);
+    ApplicationPaths.assertContained(root, sourceRoot);
+    ApplicationPaths.assertContained(root, outputRoot);
+    ProtoGeneration.generate(root);
   },
 
   /**
    * Collects local Proto sources and imported dependency sources.
    *
-   * @param root Root value.
    * @param protoRoot Protoroot value.
    * @param local Local value.
    * @param raw Unique raw dependency Proto sources.
    * @param rawGeneratedRoot Output directory for generated raw dependency schemas.
+   * @param packages Installed package roots for dependency import resolution.
    * @param targets Proto files whose reachable imports form the compilation module.
    * @returns Proto source paths paired with dependency schemas.
    */
   collect(
-    root: string,
     protoRoot: string,
     local: readonly string[],
     raw: ReadonlyMap<string, string>,
     rawGeneratedRoot: string,
+    packages: readonly string[],
     targets: readonly string[] = local,
   ): Map<string, ProtoSource> {
-    const packages = InstalledPackages.roots(root);
     const sources = new Map<string, ProtoSource>();
     const pending = [...targets];
     for (const proto of local)
@@ -173,11 +205,8 @@ const LocalProtoGeneration = Object.freeze({
         throw new Error(`spine-proto: cannot resolve imported Proto ${proto}`);
       sources.set(proto, source);
       const contents = readFileSync(source.path, "utf8");
-      for (const match of contents.matchAll(
-        /\bimport\s+(?:(?:public|weak)\s+)?"([^"\n]+)"\s*;/gu,
-      )) {
-        const imported = match[1];
-        if (imported === undefined || imported.startsWith("google/protobuf/")) continue;
+      for (const imported of ProtoImports.paths(contents)) {
+        if (imported.startsWith("google/protobuf/")) continue;
         if (!sources.has(imported)) pending.push(imported);
       }
     }
@@ -217,6 +246,7 @@ const LocalProtoGeneration = Object.freeze({
   stage(staging: string, sources: ReadonlyMap<string, ProtoSource>): void {
     for (const [proto, source] of sources) {
       const target = join(staging, proto);
+      ApplicationPaths.assertContained(staging, target);
       mkdirSync(dirname(target), { recursive: true });
       copyFileSync(source.path, target);
     }
@@ -262,12 +292,14 @@ const LocalProtoGeneration = Object.freeze({
   /**
    * Writes generated local schemas with installed dependency imports.
    *
+   * @param root Application package directory.
    * @param staging Staging value.
    * @param generatedRoot Generatedroot value.
    * @param local Local value.
    * @param sources Sources value.
    */
   publish(
+    root: string,
     staging: string,
     generatedRoot: string,
     local: readonly string[],
@@ -279,6 +311,7 @@ const LocalProtoGeneration = Object.freeze({
       const from = join(staging, "output", generated);
       if (!existsSync(from)) throw new Error(`spine-proto: generated schema missing for ${proto}`);
       const to = join(generatedRoot, generated);
+      ApplicationPaths.assertContained(root, to);
       mkdirSync(dirname(to), { recursive: true });
       const source = readFileSync(from, "utf8").replaceAll(
         /from "(\.?\.\/[^"\n]+_pb\.js)"/gu,
@@ -352,7 +385,7 @@ class LocalProtoFiles {
       const config = localProtoFiles.readConfig(root);
       const source = join(root, config?.protoRoot ?? "proto", proto);
       if (!existsSync(source)) continue;
-      const contribution = localProtoFiles.schema(root, proto, config?.generatedRoot);
+      const contribution = localProtoFiles.schema(root, proto, config);
       if (contribution === undefined) continue;
       const { schema, priority } = contribution;
       if (selected === undefined || priority > selected.priority)
@@ -368,13 +401,13 @@ class LocalProtoFiles {
    *
    * @param root Root value.
    * @param proto Proto value.
-   * @param generatedRoot Generatedroot value.
+   * @param config Installed package Proto configuration, when present.
    * @returns Schema path and contribution priority when present.
    */
   schema(
     root: string,
     proto: string,
-    generatedRoot: string | undefined,
+    config: { generatedRoot?: string } | undefined,
   ): { schema: string; priority: number } | undefined {
     const manifestPath = join(root, "spine-proto-manifest.json");
     if (existsSync(manifestPath)) {
@@ -393,12 +426,17 @@ class LocalProtoFiles {
         return { schema, priority: 2 };
       }
     }
-    const generated = join(generatedRoot ?? "generated", proto.replace(/\.proto$/u, "_pb.js"));
-    const compiled = join(root, "dist", generated);
-    const authored = join(root, generated.replace(/\.js$/u, ".ts"));
-    if (existsSync(compiled)) return { schema: compiled, priority: 1 };
-    if (existsSync(authored)) return { schema: authored, priority: 1 };
-    return undefined;
+    const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      exports?: unknown;
+    };
+    const schema = mixedPackageSchema(
+      root,
+      config?.generatedRoot ?? "generated",
+      proto,
+      metadata.exports,
+      config !== undefined,
+    );
+    return schema === undefined ? undefined : { schema, priority: 1 };
   }
 }
 

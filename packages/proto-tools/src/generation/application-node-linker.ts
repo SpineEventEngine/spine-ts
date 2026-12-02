@@ -12,17 +12,12 @@
  * the License.
  */
 
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { BuildResult, OnResolveArgs, OnResolveResult, Plugin, PluginBuild } from "esbuild";
 import ts from "typescript";
-import type {
-  OnLoadArgs,
-  OnLoadResult,
-  OnResolveArgs,
-  OnResolveResult,
-  Plugin,
-  PluginBuild,
-} from "esbuild";
+
+import { InstalledPackages } from "./installed-packages.js";
 
 /**
  * Ordinary npm package metadata needed while linking Node modules.
@@ -37,11 +32,6 @@ interface PackageManifest {
    * Node module format.
    */
   readonly type?: string;
-
-  /**
-   * Runtime dependencies declared by the package.
-   */
-  readonly dependencies?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -52,11 +42,11 @@ export class ApplicationNodeLinker {
 
   readonly #catalogPath: string;
 
-  readonly #coreDependencies = new Map<string, boolean>();
+  #coreUsers: Set<string> | undefined;
 
-  readonly #packageChains = new Map<string, string[]>();
+  #nativeImports = false;
 
-  #packageChainsIndexed = false;
+  #applicationRoot: string | undefined;
 
   /**
    * Creates a linker for one application package.
@@ -84,78 +74,31 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Registers catalog, CommonJS, and ordinary package resolution hooks.
+   * Registers catalog and ordinary package resolution hooks.
    *
    * @param build Active esbuild operation.
    */
   #setup(build: PluginBuild): void {
-    const root = build.initialOptions.absWorkingDir ?? this.#packageRoot;
+    this.#nativeImports = false;
+    const root = realpathSync(build.initialOptions.absWorkingDir ?? this.#packageRoot);
+    this.#applicationRoot = realpathSync(this.#packageRoot);
     const output = build.initialOptions.outfile ?? build.initialOptions.outdir ?? ".";
     const outputDirectory = build.initialOptions.outfile
       ? dirname(resolve(root, output))
       : resolve(root, output);
     build.onResolve({ filter: /^#spine-application-proto$/ }, () => ({ path: this.#catalogPath }));
-    build.onLoad({ filter: /.*/, namespace: "spine-native-cjs" }, (request) =>
-      this.#nativeBridge(request),
-    );
     build.onResolve({ filter: /^[^./#]/ }, (request) =>
       this.#resolveNative(build, request, outputDirectory),
     );
+    if (build.initialOptions.outfile !== undefined) {
+      build.onEnd((result) => {
+        this.#finish(result, resolve(root, output));
+      });
+    }
   }
 
   /**
-   * Emits a portable runtime require anchored to the requesting package.
-   *
-   * @param request Synthetic native package module.
-   * @returns JavaScript that loads the installed CommonJS package.
-   */
-  #nativeBridge(request: OnLoadArgs): OnLoadResult {
-    const { chain, kind, names, specifier } = JSON.parse(request.path) as {
-      chain: string[];
-      kind: OnResolveArgs["kind"];
-      names: string[];
-      specifier: string;
-    };
-    if (kind === "require-call") return this.#nativeRequireBridge(chain, specifier);
-    const lines = [
-      'import { createRequire } from "node:module";',
-      "let nativeRequire = createRequire(import.meta.url);",
-      ...chain.map((name, index) =>
-        index === 0
-          ? `nativeRequire = createRequire(import.meta.resolve(${JSON.stringify(name)}));`
-          : `nativeRequire = createRequire(nativeRequire.resolve(${JSON.stringify(name)}));`,
-      ),
-      `const nativeValue = nativeRequire(${JSON.stringify(specifier)});`,
-      "export default nativeValue;",
-      ...names.flatMap((name, index) => [
-        `const nativeExport${String(index)} = nativeValue[${JSON.stringify(name)}];`,
-        `export { nativeExport${String(index)} as ${JSON.stringify(name)} };`,
-      ]),
-    ];
-    return { contents: lines.join("\n"), loader: "js" };
-  }
-
-  /**
-   * Preserves CommonJS `require()` values for native dependencies.
-   *
-   * @param chain Installed dependency names leading to the importer.
-   * @param specifier Native package requested by the importer.
-   * @returns CommonJS bridge source for esbuild.
-   */
-  #nativeRequireBridge(chain: string[], specifier: string): OnLoadResult {
-    const lines = [
-      'const { createRequire } = require("node:module");',
-      "let nativeRequire = require;",
-      ...chain.map(
-        (name) => `nativeRequire = createRequire(nativeRequire.resolve(${JSON.stringify(name)}));`,
-      ),
-      `module.exports = nativeRequire(${JSON.stringify(specifier)});`,
-    ];
-    return { contents: lines.join("\n"), loader: "js" };
-  }
-
-  /**
-   * Selects bundled Core users, direct bare imports, or a portable native bridge.
+   * Selects bundled Core users, direct bare imports, or a portable native path.
    *
    * @param build Active esbuild operation.
    * @param request Package import to resolve.
@@ -184,59 +127,198 @@ export class ApplicationNodeLinker {
       pluginData: "spine-native-boundary",
     });
     if (fromOutput.path === resolved.path) return { path: request.path, external: true };
-    const importerPackage = this.#packageFor(request.importer);
-    if (importerPackage === undefined)
-      throw new Error(`spine-proto: cannot trace native import from ${request.importer}`);
-    return {
-      path: JSON.stringify({
-        chain: this.#packageChain(importerPackage),
-        kind: request.kind,
-        names: this.#importedNames(request.importer, request.path),
-        specifier: request.path,
-      }),
-      namespace: "spine-native-cjs",
-    };
+    const requester = this.#packageFor(request.importer) ?? this.#applicationRoot;
+    if (requester === undefined) throw new Error("spine-proto: cannot locate native requester");
+    const chain = this.#dependencyChain(requester);
+    this.#nativeImports = true;
+    const encoded = encodeURIComponent(JSON.stringify({ chain, specifier: request.path }));
+    return { path: `spine-native:${encoded}`, external: true };
   }
 
   /**
-   * Collects named imports requested from one native package by a source module.
+   * Finds a manifest dependency path from the application to the importer.
    *
-   * @param importer Source file with the package import.
-   * @param specifier Imported package specifier.
-   * @returns Sorted names to expose from the CommonJS value.
+   * @param target Importer's physical package directory.
+   * @returns Dependency names that reach the importer.
    */
-  #importedNames(importer: string, specifier: string): string[] {
-    if (!existsSync(importer)) return [];
-    const source = ts.createSourceFile(
-      importer,
-      readFileSync(importer, "utf8"),
-      ts.ScriptTarget.Latest,
-    );
-    const names = new Set<string>();
-    for (const statement of source.statements) {
-      if (
-        ts.isImportDeclaration(statement) &&
-        ts.isStringLiteralLike(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text === specifier
-      ) {
-        const bindings = statement.importClause?.namedBindings;
-        if (bindings !== undefined && ts.isNamedImports(bindings))
-          for (const element of bindings.elements)
-            names.add((element.propertyName ?? element.name).text);
+  #dependencyChain(target: string): string[] {
+    const root = this.#applicationRoot;
+    if (root === undefined) throw new Error("spine-proto: Node linker has no application root");
+    const destination = realpathSync(target);
+    const visited = new Set<string>();
+    const pending: { directory: string; chain: string[] }[] = [{ directory: root, chain: [] }];
+    while (pending.length > 0) {
+      const next = pending.shift();
+      if (next === undefined) break;
+      if (next.directory === destination) return next.chain;
+      if (visited.has(next.directory)) continue;
+      visited.add(next.directory);
+      for (const [name, directory] of InstalledPackages.dependencies(next.directory)) {
+        pending.push({ directory, chain: [...next.chain, name] });
       }
+    }
+    throw new Error(`spine-proto: native package ${target} is not a declared dependency`);
+  }
+
+  /**
+   * Installs native resolution before the linked program imports nested packages.
+   *
+   * @param result Completed esbuild result.
+   * @param output Public output file.
+   */
+  #finish(result: BuildResult, output: string): void {
+    if (result.errors.length > 0 || !this.#nativeImports) return;
+    const source = readFileSync(output, "utf8");
+    const edits = this.#nativeEdits(source, output);
+    let linked = source;
+    for (const edit of edits.reverse()) {
+      linked = `${linked.slice(0, edit.start)}${edit.text}${linked.slice(edit.end)}`;
+    }
+    const insertion = linked.startsWith("#!") ? linked.indexOf("\n") + 1 : 0;
+    const complete = `${linked.slice(0, insertion)}${this.#resolutionHook()}\n${linked.slice(insertion)}`;
+    writeFileSync(output, complete);
+  }
+
+  /**
+   * Finds native import and re-export declarations in the esbuild output.
+   *
+   * @param source Linked JavaScript source.
+   * @param output Output path used for parser diagnostics.
+   * @returns Replacements for native declarations.
+   */
+  #nativeEdits(source: string, output: string): { start: number; end: number; text: string }[] {
+    const imports = ts.createSourceFile(
+      output,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    const edits: { start: number; end: number; text: string }[] = [];
+    for (const statement of imports.statements) {
       if (
         ts.isExportDeclaration(statement) &&
         statement.moduleSpecifier !== undefined &&
-        ts.isStringLiteralLike(statement.moduleSpecifier) &&
-        statement.moduleSpecifier.text === specifier &&
-        statement.exportClause !== undefined &&
-        ts.isNamedExports(statement.exportClause)
-      )
-        for (const element of statement.exportClause.elements)
-          names.add((element.propertyName ?? element.name).text);
+        ts.isStringLiteral(statement.moduleSpecifier) &&
+        statement.moduleSpecifier.text.startsWith("spine-native:")
+      ) {
+        edits.push({
+          start: statement.getStart(imports),
+          end: statement.end,
+          text: this.#dynamicExport(statement),
+        });
+        continue;
+      }
+      if (!ts.isImportDeclaration(statement)) continue;
+      if (!ts.isStringLiteral(statement.moduleSpecifier)) continue;
+      if (!statement.moduleSpecifier.text.startsWith("spine-native:")) continue;
+      edits.push({
+        start: statement.getStart(imports),
+        end: statement.end,
+        text: this.#dynamicImport(statement),
+      });
     }
-    names.delete("default");
-    return [...names].sort();
+    return edits;
+  }
+
+  /**
+   * Converts a native static import into a post-hook dynamic import.
+   *
+   * @param declaration Import emitted by esbuild.
+   * @returns Equivalent top-level-await declaration.
+   */
+  #dynamicImport(declaration: ts.ImportDeclaration): string {
+    const module = declaration.moduleSpecifier.getText();
+    const clause = declaration.importClause;
+    if (clause === undefined) return `await import(${module});`;
+    const value = `__spine_native_import_${declaration.pos.toString()}`;
+    const lines = [`const ${value} = await import(${module});`];
+    if (clause.name !== undefined) lines.push(`const ${clause.name.text} = ${value}.default;`);
+    const bindings = clause.namedBindings;
+    if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
+      lines.push(`const ${bindings.name.text} = ${value};`);
+    } else if (bindings !== undefined) {
+      for (const element of bindings.elements) {
+        const field = element.propertyName?.text ?? element.name.text;
+        lines.push(this.#requiredExport(value, field, module));
+        lines.push(`const ${element.name.text} = ${value}[${JSON.stringify(field)}];`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Converts named native re-exports after the resolver has been installed.
+   *
+   * @param declaration Re-export emitted by esbuild.
+   * @returns Equivalent declarations with native CommonJS namespace values.
+   */
+  #dynamicExport(declaration: ts.ExportDeclaration): string {
+    const names = declaration.exportClause;
+    if (names === undefined) {
+      throw new Error("spine-proto: export * from a nested native package needs explicit names");
+    }
+    const module = declaration.moduleSpecifier?.getText();
+    if (module === undefined) throw new Error("spine-proto: missing native re-export module");
+    const value = `__spine_native_export_${declaration.pos.toString()}`;
+    const lines = [`const ${value} = await import(${module});`];
+    if (ts.isNamespaceExport(names)) {
+      lines.push(`export const ${names.name.text} = ${value};`);
+    } else {
+      for (const [index, element] of names.elements.entries()) {
+        const local = `${value}_${index.toString()}`;
+        const field = element.propertyName?.text ?? element.name.text;
+        lines.push(this.#requiredExport(value, field, module));
+        lines.push(`const ${local} = ${value}[${JSON.stringify(field)}];`);
+        lines.push(`export { ${local} as ${element.name.text} };`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /**
+   * Requires a real Node namespace export before a named binding is read.
+   *
+   * @param namespace Runtime namespace variable.
+   * @param name Requested export name.
+   * @param module Native package specifier.
+   * @returns Source that rejects a missing named export.
+   */
+  #requiredExport(namespace: string, name: string, module: string): string {
+    const message = `The requested module ${module} does not provide an export named ${name}`;
+    const condition = `!Object.hasOwn(${namespace}, ${JSON.stringify(name)})`;
+    return `if (${condition}) throw new SyntaxError(${JSON.stringify(message)});`;
+  }
+
+  /**
+   * Generates the synchronous Node resolver for nested native imports.
+   *
+   * @returns ESM prelude source.
+   */
+  #resolutionHook(): string {
+    return [
+      'import { createRequire as __spine_createRequire, registerHooks as __spine_registerHooks } from "node:module";',
+      'import { pathToFileURL as __spine_pathToFileURL } from "node:url";',
+      "__spine_registerHooks({ resolve(specifier, context, nextResolve) {",
+      '  if (!specifier.startsWith("spine-native:") || context.parentURL !== import.meta.url) {',
+      "    return nextResolve(specifier, context);",
+      "  }",
+      "  const { chain, specifier: native } = JSON.parse(decodeURIComponent(specifier.slice(13)));",
+      "  let parentURL = import.meta.url;",
+      '  if (context.conditions.includes("require")) {',
+      "    for (const name of chain) {",
+      "      parentURL = __spine_pathToFileURL(__spine_createRequire(parentURL).resolve(name)).href;",
+      "    }",
+      "    const path = __spine_createRequire(parentURL).resolve(native);",
+      "    return { url: __spine_pathToFileURL(path).href, shortCircuit: true };",
+      "  }",
+      "  for (const name of chain) {",
+      "    parentURL = nextResolve(name, { ...context, parentURL }).url;",
+      "  }",
+      "  return nextResolve(native, { ...context, parentURL });",
+      "} });",
+      "",
+    ].join("\n");
   }
 
   /**
@@ -255,82 +337,71 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Follows an installed npm dependency edge through its package links.
-   *
-   * @param root Requesting package directory.
-   * @param name Dependency package name.
-   * @returns Installed dependency directory, if found.
-   */
-  #resolveDependency(root: string, name: string): string | undefined {
-    let directory = root;
-    while (directory !== dirname(directory)) {
-      const dependency = join(directory, "node_modules", name);
-      if (existsSync(join(dependency, "package.json"))) return dependency;
-      directory = dirname(directory);
-    }
-    return undefined;
-  }
-
-  /**
    * Reads the package metadata used for Node resolution.
    *
    * @param root Package directory.
-   * @returns Parsed runtime dependency metadata.
+   * @returns Package name and module format.
    */
   #readPackage(root: string): PackageManifest {
     return JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as PackageManifest;
   }
 
   /**
-   * Tests whether a package needs Core's linked catalog at runtime.
+   * Tests whether a package transitively uses Core.
    *
    * @param root Package directory to inspect.
-   * @returns Whether the package depends on Core.
+   * @returns Whether Core is reachable through installed dependencies.
    */
   #usesCore(root: string): boolean {
-    const canonical = realpathSync(root);
-    const cached = this.#coreDependencies.get(canonical);
-    if (cached !== undefined) return cached;
-    const manifest = this.#readPackage(root);
-    const result =
-      manifest.name === "@spine-event-engine/core" ||
-      manifest.dependencies?.["@spine-event-engine/core"] !== undefined;
-    this.#coreDependencies.set(canonical, result);
-    return result;
+    this.#coreUsers ??= this.#coreReachability();
+    return this.#coreUsers.has(realpathSync(root));
   }
 
   /**
-   * Records the installed dependency chain used to reach a package.
+   * Propagates Core use backward through the installed dependency graph.
    *
-   * @param target Package directory reached by an import.
-   * @returns Package names from the application to that package.
+   * @returns Every package whose dependency chain reaches Core.
    */
-  #packageChain(target: string): string[] {
-    const wanted = realpathSync(target);
-    this.#indexPackageChains();
-    const cached = this.#packageChains.get(wanted);
-    if (cached !== undefined) return cached;
-    throw new Error(`spine-proto: cannot trace native dependency from ${target}`);
-  }
-
-  /**
-   * Builds portable paths through the installed dependency graph once per build.
-   */
-  #indexPackageChains(): void {
-    if (this.#packageChainsIndexed) return;
-    const pending: { root: string; chain: string[] }[] = [{ root: this.#packageRoot, chain: [] }];
+  #coreReachability(): Set<string> {
+    const { reverse, cores } = this.#dependencyGraph();
+    const users = new Set(cores);
+    const pending = [...cores];
     while (pending.length > 0) {
-      const current = pending.shift();
+      const current = pending.pop();
       if (current === undefined) break;
-      const canonical = realpathSync(current.root);
-      if (this.#packageChains.has(canonical)) continue;
-      this.#packageChains.set(canonical, current.chain);
-      for (const name of Object.keys(this.#readPackage(current.root).dependencies ?? {})) {
-        const dependency = this.#resolveDependency(current.root, name);
-        if (dependency !== undefined)
-          pending.push({ root: dependency, chain: [...current.chain, name] });
+      for (const requester of reverse.get(current) ?? []) {
+        if (users.has(requester)) continue;
+        users.add(requester);
+        pending.push(requester);
       }
     }
-    this.#packageChainsIndexed = true;
+    return users;
+  }
+
+  /**
+   * Collects installed dependency edges, including cycles, and Core package roots.
+   *
+   * @returns Reverse dependency edges and Core roots.
+   */
+  #dependencyGraph(): { reverse: Map<string, Set<string>>; cores: string[] } {
+    const reverse = new Map<string, Set<string>>();
+    const cores: string[] = [];
+    const visited = new Set<string>();
+    const pending = [realpathSync(this.#packageRoot)];
+    while (pending.length > 0) {
+      const next = pending.pop();
+      if (next === undefined) break;
+      const current = realpathSync(next);
+      if (visited.has(current)) continue;
+      visited.add(current);
+      if (this.#readPackage(current).name === "@spine-event-engine/core") cores.push(current);
+      for (const dependency of InstalledPackages.dependencies(current).values()) {
+        const requesters = reverse.get(dependency) ?? new Set<string>();
+        requesters.add(current);
+        reverse.set(dependency, requesters);
+        pending.push(dependency);
+      }
+    }
+    return { reverse, cores };
   }
 }

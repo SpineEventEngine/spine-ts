@@ -53,6 +53,8 @@ adapters select the right catalog path from the package configuration.
 For a Vite application, use `spine-proto vite dev`, `spine-proto vite build`, or
 `spine-proto vite test`. These commands preserve the project's Vite or Vitest
 config and install the catalog alias. Install dependencies before building.
+The test command also transforms installed dependencies, so a package that
+imports Core through another dependency uses the same catalog during Vitest.
 
 ## Generate and compile one model
 

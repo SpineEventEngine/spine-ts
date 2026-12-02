@@ -17,6 +17,7 @@ import { join, relative, sep } from "node:path";
 
 import { ProtoManifest } from "../index.js";
 import { InstalledPackages } from "./installed-packages.js";
+import { ProtoImports } from "./proto-imports.js";
 
 /**
  * Resolves a dependency's Proto sources and published generated schemas during the build.
@@ -112,13 +113,9 @@ const DependencyProtoFiles = Object.freeze({
     const direct = new Set(paths);
     const prefixes = new Set<string>();
     for (const path of paths) {
-      const source = readFileSync(join(directory, path), "utf8").replace(
-        /\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu,
-        "",
-      );
-      for (const match of source.matchAll(/\bimport\s+(?:(?:public|weak)\s+)?"([^"\n]+)"\s*;/gu)) {
-        const imported = match[1];
-        if (!imported || direct.has(imported)) continue;
+      const source = readFileSync(join(directory, path), "utf8");
+      for (const imported of ProtoImports.paths(source)) {
+        if (direct.has(imported)) continue;
         const candidates = paths.filter((file) => file.endsWith(`/${imported}`));
         if (candidates.length > 1)
           throw new Error(`spine-proto: ambiguous import ${imported} under ${directory}`);
@@ -158,11 +155,15 @@ export class RawDependencySchemas {
    * Returns sources that have no published schema in the application's dependency graph.
    *
    * @param root Application package directory.
+   * @param packages Installed package roots discovered by the enclosing build.
    * @returns Physical source file by canonical Proto import path.
    */
-  static sources(root: string): ReadonlyMap<string, string> {
+  static sources(
+    root: string,
+    packages: readonly string[] = InstalledPackages.roots(root),
+  ): ReadonlyMap<string, string> {
     const catalog = new RawDependencySchemas();
-    for (const dependency of InstalledPackages.roots(root)) catalog.collect(dependency);
+    for (const dependency of packages) catalog.collect(dependency);
     return catalog.rawSources();
   }
 

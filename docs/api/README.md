@@ -654,8 +654,10 @@ produced signals is in-process best effort and makes no exactly-once claim.
 `ThirdPartyContext.singleTenant(name)` and `.multiTenant(name)` create unattached
 import declarations. Add them to Application before publishing. `emittedEvent()` accepts a generated event
 and a `UserId` (single-tenant) or `ActorContext` (multitenant), validates actor
-tenancy, and publishes through the private broker. `close()` releases that
-context and its broker resources.
+tenancy, and publishes through the private broker. It resolves after transport
+acceptance; the receiving Bounded Context may still be processing the Event.
+`close()` waits for accepted work and releases the broker resources. Imported
+Events do not enter client Event subscriptions.
 `DurableSubscriptionBindings` and `DurableSubscriptionBindingsOptions` configure
 the gateway storage registry used by production browser access.
 `BrowserCredentialAdmission` declares raw-header and cookie names consumed by

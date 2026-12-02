@@ -12,14 +12,16 @@
  * the License.
  */
 
-import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { Plugin } from "esbuild";
 
 import { applicationProtoPath } from "./application-catalog.js";
 import { InstalledPackages } from "./installed-packages.js";
-import { RawDependencySchemas } from "./raw-dependencies.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
+import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
+import { ApplicationPaths } from "./application-paths.js";
+import { protoSourcesUnder } from "./raw-dependencies.js";
 
 /**
  * Emits portable JavaScript for the catalog and its local schema modules.
@@ -29,13 +31,20 @@ export class ApplicationCatalogEmitter {
 
   private readonly direct: ReadonlyMap<string, string>;
 
+  private readonly snapshot: ApplicationBuildSnapshot;
+
   /**
    * Prepares published dependency resolution from the application package.
    *
    * @param packageRoot Application package directory.
+   * @param snapshot Installed schema selections for the enclosing build.
    */
-  constructor(packageRoot: string) {
+  constructor(
+    packageRoot: string,
+    snapshot: ApplicationBuildSnapshot = new ApplicationBuildSnapshot(packageRoot),
+  ) {
     this.root = realpathSync(resolve(packageRoot));
+    this.snapshot = snapshot;
     const manifest = JSON.parse(readFileSync(join(this.root, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
     };
@@ -89,7 +98,7 @@ export class ApplicationCatalogEmitter {
     return [
       applicationProtoPath(this.root, "source", config),
       ...this.localSchemas(protoRoot, generatedRoot),
-      ...[...RawDependencySchemas.sources(this.root).keys()].map((proto) =>
+      ...[...this.snapshot.raw.keys()].map((proto) =>
         join(
           this.root,
           ApplicationGeneratedPaths.raw(this.root),
@@ -108,26 +117,13 @@ export class ApplicationCatalogEmitter {
    */
   private localSchemas(protoRoot: string, generatedRoot: string): string[] {
     if (!existsSync(protoRoot)) return [];
-    const pending = [protoRoot];
-    const schemas: string[] = [];
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (current === undefined) continue;
-      for (const entry of readdirSync(current, { withFileTypes: true })) {
-        const path = join(current, entry.name);
-        if (entry.isDirectory()) pending.push(path);
-        else if (entry.isFile() && path.endsWith(".proto")) {
-          const schema = join(
-            generatedRoot,
-            relative(protoRoot, path).replace(/\.proto$/u, "_pb.ts"),
-          );
-          if (!existsSync(schema))
-            throw new Error(`spine-proto: generated schema missing ${schema}`);
-          schemas.push(schema);
-        }
-      }
-    }
-    return schemas.sort();
+    ApplicationPaths.assertContained(this.root, protoRoot);
+    return protoSourcesUnder(protoRoot).map((proto) => {
+      const schema = join(generatedRoot, proto.replace(/\.proto$/u, "_pb.ts"));
+      ApplicationPaths.assertContained(this.root, schema);
+      if (!existsSync(schema)) throw new Error(`spine-proto: generated schema missing ${schema}`);
+      return schema;
+    });
   }
 
   /**
@@ -162,18 +158,17 @@ export class ApplicationCatalogEmitter {
       const path = relative(root, source).replaceAll(sep, "/");
       if (path.startsWith("../") || path === "..") continue;
       const compiled = path.replace(/\.ts$/u, ".js");
-      const target = compiled.startsWith("dist/") ? compiled : `dist/${compiled}`;
       const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
         exports?: Record<string, unknown>;
       };
-      const candidates = manifest.exports
-        ? this.exportSpecifiers(manifest.exports, target)
-        : [target];
-      for (const candidate of candidates) {
-        const specifier = candidate === "." ? name : `${name}/${candidate}`;
+      for (const target of [compiled, `dist/${compiled}`]) {
         const published = join(root, target);
-        if (existsSync(published) && realpathSync(source) === realpathSync(published))
-          return specifier;
+        if (!existsSync(published) || realpathSync(source) !== realpathSync(published)) continue;
+        const candidates = manifest.exports
+          ? this.exportSpecifiers(manifest.exports, target)
+          : [target];
+        for (const candidate of candidates)
+          return candidate === "." ? name : `${name}/${candidate}`;
       }
     }
     return undefined;
