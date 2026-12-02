@@ -112,7 +112,10 @@ tsc -b
 Configured packages use the `application-generated/` paths described above.
 The catalog's `files` export contains
 Protobuf file descriptors from application-local Proto files and installed direct
-and transitive dependencies. It imports generated schema modules directly, so
+and transitive dependencies. An installed model declared as a peer or optional
+dependency contributes its schemas too. For example, an optional billing model
+adds its Invoice schema when that model is installed. The catalog imports
+generated schema modules directly, so
 loading the catalog does not start application handlers. The command works when
 an application has no `modelPackages` list or no `spine-proto.json` file. Local
 schemas use `proto/` and `generated/` by default; application configuration can

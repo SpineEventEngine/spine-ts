@@ -17,12 +17,12 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
 /**
-
- * Ordinary installed dependency discovery shared by catalog and local Proto generation.
-
+ * Installed runtime packages used by the application's Proto catalog.
  */
 export const InstalledPackages: Readonly<{
   roots(packageRoot: string): readonly string[];
+  dependencies(requester: string): ReadonlyMap<string, string>;
+
   resolve(requester: string, name: string): string | undefined;
 }> = Object.freeze({
   /**
@@ -43,17 +43,47 @@ export const InstalledPackages: Readonly<{
       if (visited.has(current)) continue;
       visited.add(current);
       if (current !== root) roots.push(current);
-      const manifest = JSON.parse(readFileSync(join(current, "package.json"), "utf8")) as {
-        dependencies?: Record<string, string>;
-      };
-      for (const name of Object.keys(manifest.dependencies ?? {}).sort()) {
-        const dependency = InstalledPackages.resolve(current, name);
-        if (dependency === undefined)
-          throw new Error(`spine-proto: cannot resolve dependency ${name} from ${current}`);
+      for (const dependency of InstalledPackages.dependencies(current).values()) {
         pending.push(dependency);
       }
     }
     return roots.sort();
+  },
+
+  /**
+   * Resolves direct runtime dependencies and installed peers from this package.
+   * Optional dependencies may be absent, for example on a different operating system.
+   *
+   * @param requester The package that declares the dependencies.
+   * @returns Installed package roots by their import names.
+   */
+  dependencies(requester: string): ReadonlyMap<string, string> {
+    const manifest = JSON.parse(readFileSync(join(requester, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      optionalDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    };
+    const installed = new Map<string, string>();
+    const names = Object.keys({
+      ...manifest.dependencies,
+      ...manifest.peerDependencies,
+      ...manifest.optionalDependencies,
+    }).sort();
+    for (const name of names) {
+      const path = InstalledPackages.resolve(requester, name);
+      if (path !== undefined) installed.set(name, realpathSync(path));
+      else if (
+        manifest.optionalDependencies?.[name] === undefined &&
+        !(
+          manifest.dependencies?.[name] === undefined &&
+          manifest.peerDependenciesMeta?.[name]?.optional
+        )
+      ) {
+        throw new Error(`spine-proto: cannot resolve dependency ${name} from ${requester}`);
+      }
+    }
+    return installed;
   },
 
   /**
