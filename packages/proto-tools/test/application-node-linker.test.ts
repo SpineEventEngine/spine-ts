@@ -15,6 +15,7 @@
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -69,8 +70,8 @@ async function link(root: string): Promise<void> {
   });
 }
 
-function output(root: string): string {
-  const result = spawnSync(process.execPath, [join(root, "dist/main.js")], { encoding: "utf8" });
+function output(root: string, file = "dist/main.js"): string {
+  const result = spawnSync(process.execPath, [join(root, file)], { encoding: "utf8" });
   expect(result.status, result.stderr).toBe(0);
   return result.stdout.trim();
 }
@@ -90,7 +91,7 @@ function relocateHoisted(root: string, nested: string): string {
   cpSync(join(root, "dist"), join(copy, "dist"), { recursive: true });
   const outer = join(copy, "node_modules/outer");
   packageAt(outer, "outer", { nested: "1.0.0" }, "module");
-  writeFileSync(join(outer, "index.js"), "export {};\n");
+  cpSync(join(root, "node_modules/outer/index.js"), join(outer, "index.js"));
   cpSync(nested, join(copy, "node_modules/nested"), { recursive: true });
   rmSync(root, { force: true, recursive: true });
   expect(output(copy)).toBe("7:7:7:7:native asset");
@@ -226,5 +227,265 @@ it("rejects a missing named CommonJS export like Node ESM", async () => {
     encoding: "utf8",
   });
   expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain("does not provide an export named absent");
+  expect(result.stderr).toContain("export named 'absent'");
+});
+
+it("links split disk and memory outputs while preserving native ESM assets", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-linked-split-"));
+  roots.push(root);
+  packageAt(root, "example-app", { bridge: "1.0.0" }, "module");
+  const bridge = join(root, "node_modules/bridge");
+  packageAt(bridge, "bridge", { outer: "1.0.0", "@spine-event-engine/core": "1.0.0" }, "module");
+  writeFileSync(
+    join(bridge, "index.js"),
+    'import core from "@spine-event-engine/core"; import { value } from "outer"; ' +
+      "export const payload = `${value}:${core}`;\n",
+  );
+  const core = join(bridge, "node_modules/@spine-event-engine/core");
+  packageAt(core, "@spine-event-engine/core");
+  writeFileSync(
+    join(core, "package.json"),
+    JSON.stringify({
+      name: "@spine-event-engine/core",
+      version: "1.0.0",
+      main: "index.cjs",
+      imports: { "#spine-application-proto": "./absent.js" },
+    }),
+  );
+  writeFileSync(
+    join(core, "index.cjs"),
+    'module.exports = require("#spine-application-proto").files[0];\n',
+  );
+  const outer = join(bridge, "node_modules/outer");
+  packageAt(outer, "outer", { nested: "1.0.0" }, "module");
+  writeFileSync(
+    join(outer, "index.js"),
+    'import { readFileSync } from "node:fs"; import { createRequire } from "node:module"; ' +
+      'const require = createRequire(import.meta.url); const nested = require("nested"); ' +
+      'export const value = readFileSync(new URL("./asset.txt", import.meta.url), "utf8").trim() + nested.answer;\n',
+  );
+  writeFileSync(join(outer, "asset.txt"), "asset-");
+  const nested = join(outer, "node_modules/nested");
+  packageAt(nested, "nested");
+  writeFileSync(join(nested, "index.js"), "exports.answer = 7;\n");
+  writeFileSync(join(root, "shared.ts"), 'export { payload } from "bridge";\n');
+  writeFileSync(
+    join(root, "main.ts"),
+    'import { payload } from "./shared.js"; console.log(payload);\n',
+  );
+  writeFileSync(
+    join(root, "second.ts"),
+    'import { payload } from "./shared.js"; console.log(payload);\n',
+  );
+  const catalog = join(root, "catalog.ts");
+  writeFileSync(catalog, "export const files = [7];\n");
+
+  for (const inMemory of [true, false]) {
+    const directory = inMemory ? "memory" : "disk";
+    const result = await build({
+      absWorkingDir: root,
+      entryPoints: ["main.ts", "second.ts"],
+      outdir: directory,
+      splitting: true,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      write: !inMemory,
+      plugins: [new ApplicationNodeLinker(root, catalog).plugin()],
+    });
+    if (inMemory) {
+      expect(existsSync(join(root, directory))).toBe(false);
+      for (const file of result.outputFiles ?? []) {
+        mkdirSync(dirname(file.path), { recursive: true });
+        writeFileSync(file.path, file.contents);
+      }
+    }
+    const chunks = (result.outputFiles ?? []).filter((file) => file.path.includes("chunk-"));
+    if (inMemory)
+      expect(chunks.some((file) => file.text.includes("__spine_registerHooks"))).toBe(true);
+    expect(output(root, `${directory}/main.js`)).toBe("asset-7:7");
+    expect(output(root, `${directory}/second.js`)).toBe("asset-7:7");
+  }
+
+  const single = await build({
+    absWorkingDir: root,
+    entryPoints: ["main.ts"],
+    outfile: "memory-single.js",
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    write: false,
+    plugins: [new ApplicationNodeLinker(root, catalog).plugin()],
+  });
+  expect(existsSync(join(root, "memory-single.js"))).toBe(false);
+  for (const file of single.outputFiles) writeFileSync(file.path, file.contents);
+  expect(output(root, "memory-single.js")).toBe("asset-7:7");
+});
+
+it("keeps declared nested dependencies across both install layouts and restricted exports", async () => {
+  for (const buildNested of [true, false]) {
+    const root = mkdtempSync(join(tmpdir(), "spine-linked-layout-"));
+    roots.push(root);
+    packageAt(root, "example-app", { outer: "1.0.0" }, "module");
+    const outer = join(root, "node_modules/outer");
+    mkdirSync(outer, { recursive: true });
+    const manifest = JSON.stringify({
+      name: "outer",
+      version: "1.0.0",
+      exports: { "./sub": "./sub.cjs" },
+      dependencies: { nested: "1.0.0", "@spine-event-engine/core": "1.0.0" },
+    });
+    writeFileSync(join(outer, "package.json"), manifest);
+    writeFileSync(
+      join(outer, "sub.cjs"),
+      'module.exports = require("@spine-event-engine/core") + require("nested").answer;\n',
+    );
+    const core = join(outer, "node_modules/@spine-event-engine/core");
+    packageAt(core, "@spine-event-engine/core");
+    writeFileSync(
+      join(core, "package.json"),
+      JSON.stringify({
+        name: "@spine-event-engine/core",
+        version: "1.0.0",
+        main: "index.cjs",
+        imports: { "#spine-application-proto": "./absent.js" },
+      }),
+    );
+    writeFileSync(
+      join(core, "index.cjs"),
+      'module.exports = require("#spine-application-proto").files[0];\n',
+    );
+    const native = buildNested
+      ? join(outer, "node_modules/nested")
+      : join(root, "node_modules/nested");
+    packageAt(native, "nested");
+    writeFileSync(join(native, "index.js"), "exports.answer = 7;\n");
+    writeFileSync(join(root, "main.ts"), 'import value from "outer/sub"; console.log(value);\n');
+
+    await link(root);
+    expect(output(root)).toBe("14");
+    const copy = mkdtempSync(join(tmpdir(), "spine-linked-layout-copy-"));
+    roots.push(copy);
+    packageAt(copy, "example-app", { outer: "1.0.0" }, "module");
+    cpSync(join(root, "dist"), join(copy, "dist"), { recursive: true });
+    const installedOuter = join(copy, "node_modules/outer");
+    mkdirSync(installedOuter, { recursive: true });
+    writeFileSync(join(installedOuter, "package.json"), manifest);
+    cpSync(join(outer, "sub.cjs"), join(installedOuter, "sub.cjs"));
+    const relocated = buildNested
+      ? join(copy, "node_modules/nested")
+      : join(installedOuter, "node_modules/nested");
+    packageAt(relocated, "nested");
+    writeFileSync(join(relocated, "index.js"), "exports.answer = 7;\n");
+    rmSync(root, { force: true, recursive: true });
+    expect(output(copy)).toBe("14");
+  }
+});
+
+it("keeps native star re-exports after bundled Core setup", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-linked-star-"));
+  roots.push(root);
+  packageAt(root, "example-app", { outer: "1.0.0" }, "module");
+  const outer = join(root, "node_modules/outer");
+  packageAt(outer, "outer", { nested: "1.0.0", "@spine-event-engine/core": "1.0.0" }, "module");
+  writeFileSync(
+    join(outer, "index.js"),
+    'import core from "@spine-event-engine/core"; ' +
+      'export * from "nested"; export { default as nativeDefault } from "nested"; ' +
+      "export let revision = core; export function advance() { revision++; }\n",
+  );
+  const core = join(outer, "node_modules/@spine-event-engine/core");
+  packageAt(core, "@spine-event-engine/core");
+  writeFileSync(
+    join(core, "package.json"),
+    JSON.stringify({
+      name: "@spine-event-engine/core",
+      version: "1.0.0",
+      main: "index.cjs",
+      imports: { "#spine-application-proto": "./absent.js" },
+    }),
+  );
+  writeFileSync(
+    join(core, "index.cjs"),
+    'module.exports = require("#spine-application-proto").files[0];\n',
+  );
+  const nested = join(outer, "node_modules/nested");
+  packageAt(nested, "nested");
+  writeFileSync(join(nested, "index.js"), "exports.answer = 7;\n");
+  writeFileSync(
+    join(root, "main.ts"),
+    'import { answer, nativeDefault, revision, advance } from "outer"; ' +
+      "const before = revision; advance(); console.log(`${answer}:${nativeDefault.answer}:${before}:${revision}`);\n",
+  );
+
+  await link(root);
+  expect(output(root)).toBe("7:7:7:8");
+});
+
+it("keeps a direct declared CommonJS star re-export as a native export", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-linked-direct-star-"));
+  roots.push(root);
+  packageAt(root, "example-app", { nested: "1.0.0" }, "module");
+  const nested = join(root, "node_modules/nested");
+  packageAt(nested, "nested");
+  writeFileSync(join(nested, "index.js"), "exports.answer = 7;\n");
+  writeFileSync(join(root, "main.ts"), 'export * from "nested";\n');
+
+  await link(root);
+  const source = readFileSync(join(root, "dist/main.js"), "utf8");
+  expect(source).toContain('export * from "nested"');
+  const entry = pathToFileURL(join(root, "dist/main.js")).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      "const m = await import(process.argv[1]); console.log(m.answer);",
+      entry,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout.trim()).toBe("7");
+});
+
+it("keeps live named exports from a nested native ESM package", async () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-linked-live-native-"));
+  roots.push(root);
+  packageAt(root, "example-app", { outer: "1.0.0" }, "module");
+  const outer = join(root, "node_modules/outer");
+  packageAt(outer, "outer", { nested: "1.0.0", "@spine-event-engine/core": "1.0.0" }, "module");
+  writeFileSync(
+    join(outer, "index.js"),
+    'import core from "@spine-event-engine/core"; import { revision, advance } from "nested"; ' +
+      "function other(revision) { return revision; } " +
+      "export function read() { advance(); const state = { revision }; " +
+      "return `${core}:${state.revision}:${other(5)}`; }\n",
+  );
+  const core = join(outer, "node_modules/@spine-event-engine/core");
+  packageAt(core, "@spine-event-engine/core");
+  writeFileSync(
+    join(core, "package.json"),
+    JSON.stringify({
+      name: "@spine-event-engine/core",
+      version: "1.0.0",
+      main: "index.cjs",
+      imports: { "#spine-application-proto": "./absent.js" },
+    }),
+  );
+  writeFileSync(
+    join(core, "index.cjs"),
+    'module.exports = require("#spine-application-proto").files[0];\n',
+  );
+  const nested = join(outer, "node_modules/nested");
+  packageAt(nested, "nested", {}, "module");
+  writeFileSync(
+    join(nested, "index.js"),
+    "export let revision = 0; export function advance() { " +
+      'if (this !== undefined) throw new Error("this"); revision++; }\n',
+  );
+  writeFileSync(join(root, "main.ts"), 'import { read } from "outer"; console.log(read());\n');
+
+  await link(root);
+  expect(output(root)).toBe("7:1:5");
 });

@@ -52,7 +52,12 @@ whose `spine-proto.json` it should read:
 The package also exposes `applicationProtoVitePlugin(packageRoot)` for Vite
 builds, development, and Vitest, and `applicationProtoEsbuildPlugin(packageRoot)`
 for custom Node builds. Both bind Core's `#spine-application-proto` import to the
-generated catalog. `ApplicationCatalog.webpack(packageRoot)` returns a Webpack
+generated catalog. The Node plugin also resolves native dependencies from their
+declared package chain at runtime. It processes each emitted JavaScript file,
+including split chunks and in-memory `outputFiles` from `write: false`; callers
+must publish those returned files inside the application package. Native
+packages keep their assets and module-relative paths across installation
+layouts. `ApplicationCatalog.webpack(packageRoot)` returns a Webpack
 callback that preserves existing aliases and adds the catalog binding. The package
 also exposes `manifestFormatVersion`, `ProtoConfig`, and
 `ProtoManifest` for build tooling that needs to read or validate the same

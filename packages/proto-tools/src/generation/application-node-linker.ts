@@ -13,7 +13,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { BuildResult, OnResolveArgs, OnResolveResult, Plugin, PluginBuild } from "esbuild";
 import ts from "typescript";
 
@@ -29,13 +29,26 @@ interface PackageManifest {
   readonly name?: string;
 
   /**
-   * Node module format.
+   * Private import mappings that may bind the application catalog.
    */
-  readonly type?: string;
+  readonly imports?: Readonly<Record<string, unknown>>;
 }
 
 /**
- * Links the application catalog while leaving native CommonJS dependencies portable.
+ * One edit to the emitted Node module.
+ */
+interface SourceEdit {
+  readonly start: number;
+
+  readonly end: number;
+
+  readonly text: string;
+
+  readonly hoist: boolean;
+}
+
+/**
+ * Links the application catalog while leaving native Node dependencies portable.
  */
 export class ApplicationNodeLinker {
   readonly #packageRoot: string;
@@ -82,17 +95,12 @@ export class ApplicationNodeLinker {
     this.#nativeImports = false;
     const root = realpathSync(build.initialOptions.absWorkingDir ?? this.#packageRoot);
     this.#applicationRoot = realpathSync(this.#packageRoot);
-    const output = build.initialOptions.outfile ?? build.initialOptions.outdir ?? ".";
-    const outputDirectory = build.initialOptions.outfile
-      ? dirname(resolve(root, output))
-      : resolve(root, output);
     build.onResolve({ filter: /^#spine-application-proto$/ }, () => ({ path: this.#catalogPath }));
-    build.onResolve({ filter: /^[^./#]/ }, (request) =>
-      this.#resolveNative(build, request, outputDirectory),
-    );
-    if (build.initialOptions.outfile !== undefined) {
+    build.onResolve({ filter: /^[^./#]/ }, (request) => this.#resolveNative(build, request));
+    if (build.initialOptions.outfile !== undefined || build.initialOptions.outdir !== undefined) {
+      build.initialOptions.metafile = true;
       build.onEnd((result) => {
-        this.#finish(result, resolve(root, output));
+        this.#finish(result, root);
       });
     }
   }
@@ -102,13 +110,11 @@ export class ApplicationNodeLinker {
    *
    * @param build Active esbuild operation.
    * @param request Package import to resolve.
-   * @param outputDirectory Directory containing the emitted bundle.
    * @returns esbuild resolution override, if needed.
    */
   async #resolveNative(
     build: PluginBuild,
     request: OnResolveArgs,
-    outputDirectory: string,
   ): Promise<OnResolveResult | undefined> {
     if (request.pluginData === "spine-native-boundary") return undefined;
     const resolved = await build.resolve(request.path, {
@@ -119,20 +125,30 @@ export class ApplicationNodeLinker {
     if (resolved.external || resolved.errors.length > 0) return undefined;
     const directory = this.#packageFor(resolved.path);
     if (directory === undefined) return undefined;
-    const manifest = this.#readPackage(directory);
-    if (manifest.type === "module" || this.#usesCore(directory)) return undefined;
-    const fromOutput = await build.resolve(request.path, {
-      resolveDir: outputDirectory,
-      kind: request.kind,
-      pluginData: "spine-native-boundary",
-    });
-    if (fromOutput.path === resolved.path) return { path: request.path, external: true };
+    if (this.#usesCore(directory)) return undefined;
     const requester = this.#packageFor(request.importer) ?? this.#applicationRoot;
     if (requester === undefined) throw new Error("spine-proto: cannot locate native requester");
     const chain = this.#dependencyChain(requester);
+    if (chain.length === 0 && this.#directDependency(request.path) === realpathSync(directory)) {
+      return { path: request.path, external: true };
+    }
     this.#nativeImports = true;
     const encoded = encodeURIComponent(JSON.stringify({ chain, specifier: request.path }));
     return { path: `spine-native:${encoded}`, external: true };
+  }
+
+  /**
+   * Finds an application dependency named by a bare package import.
+   *
+   * @param specifier Bare package import, possibly with an exported subpath.
+   * @returns Installed direct dependency directory, if declared.
+   */
+  #directDependency(specifier: string): string | undefined {
+    const root = this.#applicationRoot;
+    if (root === undefined) throw new Error("spine-proto: Node linker has no application root");
+    const parts = specifier.split("/");
+    const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+    return InstalledPackages.dependencies(root).get(name ?? "");
   }
 
   /**
@@ -164,19 +180,48 @@ export class ApplicationNodeLinker {
    * Installs native resolution before the linked program imports nested packages.
    *
    * @param result Completed esbuild result.
-   * @param output Public output file.
+   * @param root Build working directory.
    */
-  #finish(result: BuildResult, output: string): void {
+  #finish(result: BuildResult, root: string): void {
     if (result.errors.length > 0 || !this.#nativeImports) return;
-    const source = readFileSync(output, "utf8");
+    if (result.outputFiles !== undefined) {
+      for (const file of result.outputFiles) {
+        if (!/\.[cm]?js$/u.test(file.path)) continue;
+        const source = new TextDecoder().decode(file.contents);
+        if (!source.includes("spine-native:")) continue;
+        file.contents = new TextEncoder().encode(this.#rewrite(source, file.path));
+      }
+      return;
+    }
+    if (result.metafile === undefined) throw new Error("spine-proto: missing Node build outputs");
+    for (const path of Object.keys(result.metafile.outputs)) {
+      if (!/\.[cm]?js$/u.test(path)) continue;
+      const output = resolve(root, path);
+      const source = readFileSync(output, "utf8");
+      if (source.includes("spine-native:")) writeFileSync(output, this.#rewrite(source, output));
+    }
+  }
+
+  /**
+   * Rewrites one emitted JavaScript module with native resolution.
+   *
+   * @param source Emitted module source.
+   * @param output Emitted module path.
+   * @returns Portable Node module source.
+   */
+  #rewrite(source: string, output: string): string {
     const edits = this.#nativeEdits(source, output);
     let linked = source;
-    for (const edit of edits.reverse()) {
-      linked = `${linked.slice(0, edit.start)}${edit.text}${linked.slice(edit.end)}`;
+    for (const edit of [...edits].reverse()) {
+      linked = `${linked.slice(0, edit.start)}${edit.hoist ? "" : edit.text}${linked.slice(edit.end)}`;
     }
     const insertion = linked.startsWith("#!") ? linked.indexOf("\n") + 1 : 0;
-    const complete = `${linked.slice(0, insertion)}${this.#resolutionHook()}\n${linked.slice(insertion)}`;
-    writeFileSync(output, complete);
+    const nativeImports = edits
+      .filter((edit) => edit.hoist)
+      .map((edit) => edit.text)
+      .join("\n");
+    const prelude = `${this.#resolutionHook(output)}\n${nativeImports}\n`;
+    return `${linked.slice(0, insertion)}${prelude}${linked.slice(insertion)}`;
   }
 
   /**
@@ -186,15 +231,10 @@ export class ApplicationNodeLinker {
    * @param output Output path used for parser diagnostics.
    * @returns Replacements for native declarations.
    */
-  #nativeEdits(source: string, output: string): { start: number; end: number; text: string }[] {
-    const imports = ts.createSourceFile(
-      output,
-      source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.JS,
-    );
-    const edits: { start: number; end: number; text: string }[] = [];
+  #nativeEdits(source: string, output: string): SourceEdit[] {
+    const { imports, checker } = this.#parsedOutput(source, output);
+    const edits: SourceEdit[] = [];
+    const bindings = new Map<ts.Symbol, string>();
     for (const statement of imports.statements) {
       if (
         ts.isExportDeclaration(statement) &&
@@ -206,6 +246,7 @@ export class ApplicationNodeLinker {
           start: statement.getStart(imports),
           end: statement.end,
           text: this.#dynamicExport(statement),
+          hoist: true,
         });
         continue;
       }
@@ -215,10 +256,95 @@ export class ApplicationNodeLinker {
       edits.push({
         start: statement.getStart(imports),
         end: statement.end,
-        text: this.#dynamicImport(statement),
+        text: this.#dynamicImport(statement, checker, bindings),
+        hoist: true,
       });
     }
-    return edits;
+    this.#bindingEdits(imports, checker, bindings, edits);
+    return edits.sort((left, right) => left.start - right.start);
+  }
+
+  /**
+   * Builds a local symbol table for emitted JavaScript without resolving imports.
+   *
+   * @param source Emitted JavaScript source.
+   * @param output Output path used as the compiler root.
+   * @returns Parsed output and its identifier checker.
+   */
+  #parsedOutput(
+    source: string,
+    output: string,
+  ): { imports: ts.SourceFile; checker: ts.TypeChecker } {
+    const options: ts.CompilerOptions = { allowJs: true, noLib: true, noResolve: true };
+    const host = ts.createCompilerHost(options);
+    const original = host.getSourceFile.bind(host);
+    const imports = ts.createSourceFile(
+      output,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    host.getSourceFile = (name, language, onError, createNew) =>
+      name === output ? imports : original(name, language, onError, createNew);
+    const checker = ts.createProgram([output], options, host).getTypeChecker();
+    return { imports, checker };
+  }
+
+  /**
+   * Replaces imported names with reads from their native module namespace.
+   *
+   * @param source Parsed emitted module.
+   * @param checker Symbol checker for the module.
+   * @param bindings Native import bindings and namespace reads.
+   * @param edits Collected source replacements.
+   */
+  #bindingEdits(
+    source: ts.SourceFile,
+    checker: ts.TypeChecker,
+    bindings: ReadonlyMap<ts.Symbol, string>,
+    edits: SourceEdit[],
+  ): void {
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node)) return;
+      if (ts.isIdentifier(node)) {
+        const symbol = ts.isShorthandPropertyAssignment(node.parent)
+          ? checker.getShorthandAssignmentValueSymbol(node.parent)
+          : checker.getSymbolAtLocation(node);
+        const value = symbol === undefined ? undefined : bindings.get(symbol);
+        if (value !== undefined) edits.push(this.#bindingEdit(node, value, source));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+
+  /**
+   * Preserves shorthand properties and imported-function call semantics.
+   *
+   * @param name Imported identifier use.
+   * @param value Runtime namespace read.
+   * @param source Parsed emitted module.
+   * @returns Source replacement for this use.
+   */
+  #bindingEdit(name: ts.Identifier, value: string, source: ts.SourceFile): SourceEdit {
+    const parent = name.parent;
+    if (ts.isShorthandPropertyAssignment(parent) && parent.name === name) {
+      return {
+        start: name.getStart(source),
+        end: name.end,
+        text: `${name.text}: ${value}`,
+        hoist: false,
+      };
+    }
+    const called = ts.isCallExpression(parent) && parent.expression === name;
+    const tagged = ts.isTaggedTemplateExpression(parent) && parent.tag === name;
+    return {
+      start: name.getStart(source),
+      end: name.end,
+      text: called || tagged ? `(0, ${value})` : value,
+      hoist: false,
+    };
   }
 
   /**
@@ -227,21 +353,29 @@ export class ApplicationNodeLinker {
    * @param declaration Import emitted by esbuild.
    * @returns Equivalent top-level-await declaration.
    */
-  #dynamicImport(declaration: ts.ImportDeclaration): string {
+  #dynamicImport(
+    declaration: ts.ImportDeclaration,
+    checker: ts.TypeChecker,
+    bindings: Map<ts.Symbol, string>,
+  ): string {
     const module = declaration.moduleSpecifier.getText();
     const clause = declaration.importClause;
     if (clause === undefined) return `await import(${module});`;
     const value = `__spine_native_import_${declaration.pos.toString()}`;
     const lines = [`const ${value} = await import(${module});`];
-    if (clause.name !== undefined) lines.push(`const ${clause.name.text} = ${value}.default;`);
-    const bindings = clause.namedBindings;
-    if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
-      lines.push(`const ${bindings.name.text} = ${value};`);
-    } else if (bindings !== undefined) {
-      for (const element of bindings.elements) {
+    if (clause.name !== undefined) {
+      const symbol = checker.getSymbolAtLocation(clause.name);
+      if (symbol !== undefined) bindings.set(symbol, `${value}.default`);
+    }
+    const namedBindings = clause.namedBindings;
+    if (namedBindings !== undefined && ts.isNamespaceImport(namedBindings)) {
+      lines.push(`const ${namedBindings.name.text} = ${value};`);
+    } else if (namedBindings !== undefined) {
+      for (const element of namedBindings.elements) {
         const field = element.propertyName?.text ?? element.name.text;
         lines.push(this.#requiredExport(value, field, module));
-        lines.push(`const ${element.name.text} = ${value}[${JSON.stringify(field)}];`);
+        const symbol = checker.getSymbolAtLocation(element.name);
+        if (symbol !== undefined) bindings.set(symbol, `${value}[${JSON.stringify(field)}]`);
       }
     }
     return lines.join("\n");
@@ -293,32 +427,67 @@ export class ApplicationNodeLinker {
   /**
    * Generates the synchronous Node resolver for nested native imports.
    *
+   * @param output Emitted module path.
    * @returns ESM prelude source.
    */
-  #resolutionHook(): string {
+  #resolutionHook(output: string): string {
+    const root = this.#applicationRoot;
+    if (root === undefined) throw new Error("spine-proto: Node linker has no application root");
+    const fromOutput = relative(dirname(output), root).replaceAll(sep, "/");
+    const manifest = `${fromOutput === "" ? "." : fromOutput}/package.json`;
+    return [...this.#resolutionImports(manifest), ...this.#resolutionCallback()].join("\n");
+  }
+
+  /**
+   * Declares the application-relative package lookup used by the Node hook.
+   *
+   * @param manifest Relative application manifest path.
+   * @returns Resolver setup source lines.
+   */
+  #resolutionImports(manifest: string): string[] {
     return [
       'import { createRequire as __spine_createRequire, registerHooks as __spine_registerHooks } from "node:module";',
-      'import { pathToFileURL as __spine_pathToFileURL } from "node:url";',
+      'import { existsSync as __spine_exists, realpathSync as __spine_realpath } from "node:fs";',
+      'import { dirname as __spine_dirname, join as __spine_join } from "node:path";',
+      'import { fileURLToPath as __spine_fileURLToPath, pathToFileURL as __spine_pathToFileURL } from "node:url";',
+      `const __spine_root = __spine_dirname(` +
+        `__spine_fileURLToPath(new URL(${JSON.stringify(manifest)}, import.meta.url)));`,
+      "function __spine_dependency(root, name) {",
+      "  let directory = root;",
+      "  for (;;) {",
+      '    const candidate = __spine_join(directory, "node_modules", name);',
+      '    if (__spine_exists(__spine_join(candidate, "package.json"))) return __spine_realpath(candidate);',
+      "    const parent = __spine_dirname(directory);",
+      "    if (parent === directory) throw new Error(`spine-proto: missing installed dependency ${name}`);",
+      "    directory = parent;",
+      "  }",
+      "}",
+    ];
+  }
+
+  /**
+   * Resolves native imports from the installed declaring package.
+   *
+   * @returns Synchronous Node hook source lines.
+   */
+  #resolutionCallback(): string[] {
+    return [
       "__spine_registerHooks({ resolve(specifier, context, nextResolve) {",
       '  if (!specifier.startsWith("spine-native:") || context.parentURL !== import.meta.url) {',
       "    return nextResolve(specifier, context);",
       "  }",
       "  const { chain, specifier: native } = JSON.parse(decodeURIComponent(specifier.slice(13)));",
-      "  let parentURL = import.meta.url;",
+      "  let directory = __spine_root;",
+      "  for (const name of chain) directory = __spine_dependency(directory, name);",
+      '  const parentURL = __spine_pathToFileURL(__spine_join(directory, "package.json")).href;',
       '  if (context.conditions.includes("require")) {',
-      "    for (const name of chain) {",
-      "      parentURL = __spine_pathToFileURL(__spine_createRequire(parentURL).resolve(name)).href;",
-      "    }",
       "    const path = __spine_createRequire(parentURL).resolve(native);",
       "    return { url: __spine_pathToFileURL(path).href, shortCircuit: true };",
-      "  }",
-      "  for (const name of chain) {",
-      "    parentURL = nextResolve(name, { ...context, parentURL }).url;",
       "  }",
       "  return nextResolve(native, { ...context, parentURL });",
       "} });",
       "",
-    ].join("\n");
+    ];
   }
 
   /**
@@ -337,10 +506,10 @@ export class ApplicationNodeLinker {
   }
 
   /**
-   * Reads the package metadata used for Node resolution.
+   * Reads the package name used for Core reachability.
    *
    * @param root Package directory.
-   * @returns Package name and module format.
+   * @returns Package metadata.
    */
   #readPackage(root: string): PackageManifest {
     return JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as PackageManifest;
@@ -394,7 +563,13 @@ export class ApplicationNodeLinker {
       const current = realpathSync(next);
       if (visited.has(current)) continue;
       visited.add(current);
-      if (this.#readPackage(current).name === "@spine-event-engine/core") cores.push(current);
+      const manifest = this.#readPackage(current);
+      if (
+        manifest.name === "@spine-event-engine/core" ||
+        manifest.imports?.["#spine-application-proto"] !== undefined
+      ) {
+        cores.push(current);
+      }
       for (const dependency of InstalledPackages.dependencies(current).values()) {
         const requesters = reverse.get(dependency) ?? new Set<string>();
         requesters.add(current);

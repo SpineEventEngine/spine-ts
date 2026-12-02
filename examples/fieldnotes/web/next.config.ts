@@ -16,7 +16,6 @@ import type { NextConfig } from "next";
 import { ApplicationCatalog } from "@spine-event-engine/proto-tools";
 
 const root = import.meta.dirname;
-ApplicationCatalog.generate(root);
 
 /**
  * Keeps callback query credentials out of development request logs.

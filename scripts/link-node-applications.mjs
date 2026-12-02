@@ -12,12 +12,10 @@
  * the License.
  */
 
-import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const cli = join(repositoryRoot, "packages/proto-tools/bin/spine-proto.mjs");
 
 /**
 
@@ -52,8 +50,11 @@ export const nodeApplications = Object.freeze([
  * Builds the maintained Node entry points with their generated application catalogs.
  *
  * @param packagePath Optional package path to link alone.
+ * @returns Completion after selected application packages are linked.
  */
-export function linkNodeApplications(packagePath) {
+export async function linkNodeApplications(packagePath) {
+  const { ApplicationNodeBuild } =
+    await import("../packages/proto-tools/dist/src/generation/application-node-build.js");
   const selected =
     packagePath === undefined
       ? nodeApplications
@@ -61,18 +62,13 @@ export function linkNodeApplications(packagePath) {
   if (selected.length === 0) throw new Error(`Unknown Node application package ${packagePath}`);
   for (const app of selected) {
     const root = join(repositoryRoot, app.packagePath);
-    for (const entry of app.entries) {
+    const entries = app.entries.map((entry) => {
       const basename = entry.slice(entry.lastIndexOf("/") + 1).replace(/\.(?:mts|ts|mjs)$/u, "");
-      const output = `dist/linked/${basename}.js`;
-      const result = spawnSync(process.execPath, [cli, "build", entry, output], {
-        cwd: root,
-        stdio: "inherit",
-      });
-      if (result.error !== undefined) throw result.error;
-      if (result.status !== 0) throw new Error(`Failed to link ${app.packagePath}/${entry}`);
-    }
+      return { entry, outfile: `dist/linked/${basename}.js` };
+    });
+    await ApplicationNodeBuild.build(root, entries);
   }
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  linkNodeApplications(process.argv[2]);
+  await linkNodeApplications(process.argv[2]);

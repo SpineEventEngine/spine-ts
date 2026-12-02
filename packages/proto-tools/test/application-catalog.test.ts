@@ -39,6 +39,7 @@ import {
 } from "../src/generation/application-catalog.js";
 import { ApplicationLocalProto } from "../src/generation/application-local-proto.js";
 import { ApplicationCatalogEmitter } from "../src/generation/application-catalog-emitter.js";
+import { ApplicationNodeBuild } from "../src/generation/application-node-build.js";
 
 const roots: string[] = [];
 
@@ -135,6 +136,53 @@ describe("application descriptor catalog", () => {
     expect(source).toContain("@example/public/generated/example/shared_pb.js");
     expect(source).toContain("@example/nested/generated/example/nested_pb.js");
     expect(source).not.toContain("@example/private-runtime/generated/example/shared_pb.js");
+  });
+
+  it.each([
+    "source traversal",
+    "generated traversal",
+    "source symlink",
+    "generated symlink",
+    "schema symlink",
+    "compiled schema symlink",
+  ])("rejects an installed mixed dependency with %s", (unsafe) => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-installed-path-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@example/mixed": "1.0.0" });
+    const dependency = join(root, "node_modules/@example/mixed");
+    packageAt(dependency, "@example/mixed");
+    sourceAt(dependency, "example/item.proto");
+    const outside = mkdtempSync(join(tmpdir(), "spine-catalog-outside-"));
+    roots.push(outside);
+    const config = {
+      formatVersion: 1,
+      mode: "application",
+      protoRoot: unsafe === "source traversal" ? "../outside" : "proto",
+      generatedRoot: unsafe === "generated traversal" ? "../outside" : "generated",
+    };
+    writeFileSync(join(dependency, "spine-proto.json"), JSON.stringify(config));
+    if (unsafe === "source symlink") {
+      rmSync(join(dependency, "proto"), { recursive: true });
+      symlinkSync(outside, join(dependency, "proto"), "dir");
+    } else if (unsafe === "generated symlink") {
+      rmSync(join(dependency, "generated"), { recursive: true });
+      symlinkSync(outside, join(dependency, "generated"), "dir");
+    } else if (unsafe === "schema symlink") {
+      const schema = join(dependency, "generated/example/item_pb.ts");
+      const target = join(outside, "item_pb.ts");
+      writeFileSync(target, "export const escaped = true;\n");
+      rmSync(schema);
+      symlinkSync(target, schema);
+    } else if (unsafe === "compiled schema symlink") {
+      const schema = join(dependency, "dist/generated/example/item_pb.js");
+      const target = join(outside, "item_pb.js");
+      mkdirSync(join(schema, ".."), { recursive: true });
+      writeFileSync(target, "export const escaped = true;\n");
+      symlinkSync(target, schema);
+    }
+    expect(() => {
+      ApplicationCatalog.generate(root);
+    }).toThrow(/application path must stay within|symbolic link in application path/u);
   });
 
   it("builds missing raw schemas and rejects conflicting public schemas", () => {
@@ -609,6 +657,53 @@ describe("application descriptor catalog", () => {
     );
     ApplicationCatalog.generate(root);
     expect(readFileSync(schema, "utf8")).not.toBe(first);
+  });
+
+  it("links two Node entries from one prepared application catalog", async () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-two-entries-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@bufbuild/protobuf": "2.12.1" });
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "@example/app",
+        type: "module",
+        dependencies: { "@bufbuild/protobuf": "2.12.1" },
+      }),
+    );
+    installProtobuf(root);
+    mkdirSync(join(root, "proto/example"), { recursive: true });
+    writeFileSync(
+      join(root, "proto/example/local.proto"),
+      [
+        'syntax = "proto3";',
+        "package example;",
+        "// A local message.",
+        "message Local {",
+        "  // Its label.",
+        "  string label = 1;",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const entries = ["first", "second"].map((name) => {
+      const entry = `${name}.ts`;
+      const outfile = `dist/linked/${name}.js`;
+      writeFileSync(
+        join(root, entry),
+        `import { files } from "./generated/application-proto.js";\nconsole.log("${name}:" + files.length);\n`,
+      );
+      return { entry, outfile };
+    });
+    await ApplicationNodeBuild.build(root, entries);
+    for (const [index, item] of entries.entries()) {
+      const result = spawnSync(process.execPath, [join(root, item.outfile)], {
+        encoding: "utf8",
+        env: { ...process.env, NODE_OPTIONS: "" },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trim()).toBe(`${index === 0 ? "first" : "second"}:1`);
+    }
   });
 
   it("rejects a linked nested local schema destination", () => {

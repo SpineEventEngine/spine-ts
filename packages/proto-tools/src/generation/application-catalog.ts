@@ -403,7 +403,9 @@ class CatalogInternals {
     manifest: { name?: string; exports?: unknown },
   ): void {
     const config = this.readConfig(root);
-    const sourceRoot = join(root, config?.protoRoot ?? "proto");
+    const sourceRoot = resolve(root, config?.protoRoot ?? "proto");
+    ApplicationPaths.assertContained(root, sourceRoot);
+    ApplicationPaths.assertContained(root, resolve(root, config?.generatedRoot ?? "generated"));
     if (!existsSync(sourceRoot)) return;
     if (manifest.name === undefined)
       throw new Error(`spine-proto: missing package name in ${root}`);
@@ -560,13 +562,20 @@ class CatalogInternals {
    * @returns Absolute schema module path.
    */
   resolveSchema(root: string, packageName: string, exported: string): string {
+    let resolved: string | undefined;
     try {
-      return createRequire(join(root, "package.json")).resolve(`${packageName}/${exported}`);
+      resolved = createRequire(join(root, "package.json")).resolve(`${packageName}/${exported}`);
     } catch {
-      const source = join(root, exported.replace(/\.js$/u, ".ts"));
-      if (existsSync(source)) return source;
-      throw new Error(`spine-proto: cannot resolve generated schema ${packageName}/${exported}`);
+      /* Fall back to an authored TypeScript schema before package compilation. */
     }
+    if (resolved !== undefined) {
+      ApplicationPaths.assertContained(root, resolved);
+      return resolved;
+    }
+    const source = join(root, exported.replace(/\.js$/u, ".ts"));
+    ApplicationPaths.assertContained(root, source);
+    if (existsSync(source)) return source;
+    throw new Error(`spine-proto: cannot resolve generated schema ${packageName}/${exported}`);
   }
 
   /**

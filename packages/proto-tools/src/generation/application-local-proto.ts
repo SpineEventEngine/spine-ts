@@ -383,7 +383,11 @@ class LocalProtoFiles {
     let selected: { path: string; schema: string | undefined; priority: number } | undefined;
     for (const root of roots) {
       const config = localProtoFiles.readConfig(root);
-      const source = join(root, config?.protoRoot ?? "proto", proto);
+      const sourceRoot = resolve(root, config?.protoRoot ?? "proto");
+      ApplicationPaths.assertContained(root, sourceRoot);
+      ApplicationPaths.assertContained(root, resolve(root, config?.generatedRoot ?? "generated"));
+      const source = resolve(sourceRoot, proto);
+      ApplicationPaths.assertContained(sourceRoot, source);
       if (!existsSync(source)) continue;
       const contribution = localProtoFiles.schema(root, proto, config);
       if (contribution === undefined) continue;
@@ -409,23 +413,8 @@ class LocalProtoFiles {
     proto: string,
     config: { generatedRoot?: string } | undefined,
   ): { schema: string; priority: number } | undefined {
-    const manifestPath = join(root, "spine-proto-manifest.json");
-    if (existsSync(manifestPath)) {
-      const manifest = ProtoManifest.read(root);
-      const exported = manifest.generatedExports[proto];
-      if (exported === undefined) return undefined;
-      try {
-        const schema = createRequire(join(root, "package.json")).resolve(
-          `${manifest.packageName}/${exported}`,
-        );
-        return { schema, priority: 2 };
-      } catch {
-        const schema = join(root, exported.replace(/\.js$/u, ".ts"));
-        if (!existsSync(schema))
-          throw new Error(`spine-proto: generated schema missing for ${proto}`);
-        return { schema, priority: 2 };
-      }
-    }
+    if (existsSync(join(root, "spine-proto-manifest.json")))
+      return this.manifestSchema(root, proto);
     const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
       exports?: unknown;
     };
@@ -437,6 +426,35 @@ class LocalProtoFiles {
       config !== undefined,
     );
     return schema === undefined ? undefined : { schema, priority: 1 };
+  }
+
+  /**
+   * Resolves a model manifest's published or authored schema file.
+   *
+   * @param root Installed model package directory.
+   * @param proto Canonical Proto import path.
+   * @returns Schema path and model contribution priority when present.
+   */
+  manifestSchema(root: string, proto: string): { schema: string; priority: number } | undefined {
+    const manifest = ProtoManifest.read(root);
+    const exported = manifest.generatedExports[proto];
+    if (exported === undefined) return undefined;
+    let resolved: string | undefined;
+    try {
+      resolved = createRequire(join(root, "package.json")).resolve(
+        `${manifest.packageName}/${exported}`,
+      );
+    } catch {
+      /* Use authored TypeScript before the package has compiled. */
+    }
+    if (resolved !== undefined) {
+      ApplicationPaths.assertContained(root, resolved);
+      return { schema: resolved, priority: 2 };
+    }
+    const schema = join(root, exported.replace(/\.js$/u, ".ts"));
+    ApplicationPaths.assertContained(root, schema);
+    if (!existsSync(schema)) throw new Error(`spine-proto: generated schema missing for ${proto}`);
+    return { schema, priority: 2 };
   }
 }
 

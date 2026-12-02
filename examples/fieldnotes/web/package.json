@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --webpack --hostname 127.0.0.1",
+    "dev": "spine-proto catalog && next dev --webpack --hostname 127.0.0.1",
     "start": "next start --hostname 127.0.0.1",
-    "typecheck": "node scripts/prepare-next-typecheck.mjs && next typegen && tsc --noEmit -p tsconfig.json",
+    "typecheck": "spine-proto catalog && node scripts/prepare-next-typecheck.mjs && next typegen && tsc --noEmit -p tsconfig.json",
     "build": "pnpm typecheck && next build --webpack",
     "test:browser": "playwright test -c test/browser/playwright.config.ts",
     "test:ingress": "node --test ../deploy/test/ingress.node.test.mjs"

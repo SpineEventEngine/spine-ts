@@ -13,11 +13,12 @@
  */
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 import { ProtoManifest } from "../index.js";
 import { InstalledPackages } from "./installed-packages.js";
 import { ProtoImports } from "./proto-imports.js";
+import { ApplicationPaths } from "./application-paths.js";
 
 /**
  * Resolves a dependency's Proto sources and published generated schemas during the build.
@@ -40,6 +41,7 @@ const DependencyProtoFiles = Object.freeze({
     exports: unknown,
     configured: boolean,
   ): string | undefined {
+    ApplicationPaths.assertContained(root, resolve(root, generatedRoot));
     const generated = join(generatedRoot, proto.replace(/\.proto$/u, "_pb.js")).replaceAll(
       sep,
       "/",
@@ -53,7 +55,10 @@ const DependencyProtoFiles = Object.freeze({
     const compiled = join(root, "dist", generated);
     const compiledInPlace = join(root, generated);
     const source = compiledInPlace.replace(/\.js$/u, ".ts");
-    return [compiled, compiledInPlace, source].find((candidate) => existsSync(candidate));
+    return [compiled, compiledInPlace, source].find((candidate) => {
+      ApplicationPaths.assertContained(root, candidate);
+      return existsSync(candidate);
+    });
   },
 
   /**
@@ -176,14 +181,10 @@ export class RawDependencySchemas {
     if (existsSync(join(root, "spine-proto-manifest.json"))) {
       for (const proto of ProtoManifest.read(root).protoFiles) this.published.add(proto);
     }
-    const configPath = join(root, "spine-proto.json");
-    const config = existsSync(configPath)
-      ? (JSON.parse(readFileSync(configPath, "utf8")) as {
-          protoRoot?: string;
-          generatedRoot?: string;
-        })
-      : undefined;
-    const directory = join(root, config?.protoRoot ?? "proto");
+    const config = this.config(root);
+    const directory = resolve(root, config?.protoRoot ?? "proto");
+    ApplicationPaths.assertContained(root, directory);
+    ApplicationPaths.assertContained(root, resolve(root, config?.generatedRoot ?? "generated"));
     if (!existsSync(directory)) return;
     const metadata = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
       exports?: unknown;
@@ -206,6 +207,22 @@ export class RawDependencySchemas {
       else
         this.candidates.set(proto, [...(this.candidates.get(proto) ?? []), join(directory, path)]);
     }
+  }
+
+  /**
+   * Reads configured Proto roots from an installed package.
+   *
+   * @param root Physical directory of one installed package.
+   * @returns Proto roots when the package declares them.
+   */
+  private config(root: string): { protoRoot?: string; generatedRoot?: string } | undefined {
+    const path = join(root, "spine-proto.json");
+    return existsSync(path)
+      ? (JSON.parse(readFileSync(path, "utf8")) as {
+          protoRoot?: string;
+          generatedRoot?: string;
+        })
+      : undefined;
   }
 
   /**

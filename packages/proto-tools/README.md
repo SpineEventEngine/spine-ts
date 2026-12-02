@@ -45,6 +45,14 @@ so importing a local schema and looking up that file in the catalog returns the
 same descriptor object. The compiled files can move with the installed
 application and its dependencies.
 
+Node linking keeps installed packages that do not use Core as native modules.
+Their `import.meta.url`, package assets, and CommonJS imports resolve from the
+installed package after deployment. The linked file records declared dependency
+names and the relative path back to the application package, so moving between
+pnpm nested and npm hoisted installations does not retain build-machine paths.
+Deploy the linked file inside the application package with its `package.json`
+and installed runtime dependencies.
+
 A package with `spine-proto.json` writes application-only catalog files under
 `application-generated/` and compiled files under `dist/application-generated/`.
 This keeps model and handler generation in `generated/` independent. The build
@@ -132,7 +140,10 @@ the command then writes the portable JavaScript modules last.
 `applicationProtoVitePlugin(packageRoot)` is available for custom Vite entry
 points. `applicationProtoAlias(packageRoot)` and
 `applicationProtoEsbuildPlugin(packageRoot)` expose the same binding for custom
-builds. Next.js Webpack configurations can assign
+builds. For Node builds with `outdir`, code splitting, or `write: false`, the
+plugin rewrites every affected emitted JavaScript module. Persist all
+`outputFiles` returned by esbuild when using `write: false`. Next.js Webpack
+configurations can assign
 `webpack: ApplicationCatalog.webpack(packageRoot)` after generating the catalog.
 
 `compose` follows declared model dependencies transitively. `handlers` creates
