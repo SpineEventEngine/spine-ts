@@ -34,6 +34,7 @@ import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
 import { ApplicationPaths } from "./application-paths.js";
 import { ProtoImports } from "./proto-imports.js";
 import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
+import { generatedSource } from "./generated-source-policy.js";
 
 /**
 
@@ -161,8 +162,8 @@ const LocalProtoGeneration = Object.freeze({
   /**
    * Builds model schemas through the generator's content comparison.
    *
-   * @param root Root value.
-   * @param config Config value.
+   * @param root Package containing authored model Proto files.
+   * @param config Configured source and generated directories.
    */
   generateModel(root: string, config: { protoRoot?: string; generatedRoot?: string }): void {
     const sourceRoot = join(root, config.protoRoot ?? "proto");
@@ -175,8 +176,8 @@ const LocalProtoGeneration = Object.freeze({
   /**
    * Collects local Proto sources and imported dependency sources.
    *
-   * @param protoRoot Protoroot value.
-   * @param local Local value.
+   * @param protoRoot Directory containing application Proto sources.
+   * @param local Canonical application Proto paths.
    * @param raw Unique raw dependency Proto sources.
    * @param rawGeneratedRoot Output directory for generated raw dependency schemas.
    * @param packages Installed package roots for dependency import resolution.
@@ -240,8 +241,8 @@ const LocalProtoGeneration = Object.freeze({
   /**
    * Copies selected Proto sources into a temporary Buf module.
    *
-   * @param staging Staging value.
-   * @param sources Sources value.
+   * @param staging Temporary Buf module directory.
+   * @param sources Selected Proto sources and published schemas.
    */
   stage(staging: string, sources: ReadonlyMap<string, ProtoSource>): void {
     for (const [proto, source] of sources) {
@@ -271,8 +272,8 @@ const LocalProtoGeneration = Object.freeze({
   /**
    * Executes Buf for the application-local Proto paths.
    *
-   * @param staging Staging value.
-   * @param local Local value.
+   * @param staging Temporary Buf module directory.
+   * @param local Canonical Proto paths to compile.
    */
   compile(staging: string, local: readonly string[]): void {
     const request = createRequire(import.meta.url);
@@ -293,10 +294,10 @@ const LocalProtoGeneration = Object.freeze({
    * Writes generated local schemas with installed dependency imports.
    *
    * @param root Application package directory.
-   * @param staging Staging value.
-   * @param generatedRoot Generatedroot value.
-   * @param local Local value.
-   * @param sources Sources value.
+   * @param staging Temporary Buf module directory.
+   * @param generatedRoot Destination for generated schema source.
+   * @param local Canonical Proto paths compiled in this module.
+   * @param sources Selected Proto sources and published dependency schemas.
    */
   publish(
     root: string,
@@ -329,21 +330,19 @@ const LocalProtoGeneration = Object.freeze({
           return `from ${JSON.stringify(path.startsWith(".") ? path : `./${path}`)}`;
         },
       );
-      writeFileSync(to, source);
+      writeFileSync(to, generatedSource(source, [proto]));
     }
   },
 });
 
 /**
-
  * Internal local Proto source discovery operations.
-
  */
 class LocalProtoFiles {
   /**
    * Reads optional Proto paths from one package.
    *
-   * @param root Root value.
+   * @param root Installed package directory.
    * @returns Parsed path configuration when present.
    */
   readConfig(
@@ -362,7 +361,7 @@ class LocalProtoFiles {
   /**
    * Lists Proto paths below one source directory.
    *
-   * @param root Root value.
+   * @param root Directory containing Proto sources.
    * @returns Canonical Proto paths in sorted order.
    */
   listProto(root: string): string[] {
@@ -372,8 +371,8 @@ class LocalProtoFiles {
   /**
    * Finds a canonical imported Proto source in installed packages.
    *
-   * @param roots Roots value.
-   * @param proto Proto value.
+   * @param roots Installed package directories in selection order.
+   * @param proto Canonical imported Proto path.
    * @returns Selected source and schema when present.
    */
   findSource(
@@ -381,6 +380,7 @@ class LocalProtoFiles {
     proto: string,
   ): { path: string; schema: string | undefined } | undefined {
     let selected: { path: string; schema: string | undefined; priority: number } | undefined;
+    let selectedRoot: string | undefined;
     for (const root of roots) {
       const config = localProtoFiles.readConfig(root);
       const sourceRoot = resolve(root, config?.protoRoot ?? "proto");
@@ -392,19 +392,54 @@ class LocalProtoFiles {
       const contribution = localProtoFiles.schema(root, proto, config);
       if (contribution === undefined) continue;
       const { schema, priority } = contribution;
-      if (selected === undefined || priority > selected.priority)
+      if (selected === undefined || priority > selected.priority) {
         selected = { path: source, schema, priority };
-      else if (priority === selected.priority && source !== selected.path)
+        selectedRoot = root;
+      } else if (
+        priority === selected.priority &&
+        source !== selected.path &&
+        !this.samePublishedSource(root, selectedRoot, source, selected.path)
+      )
         throw new Error(`spine-proto: Proto path ${proto} is provided by multiple packages`);
     }
     return selected;
   }
 
   /**
+   * Checks for identical installed copies of one published package.
+   *
+   * @param root Current package directory.
+   * @param selectedRoot Previously selected package directory.
+   * @param source Current authored Proto file.
+   * @param selected Previously selected authored Proto file.
+   * @returns Whether both files represent one package version and Proto definition.
+   */
+  samePublishedSource(
+    root: string,
+    selectedRoot: string | undefined,
+    source: string,
+    selected: string,
+  ): boolean {
+    if (selectedRoot === undefined) return false;
+    const identity = (path: string): { name: string; version: string } =>
+      JSON.parse(readFileSync(join(path, "package.json"), "utf8")) as {
+        name: string;
+        version: string;
+      };
+    const current = identity(root);
+    const previous = identity(selectedRoot);
+    return (
+      current.name === previous.name &&
+      current.version === previous.version &&
+      readFileSync(source).equals(readFileSync(selected))
+    );
+  }
+
+  /**
    * Resolves one installed package schema for an imported Proto file.
    *
-   * @param root Root value.
-   * @param proto Proto value.
+   * @param root Installed package directory.
+   * @param proto Canonical imported Proto path.
    * @param config Installed package Proto configuration, when present.
    * @returns Schema path and contribution priority when present.
    */

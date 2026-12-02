@@ -12,7 +12,8 @@
  * the License.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -62,5 +63,40 @@ it("includes installed optional and peer models while allowing absent optional p
     expect(() => InstalledPackages.roots(app)).toThrow("cannot resolve dependency receipt");
   } finally {
     rmSync(app, { recursive: true, force: true });
+  }
+});
+
+it("resolves declared packages from physical links rather than NODE_PATH", () => {
+  const root = mkdtempSync(join(tmpdir(), "spine-physical-dependencies-"));
+  try {
+    const app = join(root, "app");
+    const global = join(root, "global");
+    const packageRoot = join(global, "global-only");
+    mkdirSync(app, { recursive: true });
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(app, "package.json"), JSON.stringify({ name: "app" }));
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ name: "global-only" }));
+    writeFileSync(join(packageRoot, "index.js"), "module.exports = true;\n");
+    const module = new URL("../dist/src/generation/installed-packages.js", import.meta.url).href;
+    const script = [
+      'import { createRequire } from "node:module";',
+      `import { InstalledPackages } from ${JSON.stringify(module)};`,
+      `const request = createRequire(${JSON.stringify(join(app, "package.json"))});`,
+      'if (!request.resolve("global-only")) throw new Error("NODE_PATH fixture is unavailable");',
+      `console.log(InstalledPackages.resolve(${JSON.stringify(app)}, "global-only") ?? "absent");`,
+    ].join("\n");
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_PATH: global },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe("absent");
+    mkdirSync(join(app, "node_modules"));
+    symlinkSync(packageRoot, join(app, "node_modules/global-only"), "dir");
+    expect(InstalledPackages.resolve(app, "global-only")).toBe(
+      join(app, "node_modules/global-only"),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

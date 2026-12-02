@@ -13,7 +13,6 @@
  */
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 
 /**
@@ -87,7 +86,7 @@ export const InstalledPackages: Readonly<{
   },
 
   /**
-   * Resolves a package from its requester, including parent and pnpm layouts.
+   * Resolves a package from installed node_modules links, including pnpm layouts.
    *
    * @param requester Directory containing the requesting package manifest.
    * @param name Declared dependency name.
@@ -99,22 +98,6 @@ export const InstalledPackages: Readonly<{
       const candidate = join(parent, "node_modules", name);
       if (existsSync(join(candidate, "package.json"))) return candidate;
       parent = dirname(parent);
-    }
-    const request = createRequire(join(requester, "package.json"));
-    for (const subpath of ["/spine-proto-manifest.json", "/package.json", ""]) {
-      try {
-        let directory = dirname(request.resolve(`${name}${subpath}`));
-        while (directory !== dirname(directory)) {
-          const path = join(directory, "package.json");
-          if (existsSync(path)) {
-            const manifest = JSON.parse(readFileSync(path, "utf8")) as { name?: string };
-            if (manifest.name === name) return directory;
-          }
-          directory = dirname(directory);
-        }
-      } catch {
-        /* Try the dependency's next public export. */
-      }
     }
     return undefined;
   },

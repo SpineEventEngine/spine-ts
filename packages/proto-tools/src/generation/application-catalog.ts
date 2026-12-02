@@ -28,9 +28,7 @@ import { generatedSource } from "./generated-source-policy.js";
 import { mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
 
 /**
-
  * Options for application catalog generation.
-
  */
 export interface ApplicationCatalogOptions {
   /**
@@ -39,16 +37,12 @@ export interface ApplicationCatalogOptions {
   readonly protoRoot?: string;
 
   /**
-
    * Generated schema directory, relative to the application package.
-
    */
   readonly generatedRoot?: string;
 
   /**
-
    * Catalog source path, relative to the application package.
-
    */
   readonly catalogOutput?: string;
 }
@@ -232,9 +226,7 @@ export const ApplicationCatalog: Readonly<{
 });
 
 /**
-
  * Schema selections and their canonical Proto path priorities.
-
  */
 interface CatalogState {
   /**
@@ -248,31 +240,23 @@ interface CatalogState {
   readonly snapshot: ApplicationBuildSnapshot;
 
   /**
-
    * Selected generated modules.
-
    */
   readonly modules: Map<string, string>;
 
   /**
-
    * Selected module paths by canonical Proto path.
-
    */
   readonly protoNames: Map<string, string>;
 
   /**
-
    * Selection priority by canonical Proto path.
-
    */
   readonly priorities: Map<string, number>;
 }
 
 /**
-
  * Internal catalog path, package, and schema operations.
-
  */
 class CatalogInternals {
   /**
@@ -491,8 +475,8 @@ class CatalogInternals {
   /**
    * Checks that a configured path stays inside the package.
    *
-   * @param path Path value.
-   * @param label Label value.
+   * @param path Configured package-relative path.
+   * @param label Configuration field used in an error message.
    */
   assertPackagePath(path: string, label: string): void {
     if (
@@ -506,8 +490,8 @@ class CatalogInternals {
   /**
    * Rejects links along an application-relative path.
    *
-   * @param root Root value.
-   * @param path Path value.
+   * @param root Application package directory.
+   * @param path Application-relative path to check.
    */
   assertNoSymlinkPath(root: string, path: string): void {
     ApplicationPaths.assertContained(root, join(root, path));
@@ -516,7 +500,7 @@ class CatalogInternals {
   /**
    * Reads optional Proto paths from an installed package.
    *
-   * @param root Root value.
+   * @param root Installed package directory.
    * @returns Parsed configuration when present.
    */
   readConfig(root: string): ApplicationCatalogOptions | undefined {
@@ -536,7 +520,7 @@ class CatalogInternals {
   /**
    * Reads an installed package manifest.
    *
-   * @param root Root value.
+   * @param root Installed package directory.
    * @returns Parsed package metadata.
    */
   readPackage(root: string): {
@@ -556,9 +540,9 @@ class CatalogInternals {
   /**
    * Resolves a model manifest schema export.
    *
-   * @param root Root value.
-   * @param packageName Packagename value.
-   * @param exported Exported value.
+   * @param root Installed model package directory.
+   * @param packageName Published model package name.
+   * @param exported Exported generated schema subpath.
    * @returns Absolute schema module path.
    */
   resolveSchema(root: string, packageName: string, exported: string): string {
@@ -581,13 +565,13 @@ class CatalogInternals {
   /**
    * Records a schema while checking canonical Proto path conflicts.
    *
-   * @param modules Modules value.
-   * @param protoNames Protonames value.
-   * @param priorities Priorities value.
-   * @param proto Proto value.
-   * @param module Module value.
-   * @param packageName Packagename value.
-   * @param priority Priority value.
+   * @param modules Selected generated schema modules.
+   * @param protoNames Selected module path by canonical Proto path.
+   * @param priorities Selection priority by canonical Proto path.
+   * @param proto Canonical Proto import path.
+   * @param module Physical generated schema module path.
+   * @param packageName Published package name or local contribution label.
+   * @param priority Schema contribution precedence.
    */
   addModule(
     modules: Map<string, string>,
@@ -602,8 +586,17 @@ class CatalogInternals {
     if (existing !== undefined && existing !== module) {
       const previousPriority = priorities.get(proto) ?? 0;
       if (priority < previousPriority) return;
-      if (priority === previousPriority)
+      if (priority === previousPriority) {
+        const published = modules.get(`${packageName}:${proto}`);
+        if (
+          published === existing &&
+          existsSync(existing) &&
+          existsSync(module) &&
+          readFileSync(existing).equals(readFileSync(module))
+        )
+          return;
         throw new Error(`spine-proto: Proto path ${proto} is provided by multiple packages`);
+      }
       for (const [key, specifier] of modules) if (specifier === existing) modules.delete(key);
     }
     protoNames.set(proto, module);

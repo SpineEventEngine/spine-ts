@@ -238,6 +238,9 @@ describe("application descriptor catalog", () => {
       writeFileSync(
         join(dependency, `proto/${name}.proto`),
         [
+          ...(name === "first"
+            ? ["// Copyright 2024 Upstream Authors", "// Licensed under Apache-2.0"]
+            : []),
           'syntax = "proto2";',
           `package ${name};`,
           'import "google/protobuf/descriptor.proto";',
@@ -254,6 +257,49 @@ describe("application descriptor catalog", () => {
     const catalog = readFileSync(join(root, "generated/application-proto.ts"), "utf8");
     expect(catalog).toContain("dependency-proto/first_pb.js");
     expect(catalog).toContain("dependency-proto/second_pb.js");
+    const raw = readFileSync(join(root, "generated/dependency-proto/first_pb.ts"), "utf8");
+    expect(raw).toContain("Source Proto: first.proto");
+    expect(raw).not.toMatch(/copyright|licensed under/iu);
+  });
+
+  it("reuses identical nested installs of one published Proto package", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-nested-copy-"));
+    roots.push(root);
+    packageAt(root, "@example/app", {
+      "@example/common": "1.0.0",
+      "@example/bridge": "1.0.0",
+    });
+    const bridge = join(root, "node_modules/@example/bridge");
+    packageAt(bridge, "@example/bridge", { "@example/common": "1.0.0" });
+    const copies = [
+      join(root, "node_modules/@example/common"),
+      join(bridge, "node_modules/@example/common"),
+    ];
+    for (const copy of copies) {
+      packageAt(copy, "@example/common");
+      sourceAt(copy, "example/common.proto");
+    }
+    mkdirSync(join(root, "proto/example"), { recursive: true });
+    writeFileSync(
+      join(root, "proto/example/app.proto"),
+      [
+        'syntax = "proto3";',
+        'import "example/common.proto";',
+        "package example;",
+        "message App {}",
+        "",
+      ].join("\n"),
+    );
+    ApplicationLocalProto.generate(root);
+    expect(existsSync(join(root, "generated/example/app_pb.ts"))).toBe(true);
+    ApplicationCatalog.generate(root);
+    writeFileSync(
+      join(bridge, "node_modules/@example/common/proto/example/common.proto"),
+      'syntax = "proto2";\n',
+    );
+    expect(() => {
+      ApplicationLocalProto.generate(root);
+    }).toThrow("Proto path example/common.proto is provided by multiple packages");
   });
 
   it("maps the same generated source for Vite and esbuild", () => {
@@ -851,21 +897,21 @@ describe("application descriptor catalog", () => {
   it("links an independent Node entry to the generated catalog", async () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-build-"));
     roots.push(root);
-    packageAt(root, "@example/standalone", {
-      "@example/runtime": "1.0.0",
-      "@bufbuild/protobuf": "2.12.1",
-    });
+    packageAt(root, "@example/standalone", { "@example/runtime": "1.0.0" });
     writeFileSync(
       join(root, "package.json"),
       JSON.stringify({
         name: "@example/standalone",
         version: "1.0.0",
         type: "module",
-        dependencies: { "@example/runtime": "1.0.0", "@bufbuild/protobuf": "2.12.1" },
+        dependencies: { "@example/runtime": "1.0.0" },
       }),
     );
-    installProtobuf(root);
-    sourceAt(root, "example/local.proto");
+    mkdirSync(join(root, "generated"), { recursive: true });
+    writeFileSync(
+      join(root, "generated/application-proto.ts"),
+      'export const files = [{ kind: "file" }];\n',
+    );
     const runtime = join(root, "node_modules/@example/runtime");
     packageAt(runtime, "@example/runtime");
     writeFileSync(
@@ -886,7 +932,6 @@ describe("application descriptor catalog", () => {
       join(root, "main.ts"),
       'import { kinds } from "@example/runtime";\nconsole.log(kinds.join(","));\n',
     );
-    ApplicationCatalog.generate(root);
     await build({
       absWorkingDir: root,
       entryPoints: ["main.ts"],

@@ -57,6 +57,8 @@ export class ApplicationNodeLinker {
 
   #coreUsers: Set<string> | undefined;
 
+  #chains: Map<string, string[]> | undefined;
+
   #nativeImports = false;
 
   #applicationRoot: string | undefined;
@@ -93,6 +95,8 @@ export class ApplicationNodeLinker {
    */
   #setup(build: PluginBuild): void {
     this.#nativeImports = false;
+    this.#coreUsers = undefined;
+    this.#chains = undefined;
     const root = realpathSync(build.initialOptions.absWorkingDir ?? this.#packageRoot);
     this.#applicationRoot = realpathSync(this.#packageRoot);
     build.onResolve({ filter: /^#spine-application-proto$/ }, () => ({ path: this.#catalogPath }));
@@ -158,21 +162,8 @@ export class ApplicationNodeLinker {
    * @returns Dependency names that reach the importer.
    */
   #dependencyChain(target: string): string[] {
-    const root = this.#applicationRoot;
-    if (root === undefined) throw new Error("spine-proto: Node linker has no application root");
-    const destination = realpathSync(target);
-    const visited = new Set<string>();
-    const pending: { directory: string; chain: string[] }[] = [{ directory: root, chain: [] }];
-    while (pending.length > 0) {
-      const next = pending.shift();
-      if (next === undefined) break;
-      if (next.directory === destination) return next.chain;
-      if (visited.has(next.directory)) continue;
-      visited.add(next.directory);
-      for (const [name, directory] of InstalledPackages.dependencies(next.directory)) {
-        pending.push({ directory, chain: [...next.chain, name] });
-      }
-    }
+    const chain = this.#chains?.get(realpathSync(target));
+    if (chain !== undefined) return chain;
     throw new Error(`spine-proto: native package ${target} is not a declared dependency`);
   }
 
@@ -433,7 +424,11 @@ export class ApplicationNodeLinker {
   #resolutionHook(output: string): string {
     const root = this.#applicationRoot;
     if (root === undefined) throw new Error("spine-proto: Node linker has no application root");
-    const fromOutput = relative(dirname(output), root).replaceAll(sep, "/");
+    const directory = dirname(output);
+    let existing = directory;
+    while (!existsSync(existing)) existing = dirname(existing);
+    const physical = resolve(realpathSync(existing), relative(existing, directory));
+    const fromOutput = relative(physical, root).replaceAll(sep, "/");
     const manifest = `${fromOutput === "" ? "." : fromOutput}/package.json`;
     return [...this.#resolutionImports(manifest), ...this.#resolutionCallback()].join("\n");
   }
@@ -532,7 +527,8 @@ export class ApplicationNodeLinker {
    * @returns Every package whose dependency chain reaches Core.
    */
   #coreReachability(): Set<string> {
-    const { reverse, cores } = this.#dependencyGraph();
+    const { reverse, cores, chains } = this.#dependencyGraph();
+    this.#chains = chains;
     const users = new Set(cores);
     const pending = [...cores];
     while (pending.length > 0) {
@@ -550,17 +546,20 @@ export class ApplicationNodeLinker {
   /**
    * Collects installed dependency edges, including cycles, and Core package roots.
    *
-   * @returns Reverse dependency edges and Core roots.
+   * @returns Reverse dependency edges, Core roots, and portable package chains.
    */
-  #dependencyGraph(): { reverse: Map<string, Set<string>>; cores: string[] } {
+  #dependencyGraph(): {
+    reverse: Map<string, Set<string>>;
+    cores: string[];
+    chains: Map<string, string[]>;
+  } {
     const reverse = new Map<string, Set<string>>();
     const cores: string[] = [];
     const visited = new Set<string>();
-    const pending = [realpathSync(this.#packageRoot)];
-    while (pending.length > 0) {
-      const next = pending.pop();
-      if (next === undefined) break;
-      const current = realpathSync(next);
+    const root = realpathSync(this.#packageRoot);
+    const chains = new Map<string, string[]>([[root, []]]);
+    const pending = [root];
+    for (const current of pending) {
       if (visited.has(current)) continue;
       visited.add(current);
       const manifest = this.#readPackage(current);
@@ -570,13 +569,14 @@ export class ApplicationNodeLinker {
       ) {
         cores.push(current);
       }
-      for (const dependency of InstalledPackages.dependencies(current).values()) {
+      for (const [name, dependency] of InstalledPackages.dependencies(current)) {
         const requesters = reverse.get(dependency) ?? new Set<string>();
         requesters.add(current);
         reverse.set(dependency, requesters);
+        if (!chains.has(dependency)) chains.set(dependency, [...(chains.get(current) ?? []), name]);
         pending.push(dependency);
       }
     }
-    return { reverse, cores };
+    return { reverse, cores, chains };
   }
 }
