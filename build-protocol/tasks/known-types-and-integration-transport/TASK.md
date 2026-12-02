@@ -10,3 +10,15 @@ High-risk shared build, public API and runtime correction based on the subscript
 - Run two sequential fresh gpt-6.2-astra/high reviews, general and critic passes each, then release verification. Keep review transcripts outside Git.
 
 The orchestrator uses the Desktop surface with explicit model and reasoning dispatch. Architecture uses gpt-6-astra/high. Implementation uses gpt-6-sol/medium in disjoint responsibilities. Review uses the human-requested gpt-6.2-astra/high.
+
+## Result
+
+The Node and browser builds link `KnownTypes` to the application's installed
+Proto files. The in-memory integration transport acknowledges a queued message
+and waits for accepted receiver work at shutdown. The mixed subscription test
+cancels the subscription through the service before trying to activate it again.
+
+Both independent review rounds are complete. `pnpm verify:release` passed on
+2026-12-02 with 90.01% branch coverage. The packed Node application passed
+after relocation, Chromium resolved a transitive model on first use, and all
+11 local image checks passed.
