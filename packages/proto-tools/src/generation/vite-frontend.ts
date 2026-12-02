@@ -71,16 +71,14 @@ export const ApplicationVite: Readonly<{
 });
 
 /**
-
- * Internal Vite configuration and process operations.
-
+ * Starts Vite or Vitest with the application catalog and the project configuration.
  */
 class ViteCommand {
   /**
    * Creates a temporary wrapper around the application Vite config.
    *
-   * @param root Root value.
-   * @param config Config value.
+   * @param root Directory containing the application package.json.
+   * @param config Path to the application configuration file.
    * @returns Temporary wrapper path.
    */
   wrapper(root: string, config: string | undefined): string {
@@ -111,10 +109,10 @@ class ViteCommand {
   /**
    * Starts the installed Vite or Vitest command and forwards stop signals.
    *
-   * @param root Root value.
-   * @param command Command value.
-   * @param wrapper Wrapper value.
-   * @param forwarded Forwarded value.
+   * @param root Directory containing the application package.json.
+   * @param command Selects the development server, production build, or test run.
+   * @param wrapper Generated configuration that adds the application catalog plugin.
+   * @param forwarded Remaining arguments for Vite or Vitest.
    * @returns Nothing after the child exits successfully.
    */
   async launch(
@@ -172,7 +170,7 @@ class ViteCommand {
   /**
    * Removes an explicit config option from forwarded CLI arguments.
    *
-   * @param arguments_ Arguments  value.
+   * @param arguments_ Mutable arguments forwarded to the tool after removing its config option.
    * @returns Selected config path when supplied.
    */
   takeConfig(arguments_: string[]): string | undefined {
@@ -195,8 +193,8 @@ class ViteCommand {
   /**
    * Finds the conventional Vite or Vitest config.
    *
-   * @param root Root value.
-   * @param command Command value.
+   * @param root Directory containing the application package.json.
+   * @param command Selects the development server, production build, or test run.
    * @returns Existing config path when present.
    */
   defaultConfig(root: string, command: "dev" | "build" | "test"): string | undefined {
@@ -211,8 +209,8 @@ class ViteCommand {
   /**
    * Creates a relative module import for the config wrapper.
    *
-   * @param root Root value.
-   * @param config Config value.
+   * @param root Directory containing the application package.json.
+   * @param config Path to the application configuration file.
    * @returns Relative import specifier.
    */
   modulePath(root: string, config: string): string {
@@ -223,8 +221,8 @@ class ViteCommand {
   /**
    * Finds an installed Vite or Vitest CLI executable.
    *
-   * @param root Root value.
-   * @param name Name value.
+   * @param root Directory containing the application package.json.
+   * @param name Tool whose package declares the command-line executable.
    * @returns Absolute CLI executable path.
    */
   packageExecutable(root: string, name: "vite" | "vitest"): string {

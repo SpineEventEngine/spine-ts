@@ -27,8 +27,6 @@ export const HandlerGeneration: Readonly<{
    */
   generate(applicationRoot: string): void;
 }> = Object.freeze({
-  // prettier-ignore
-
   /**
    * Generates an application's conventional handler registry from its TypeScript project.
    *
@@ -55,15 +53,13 @@ export const HandlerGeneration: Readonly<{
 });
 
 /**
-
- * Handler metadata Proto source discovery.
-
+ * Finds the Proto file names recorded in generated handler metadata.
  */
 class HandlerSources {
   /**
    * Collects local and installed model Proto paths for handler metadata.
    *
-   * @param applicationRoot Applicationroot value.
+   * @param applicationRoot Directory containing the application package.json.
    * @returns Canonical Proto paths in sorted order.
    */
   collect(applicationRoot: string): string[] {
@@ -91,8 +87,8 @@ class HandlerSources {
   /**
    * Reads Proto paths from an installed model package.
    *
-   * @param applicationRoot Applicationroot value.
-   * @param modelPackage Modelpackage value.
+   * @param applicationRoot Directory containing the application package.json.
+   * @param modelPackage Installed model package name as declared in the application.
    * @returns Canonical Proto paths supplied by the model.
    */
   modelProtoFiles(applicationRoot: string, modelPackage: string): readonly string[] {
@@ -110,7 +106,7 @@ class HandlerSources {
   /**
    * Lists local Proto paths for handler metadata provenance.
    *
-   * @param root Root value.
+   * @param root Directory containing the application’s local Proto sources.
    * @returns Canonical local Proto paths.
    */
   localProtoFiles(root: string): string[] {
