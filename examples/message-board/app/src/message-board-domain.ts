@@ -176,7 +176,7 @@ export class MessageBoardApplication {
   ): Promise<RunningServer> {
     const environment = this.#environment(facilities, deliveryStrategy);
     const composed = await this.create(environment, options, registryFactory);
-    return this.#startNative(composed);
+    return composed.server.start();
   }
 
   /**

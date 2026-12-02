@@ -16,7 +16,8 @@ const datastoreEmulator = "google/cloud-sdk:578.0.0-emulators";
 test("local image builds regenerate application output before packing it", () => {
   const builder = readFileSync(new URL("build-local-images.mjs", containerRoot), "utf8");
   assert.match(builder, /phase\("build Message Board application"\)/u);
-  assert.match(builder, /\["typecheck:build"\]/u);
+  assert.match(builder, /\["proto:generate"\]/u);
+  assert.match(builder, /"scripts\/link-node-applications\.mjs", "examples\/message-board\/app"/u);
   assert.ok(
     builder.indexOf('phase("build Message Board application")') <
       builder.indexOf('phase("pack local artifacts")'),

@@ -78,7 +78,11 @@ try {
   if (targetPlan !== undefined) targetPlan.build();
   else {
     phase("build Message Board application");
-    run("pnpm", ["typecheck:build"]);
+    run("pnpm", ["proto:generate"]);
+    run("pnpm", ["exec", "tsc", "-b", ...fullPackages, "packages/proto-tools"]);
+    run("pnpm", ["--dir", "packages/proto-tools", "run", "copy:runtime"]);
+    run("node", ["scripts/normalize-generated-declarations.mjs"]);
+    run("node", ["scripts/link-node-applications.mjs", "examples/message-board/app"]);
     phase("build stock browser UI");
     run("pnpm", ["--dir", "examples/message-board/web", "build"], {
       VITE_MESSAGE_BOARD_GATEWAY_URL: "http://localhost:18080",
