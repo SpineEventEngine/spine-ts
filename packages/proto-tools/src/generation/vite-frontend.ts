@@ -202,7 +202,7 @@ class ViteCommand {
   defaultConfig(root: string, command: "dev" | "build" | "test"): string | undefined {
     const prefixes = command === "test" ? ["vitest", "vite"] : ["vite"];
     for (const prefix of prefixes)
-      for (const extension of ["ts", "mts", "js", "mjs"])
+      for (const extension of ["js", "mjs", "ts", "cjs", "mts", "cts"])
         if (existsSync(join(root, `${prefix}.config.${extension}`)))
           return join(root, `${prefix}.config.${extension}`);
     return undefined;

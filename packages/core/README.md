@@ -101,11 +101,9 @@ const userId = create(UserIdSchema, { value: "ava" });
 Validate.check(UserIdSchema, userId);
 ```
 
-Use `Validate.message()` when the caller needs the returned violations instead
-of an exception. Pass the application's `TypeRegistryLookup` as the third
-argument only to override the registry assembled from generated Proto modules
-registered in the process. Annotated `Any` fields use that module inventory by
-default. Known malformed payloads and missing members
+Use `Validate.message(schema, message)` to read the violations. It looks up the
+payload of each annotated `Any` field in the application's `KnownTypes` catalog.
+Malformed bytes for a known type and missing members
 of required collections become sanitized violations. Validator failures throw
 a technical error.
 Selected oneof members on recursive `(validate)` edges receive declared

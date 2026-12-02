@@ -20,14 +20,16 @@ import { describe, expect, it } from "vitest";
 const CompiledBoardProcess = Object.freeze({
   start(webPort?: number): Promise<{ child: ChildProcess; port: number }> {
     return new Promise((resolve, reject) => {
+      const environment = { ...process.env };
+      delete environment.NODE_OPTIONS;
       const child = spawn(
         process.execPath,
-        ["examples/message-board/app/dist/src/local-application-server.js"],
+        ["examples/message-board/app/dist/linked/local-application-server.js"],
         {
           cwd: process.cwd(),
           stdio: ["ignore", "pipe", "pipe"],
           env: {
-            ...process.env,
+            ...environment,
             MESSAGE_BOARD_LOCAL_PORT: "0",
             ...(webPort === undefined ? {} : { MESSAGE_BOARD_WEB_PORT: String(webPort) }),
           },

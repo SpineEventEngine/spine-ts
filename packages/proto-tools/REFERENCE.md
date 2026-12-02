@@ -129,10 +129,11 @@ names in TypeScript source.
 
 ## Application configuration
 
-`ApplicationConfig` requires `formatVersion: 1`, `mode: "application"`, direct
-`modelPackages`, and a safe source `registryOutput`. `compose` resolves direct
-manifests transitively and writes one registry source. A direct model module is
-sufficient because `TypeRegistry.from()` follows declared dependencies.
+`spine-proto build` and `spine-proto catalog` discover application models from
+installed dependencies. If you supply an application `spine-proto.json`, set
+`formatVersion` to `1` and `mode` to `"application"`. The optional
+`modelPackages` and `registryOutput` settings serve the separate `compose`
+command. To run `compose`, specify its output path in `registryOutput`.
 
 `handlers` must run after a decorated handler or its generated command, event,
 or state types change. Compile the generated registry with the application.

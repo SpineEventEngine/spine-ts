@@ -108,6 +108,16 @@ describe("ApplicationVite.run", () => {
     expect(existsSync(wrapper)).toBe(false);
   });
 
+  it.each(["cjs", "cts"])("loads a conventional vite.config.%s", async (extension) => {
+    const name = `vite.config.${extension}`;
+    writeFileSync(join(root, name), "module.exports = {};\n");
+    const child = childProcess();
+    const running = ApplicationVite.run(root, "build", []);
+    expect(readFileSync(wrapperPath(), "utf8")).toContain(name);
+    child.emit("exit", 0, null);
+    await running;
+  });
+
   it("uses an explicit config for build and strips its selector from forwarded arguments", async () => {
     mkdirSync(join(root, "config"));
     writeFileSync(join(root, "config/custom.mts"), "export default {};\n");

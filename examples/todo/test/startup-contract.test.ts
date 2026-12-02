@@ -85,7 +85,7 @@ describe("MessageBoard app manifest", () => {
     expect(manifest.devDependencies?.["@spine-event-engine/proto-tools"]).toBe(
       rootManifest.version,
     );
-    expect(manifest.scripts.start).toBe("node dist/src/local-application-server.js");
+    expect(manifest.scripts.start).toBe("node dist/linked/local-application-server.js");
   });
 
   it("makes the MessageBoard web start command own workspace preparation", async () => {
