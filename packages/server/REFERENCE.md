@@ -199,11 +199,12 @@ return `false` from `takesEventsOfOtherContexts()` for local-only intake. The
 broker suppresses publication of Events received over the transport and ignores self-origin and
 paired System Context frames. It adds no hop count, origin ledger, Inbox,
 retry, replay, deduplication, cursor, fencing, or election.
-Transport acknowledgement does not wait for the receiving Event handler to
-finish. The receiving broker tracks admitted work and drains it on close; a
-handler failure is logged and reported during broker close. A local
-`EventBus.post()` completes after local dispatch and transport acceptance, even
-when another Bounded Context is still handling the Event.
+In-memory transport publication completes after the Event frame enters its
+channel queue. A local `EventBus.post()` can therefore complete while another
+Bounded Context still processes the imported Event. Publisher and subscriber
+close wait for their accepted frames. A receiver failure surfaces through the
+transport close result, and Bounded Context shutdown drains those frames before
+closing its Event Bus.
 
 An Entity state subscription advertises its state type. State updates travel as
 `EntityStateChanged` Events on state-type channels and enter the consumer's
@@ -277,15 +278,13 @@ import {
   EnvironmentType,
   ServerEnvironment,
 } from "@spine-event-engine/server";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import type { StorageFactory } from "@spine-event-engine/storage";
 
 declare const storageFactory: StorageFactory;
-declare const typeRegistry: TypeRegistryLookup;
 
 const environment = ServerEnvironment.newBuilder()
   .under(EnvironmentType.Production, (configuration) => {
-    configuration.use({ storageFactory, typeRegistry });
+    configuration.use({ storageFactory });
   })
   .build();
 const application = await Application.newBuilder()
@@ -295,9 +294,7 @@ const application = await Application.newBuilder()
 await application.close();
 ```
 
-Separate `use()` calls preserve earlier settings for that profile. For example,
-`configuration.use({ storageFactory })` followed by
-`configuration.use({ typeRegistry })` keeps both settings. Repeating a setting
+Separate `use()` calls preserve earlier settings for that profile. Repeating a setting
 replaces its earlier value. The builder captures each supplied settings object;
 changing that object later does not reconfigure the environment. Configuration
 after `build()` is rejected, including through a saved configurator. Configuration
@@ -313,8 +310,8 @@ There is no separate public setup call.
 
 `storageFactory` supplies domain storage and the default tenant index.
 `integrationChannelFactory` supplies private integration channels. Both default to
-memory implementations, including in Production. Production still requires a
-complete generated `typeRegistry`; Local can fall back to the core registry.
+memory implementations, including in Production. `KnownTypes` resolves application
+schemas from the generated build catalog in every environment profile.
 Other settings configure Delivery ports and strategy, logging, subscription queue
 capacity, and a default AI registry. There is no placeholder tracing setting.
 
@@ -1670,8 +1667,8 @@ wildcard origin.
 Supplying `browser.backend.baseUrl` selects standalone mode. It is one canonical
 HTTP(S) origin for a Spine TS or JVM backend; the gateway never closes
 that backend. Every standalone mode, including local development and tests,
-requires explicit subscription bindings; production additionally requires an
-application type registry and named durable bindings. `ResolveContext` stays in the gateway;
+requires explicit subscription bindings; production additionally requires
+named durable bindings. `ResolveContext` stays in the gateway;
 Post, Read, Subscribe, Activate, and Cancel use the same authenticated policy,
 context-replacement, and native descriptors before reaching the backend.
 

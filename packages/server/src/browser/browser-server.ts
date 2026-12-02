@@ -605,8 +605,6 @@ export const browserServerImplementation: Readonly<{
     }
     if (supplied.publicAccess === true && supplied.bindings !== undefined)
       throw new Error("Public browser access owns process-local subscription bindings.");
-    if (standalone && production && options.registry === undefined)
-      throw new Error("Production standalone browser server requires a type registry.");
     const bindings = options.bindings;
     if (production && options.publicAccess !== true && !isDurableSubscriptionBindings(bindings))
       throw new Error("Production browser server requires durable subscription bindings.");
@@ -1516,7 +1514,6 @@ const BrowserServerValues = Object.freeze({
         ? ({ publicAccess: true } as const)
         : ({ sessions: options.sessions } as const);
     const unary = new UnaryGateway({
-      ...(options.registry === undefined ? {} : { registry: options.registry }),
       maxRequestBytes: 1_048_576,
       ...admission,
       authorize: options.authorize,

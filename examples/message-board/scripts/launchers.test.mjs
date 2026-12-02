@@ -13,8 +13,12 @@ import { clearTimeout, setTimeout } from "node:timers";
 
 const local = readFileSync(new URL("./start-local-multi-process.sh", import.meta.url), "utf8");
 const single = readFileSync(new URL("./start-local-single-process.sh", import.meta.url), "utf8");
-const tlsKey = fileURLToPath(new URL("../web/test/browser/fixtures/test-only-edge-key.pem", import.meta.url));
-const tlsCertificate = fileURLToPath(new URL("../web/test/browser/fixtures/test-only-edge-cert.pem", import.meta.url));
+const tlsKey = fileURLToPath(
+  new URL("../web/test/browser/fixtures/test-only-edge-key.pem", import.meta.url),
+);
+const tlsCertificate = fileURLToPath(
+  new URL("../web/test/browser/fixtures/test-only-edge-cert.pem", import.meta.url),
+);
 
 test("single-process launcher keeps UI and Gateway ports aligned", () => {
   assert.match(single, /MESSAGE_BOARD_LOCAL_PORT/u);
@@ -24,7 +28,7 @@ test("single-process launcher keeps UI and Gateway ports aligned", () => {
   assert.match(single, /--port "\$web_port"/u);
   assert.match(
     single,
-    /node "\$root\/examples\/message-board\/web\/node_modules\/vite\/bin\/vite\.js"/u,
+    /node "\$root\/packages\/proto-tools\/bin\/spine-proto\.mjs" vite dev --package-root/u,
   );
   assert.doesNotMatch(single, /pnpm .*exec vite/u);
 });
@@ -125,12 +129,20 @@ function bindPort(port) {
 
 function endpointReady(port, secure) {
   if (!secure)
-    return globalThis.fetch(`http://127.0.0.1:${String(port)}`, {
-      signal: globalThis.AbortSignal.timeout(500),
-    }).then((response) => response.ok);
+    return globalThis
+      .fetch(`http://127.0.0.1:${String(port)}`, {
+        signal: globalThis.AbortSignal.timeout(500),
+      })
+      .then((response) => response.ok);
   return new Promise((resolve, reject) => {
-    const request = https.get(`https://127.0.0.1:${String(port)}`, { rejectUnauthorized: false },
-      (response) => { response.resume(); resolve(response.statusCode === 200); });
+    const request = https.get(
+      `https://127.0.0.1:${String(port)}`,
+      { rejectUnauthorized: false },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode === 200);
+      },
+    );
     request.setTimeout(500, () => request.destroy(new Error("readiness timeout")));
     request.on("error", reject);
   });
@@ -142,8 +154,12 @@ test("launchers reject invalid ports before starting services", () => {
     ["start-local-multi-process.sh", { MESSAGE_BOARD_DELIVERY_PORT: "70000" }],
   ]) {
     const result = spawnSync("bash", [fileURLToPath(new URL(script, import.meta.url))], {
-      env: { ...process.env, MESSAGE_BOARD_TLS_KEY_FILE: tlsKey,
-        MESSAGE_BOARD_TLS_CERT_FILE: tlsCertificate, ...environment },
+      env: {
+        ...process.env,
+        MESSAGE_BOARD_TLS_KEY_FILE: tlsKey,
+        MESSAGE_BOARD_TLS_CERT_FILE: tlsCertificate,
+        ...environment,
+      },
       encoding: "utf8",
       timeout: 2_000,
     });
@@ -152,7 +168,7 @@ test("launchers reject invalid ports before starting services", () => {
   }
 });
 
-test("managed multi-process launcher owns one shared Delivery server", () => {
+test("managed multi-process launcher uses one shared Delivery server", () => {
   assert.match(local, /MESSAGE_BOARD_DELIVERY_PORT/u);
   assert.match(local, /MESSAGE_BOARD_DATASTORE_PORT/u);
   assert.match(local, /MESSAGE_BOARD_COORDINATOR_PORT/u);
@@ -174,7 +190,7 @@ test("managed multi-process launcher owns one shared Delivery server", () => {
   assert.match(local, /NODE_ENV=production/u);
   assert.match(
     local,
-    /node "\$root\/examples\/message-board\/app\/dist\/src\/multi-process-app\.js"/u,
+    /node "\$root\/examples\/message-board\/app\/dist\/linked\/multi-process-app\.js"/u,
   );
   assert.doesNotMatch(local, /start:multi-process/u);
 });
@@ -242,17 +258,17 @@ test(
     }
     for (const [path, ready, selectedPort] of [
       [
-        "examples/message-board/app/dist/src/multi-process-app.js",
+        "examples/message-board/app/dist/linked/multi-process-app.js",
         "MessageBoard managed coordinator ready",
         "process.env.PORT",
       ],
       [
-        "examples/message-board/app/dist/src/gateway-server.js",
+        "examples/message-board/app/dist/linked/gateway-server.js",
         "MessageBoard gateway ready",
         "process.env.PORT",
       ],
       [
-        "examples/message-board/web/node_modules/vite/bin/vite.js",
+        "packages/proto-tools/bin/spine-proto.mjs",
         "Vite ready",
         "process.argv[process.argv.indexOf('--port') + 1]",
       ],
@@ -261,7 +277,7 @@ test(
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(
         file,
-        `const secure=${JSON.stringify(path.includes('/web/'))};const http=require(secure?'node:https':'node:http');const fs=require('node:fs');const options=secure?{key:fs.readFileSync(process.env.MESSAGE_BOARD_TLS_KEY_FILE),cert:fs.readFileSync(process.env.MESSAGE_BOARD_TLS_CERT_FILE)}:{};const server=http.createServer(options,(_,res)=>res.end('ready'));server.listen(Number(${selectedPort}),'127.0.0.1',()=>console.log('${ready}'));process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`,
+        `${path.endsWith(".mjs") ? "import http from 'node:https';import fs from 'node:fs';" : "const http=require('node:http');const fs=require('node:fs');"}const secure=${JSON.stringify(path.endsWith(".mjs"))};const options=secure?{key:fs.readFileSync(process.env.MESSAGE_BOARD_TLS_KEY_FILE),cert:fs.readFileSync(process.env.MESSAGE_BOARD_TLS_CERT_FILE)}:{};const server=http.createServer(options,(_,res)=>res.end('ready'));server.listen(Number(${selectedPort}),'127.0.0.1',()=>console.log('${ready}'));process.on('SIGTERM',()=>server.close(()=>process.exit(0)));`,
       );
     }
     const ports = new Set();

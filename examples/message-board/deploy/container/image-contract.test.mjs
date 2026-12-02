@@ -61,15 +61,19 @@ test("local images have a fixed build contract", () => {
   assert.equal(existsSync(new URL("Dockerfile", containerRoot)), true);
   assert.equal(existsSync(new URL("build-local-images.mjs", containerRoot)), true);
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/combined-server.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/combined-server.js")),
     true,
   );
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/application-server.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/application-server.js")),
     true,
   );
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/multi-process-app.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/gateway-server.js")),
+    true,
+  );
+  assert.equal(
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/multi-process-app.js")),
     true,
   );
   const dockerfile = readFileSync(new URL("Dockerfile", containerRoot), "utf8");
@@ -77,6 +81,14 @@ test("local images have a fixed build contract", () => {
   assert.match(dockerfile, /corepack pnpm install --offline/u);
   assert.match(dockerfile, /pnpm-workspace\.yaml/u);
   assert.match(dockerfile, /ENTRYPOINT \["node"\]/u);
+  assert.match(
+    dockerfile,
+    /message-board\nCMD \["node_modules\/[^"\n]+\/dist\/linked\/combined-server\.js"\]/u,
+  );
+  assert.match(
+    dockerfile,
+    /standalone-gateway\nCMD \["node_modules\/[^"\n]+\/dist\/linked\/gateway-server\.js"\]/u,
+  );
   assert.match(helper, /COPYFILE_DISABLE/u);
   assert.match(helper, /-exec", "xattr", "-c"/u);
   assert.match(helper, /-exec", "xattr", "-s", "-c"/u);
@@ -161,12 +173,14 @@ test("MessageBoard commands share one artifact and required compiled modules imp
       "--entrypoint",
       "sha256sum",
       messageBoard,
-      "node_modules/@spine-event-engine/example-message-board-app/dist/src/model-registry.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/application-generated/application-proto.js",
       "node_modules/@spine-event-engine/example-message-board-app/dist/generated/spine-bootstrap.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/linked/combined-server.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/linked/gateway-server.js",
     ],
     { encoding: "utf8" },
   );
-  assert.equal(hashes.trim().split("\n").length, 2);
+  assert.equal(hashes.trim().split("\n").length, 4);
   for (const image of [messageBoard, "spine-ts/standalone-gateway:local"]) {
     execFileSync(
       "docker",
@@ -178,7 +192,7 @@ test("MessageBoard commands share one artifact and required compiled modules imp
         image,
         "--input-type=module",
         "-e",
-        "await import('@spine-event-engine/example-message-board-model'); await import('/app/node_modules/@spine-event-engine/example-message-board-app/dist/src/model-registry.js');",
+        "const { files } = await import('/app/node_modules/@spine-event-engine/example-message-board-app/dist/application-generated/application-proto.js'); if (!files.some(f => f.messages.some(m => m.name === 'MessagePosted'))) throw Error('Missing MessagePosted descriptor');",
       ],
       { stdio: "inherit" },
     );
@@ -304,7 +318,7 @@ function startRuntimeMatrix({ messageBoard, network, owned, signal, suffix }) {
     "--env",
     "DELIVERY_SHARD_COUNT=1",
     messageBoard,
-    "node_modules/@spine-event-engine/example-message-board-app/dist/src/multi-process-app.js",
+    "node_modules/@spine-event-engine/example-message-board-app/dist/linked/multi-process-app.js",
   ]);
   waitForLog(application, /MessageBoard managed coordinator ready/u);
   owned.unshift(combined);

@@ -47,10 +47,11 @@ describe("InMemoryTransportFactory", () => {
     const publisher = await factory.createPublisher(channel);
 
     await publisher.publish(frame("first"), externalMessage("first"));
-    expect(values).toEqual([frame("first").typeUrl, frame("first").typeUrl]);
+    await expect.poll(() => values.length).toBe(2);
     await firstHandle.close();
     expect(first.isStale()).toBe(true);
     await publisher.publish(frame("second"), externalMessage("second"));
+    await expect.poll(() => values.length).toBe(3);
     expect(values).toEqual([
       frame("first").typeUrl,
       frame("first").typeUrl,
@@ -81,7 +82,7 @@ describe("InMemoryTransportFactory", () => {
     await expect(publisher.publish(frame("identity"), externalMessage("other"))).rejects.toThrow(
       "External message identity must match",
     );
-    await expect(publisher.close()).rejects.toThrow("Accepted message publication failed");
+    await publisher.close();
     await factory.close();
   });
 
@@ -128,6 +129,46 @@ describe("InMemoryTransportFactory", () => {
     );
   });
 
+  it("acknowledges queue acceptance while receiver processing remains pending", async () => {
+    const factory = new InMemoryTransportFactory();
+    const channel = create(ChannelIdSchema, { targetType: "type.spine.io/wave13.Pending" });
+    const subscriber = await factory.createSubscriber(channel);
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const received: string[] = [];
+    await subscriber.addConsumer(async (message) => {
+      started.resolve(undefined);
+      await release.promise;
+      received.push(message.boundedContextName?.value ?? "");
+    });
+    const publisher = await factory.createPublisher(channel);
+    await publisher.publish(frame("accepted"), externalMessage("accepted"));
+    await started.promise;
+    expect(received).toEqual([]);
+    const closingPublisher = publisher.close();
+    const closingSubscriber = subscriber.close();
+    const closing = factory.close();
+    let publisherClosed = false;
+    let subscriberClosed = false;
+    let closed = false;
+    void closingPublisher.then(() => {
+      publisherClosed = true;
+    });
+    void closingSubscriber.then(() => {
+      subscriberClosed = true;
+    });
+    void closing.then(() => {
+      closed = true;
+    });
+    await Promise.resolve();
+    expect(publisherClosed).toBe(false);
+    expect(subscriberClosed).toBe(false);
+    expect(closed).toBe(false);
+    release.resolve(undefined);
+    await Promise.all([closingPublisher, closingSubscriber, closing]);
+    expect(received).toEqual(["memory-test"]);
+  });
+
   it("continues after a failed publication and preserves its error when the factory closes", async () => {
     const factory = new InMemoryTransportFactory();
     const channel = create(ChannelIdSchema, { targetType: "type.spine.io/wave13.Failure" });
@@ -137,16 +178,17 @@ describe("InMemoryTransportFactory", () => {
       throw failure;
     });
     const publisher = await factory.createPublisher(channel);
-    await expect(publisher.publish(frame("failed"), externalMessage("failed"))).rejects.toBe(
-      failure,
-    );
+    await publisher.publish(frame("failed"), externalMessage("failed"));
+    await expect(publisher.close()).rejects.toThrow("Accepted message processing failed");
 
     await consumer.close();
     const received: string[] = [];
     await subscriber.addConsumer((message) => {
       received.push(message.boundedContextName?.value ?? "");
     });
-    await publisher.publish(frame("next"), externalMessage("next"));
+    const nextPublisher = await factory.createPublisher(channel);
+    await nextPublisher.publish(frame("next"), externalMessage("next"));
+    await nextPublisher.close();
     expect(received).toEqual(["memory-test"]);
 
     const closing = factory.close();
@@ -155,8 +197,7 @@ describe("InMemoryTransportFactory", () => {
     expect(error).toBeInstanceOf(AggregateError);
     const failures = (error as AggregateError).errors as unknown[];
     expect(failures).toHaveLength(1);
-    expect(failures[0]).toBeInstanceOf(AggregateError);
-    expect((failures[0] as AggregateError).errors).toEqual([failure]);
+    expect(failures[0]).toBe(failure);
     expect(publisher.isStale()).toBe(true);
     expect(subscriber.isStale()).toBe(true);
     await expect(publisher.publish(frame("late"), externalMessage("late"))).rejects.toThrow(
@@ -186,6 +227,7 @@ describe("InMemoryTransportFactory", () => {
     const publisher = await factory.createPublisher(channel);
     const message = externalMessage("copy");
     await publisher.publish(frame("copy"), message);
+    await publisher.close();
     expect(values).toEqual(["memory-test", "memory-test"]);
     expect(message.boundedContextName?.value).toBe("memory-test");
     await Promise.all([publisher.close(), subscriber.close(), factory.close()]);

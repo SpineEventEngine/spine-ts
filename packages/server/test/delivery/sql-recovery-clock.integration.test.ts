@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema } from "@spine-event-engine/proto";
 import { InboxMessageSchema, ShardSessionRecordSchema } from "@spine-event-engine/proto/delivery";
 import type { StorageFactory } from "@spine-event-engine/storage";
@@ -28,7 +28,6 @@ import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 import { createConnection } from "mysql2/promise";
 import { describe, expect, it } from "vitest";
 
-import { TaskListIdSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 import { Delivery as CoreDelivery } from "../../src/delivery/delivery.js";
 import { Inbox } from "../../src/delivery/inbox.js";
 import { InboxStorage } from "../../src/delivery/inbox-storage.js";
@@ -172,7 +171,6 @@ async function withSqlInbox(
     databaseUrl.pathname = `/${database}`;
     sql = await connect(databaseUrl.href, postgres);
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
     const inboxTable = `clock_inbox_${randomUUID().slice(0, 8)}`;
     const sessionTable = `clock_session_${randomUUID().slice(0, 8)}`;
     factory = postgres

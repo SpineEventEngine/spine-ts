@@ -26,6 +26,7 @@
   },
   "files": [
     "dist",
+    "!dist/application-generated/**",
     "proto",
     "scripts",
     "spine-proto.json",

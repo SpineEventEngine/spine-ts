@@ -77,7 +77,7 @@ describe("Wave 13 broker lifecycle", () => {
         ]);
       }
       expect(channels(factory, "subscriber", TypeUrls.derive(ProjectCreatedSchema))).toHaveLength(1);
-      factory.failCloseAfter(1);
+      factory.failCloseAttempts(2);
       await expect(first.close()).rejects.toBeInstanceOf(AggregateError);
       expect(factory.operations).toEqual(
         expect.arrayContaining(["publisher:close", "subscriber:close"]),

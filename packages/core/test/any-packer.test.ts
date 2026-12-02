@@ -16,7 +16,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import { FieldPathSchema, UserIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, TypeRegistry, TypeUrls } from "../src/index.js";
+import { AnyPacker, TypeUrls } from "../src/index.js";
 
 describe("AnyPacker", () => {
   it("returns an existing Any unchanged, including its URL, bytes, and unknown fields", () => {
@@ -72,45 +72,28 @@ describe("AnyPacker", () => {
     expect(AnyPacker.tryUnpack(undefined, FieldPathSchema)).toBeUndefined();
   });
 
-  it("unpacks the exact custom registered URL without canonical rechecking", () => {
-    const registry = new TypeRegistry();
-    registry.register(UserIdSchema, { typeUrl: "custom/spine.core.UserId" });
+  it("unpacks a known exact URL without an explicit schema", () => {
+    const user = create(UserIdSchema, { value: "u1" });
+    const packed = AnyPacker.pack(UserIdSchema, user);
+    expect(AnyPacker.unpack(packed)).toEqual(user);
+    expect(AnyPacker.tryUnpack(packed)).toEqual(user);
+    const unknown = create(AnySchema, { ...packed, typeUrl: "other/spine.core.UserId" });
+    expect(() => AnyPacker.unpack(unknown)).toThrow(
+      'Unregistered Any type URL "other/spine.core.UserId".',
+    );
+    expect(AnyPacker.tryUnpack(unknown)).toBeUndefined();
+  });
+
+  it("rejects malformed bytes for a known URL", () => {
     const packed = create(AnySchema, {
-      typeUrl: "custom/spine.core.UserId",
-      value: toBinary(UserIdSchema, create(UserIdSchema, { value: "u1" })),
+      typeUrl: TypeUrls.derive(UserIdSchema),
+      value: new Uint8Array([0xff]),
     });
-    expect(AnyPacker.unpackUsing(registry, packed)).toEqual(create(UserIdSchema, { value: "u1" }));
-    expect(() =>
-      AnyPacker.unpackUsing(
-        registry,
-        create(AnySchema, { ...packed, typeUrl: "other/spine.core.UserId" }),
-      ),
-    ).toThrow('Unregistered Any type URL "other/spine.core.UserId".');
-    expect(
-      AnyPacker.tryUnpackUsing(
-        registry,
-        create(AnySchema, { ...packed, typeUrl: "other/spine.core.UserId" }),
-      ),
-    ).toBeUndefined();
+    expect(() => AnyPacker.unpack(packed)).toThrow();
+    expect(AnyPacker.tryUnpack(packed)).toBeUndefined();
   });
 
-  it("propagates registry lookup failures through optional unpacking", () => {
-    const registry = {
-      findByTypeUrl: () => {
-        throw new Error("registry unavailable");
-      },
-    } as unknown as TypeRegistry;
-    expect(() =>
-      AnyPacker.tryUnpackUsing(registry, AnyPacker.pack(UserIdSchema, create(UserIdSchema))),
-    ).toThrow("registry unavailable");
-  });
-
-  it("does not consult the registry when the optional envelope is absent", () => {
-    const registry = {
-      findByTypeUrl: () => {
-        throw new Error("unexpected lookup");
-      },
-    } as unknown as TypeRegistry;
-    expect(AnyPacker.tryUnpackUsing(registry, undefined)).toBeUndefined();
+  it("returns undefined for an absent optional envelope", () => {
+    expect(AnyPacker.tryUnpack(undefined)).toBeUndefined();
   });
 });

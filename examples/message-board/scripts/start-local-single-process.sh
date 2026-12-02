@@ -34,7 +34,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 pnpm -C "$root" typecheck:build
-MESSAGE_BOARD_LOCAL_PORT="$gateway_port" MESSAGE_BOARD_WEB_PORT="$web_port" node "$root/examples/message-board/app/dist/src/local-application-server.js" >"$app_log" 2>&1 & app=$!
+MESSAGE_BOARD_LOCAL_PORT="$gateway_port" MESSAGE_BOARD_WEB_PORT="$web_port" node "$root/examples/message-board/app/dist/linked/local-application-server.js" >"$app_log" 2>&1 & app=$!
 for attempt in $(seq 1 30); do
   grep -q 'MessageBoard local server ready' "$app_log" && break
   kill -0 "$app" 2>/dev/null || { cat "$app_log" >&2; exit 1; }
@@ -46,5 +46,5 @@ VITE_MESSAGE_BOARD_GATEWAY_URL="https://127.0.0.1:$web_port" \
   VITE_MESSAGE_BOARD_AUTH_MODE="${MESSAGE_BOARD_AUTH_MODE:-public}" \
   MESSAGE_BOARD_INTERNAL_GATEWAY_URL="http://127.0.0.1:$gateway_port" \
   MESSAGE_BOARD_TLS_KEY_FILE="$tls_key" MESSAGE_BOARD_TLS_CERT_FILE="$tls_cert" \
-  node "$root/examples/message-board/web/node_modules/vite/bin/vite.js" "$root/examples/message-board/web" --host 127.0.0.1 --port "$web_port" --strictPort & ui=$!
+  node "$root/packages/proto-tools/bin/spine-proto.mjs" vite dev --package-root "$root/examples/message-board/web" --host 127.0.0.1 --port "$web_port" --strictPort & ui=$!
 wait "$ui"

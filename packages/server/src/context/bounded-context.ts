@@ -824,13 +824,6 @@ interface BoundedContextAccess {
   eventSchema(context: BoundedContext, typeUrl: string): MessageSchema | undefined;
 
   /**
-   * Adds assembled application Event descriptors to this context's domain bus lookup.
-   * @param context Bounded Context receiving the model fallback.
-   * @param schemas Known visible Event payload descriptors.
-   */
-  addEventModelSchemas(context: BoundedContext, schemas: Iterable<MessageSchema>): void;
-
-  /**
    * Returns the context's Stand subscription registry.
    *
    * @param context Context whose registry is read.
@@ -1925,6 +1918,12 @@ export class BoundedContext {
   #beginClose(): void {
     closingContexts.add(this);
     this.#preparationController.abort(new Error("Bounded Context closed."));
+  }
+
+  /**
+   * Fences local buses after accepted integration messages enter them.
+   */
+  #fenceLocalWork(): void {
     this.#publisher.beginClose();
     commandBusAccess.beginClose(this.#commandBus);
     eventBusAccess.beginClose(this.#eventBus);
@@ -1940,6 +1939,7 @@ export class BoundedContext {
     this.#beginClose();
     const errors: unknown[] = [];
     await this.#closePart(() => ContextParts.closeIntegration(this), errors);
+    this.#fenceLocalWork();
     await this.#closePart(() => this.#drainAcceptedWork(), errors);
     if (errors.length > 0) throw new AggregateError(errors, "BoundedContext drain failed.");
   }
@@ -2396,16 +2396,6 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
     if (buses === undefined)
       throw new TypeError("Event schema access requires a built Bounded Context instance.");
     return eventBusAccess.schema(buses[0], typeUrl);
-  },
-
-  /**
-   * Adds application Event model descriptors without changing the domain bus's registered list.
-   */
-  addEventModelSchemas(context: BoundedContext, schemas: Iterable<MessageSchema>): void {
-    const buses = contextEventBuses.get(context);
-    if (buses === undefined)
-      throw new TypeError("Event schema access requires a built Bounded Context instance.");
-    eventBusAccess.addModelSchemas(buses[0], schemas);
   },
 
   /**

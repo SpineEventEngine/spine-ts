@@ -133,8 +133,8 @@ const unpacked = AnyPacker.tryUnpack(packed, UserIdSchema);
 
 ## 🗂️ Build a schema registry
 
-Applications normally give model modules to the server, which creates a
-registry. A standalone integration can create a registry directly.
+`KnownTypes.instance()` resolves generated application and framework schemas
+from the build catalog. A standalone integration can create a separate registry.
 
 ```ts
 import { TypeRegistry } from "@spine-event-engine/core";
@@ -172,10 +172,8 @@ MySQL and Datastore use the same mapping when they write an ID or `(column)`
 value and when they later build a Query operand. This symmetry is what makes
 `board == BoardId("general")` find a row whose `board` column was written from
 that generated `BoardId`. An application can register another reversible
-mapping in `StringifierRegistry`. Generated model modules register their
-descriptors on import, so the shared default can expand `Any` values without
-manual registry setup. An explicit registry may still call `setTypeRegistry()`
-with the application's generated `TypeRegistry`.
+mapping in `StringifierRegistry`. The build catalog lets the shared default
+expand `Any` values without manual registry setup.
 
 ## Query Projection state
 

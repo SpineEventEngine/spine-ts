@@ -32,7 +32,8 @@ import {
   GetProjectOverview_QuerySchema,
 } from "../../server/test-fixtures/generated/repository-routing/project_queries_pb.js";
 import { ProjectIdSchema } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
-import { TypeRegistry, type TypeRegistryLookup, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
+import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -84,13 +85,11 @@ function setup(
     readonly clock?: () => Timestamp;
     readonly forwardReject?: Error;
     readonly forward?: (request: { readonly signal?: AbortSignal }) => Promise<Uint8Array>;
-    readonly registry?: TypeRegistryLookup;
   } = {},
 ) {
   const calls: string[] = [];
   const forwarded: { service: string; method: string; value: Uint8Array }[] = [];
   const options: UnaryGatewayOptions = {
-    ...(overrides.registry === undefined ? {} : { registry: overrides.registry }),
     maxRequestBytes: overrides.maxRequestBytes ?? 1024,
     sessions: {
       resolve: () => {
@@ -199,13 +198,10 @@ describe("UnaryGateway", () => {
     expect(fromBinary(ResolveContextResponseSchema, result.value).expiresAt).toBeUndefined();
   });
 
-  it("retains its construction-time registry while session resolution is pending", async () => {
-    const registered = new TypeRegistry([TenantIdSchema]);
-    const replacement = new TypeRegistry();
+  it("decodes a Command from the application catalog after asynchronous session resolution", async () => {
     let releaseSession: (() => void) | undefined;
     const seen: unknown[] = [];
     const options = {
-      registry: registered,
       maxRequestBytes: 1024,
       sessions: {
         resolve: () =>
@@ -240,13 +236,15 @@ describe("UnaryGateway", () => {
     const gateway = new UnaryGateway(options);
     const command = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: requestedContext }),
-      message: AnyPacker.pack(TenantIdSchema, tenant("fixed")),
+      message: AnyPacker.pack(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "project-fixed", name: "Fixed" }),
+      ),
     });
     const pending = gateway.handle(
       request("spine.client.CommandService", "Post", toBinary(CommandSchema, command)),
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
-    options.registry = replacement;
     releaseSession?.();
 
     await expect(pending).resolves.toMatchObject({ kind: "forwarded" });
@@ -254,7 +252,8 @@ describe("UnaryGateway", () => {
     expect(
       seen.every(
         (message) =>
-          (message as { $typeName?: string } | undefined)?.$typeName === TenantIdSchema.typeName,
+          (message as { $typeName?: string } | undefined)?.$typeName ===
+          CreateProjectSchema.typeName,
       ),
     ).toBe(true);
   });
@@ -269,21 +268,22 @@ describe("UnaryGateway", () => {
     expect(calls).toEqual([]);
   });
 
-  it("decodes registered content independently without changing forwarded bytes", async () => {
-    const registry = new TypeRegistry([TenantIdSchema]);
+  it("decodes catalog-known Command content independently without changing forwarded bytes", async () => {
     let policyMessage: unknown;
     let contextMessage: unknown;
     const command = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: requestedContext }),
-      message: AnyPacker.pack(TenantIdSchema, tenant("application")),
+      message: AnyPacker.pack(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "project-application", name: "Application" }),
+      ),
     });
     const original = toBinary(CommandSchema, command);
     const { forwarded, gateway } = setup({
-      registry,
       authorize: (incoming) => {
         policyMessage = incoming.kind === "command" ? incoming.message : undefined;
         if (incoming.kind === "command" && incoming.message !== undefined)
-          (incoming.message as { kind?: unknown }).kind = undefined;
+          (incoming.message as { name?: unknown }).name = "Mutated";
         return true;
       },
       resolve: (incoming) => {
@@ -306,8 +306,7 @@ describe("UnaryGateway", () => {
     const base = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: requestedContext }),
     });
-    const registry = new TypeRegistry([TenantIdSchema]);
-    const knownTypeUrl = AnyPacker.pack(TenantIdSchema, tenant("known")).typeUrl;
+    const knownTypeUrl = AnyPacker.pack(CreateProjectSchema, create(CreateProjectSchema)).typeUrl;
     for (const entry of [
       { value: toBinary(CommandSchema, base), typeUrl: "" },
       {
@@ -337,7 +336,6 @@ describe("UnaryGateway", () => {
       let message: unknown = "not-called";
       let messageType = "not-called";
       const { gateway } = setup({
-        registry,
         authorize: (incoming) => {
           if (incoming.kind === "command") {
             message = incoming.message;

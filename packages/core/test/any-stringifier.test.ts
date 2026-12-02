@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, createRegistry, fromJson, toBinary } from "@bufbuild/protobuf";
+import { create, fromJson, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, OptionSchema, StructSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import {
@@ -22,17 +22,11 @@ import {
   UserIdSchema,
 } from "@spine-event-engine/proto";
 import { IdFilterSchema } from "@spine-event-engine/proto/client";
-import { registerProtoModule, registeredProtoModules } from "@spine-event-engine/proto/codegen";
-import {
-  TaskCreatedSchema,
-  TaskRenamedSchema,
-} from "../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
   AnyPacker,
   defaultStringifierRegistry,
   StringifierRegistry,
   Stringifiers,
-  TypeRegistry,
 } from "../src/index.js";
 
 const userId = create(UserIdSchema, { value: "user-42" });
@@ -43,54 +37,10 @@ const typed = (prefix: string) =>
   });
 
 describe("Any JSON URL preservation", () => {
-  it("keeps existing Any conversion available after a duplicate descriptor is rejected", () => {
+  it("uses known descriptors on the first conversion", () => {
     const converter = defaultStringifierRegistry.forMessage(AnySchema);
     const packed = typed("custom");
-    const text = converter.toString(packed);
-    const before = registeredProtoModules();
-    expect(() =>
-      registerProtoModule({
-        name: "invalid-duplicate-descriptors",
-        schemas: [TaskRenamedSchema, TaskRenamedSchema],
-        dependencies: [],
-      }),
-    ).toThrow(/Conflicting Protobuf type/u);
-    expect(registeredProtoModules()).toBe(before);
-    const alias = Object.assign(Object.create(TaskRenamedSchema) as typeof TaskRenamedSchema, {
-      typeName: "spine.examples.todo.TaskRenamedAlias",
-    });
-    expect(() =>
-      registerProtoModule({
-        name: "invalid-shared-descriptor",
-        schemas: [TaskRenamedSchema, alias],
-        dependencies: [],
-      }),
-    ).toThrow(/Conflicting Protobuf descriptor/u);
-    expect(registeredProtoModules()).toBe(before);
-    expect(converter.fromString(text)).toEqual(packed);
-  });
-
-  it("expands an already obtained converter after a generated module registers", () => {
-    const stringifier = defaultStringifierRegistry.forMessage(AnySchema);
-    const packed = create(AnySchema, {
-      typeUrl: `custom/${TaskCreatedSchema.typeName}`,
-      value: toBinary(TaskCreatedSchema, create(TaskCreatedSchema)),
-    });
-    expect(() => stringifier.toString(packed)).toThrow();
-
-    const module = Object.freeze({
-      name: "core-test-late-task-event",
-      schemas: [TaskCreatedSchema],
-      dependencies: [],
-    });
-    expect(registerProtoModule(module)).toBe(module);
-    expect(registerProtoModule(module)).toBe(module);
-    const text = stringifier.toString(packed);
-    expect(stringifier.fromString(text)).toEqual(packed);
-    expect(() => registerProtoModule({ ...module, schemas: [UserIdSchema] })).toThrow(
-      /Conflicting/u,
-    );
-    expect(stringifier.toString(packed)).toBe(text);
+    expect(converter.fromString(converter.toString(packed))).toEqual(packed);
   });
 
   it("pins a shared converter choice once a message mapping is requested", () => {
@@ -101,27 +51,11 @@ describe("Any JSON URL preservation", () => {
         fromString: (value) => create(UserIdSchema, { value }),
       });
     }).toThrow(/already in use/u);
-    expect(() => {
-      defaultStringifierRegistry.setTypeRegistry(new TypeRegistry());
-    }).toThrow(/generated module descriptors/u);
   });
 
-  it("keeps copied custom converters isolated while following later generated descriptors", () => {
+  it("keeps copied custom converters isolated", () => {
     const custom = new StringifierRegistry();
     const copied = new StringifierRegistry(custom);
-    const stringifier = copied.forMessage(AnySchema);
-    const packed = create(AnySchema, {
-      typeUrl: `custom/${TaskRenamedSchema.typeName}`,
-      value: toBinary(TaskRenamedSchema, create(TaskRenamedSchema)),
-    });
-    expect(() => stringifier.toString(packed)).toThrow();
-
-    registerProtoModule({
-      name: "core-test-late-task-renamed",
-      schemas: [TaskRenamedSchema],
-      dependencies: [],
-    });
-    expect(stringifier.fromString(stringifier.toString(packed))).toEqual(packed);
     custom.register(UserIdSchema, {
       toString: (value) => `changed:${value.value}`,
       fromString: (value) => create(UserIdSchema, { value: value.slice(8) }),
@@ -131,14 +65,12 @@ describe("Any JSON URL preservation", () => {
 
   it("restores different prefixes for repeated identifiers with a native registry", () => {
     const value = create(IdFilterSchema, { id: [typed("first"), typed("second")] });
-    const stringifier = Stringifiers.forMessage(IdFilterSchema, createRegistry(UserIdSchema));
+    const stringifier = Stringifiers.forMessage(IdFilterSchema);
     expect(stringifier.fromString(stringifier.toString(value))).toEqual(value);
   });
 
   it("restores nested packed map and oneof Any values with a Spine registry", () => {
-    const registry = new TypeRegistry([EnrichmentSchema, UserIdSchema]);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(registry);
     const container = create(Enrichment_ContainerSchema, {
       items: { first: typed("first"), second: typed("second") },
     });
@@ -149,7 +81,7 @@ describe("Any JSON URL preservation", () => {
   });
 
   it("accepts a proto field name while preserving the original Any URL", () => {
-    const stringifier = Stringifiers.forMessage(EventContextSchema, createRegistry(UserIdSchema));
+    const stringifier = Stringifiers.forMessage(EventContextSchema);
     const json = JSON.stringify({
       producer_id: { "@type": `first/${UserIdSchema.typeName}`, value: "user-42" },
     });
@@ -162,17 +94,14 @@ describe("Any JSON URL preservation", () => {
       nested: { "@type": "also-data" },
     });
     const packed = AnyPacker.pack(StructSchema, struct);
-    const stringifier = Stringifiers.forMessage(AnySchema, createRegistry(StructSchema));
+    const stringifier = Stringifiers.forMessage(AnySchema);
     expect(stringifier.fromString(stringifier.toString(packed))).toEqual(packed);
   });
 
   it("restores an ordinary google.protobuf.Option value field", () => {
     const option = create(OptionSchema, { name: "example.option", value: typed("custom") });
     const packed = AnyPacker.pack(OptionSchema, option);
-    const stringifier = Stringifiers.forMessage(
-      AnySchema,
-      createRegistry(OptionSchema, UserIdSchema),
-    );
+    const stringifier = Stringifiers.forMessage(AnySchema);
     expect(stringifier.fromString(stringifier.toString(packed))).toEqual(packed);
   });
 
@@ -182,7 +111,7 @@ describe("Any JSON URL preservation", () => {
       typeUrl: "outer/google.protobuf.Any",
       value: toBinary(AnySchema, inner),
     });
-    const stringifier = Stringifiers.forMessage(AnySchema, createRegistry(AnySchema, UserIdSchema));
+    const stringifier = Stringifiers.forMessage(AnySchema);
     expect(stringifier.fromString(stringifier.toString(outer))).toEqual(outer);
   });
 });

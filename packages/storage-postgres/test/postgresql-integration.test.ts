@@ -43,12 +43,7 @@ import {
   eventHistorySpec,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -929,15 +924,6 @@ function entityId(name: string): string {
 
 function postgresBuilder() {
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(
-    new TypeRegistry([
-      StringValueSchema,
-      TaskIdSchema,
-      TaskListIdSchema,
-      TaskSchema,
-      TaskCreatedSchema,
-    ]),
-  );
   return PostgresStorageFactory.newBuilder().setStringifierRegistry(stringifiers);
 }
 

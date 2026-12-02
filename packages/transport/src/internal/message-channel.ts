@@ -127,7 +127,7 @@ export interface Publisher extends MessageChannel {
    *
    * @param id Provides the wrapper identity.
    * @param message Provides the external-message frame.
-   * @returns Completes after local delivery accepts the frame.
+   * @returns Completes after the transport accepts the frame for receiver processing.
    */
   publish(id: Any, message: ExternalMessage): Promise<void>;
 }

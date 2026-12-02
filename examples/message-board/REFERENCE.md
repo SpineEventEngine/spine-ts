@@ -19,7 +19,7 @@ Generated Proto, handler output, and `dist/` are ignored outputs and must not be
 public Connect/gRPC-Web listener on `127.0.0.1:8090`. The framework manages
 routing, exact-origin CORS, subscription bindings, readiness, rollback, signals,
 and shutdown. The application supplies `BoardAccessPolicy`,
-`BoardContextResolver`, its model registry, and framework `publicAccess`. The
+`BoardContextResolver`, and the `publicAccess` setting. The
 browser never receives the private backend URL.
 
 The local browser origin is exactly `https://127.0.0.1:5173`. Public mode uses no browser credential. Signed mode verifies an operator-issued session before exposing restricted readers; TLS and native endpoint isolation remain deployment responsibilities.

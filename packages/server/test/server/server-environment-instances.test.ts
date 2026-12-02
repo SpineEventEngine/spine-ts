@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { spineCoreRegistry } from "@spine-event-engine/core";
+
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import type { ServerEnvironmentSettings } from "../../src/server/server-environment.js";
 
@@ -40,17 +40,7 @@ describe("ServerEnvironment instances", () => {
     const production = await import("../../src/index.js");
     try {
       expect(production.Environment.instance().type).toBe(production.EnvironmentType.Production);
-      expect(() =>
-        production.ServerEnvironment.newBuilder()
-          .under(production.EnvironmentType.Production, () => undefined)
-          .build(),
-      ).toThrow("Production ServerEnvironment requires typeRegistry.");
-
-      const environment = production.ServerEnvironment.newBuilder()
-        .under(production.EnvironmentType.Production, (configuration) => {
-          configuration.use({ typeRegistry: spineCoreRegistry });
-        })
-        .build();
+      const environment = production.ServerEnvironment.newBuilder().build();
       expect(environment.environment.type).toBe(production.EnvironmentType.Production);
       const application = await production.Application.newBuilder()
         .setServerEnvironment(environment)

@@ -16,8 +16,6 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, request as httpRequest } from "node:http";
 import { createOidcProvider } from "@spine-event-engine/auth";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
-import { fieldnotesProtoModule } from "@spine-event-engine/example-fieldnotes-model";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Pool } from "pg";
@@ -126,11 +124,10 @@ let factory;
 if (admin && schema && databaseUrl) {
   await admin.query(`CREATE SCHEMA "${schema}"`);
   schemaCreated = true;
-  const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
+
   factory = await PostgresStorageFactory.newBuilder()
     .setOptions({ url: databaseUrl, schema })
-    .setStringifierRegistry(stringifiers)
+
     .build();
 }
 const host = await FieldnotesHost.open(

@@ -250,5 +250,41 @@
     "name": "requiredInternalOption",
     "disposition": "necessity",
     "reason": "TypeScript bootstrap boundary: requiredInternalOption remains standalone because internal commands share the exact required transaction argument invariant."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/proto-tools/src/generation/application-catalog.ts",
+    "kind": "function-declaration",
+    "identity": "applicationProtoPath()#1",
+    "name": "applicationProtoPath",
+    "disposition": "necessity",
+    "reason": "TypeScript public API boundary: applicationProtoPath gives custom build tools the generated catalog location."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/proto-tools/src/generation/application-catalog.ts",
+    "kind": "function-declaration",
+    "identity": "applicationProtoAlias()#1",
+    "name": "applicationProtoAlias",
+    "disposition": "necessity",
+    "reason": "TypeScript public API boundary: applicationProtoAlias supplies the exact catalog import mapping for custom bundlers."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/proto-tools/src/generation/application-catalog.ts",
+    "kind": "function-declaration",
+    "identity": "applicationProtoVitePlugin()#1",
+    "name": "applicationProtoVitePlugin",
+    "disposition": "necessity",
+    "reason": "TypeScript public API boundary: applicationProtoVitePlugin installs the catalog mapping in custom Vite configurations."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/proto-tools/src/generation/application-catalog.ts",
+    "kind": "function-declaration",
+    "identity": "applicationProtoEsbuildPlugin()#1",
+    "name": "applicationProtoEsbuildPlugin",
+    "disposition": "necessity",
+    "reason": "TypeScript public API boundary: applicationProtoEsbuildPlugin links the catalog and native package imports in custom Node builds."
   }
 ]

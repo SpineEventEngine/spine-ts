@@ -15,6 +15,7 @@ packages/*/generated/
 packages/*/test-fixtures/generated/
 examples/*/generated/
 examples/*/*/generated/
+**/application-generated/
 packages/*/.generated-*/generated/
 examples/*/.generated-*/generated/
 examples/*/*/.generated-*/generated/

@@ -12,9 +12,6 @@
  * the License.
  */
 
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
-import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { TenantIdSchema, TenantSchema } from "@spine-event-engine/proto";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 import { ordersTenants } from "./orders-environment.js";
@@ -48,14 +45,12 @@ export interface OrdersPostgresOptions {
 export function createOrdersPostgresFactory(
   options: OrdersPostgresOptions,
 ): Promise<PostgresStorageFactory> {
-  const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([StringValueSchema, TenantIdSchema, TenantSchema]));
   return PostgresStorageFactory.newBuilder()
     .setOptions({ url: options.sharedUrl })
     .setTenantOptions([
       { tenantId: ordersTenants.northwind, options: { url: options.northwindUrl } },
       { tenantId: ordersTenants.contoso, options: { url: options.contosoUrl } },
     ])
-    .setStringifierRegistry(stringifiers)
+
     .build();
 }

@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -398,9 +398,6 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     const context = { name: unique("entity"), multitenant: false } as const;
     const entity = projectEntityInput(context);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([ProjectIdSchema, ProjectStateSchema, ProjectCreatedSchema]),
-    );
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client)
       .setStringifierRegistry(stringifiers)
@@ -491,9 +488,6 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     const entityA = projectEntityInput(contextA);
     const entityB = projectEntityInput(contextB);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([ProjectIdSchema, ProjectStateSchema, ProjectCreatedSchema]),
-    );
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client)
       .setStringifierRegistry(stringifiers)

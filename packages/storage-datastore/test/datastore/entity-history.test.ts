@@ -22,13 +22,7 @@ import {
   ModelPreferenceSchema,
 } from "@spine-event-engine/proto/agent";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import {
@@ -160,7 +154,6 @@ function draftedEvent(id: string, agent: SupportReplyAgentId, reply: string, ver
 }
 function factory(backend: HistoryDatastoreBackend, client = backend.client()) {
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
   return DatastoreStorageFactory.newBuilder()
     .setClient(client as never)
     .setStringifierRegistry(stringifiers)
@@ -183,7 +176,6 @@ describe("Datastore generated Entity records", () => {
       return tx;
     });
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const store = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -314,7 +306,6 @@ describe("Datastore generated Entity records", () => {
       return tx;
     });
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const provider = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -435,9 +426,6 @@ describe("Datastore generated Entity records", () => {
   it("rolls back a failed final Agent transaction and rejects stale images without partial writes", async () => {
     const backend = new HistoryDatastoreBackend();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([SupportReplyAgentIdSchema, SupportReplyAgentStateSchema]),
-    );
     const provider = DatastoreStorageFactory.newBuilder()
       .setClient(backend.client() as never)
       .setStringifierRegistry(stringifiers)
@@ -571,9 +559,6 @@ describe("Datastore generated Entity records", () => {
   it("commits Agent preferences and immutable audit without Entity mutation", async () => {
     const backend = new HistoryDatastoreBackend();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([SupportReplyAgentIdSchema, SupportReplyAgentStateSchema]),
-    );
     const provider = DatastoreStorageFactory.newBuilder()
       .setClient(backend.client() as never)
       .setStringifierRegistry(stringifiers)
@@ -1162,7 +1147,6 @@ describe("Datastore generated Entity records", () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
     const storage = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -1196,7 +1180,6 @@ describe("Datastore generated Entity records", () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
     const storage = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -1265,7 +1248,6 @@ describe("Datastore generated Entity records", () => {
       return transaction;
     };
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
     const store = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -1301,7 +1283,6 @@ describe("Datastore generated Entity records", () => {
       return saved;
     };
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
     const store = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)

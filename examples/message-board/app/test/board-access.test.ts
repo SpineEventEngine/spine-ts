@@ -64,7 +64,6 @@ import { TypeUrls } from "@spine-event-engine/core";
 import { describe, expect, it } from "vitest";
 
 import { BoardAccessPolicy, BoardContextResolver } from "../src/board-access.js";
-import { typeRegistry } from "../src/model-registry.js";
 
 const principal: AuthenticatedPrincipal = {
   id: "ada",
@@ -208,7 +207,6 @@ describe("MessageBoard gateway policy", () => {
       readonly value: Uint8Array;
     }[] = [];
     const unary = new UnaryGateway({
-      registry: typeRegistry,
       maxRequestBytes: 10_000,
       publicAccess: true,
       authorize: policy.authorize.bind(policy),

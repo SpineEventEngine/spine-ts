@@ -22,7 +22,7 @@ import { GkeNodeDiscovery } from "@spine-event-engine/deployment-gke";
 
 import { MessageBoardDeployment } from "./deployment-config.js";
 import { BoardAccessPolicy, BoardContextResolver } from "./board-access.js";
-import { typeRegistry } from "./model-registry.js";
+
 import { SystemClock } from "./system-clock.js";
 import { BoardAdmission } from "./signed-admission.js";
 
@@ -48,7 +48,6 @@ const server = await BrowserServer.run({
   port: config.port,
   ...topology,
   origins: [config.webOrigin],
-  registry: typeRegistry,
   ...(signed === undefined
     ? { publicAccess: true as const }
     : {

@@ -102,21 +102,6 @@ export class IntegrationBroker {
   readonly #providedStateTypeUrls: ReadonlySet<string>;
 
   /**
-   * Imported Event callbacks still in flight.
-   */
-  readonly #acceptedCallbacks = new Set<Promise<void>>();
-
-  /**
-   * First external Event delivery failure awaiting close reporting.
-   */
-  #firstImportFailure: unknown;
-
-  /**
-   * Number of external Event delivery failures awaiting close reporting.
-   */
-  #importFailureCount = 0;
-
-  /**
    * Serialized lifecycle transition.
    */
   #transition = Promise.resolve();
@@ -135,6 +120,11 @@ export class IntegrationBroker {
    * Whether admission has ended.
    */
   #closed = false;
+
+  /**
+   * Whether broker shutdown has started.
+   */
+  #closing = false;
 
   /**
    * Whether the empty wanted frame has been published.
@@ -170,7 +160,7 @@ export class IntegrationBroker {
    * @returns Completes when all exchanges are ready.
    */
   open(): Promise<void> {
-    if (this.#closed) return Promise.reject(new Error("IntegrationBroker is closed."));
+    if (this.#closing) return Promise.reject(new Error("IntegrationBroker is closed."));
     this.#open ??= this.#openOnce();
     return this.#open;
   }
@@ -181,6 +171,7 @@ export class IntegrationBroker {
    * @returns Completes when all retained resources close.
    */
   close(): Promise<void> {
+    this.#closing = true;
     this.#close ??= this.#closeOnce();
     return this.#close;
   }
@@ -194,7 +185,7 @@ export class IntegrationBroker {
    * @internal
    */
   async publishImported(event: Event): Promise<void> {
-    if (this.#closed) throw new Error("IntegrationBroker is closed.");
+    if (this.#closing) throw new Error("IntegrationBroker is closed.");
     const targetType = event.message?.typeUrl;
     if (targetType === undefined || targetType.length === 0) {
       throw new Error("Imported event requires event.message.typeUrl.");
@@ -221,18 +212,13 @@ export class IntegrationBroker {
       for (const schema of this.#externalSchemas) {
         const targetType = typeUrl(schema);
         this.#resources.push(
-          await this.#attach(factory, targetType, (message) => this.#onEvent(message), true),
+          await this.#attach(factory, targetType, (message) => this.#onEvent(message)),
         );
       }
       for (const schema of this.#wantedStateSchemas()) {
         const targetType = typeUrl(schema);
         this.#resources.push(
-          await this.#attach(
-            factory,
-            targetType,
-            (message) => this.#onEvent(message, targetType),
-            true,
-          ),
+          await this.#attach(factory, targetType, (message) => this.#onEvent(message, targetType)),
         );
       }
       await this.#publishOnline();
@@ -250,19 +236,10 @@ export class IntegrationBroker {
     factory: TransportFactory,
     targetType: string,
     consumer: (message: ExternalMessage) => Promise<void>,
-    detached = false,
   ): Promise<Closeable> {
     const subscriber = await factory.createSubscriber(channel(targetType));
     try {
-      const handle = await subscriber.addConsumer((message) => {
-        const accepted = this.#acceptCallback(() => consumer(message));
-        if (!detached) return accepted;
-        // spine-log-boundary: server.integration_import_failure
-        void accepted.catch((error: unknown) => {
-          this.#recordImportFailure(message, error);
-        });
-        return Promise.resolve();
-      });
+      const handle = await subscriber.addConsumer((message) => consumer(message));
       return new SubscriberResource(subscriber, handle);
     } catch (error) {
       try {
@@ -274,37 +251,8 @@ export class IntegrationBroker {
     }
   }
 
-  #acceptCallback(work: () => Promise<void>): Promise<void> {
-    if (this.#closed) return Promise.resolve();
-    const accepted = Promise.resolve().then(work);
-    this.#acceptedCallbacks.add(accepted);
-    void accepted.then(
-      () => this.#acceptedCallbacks.delete(accepted),
-      () => this.#acceptedCallbacks.delete(accepted),
-    );
-    return accepted;
-  }
-
-  /**
-   * Logs an external Event failure after transport acknowledgement.
-   *
-   * @param message Failed transport frame.
-   * @param error Receiver failure.
-   */
-  #recordImportFailure(message: ExternalMessage, error: unknown): void {
-    if (this.#importFailureCount === 0) this.#firstImportFailure = error;
-    this.#importFailureCount += 1;
-    if (this.#input.logger !== undefined)
-      emitServerError(this.#input.logger, "External Event delivery failed.", {
-        contextName: this.#input.contextName.value,
-        eventType: message.originalMessage?.typeUrl ?? "unknown",
-        operation: "external-event-intake",
-        reasonCode: "imported_delivery_failed",
-      });
-  }
-
   async #onOnline(message: ExternalMessage): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closing) return;
     const online = unpackOnline(message);
     if (online.context?.value !== message.boundedContextName?.value)
       throw new Error("Malformed integration control message.");
@@ -313,7 +261,7 @@ export class IntegrationBroker {
   }
 
   async #onWanted(message: ExternalMessage): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closing) return;
     if (!this.#accepts(message.boundedContextName)) return;
     const wanted = unpackWanted(message);
     const requested = new Set<string>(
@@ -424,10 +372,10 @@ export class IntegrationBroker {
       const stateType = this.#providedStateTypeUrls.has(type) ? type : undefined;
       const schema =
         stateType === undefined
-          ? (eventBusAccess.schema(this.#input.eventBus, type) ??
+          ? (eventBusAccess.registeredSchema(this.#input.eventBus, type) ??
             (this.#input.systemEventBus === undefined
               ? undefined
-              : eventBusAccess.schema(this.#input.systemEventBus, type)) ??
+              : eventBusAccess.registeredSchema(this.#input.systemEventBus, type)) ??
             (type === stateUpdateType && this.#providedStateTypeUrls.size > 0
               ? EntityStateChangedSchema
               : undefined))
@@ -558,20 +506,9 @@ export class IntegrationBroker {
   }
 
   async #closeOnce(): Promise<void> {
-    this.#closed = true;
     const errors: unknown[] = [];
     const opening = this.#open;
     if (opening !== undefined) await collect(() => opening, errors);
-    await Promise.allSettled([...this.#acceptedCallbacks]);
-    if (this.#importFailureCount > 0) {
-      errors.push(
-        new Error(`${String(this.#importFailureCount)} external Event deliveries failed.`, {
-          cause: this.#firstImportFailure,
-        }),
-      );
-      this.#firstImportFailure = undefined;
-      this.#importFailureCount = 0;
-    }
     await this.#transition;
     await collect(() => this.#publishEmptyWanted(), errors);
     const publisherFailures = await closeRetained(this.#retainedCloseables);
@@ -583,6 +520,7 @@ export class IntegrationBroker {
       else errors.push(...failures);
     }
     errors.push(...(await closeRetained(this.#resources)));
+    this.#closed = true;
     if (errors.length) {
       this.#close = undefined;
       throw new AggregateError(errors, "IntegrationBroker close failed.");

@@ -16,13 +16,7 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   InboxMessageSchema,
@@ -48,7 +42,6 @@ if (input === null || typeof input !== "object") throw new Error("Writer input i
 const url = process.env.SPINE_TS_RECOVERY_WRITE_URL;
 if (url === undefined) throw new Error("Writer SQL URL is required.");
 const registry = new StringifierRegistry();
-registry.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
 const Factory = input.postgres ? PostgresStorageFactory : MysqlStorageFactory;
 const factory = await Factory.newBuilder()
   .setOptions({ url })

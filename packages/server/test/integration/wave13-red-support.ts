@@ -203,6 +203,7 @@ export class RecordingTransportFactory implements TransportFactory {
     const consumers = this.#consumers.get(key) ?? new Set();
     this.#consumers.set(key, consumers);
     const subscriberConsumers = new Set<ExternalMessageConsumer>();
+    const pending = new Set<Promise<void>>();
     let closed = false;
     let closing: Promise<void> | undefined;
     const subscriber: Subscriber = {
@@ -217,16 +218,28 @@ export class RecordingTransportFactory implements TransportFactory {
           this.operations.push("consumer:add:failed");
           return Promise.reject(new Error("injected consumer attachment failure"));
         }
-        consumers.add(consumer);
-        subscriberConsumers.add(consumer);
+        const tracked: ExternalMessageConsumer = (message) => {
+          const processing = Promise.resolve().then(() => consumer(message));
+          const settled = processing.then(
+            () => undefined,
+            () => undefined,
+          );
+          pending.add(settled);
+          void settled.then(() => {
+            pending.delete(settled);
+          });
+          return processing;
+        };
+        consumers.add(tracked);
+        subscriberConsumers.add(tracked);
         this.operations.push("consumer:add");
         let handleClosed = false;
         const handle: ConsumerHandle = {
           close: () => {
             if (handleClosed) return Promise.resolve();
             handleClosed = true;
-            consumers.delete(consumer);
-            subscriberConsumers.delete(consumer);
+            consumers.delete(tracked);
+            subscriberConsumers.delete(tracked);
             this.operations.push("consumer:remove");
             return Promise.resolve();
           },
@@ -235,10 +248,11 @@ export class RecordingTransportFactory implements TransportFactory {
       },
       close: () =>
         (closing ??= Promise.resolve()
-          .then(() => {
+          .then(async () => {
             closed = true;
             for (const consumer of subscriberConsumers) consumers.delete(consumer);
             subscriberConsumers.clear();
+            await Promise.all([...pending]);
             this.#close("subscriber:close");
           })
           .catch((error: unknown) => {

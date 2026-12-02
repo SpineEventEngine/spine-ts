@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 
@@ -113,6 +114,13 @@ export function typescriptVitestPlugin() {
   return {
     name: "spine-typescript-coverage",
     enforce: "pre",
+    resolveId(specifier, importer) {
+      if (!importer || !specifier.startsWith(".") || !/_pb\.(?:js|ts)$/.test(specifier)) return;
+      const source = path.resolve(path.dirname(importer), specifier);
+      if (!source.includes("/generated/") || source.includes("/dist/")) return;
+      const compiled = source.replace("/generated/", "/dist/generated/").replace(/\.ts$/, ".js");
+      if (existsSync(compiled)) return compiled;
+    },
     transform(code, id) {
       const file = sourceFile(id);
       if (file === undefined) return undefined;

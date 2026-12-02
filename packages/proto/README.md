@@ -144,11 +144,10 @@ messages. Empty control payloads are valid where the contract defines no
 fields; consumers must not reject a valid zero-byte frame merely because it is
 empty.
 
-`ThirdPartyContext` uses the complete application schema universe through the
-server's `TypeRegistry` to encode outgoing imported events; the core registry
-alone is only a local/test fallback. Incoming events are decoded using the
-destination EventBus's admitted generated schemas and retain their explicit
-tenant/origin metadata.
+`ThirdPartyContext` looks up an Event’s generated schema through `KnownTypes`
+when it sends the Event over the integration transport. The receiving Event Bus
+can resolve that schema from its application catalog. The Event retains its
+tenant and origin information.
 
 The exact copied contracts are recorded in
 [`proto/spine-sources.json`](proto/spine-sources.json):

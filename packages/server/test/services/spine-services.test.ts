@@ -35,7 +35,6 @@ import {
   ValidationException,
   type MessageSchema,
   TypeUrls,
-  TypeRegistry,
   AnyPacker,
   QUERY_SERVICE_MAX_RESULTS,
 } from "@spine-event-engine/core";
@@ -166,14 +165,14 @@ import {
   type ProjectOverviewId,
   ProjectPortfolioStateSchema,
   ProjectStateSchema,
-} from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+} from "../../test-fixtures/dist/generated/entity-metadata/project_states_pb.js";
 import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
 import { ProjectWorkflowStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 // prettier-ignore
 import {
   type ProjectSubmissionCreated,
   ProjectSubmissionCreatedSchema,
-} from "../../test-fixtures/generated/repository-routing/project_validation_events_pb.js";
+} from "../../test-fixtures/dist/generated/repository-routing/project_validation_events_pb.js";
 import {
   type CreateReviewProject,
   CreateReviewProjectSchema,
@@ -200,7 +199,6 @@ afterEach(async () => {
 interface TestContextSetup {
   readonly storageFactory?: InMemoryStorageFactory;
   readonly subscriptionQueueCapacity?: number;
-  readonly typeRegistry?: TypeRegistry;
 }
 
 async function buildTestContext(
@@ -230,7 +228,6 @@ async function buildTestContexts(
         ...(setup.subscriptionQueueCapacity === undefined
           ? {}
           : { subscriptionQueueCapacity: setup.subscriptionQueueCapacity }),
-        ...(setup.typeRegistry === undefined ? {} : { typeRegistry: setup.typeRegistry }),
       });
     })
     .build();
@@ -722,58 +719,43 @@ describe("SpineServices", () => {
     await handlers.cancel(allowed);
   });
 
-  it.each(["missing", "different"] as const)(
-    "rejects recovery when a mixed Topic has a %s Entity holder",
-    async (holder) => {
-      const contexts = await buildTestContexts([
-        BoundedContext.singleTenant("RequiredStateHolder").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
-        ),
-        BoundedContext.singleTenant("EventOnlyHolder").addEventDispatcher(
-          createDomainEventDispatcher(TaskCreatedSchema),
-        ),
-      ]);
-      const stateContext = required(contexts[0]);
-      const eventContext = required(contexts[1]);
-      const handlers = registeredSubscriptionHandlers(stateContext);
-      const topic = createTopic();
-      topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
-      const subscription = await handlers.subscribe(topic);
-      const id = required(subscription.id);
-      expect(await boundedContextAccess.subscriptionRegistry(eventContext).get(id)).toBeDefined();
-      const stateRegistry = boundedContextAccess.subscriptionRegistry(stateContext);
-      await stateRegistry.delete(id);
-      if (holder === "different") {
-        const successor = clone(SubscriptionSchema, subscription);
-        if (successor.topic === undefined) throw new Error("Expected successor Topic.");
-        successor.topic.id = create(TopicIdSchema, { value: "different-topic" });
-        await stateRegistry.create(successor, { kind: "anonymous" });
-      }
+  it("rejects activation after a mixed Topic is cancelled", async () => {
+    const contexts = await buildTestContexts([
+      BoundedContext.singleTenant("RequiredStateHolder").add(
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+      ),
+      BoundedContext.singleTenant("EventOnlyHolder").addEventDispatcher(
+        createDomainEventDispatcher(TaskCreatedSchema),
+      ),
+    ]);
+    const stateContext = required(contexts[0]);
+    const eventContext = required(contexts[1]);
+    const handlers = registeredSubscriptionHandlers(stateContext);
+    const topic = createTopic();
+    topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    const subscription = await handlers.subscribe(topic);
+    const id = required(subscription.id);
+    expect(await boundedContextAccess.subscriptionRegistry(eventContext).get(id)).toBeDefined();
+    await handlers.cancel(subscription);
 
-      const recovered = registeredSubscriptionHandlers(stateContext);
-      const failure = await recovered
-        .activate(subscription)
-        [Symbol.asyncIterator]()
-        .next()
-        .then(
-          () => undefined,
-          (error: unknown) => error,
-        );
-      expect(failure).toBeInstanceOf(ConnectError);
-      expect((failure as ConnectError).code).toBe(Code.NotFound);
-      expect((failure as ConnectError).findDetails(ErrorSchema)[0]).toMatchObject({
-        type: "spine.client.SubscriptionValidationError",
-        code: SubscriptionValidationError.UNKNOWN_SUBSCRIPTION,
-      });
-      if (holder === "missing") {
-        expect(
-          await boundedContextAccess.subscriptionRegistry(eventContext).get(id),
-        ).toBeUndefined();
-      } else {
-        expect(await stateRegistry.get(id)).toBeDefined();
-      }
-    },
-  );
+    const recovered = registeredSubscriptionHandlers(stateContext);
+    const failure = await recovered
+      .activate(subscription)
+      [Symbol.asyncIterator]()
+      .next()
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(failure).toBeInstanceOf(ConnectError);
+    expect((failure as ConnectError).code).toBe(Code.NotFound);
+    expect((failure as ConnectError).findDetails(ErrorSchema)[0]).toMatchObject({
+      type: "spine.client.SubscriptionValidationError",
+      code: SubscriptionValidationError.UNKNOWN_SUBSCRIPTION,
+    });
+    expect(await boundedContextAccess.subscriptionRegistry(eventContext).get(id)).toBeUndefined();
+    expect(await boundedContextAccess.subscriptionRegistry(stateContext).get(id)).toBeUndefined();
+  });
 
   it("recovers an Event target after an optional peer holder disappears", async () => {
     const contexts = await buildTestContexts([
@@ -5372,13 +5354,7 @@ describe("SpineServices", () => {
   });
 
   it("admits a registry-declared Event without a producer or consumer and rejects Commands", async () => {
-    const registry = new TypeRegistry([TaskCreatedSchema, CreateTaskSchema]);
-    const context = await buildTestContext(
-      BoundedContext.singleTenant("RegistryOnlyEvents"),
-      undefined,
-      undefined,
-      { typeRegistry: registry },
-    );
+    const context = await buildTestContext(BoundedContext.singleTenant("RegistryOnlyEvents"));
     expect(context.eventBus().acceptedEventTypes()).not.toContain(
       TypeUrls.derive(TaskCreatedSchema),
     );

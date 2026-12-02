@@ -92,8 +92,7 @@ starts the repository's Delivery server, waits for both, then starts the
 parent process that accepts requests and forwards them to workers (the
 Coordinator) in [`multi-process-app.ts`](src/multi-process-app.ts). The parent
 uses [`multi-process-coordinator.ts`](src/multi-process-coordinator.ts)
-for readiness and shutdown and configures the production Proto model registry
-before managed startup, while every worker (a replica) uses
+for readiness and shutdown. Every worker (a replica) uses
 [`multi-process-replica.ts`](src/multi-process-replica.ts) to assemble a full
 To-Do application area with Datastore and Delivery. A Delivery shard is one
 independent partition of Delivery work. Settings are parsed in

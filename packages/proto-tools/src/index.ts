@@ -32,6 +32,14 @@ import { NpmPackageName } from "./model/npm-package-name.js";
  * Published manifest JSON revision.
  */
 export const manifestFormatVersion = 2;
+export {
+  ApplicationCatalog,
+  applicationProtoAlias,
+  applicationProtoEsbuildPlugin,
+  applicationProtoPath,
+  applicationProtoVitePlugin,
+} from "./generation/application-catalog.js";
+export type { ApplicationCatalogOptions } from "./generation/application-catalog.js";
 const configFormatVersion = 1;
 const manifestReadAttempts = 3;
 const manifestCommitDelayMs = 25;
@@ -167,7 +175,22 @@ export interface ApplicationConfig {
   /**
    * Locates the generated package registry source file.
    */
-  readonly registryOutput: string;
+  readonly registryOutput?: string;
+
+  /**
+   * Locates application-local Proto source files, when present.
+   */
+  readonly protoRoot?: string;
+
+  /**
+   * Locates application-local generated schema files.
+   */
+  readonly generatedRoot?: string;
+
+  /**
+   * Locates the generated application descriptor catalog.
+   */
+  readonly catalogOutput?: string;
 }
 
 /**
@@ -273,7 +296,25 @@ const reservedBindings = new Set([
 /**
  * Reports invalid contained Proto package contracts.
  */
-const ProtoPackageErrors: Readonly<{ fail(name: string, message: string): never }> = Object.freeze({
+interface ProtoPackageErrorReporter {
+  /**
+   * Throws an invalid Proto package contract error.
+   *
+   * @param name Package name for diagnostics.
+   * @param message Contract failure detail.
+   * @returns Never returns because it throws the contract error.
+   */
+  fail(name: string, message: string): never;
+}
+
+const ProtoPackageErrors: Readonly<ProtoPackageErrorReporter> = Object.freeze({
+  /**
+   * Throws an invalid Proto package contract error.
+   *
+   * @param name Package name for diagnostics.
+   * @param message Contract failure detail.
+   * @returns Never returns because it throws the contract error.
+   */
   fail(name: string, message: string): never {
     throw new Error(`spine-proto: ${name}: ${message}`);
   },
@@ -287,6 +328,9 @@ const ProtoPackage = Object.freeze({
 
   /**
    * Reads and validates versioned `spine-proto.json` package configuration.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @returns A validated model or application configuration.
    */
   configFromPackage(packageRoot: string): SpineProtoConfig {
     const packageJson = ProtoPackage.readPackage(packageRoot);
@@ -299,36 +343,108 @@ const ProtoPackage = Object.freeze({
       ProtoPackageErrors.fail(packageJson.name, "formatVersion must be 1");
     if (config.mode !== "model" && config.mode !== "application")
       ProtoPackageErrors.fail(packageJson.name, "mode must be model or application");
+    return config.mode === "application"
+      ? ProtoPackage.applicationConfig(packageRoot, packageJson, config)
+      : ProtoPackage.modelConfig(packageRoot, packageJson, config);
+  },
 
-    if (config.mode === "application") {
-      ProtoPackage.rejectKeys(
-        packageJson.name,
-        config,
-        ["formatVersion", "mode", "modelPackages", "registryOutput"],
-        "application mode",
-      );
-      const modelPackages = ProtoPackage.packageNameList(
-        packageJson.name,
-        config.modelPackages,
+  /**
+   * Validates application catalog and registry paths.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param packageJson Parsed package manifest.
+   * @param config Parsed application configuration.
+   * @returns The validated application configuration.
+   */
+  applicationConfig(
+    packageRoot: string,
+    packageJson: PackageJson,
+    config: Readonly<Record<string, unknown>>,
+  ): ApplicationConfig {
+    const name = packageJson.name;
+    ProtoPackage.rejectKeys(
+      name,
+      config,
+      [
+        "formatVersion",
+        "mode",
         "modelPackages",
-      );
-      ProtoPackage.validateRegistryDependencies(packageJson, modelPackages, "model package");
-      const registryOutput = ProtoPackage.packagePath(
-        packageRoot,
-        packageJson.name,
-        config.registryOutput,
         "registryOutput",
-      );
-      if (ProtoPackage.isReservedOutput(registryOutput))
-        ProtoPackageErrors.fail(packageJson.name, "registryOutput must name a safe source file");
-      return {
-        formatVersion: 1,
-        mode: "application",
-        modelPackages,
-        registryOutput,
-      };
-    }
+        "protoRoot",
+        "generatedRoot",
+        "catalogOutput",
+      ],
+      "application mode",
+    );
+    const modelPackages = ProtoPackage.packageNameList(
+      name,
+      config.modelPackages ?? [],
+      "modelPackages",
+    );
+    ProtoPackage.validateRegistryDependencies(packageJson, modelPackages, "model package");
+    return {
+      formatVersion: 1,
+      mode: "application",
+      modelPackages,
+      ...ProtoPackage.applicationPaths(packageRoot, name, config),
+    };
+  },
 
+  /**
+   * Validates optional application source and catalog paths.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param name Package name for diagnostics.
+   * @param config Parsed application configuration.
+   * @returns Configured application paths.
+   */
+  applicationPaths(
+    packageRoot: string,
+    name: string,
+    config: Readonly<Record<string, unknown>>,
+  ): Pick<ApplicationConfig, "registryOutput" | "protoRoot" | "generatedRoot" | "catalogOutput"> {
+    const registryOutput = ProtoPackage.optionalPath(
+      packageRoot,
+      name,
+      config.registryOutput,
+      "registryOutput",
+    );
+    if (registryOutput !== undefined && ProtoPackage.isReservedOutput(registryOutput))
+      ProtoPackageErrors.fail(name, "registryOutput must name a safe source file");
+    const protoRoot = ProtoPackage.optionalPath(packageRoot, name, config.protoRoot, "protoRoot");
+    const generatedRoot = ProtoPackage.optionalPath(
+      packageRoot,
+      name,
+      config.generatedRoot,
+      "generatedRoot",
+    );
+    const catalogOutput = ProtoPackage.optionalPath(
+      packageRoot,
+      name,
+      config.catalogOutput,
+      "catalogOutput",
+    );
+    return {
+      ...(registryOutput === undefined ? {} : { registryOutput }),
+      ...(protoRoot === undefined ? {} : { protoRoot }),
+      ...(generatedRoot === undefined ? {} : { generatedRoot }),
+      ...(catalogOutput === undefined ? {} : { catalogOutput }),
+    };
+  },
+
+  /**
+   * Validates model package metadata and generated paths.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param packageJson Parsed package manifest.
+   * @param config Parsed model configuration.
+   * @returns The validated model configuration.
+   */
+  modelConfig(
+    packageRoot: string,
+    packageJson: PackageJson,
+    config: Readonly<Record<string, unknown>>,
+  ): ModelConfig {
     ProtoPackage.rejectKeys(
       packageJson.name,
       config,
@@ -344,6 +460,33 @@ const ProtoPackage = Object.freeze({
       ],
       "model mode",
     );
+    const identity = ProtoPackage.modelIdentity(packageJson, config);
+    const { protoRoot, generatedRoot, exportRoot } = ProtoPackage.modelPaths(
+      packageRoot,
+      packageJson,
+      config,
+    );
+    return {
+      formatVersion: 1,
+      mode: "model",
+      ...identity,
+      protoRoot,
+      generatedRoot,
+      exportRoot,
+    };
+  },
+
+  /**
+   * Validates a model package name, dependencies, and module binding.
+   *
+   * @param packageJson Parsed package manifest.
+   * @param config Parsed model configuration.
+   * @returns The validated model identity and dependencies.
+   */
+  modelIdentity(
+    packageJson: PackageJson,
+    config: Readonly<Record<string, unknown>>,
+  ): Pick<ModelConfig, "packageName" | "dependencies" | "moduleExport"> {
     const packageName = ProtoPackage.packageNameValue(
       packageJson.name,
       config.packageName,
@@ -357,6 +500,30 @@ const ProtoPackage = Object.freeze({
       "dependencies",
     );
     ProtoPackage.validateRegistryDependencies(packageJson, dependencies, "dependency");
+    return {
+      packageName,
+      dependencies,
+      moduleExport: ProtoPackage.bindingIdentifier(
+        packageJson.name,
+        config.moduleExport,
+        "moduleExport",
+      ),
+    };
+  },
+
+  /**
+   * Validates model source, generated, and export roots.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param packageJson Parsed package manifest.
+   * @param config Parsed model configuration.
+   * @returns The three validated root paths.
+   */
+  modelPaths(
+    packageRoot: string,
+    packageJson: PackageJson,
+    config: Readonly<Record<string, unknown>>,
+  ): Pick<ModelConfig, "protoRoot" | "generatedRoot" | "exportRoot"> {
     const protoRoot = ProtoPackage.packagePath(
       packageRoot,
       packageJson.name,
@@ -385,24 +552,35 @@ const ProtoPackage = Object.freeze({
       "exportRoot",
     );
     ProtoPackage.validateGeneratedExports(packageJson, exportRoot);
-    return {
-      formatVersion: 1,
-      mode: "model",
-      packageName,
-      protoRoot,
-      generatedRoot,
-      exportRoot,
-      dependencies,
-      moduleExport: ProtoPackage.bindingIdentifier(
-        packageJson.name,
-        config.moduleExport,
-        "moduleExport",
-      ),
-    };
+    return { protoRoot, generatedRoot, exportRoot };
+  },
+
+  /**
+   * Validates an optional package-contained path.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param name Package name for diagnostics.
+   * @param value Optional path value.
+   * @param label Configuration key for diagnostics.
+   * @returns The validated path, when configured.
+   */
+  optionalPath(
+    packageRoot: string,
+    name: string,
+    value: unknown,
+    label: string,
+  ): string | undefined {
+    return value === undefined
+      ? undefined
+      : ProtoPackage.packagePath(packageRoot, name, value, label);
   },
 
   /**
    * Validates a deterministic manifest shipped by a model package.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param manifestPath Manifest file to read.
+   * @returns The validated model manifest.
    */
   manifestFromPackage(
     packageRoot: string,
@@ -464,7 +642,12 @@ const ProtoPackage = Object.freeze({
   },
 
   /**
-   * Builds a deterministic manifest from a model package's owned Proto paths.
+   * Builds a deterministic manifest from a model package’s Proto paths.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param ownedProtoFiles Proto paths supplied by generation, when available.
+   * @param generationId Identifier shared with the generated-root marker.
+   * @returns The generated model manifest.
    */
   manifestForPackage(
     packageRoot: string,
@@ -509,6 +692,13 @@ const ProtoPackage = Object.freeze({
     };
   },
 
+  /**
+   * Validates a parsed model manifest.
+   *
+   * @param value Value to validate.
+   * @param requester Package name for diagnostics.
+   * @returns The validated model manifest.
+   */
   manifestFromValue(value: unknown, requester: string): ProtoManifest {
     const manifest = ProtoPackage.objectValue(requester, value, "manifest");
     ProtoPackage.rejectKeys(
@@ -588,6 +778,13 @@ const ProtoPackage = Object.freeze({
     };
   },
 
+  /**
+   * Lists Proto source paths below a package root.
+   *
+   * @param root Directory containing Proto source files.
+   * @param name Package name for diagnostics.
+   * @returns Relative Proto paths found below the root.
+   */
   discoverProtoFiles(root: string, name: string): string[] {
     const files: string[] = [];
     const pending = [{ path: root, relativePath: "", depth: 0 }];
@@ -631,12 +828,29 @@ const ProtoPackage = Object.freeze({
     return files;
   },
 
+  /**
+   * Validates a Proto source path inside its package.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param name Package name for diagnostics.
+   * @param protoRoot Configured Proto source root.
+   * @param value Value to validate.
+   * @returns The contained relative Proto path.
+   */
   protoPath(packageRoot: string, name: string, protoRoot: string, value: string): string {
     const path = ProtoPackage.manifestPath(name, value, "proto path");
     ProtoPackage.assertNoSymlinkAncestor(packageRoot, name, join(protoRoot, path), "proto path");
     return path;
   },
 
+  /**
+   * Builds a generated export path for a Proto file.
+   *
+   * @param name Package name for diagnostics.
+   * @param exportRoot Configured generated export root.
+   * @param protoPath Relative Proto source path.
+   * @returns The generated JavaScript export path.
+   */
   exportPath(name: string, exportRoot: string, protoPath: string): string {
     return ProtoPackage.manifestPath(
       name,
@@ -645,16 +859,38 @@ const ProtoPackage = Object.freeze({
     );
   },
 
+  /**
+   * Validates a path within a package directory.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The contained relative path.
+   */
   packagePath(packageRoot: string, name: string, value: unknown, label: string): string {
     const path = ProtoPackage.manifestPath(name, value, label);
     ProtoPackage.assertNoSymlinkAncestor(packageRoot, name, path, label);
     return path;
   },
 
+  /**
+   * Checks whether two package paths overlap.
+   *
+   * @param left First relative path.
+   * @param right Second relative path.
+   * @returns Whether either path contains the other.
+   */
   pathsOverlap(left: string, right: string): boolean {
     return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`);
   },
 
+  /**
+   * Checks whether an output path is reserved.
+   *
+   * @param path Relative path to inspect.
+   * @returns Whether the path names a reserved file or root.
+   */
   isReservedOutput(path: string): boolean {
     return (
       path === "." ||
@@ -663,6 +899,14 @@ const ProtoPackage = Object.freeze({
     );
   },
 
+  /**
+   * Validates an ESM binding identifier.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated identifier.
+   */
   bindingIdentifier(name: string, value: unknown, label: string): string {
     const identifier = ProtoPackage.stringValue(name, value, label);
     if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(identifier) || reservedBindings.has(identifier))
@@ -670,6 +914,14 @@ const ProtoPackage = Object.freeze({
     return identifier;
   },
 
+  /**
+   * Validates a normalized relative manifest path.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The normalized relative path.
+   */
   manifestPath(name: string, value: unknown, label: string): string {
     const path = ProtoPackage.stringValue(name, value, label).replaceAll("\\", "/");
     if (isAbsolute(path)) ProtoPackageErrors.fail(name, `${label} must be relative`);
@@ -681,6 +933,14 @@ const ProtoPackage = Object.freeze({
     return path;
   },
 
+  /**
+   * Rejects a path that crosses a symlink.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @param name Package name for diagnostics.
+   * @param path Relative path to inspect.
+   * @param label Field name for diagnostics.
+   */
   assertNoSymlinkAncestor(packageRoot: string, name: string, path: string, label: string): void {
     let current = packageRoot;
     for (const segment of path.split("/")) {
@@ -694,6 +954,13 @@ const ProtoPackage = Object.freeze({
     }
   },
 
+  /**
+   * Checks that model dependencies use registry versions.
+   *
+   * @param packageJson Parsed package manifest.
+   * @param names Declared model package names.
+   * @param label Field name for diagnostics.
+   */
   validateRegistryDependencies(
     packageJson: PackageJson,
     names: readonly string[],
@@ -713,6 +980,12 @@ const ProtoPackage = Object.freeze({
     }
   },
 
+  /**
+   * Checks generated export entries in package.json.
+   *
+   * @param packageJson Parsed package manifest.
+   * @param exportRoot Configured generated export root.
+   */
   validateGeneratedExports(packageJson: PackageJson, exportRoot: string): void {
     const key = `./${exportRoot}/*.js`;
     const entry = packageJson.exports[key];
@@ -732,6 +1005,12 @@ const ProtoPackage = Object.freeze({
     }
   },
 
+  /**
+   * Reads and validates package.json.
+   *
+   * @param packageRoot Package directory containing the configuration.
+   * @returns The validated package manifest.
+   */
   readPackage(packageRoot: string): PackageJson {
     const value = ProtoPackage.objectValue(
       packageRoot,
@@ -754,6 +1033,13 @@ const ProtoPackage = Object.freeze({
     };
   },
 
+  /**
+   * Reads a regular JSON file without following symlinks.
+   *
+   * @param path Relative path to inspect.
+   * @param name Package name for diagnostics.
+   * @returns The parsed JSON value.
+   */
   readJson(path: string, name: string): unknown {
     let descriptor: number | undefined;
     try {
@@ -767,18 +1053,42 @@ const ProtoPackage = Object.freeze({
     }
   },
 
+  /**
+   * Validates a JSON object value.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated object.
+   */
   objectValue(name: string, value: unknown, label: string): Record<string, unknown> {
     if (typeof value !== "object" || value === null || Array.isArray(value))
       return ProtoPackageErrors.fail(name, `${label} must be an object`);
     return value as Record<string, unknown>;
   },
 
+  /**
+   * Validates a nonempty string value.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated string.
+   */
   stringValue(name: string, value: unknown, label: string): string {
     if (typeof value !== "string" || value.length === 0)
       return ProtoPackageErrors.fail(name, `${label} must be a non-empty string`);
     return value;
   },
 
+  /**
+   * Validates a list of distinct nonempty strings.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated list.
+   */
   stringList(name: string, value: unknown, label: string): readonly string[] {
     if (!Array.isArray(value))
       ProtoPackageErrors.fail(name, `${label} must be an array of non-empty strings`);
@@ -793,6 +1103,14 @@ const ProtoPackage = Object.freeze({
     return strings;
   },
 
+  /**
+   * Validates an npm package name.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated package name.
+   */
   packageNameValue(name: string, value: unknown, label: string): string {
     const packageName = ProtoPackage.stringValue(name, value, label);
     if (!NpmPackageName.is(packageName))
@@ -800,12 +1118,27 @@ const ProtoPackage = Object.freeze({
     return packageName;
   },
 
+  /**
+   * Validates a list of npm package names.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param label Field name for diagnostics.
+   * @returns The validated package names.
+   */
   packageNameList(name: string, value: unknown, label: string): readonly string[] {
     return ProtoPackage.stringList(name, value, label).map((packageName) =>
       ProtoPackage.packageNameValue(name, packageName, label),
     );
   },
 
+  /**
+   * Checks the number of fields in a record.
+   *
+   * @param name Package name for diagnostics.
+   * @param record Record to inspect.
+   * @param label Field name for diagnostics.
+   */
   assertRecordBound(name: string, record: Readonly<Record<string, unknown>>, label: string): void {
     let count = 0;
     for (const key in record) {
@@ -815,6 +1148,14 @@ const ProtoPackage = Object.freeze({
     }
   },
 
+  /**
+   * Validates a record of string versions.
+   *
+   * @param value Value to validate.
+   * @param name Package name for diagnostics.
+   * @param label Field name for diagnostics.
+   * @returns The validated version record.
+   */
   stringRecord(value: unknown, name: string, label: string): Readonly<Record<string, string>> {
     if (value === undefined) return {};
     const record = ProtoPackage.objectValue(name, value, label);
@@ -823,6 +1164,14 @@ const ProtoPackage = Object.freeze({
     return record as Record<string, string>;
   },
 
+  /**
+   * Rejects configuration keys outside an allowed set.
+   *
+   * @param name Package name for diagnostics.
+   * @param value Value to validate.
+   * @param allowed Keys permitted in this mode.
+   * @param label Field name for diagnostics.
+   */
   rejectKeys(
     name: string,
     value: Readonly<Record<string, unknown>>,

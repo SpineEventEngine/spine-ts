@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/core";
 import {
   OidcLoginGrantSchema,
   OidcLoginTransactionSchema,
@@ -295,12 +295,5 @@ function grant(flowId: string, value: string, seconds: bigint, nanos: number) {
  */
 function stringifiers(): StringifierRegistry {
   const registry = new StringifierRegistry();
-  registry.setTypeRegistry(
-    new TypeRegistry([
-      AuthenticatedPrincipalSchema,
-      OidcLoginTransactionSchema,
-      OidcLoginGrantSchema,
-    ]),
-  );
   return registry;
 }

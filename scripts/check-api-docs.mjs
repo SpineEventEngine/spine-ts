@@ -143,6 +143,12 @@ const expectedIntegrationProtoExports = [
 ];
 const expectedProtoToolsExports = [
   "manifestFormatVersion",
+  "ApplicationCatalog",
+  "ApplicationCatalogOptions",
+  "applicationProtoAlias",
+  "applicationProtoEsbuildPlugin",
+  "applicationProtoPath",
+  "applicationProtoVitePlugin",
   "ModelConfig",
   "ApplicationConfig",
   "SpineProtoConfig",
@@ -277,6 +283,10 @@ const expectedCoreExports = [
   "TypeRegistry",
   "TypeRegistryLookup",
   "TypeRegistry.spineCore",
+  "KnownTypes",
+  "KnownTypes.instance",
+  "KnownTypes.descriptors",
+  "KnownTypes.files",
   "TypeUrls.derive",
   "TypeUrls.prefix",
   "spineCoreRegistry",
@@ -306,9 +316,7 @@ const expectedCoreExports = [
   "PackEventInput",
   "AnyPacker.pack",
   "AnyPacker.unpack",
-  "AnyPacker.unpackUsing",
   "AnyPacker.tryUnpack",
-  "AnyPacker.tryUnpackUsing",
   "SignalEnvelopes.command",
   "SignalEnvelopes.event",
 ];

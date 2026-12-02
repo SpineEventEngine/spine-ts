@@ -12,4 +12,18 @@
  * the License.
  */
 
-export { registerProtoModule, registeredProtoModules } from "./proto-module-inventory.js";
+/**
+ * Builds the descriptor catalog for a repository test program.
+ *
+ * @param coreFixtures Whether the program uses Core's test schemas.
+ * @returns Path to the generated catalog.
+ */
+export function testApplicationProto(coreFixtures?: boolean): string;
+
+/**
+ * Returns the environment passed to native test subprocesses.
+ *
+ * @param coreFixtures Whether the process uses Core's test schemas.
+ * @returns Environment additions for Node's module resolver.
+ */
+export function testNodeEnvironment(coreFixtures?: boolean): Record<string, string>;

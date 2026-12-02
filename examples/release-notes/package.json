@@ -21,7 +21,7 @@
     "start": "pnpm build && mobrowser run",
     "dev": "pnpm prepare:studio && mobrowser dev",
     "test:e2e": "pnpm prepare:studio && mobrowser test:e2e",
-    "prepare:studio": "pnpm gen:desktop && pnpm build:main-source && pnpm build:worker && pnpm prepare:node",
+    "prepare:studio": "pnpm gen:desktop && spine-proto catalog && pnpm build:main-source && pnpm build:worker && pnpm prepare:node",
     "gen:desktop": "mobrowser gen",
     "build:worker": "node scripts/build-worker.mjs",
     "build:main-source": "node scripts/build-main-source.mjs",

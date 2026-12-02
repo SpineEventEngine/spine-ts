@@ -20,7 +20,7 @@ import { setTimeout } from "node:timers";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { create, equals, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import { DeliveryClient, RemoteDelivery } from "@spine-event-engine/delivery-client";
 import {
   ActorContextSchema,
@@ -49,7 +49,6 @@ import { ProjectCreatedSchema } from "../dist/generated/spine/server/testing/pro
 import {
   PlanningStateSchema,
   PlanningIdSchema,
-  OrganizationIdSchema,
   PortfolioIdSchema,
   PortfolioStateSchema,
   ProjectIdSchema,
@@ -99,22 +98,6 @@ async function start(request) {
   settings = request.settings;
   const Factory = settings.engine === "postgres" ? PostgresStorageFactory : MysqlStorageFactory;
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(
-    new TypeRegistry([
-      OrganizationIdSchema,
-      ProjectIdSchema,
-      PlanningIdSchema,
-      StaffingIdSchema,
-      PortfolioIdSchema,
-      CreateProjectSchema,
-      ProjectCreatedSchema,
-      ProjectStateSchema,
-      PlanningStateSchema,
-      StaffingStateSchema,
-      PortfolioStateSchema,
-      ProjectProjectionStateSchema,
-    ]),
-  );
   const storageBuilder = Factory.newBuilder()
     .setOptions({ url: settings.url })
     .setStringifierRegistry(stringifiers);

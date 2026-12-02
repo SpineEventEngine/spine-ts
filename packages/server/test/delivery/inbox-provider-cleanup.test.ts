@@ -15,9 +15,8 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/core";
 import { ShardIndexSchema, WorkerIdSchema } from "@spine-event-engine/proto/delivery";
-import { TaskListIdSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 import { Datastore } from "@google-cloud/datastore";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
@@ -53,7 +52,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "mysql", mysqlUrl !== undefined)
     beforeAll(async () => {
       if (mysqlUrl === undefined) throw new Error("SPINE_TS_MYSQL_URL is required.");
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       factory = await MysqlStorageFactory.newBuilder()
         .setOptions({ url: mysqlUrl })
         .setStringifierRegistry(stringifiers)
@@ -215,7 +213,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "postgresql", postgresqlUrl !== 
     beforeAll(async () => {
       if (postgresqlUrl === undefined) throw new Error("SPINE_TS_POSTGRESQL_URL is required.");
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       factory = await PostgresStorageFactory.newBuilder()
         .setOptions({ url: postgresqlUrl })
         .setStringifierRegistry(stringifiers)
@@ -255,7 +252,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
   () => {
     it("reports the unsupported cleanup predicate without deleting messages", async () => {
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       const factory = DatastoreStorageFactory.newBuilder()
         .setClient(new Datastore({ projectId: datastoreProject }))
         .setStringifierRegistry(stringifiers)
@@ -274,7 +270,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
     it("reads a whole shard and finds its newest waiting row beyond 1,000 candidates", async () => {
       const client = new Datastore({ projectId: datastoreProject });
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       const kind = `DeliveryInbox${randomUUID().replaceAll("-", "")}`;
       const factory = DatastoreStorageFactory.newBuilder()
         .setClient(client)
@@ -316,7 +311,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
 
     it("orders one-microsecond inbox receipts before opposing versions and IDs", async () => {
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       const factory = DatastoreStorageFactory.newBuilder()
         .setClient(new Datastore({ projectId: datastoreProject, namespace: randomUUID() }))
         .setStringifierRegistry(stringifiers)
@@ -393,7 +387,6 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
 
     it("leaves expired messages visible across independently opened factories", async () => {
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       const firstFactory = DatastoreStorageFactory.newBuilder()
         .setClient(new Datastore({ projectId: datastoreProject }))
         .setStringifierRegistry(stringifiers)

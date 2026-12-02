@@ -972,9 +972,8 @@ describe("IntegrationBroker module", () => {
     expect(calls).toBe(0);
   });
 
-  it("reports repeated import failures while continuing later delivery", async () => {
+  it("reports import failures through the publisher while continuing later delivery", async () => {
     const factory = new RecordingTransportFactory();
-    const errors: string[] = [];
     const delivered: string[] = [];
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: "downstream-failure" }),
@@ -987,30 +986,19 @@ describe("IntegrationBroker module", () => {
         delivered.push(id);
         return Promise.resolve();
       },
-      logger: {
-        withMetadata: () => ({ error: (message: string) => errors.push(message) }),
-      } as never,
     });
     brokers.push(broker);
     await broker.open();
 
-    await expect(publishExternal(factory, event("first"), "source")).resolves.toBeUndefined();
-    await expect(publishExternal(factory, event("second"), "source")).resolves.toBeUndefined();
+    await expect(publishExternal(factory, event("first"), "source")).rejects.toThrow(
+      "import first failed",
+    );
+    await expect(publishExternal(factory, event("second"), "source")).rejects.toThrow(
+      "import second failed",
+    );
     await expect(publishExternal(factory, event("later"), "source")).resolves.toBeUndefined();
-    try {
-      await broker.close();
-      throw new Error("Expected import failures at close.");
-    } catch (error) {
-      expect(error).toBeInstanceOf(AggregateError);
-      const failures = (error as AggregateError).errors;
-      expect(failures).toHaveLength(1);
-      expect(failures[0]).toMatchObject({
-        message: "2 external Event deliveries failed.",
-        cause: { message: "import first failed" },
-      });
-    }
+    await broker.close();
     expect(delivered).toEqual(["later"]);
-    expect(errors).toEqual(["External Event delivery failed.", "External Event delivery failed."]);
   });
 
   it("reports an imported System Event without a System intake callback", async () => {
@@ -1043,9 +1031,9 @@ describe("IntegrationBroker module", () => {
     );
     await expect(
       publisher.publish(required(frame.id, "system frame identity"), frame),
-    ).resolves.toBeUndefined();
+    ).rejects.toThrow("IntegrationBroker requires postImportedState");
     await publisher.close();
-    await expect(broker.close()).rejects.toThrow(/IntegrationBroker close failed/u);
+    await broker.close();
     expect(domain).toEqual([]);
   });
 

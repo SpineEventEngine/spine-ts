@@ -837,17 +837,33 @@ const protoGeneration = Object.freeze({
     const config = ProtoConfig.read(packageRoot);
     if (config.mode !== "application")
       ProtoGenerationErrors.fail(packageRoot, "compose requires application mode");
+    if (config.registryOutput === undefined)
+      ProtoGenerationErrors.fail(packageRoot, "compose requires registryOutput");
     protoGeneration.assertStartupSideEffects(
       packageRoot,
       protoGeneration.runtimeOutput(packageRoot, config.registryOutput),
     );
-    const imports = ModelGraph.resolve(packageRoot, config.modelPackages)
-      .models.filter((model) => config.modelPackages.includes(model.name))
+    const source = protoGeneration.renderComposition(packageRoot, config.modelPackages);
+    const target = join(packageRoot, config.registryOutput);
+    mkdirSync(dirname(target), { recursive: true });
+    ManifestFile.writeAtomically(target, source, operations.registryOperations);
+  },
+
+  /**
+   * Renders an explicit model registry from directly declared model packages.
+   *
+   * @param packageRoot Application package directory.
+   * @param modelPackages Direct model package names.
+   * @returns Generated registry source.
+   */
+  renderComposition(packageRoot: string, modelPackages: readonly string[]): string {
+    const imports = ModelGraph.resolve(packageRoot, modelPackages)
+      .models.filter((model) => modelPackages.includes(model.name))
       .slice()
       .sort((left, right) => left.name.localeCompare(right.name));
     const aliases = imports.map((_, index) => `model${String(index)}`);
     const sources = imports.flatMap((model) => ProtoManifest.read(model.root).protoFiles);
-    const source = generatedSource(
+    return generatedSource(
       [
         'import { TypeRegistry } from "@spine-event-engine/core";',
         ...imports.map(
@@ -863,9 +879,6 @@ const protoGeneration = Object.freeze({
       ].join("\n"),
       sources,
     );
-    const target = join(packageRoot, config.registryOutput);
-    mkdirSync(dirname(target), { recursive: true });
-    ManifestFile.writeAtomically(target, source, operations.registryOperations);
   },
 
   /**
@@ -1326,13 +1339,8 @@ const protoGeneration = Object.freeze({
     generated: readonly { alias: string; path: string }[],
     dependencies: readonly { name: string; moduleExport: string; alias: string }[],
   ): string[] {
-    const inventoryImport =
-      packageName === "@spine-event-engine/proto"
-        ? "../src/codegen/proto-module-inventory.js"
-        : "@spine-event-engine/proto/codegen";
     return [
       'import type { ProtoModule } from "@spine-event-engine/proto";',
-      `import { registerProtoModule } from ${JSON.stringify(inventoryImport)};`,
       'import type { Message } from "@bufbuild/protobuf";',
       'import type { GenMessage } from "@bufbuild/protobuf/codegenv2";',
       ...generated.map(({ alias, path }) => `import * as ${alias} from ${JSON.stringify(path)};`),
@@ -1343,11 +1351,11 @@ const protoGeneration = Object.freeze({
       "",
       ...protoGeneration.schemaDeclaration(generated),
       `/** All Protobuf message schemas owned by \`${packageName}\`. */`,
-      `export const ${exportName}: ProtoModule = registerProtoModule(Object.freeze({`,
+      `export const ${exportName}: ProtoModule = Object.freeze({`,
       `  name: ${JSON.stringify(packageName)},`,
       "  schemas,",
       `  dependencies: Object.freeze([${dependencies.map(({ alias }) => alias).join(", ")}]),`,
-      "}));",
+      "});",
       "",
     ];
   },

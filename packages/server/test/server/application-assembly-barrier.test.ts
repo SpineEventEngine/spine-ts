@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -92,13 +92,7 @@ it("allows an early integration callback to publish through a later ThirdParty b
   };
   try {
     const application = await Application.newBuilder()
-      .setServerEnvironment(
-        ServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({ typeRegistry: new TypeRegistry([ProjectCreatedSchema]) });
-          })
-          .build(),
-      )
+      .setServerEnvironment(ServerEnvironment.newBuilder().build())
       .add(BoundedContext.singleTenant("Projects"))
       .add(external)
       .build();
@@ -120,13 +114,7 @@ it("attaches a ThirdParty declaration before activation and closes it after fail
     throw new Error("activation failed after import");
   };
   const builder = Application.newBuilder()
-    .setServerEnvironment(
-      ServerEnvironment.newBuilder()
-        .under(EnvironmentType.Local, (setting) => {
-          setting.use({ typeRegistry: new TypeRegistry([ProjectCreatedSchema]) });
-        })
-        .build(),
-    )
+    .setServerEnvironment(ServerEnvironment.newBuilder().build())
     .add(BoundedContext.singleTenant("Projects"))
     .add(external);
   try {

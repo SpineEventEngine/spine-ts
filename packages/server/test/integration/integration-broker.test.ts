@@ -277,6 +277,58 @@ describe("Wave 13 IntegrationBroker", () => {
     expect(seenA.map((received) => received.id?.value).sort()).toEqual(["a-emitted", "b-emitted"]);
     expect(seenB.map((received) => received.id?.value).sort()).toEqual(["a-emitted", "b-emitted"]);
   });
+  it("routes reciprocal Orders and Returns Events before shutdown", async () => {
+    const ordersSeen: Event[] = [];
+    const returnsSeen: Event[] = [];
+    const [orders, returns] = await buildContexts([
+      BoundedContext.singleTenant("Orders")
+        .addEventDispatcher(domestic([ReviewTaskAssignedSchema]))
+        .addEventDispatcher(external([ReviewStartedSchema], ordersSeen)),
+      BoundedContext.singleTenant("Returns")
+        .addEventDispatcher(domestic([ReviewStartedSchema]))
+        .addEventDispatcher(external([ReviewTaskAssignedSchema], returnsSeen)),
+    ]);
+    if (orders === undefined || returns === undefined) throw new Error("Expected contexts.");
+    await Promise.all([
+      orders.eventBus().post(event(ReviewTaskAssignedSchema, "order-emitted")),
+      returns.eventBus().post(event(ReviewStartedSchema, "return-emitted")),
+    ]);
+    await close(orders, returns);
+    expect(ordersSeen.map((received) => received.id?.value)).toEqual(["return-emitted"]);
+    expect(returnsSeen.map((received) => received.id?.value)).toEqual(["order-emitted"]);
+  });
+  it("joins an accepted imported Event before receiver shutdown", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const received: string[] = [];
+    const [orders, returns] = await buildContexts([
+      BoundedContext.singleTenant("OrdersShutdown").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema]),
+      ),
+      BoundedContext.singleTenant("ReturnsShutdown").addEventDispatcher({
+        messageSchemas: () => [ReviewTaskAssignedSchema],
+        externalEventSchemas: () => [ReviewTaskAssignedSchema],
+        dispatch: async (accepted: Event) => {
+          started.resolve(undefined);
+          await release.promise;
+          received.push(accepted.id?.value ?? "");
+        },
+      }),
+    ]);
+    if (orders === undefined || returns === undefined) throw new Error("Expected contexts.");
+    await orders.eventBus().post(event(ReviewTaskAssignedSchema, "accepted-before-close"));
+    await started.promise;
+    let closed = false;
+    const closing = returns.close().then(() => {
+      closed = true;
+    });
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    release.resolve(undefined);
+    await closing;
+    await orders.close();
+    expect(received).toEqual(["accepted-before-close"]);
+  });
   it("skips tenant-ineligible imports while local Stand and eligible Bounded Contexts advance", async () => {
     createEntityGeneratedRegistryRoot([
       {
@@ -992,6 +1044,7 @@ describe("Wave 13 IntegrationBroker", () => {
       await p.eventBus().post(event(ReviewTaskAssignedSchema, "a", "tenant-a"));
       await p.eventBus().post(event(ReviewTaskAssignedSchema, "b", "tenant-b"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(c));
+      await expect.poll(() => ReviewTaskAssignedOriginProjection.externalContexts.length).toBe(2);
       expect(ReviewTaskAssignedOriginProjection.externalContexts.map(tenantValue)).toEqual([
         "tenant-a",
         "tenant-b",

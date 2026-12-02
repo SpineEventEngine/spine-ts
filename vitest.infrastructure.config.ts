@@ -14,14 +14,17 @@
 
 import { defineConfig } from "vitest/config";
 
+import { testApplicationProto, testNodeEnvironment } from "./scripts/test-application-proto.mjs";
 import { infrastructureTestFiles } from "./scripts/test-inventory.mjs";
 import { typescriptVitestPlugin } from "./scripts/vitest-typescript.mjs";
 
 export default defineConfig({
+  resolve: { alias: { "#spine-application-proto": testApplicationProto() } },
   oxc: false,
   esbuild: false,
   plugins: [typescriptVitestPlugin()],
   test: {
+    env: testNodeEnvironment(),
     include: [...infrastructureTestFiles],
   },
 });

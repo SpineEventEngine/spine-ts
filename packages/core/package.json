@@ -43,6 +43,12 @@
       "default": "./dist/spi/reader-forwarding.js"
     }
   },
+  "imports": {
+    "#spine-application-proto": {
+      "types": "./dist/type/application-proto.d.ts",
+      "default": "./dist/type/application-proto.js"
+    }
+  },
   "files": [
     "dist",
     "README.md",

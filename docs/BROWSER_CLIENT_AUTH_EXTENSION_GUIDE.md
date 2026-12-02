@@ -396,9 +396,9 @@ void [policy, contexts];
 only allowlisted transport facts (`service`, `method`, optional origin,
 request/correlation IDs, peer address, and user agent). Credentials never
 enter those facts or ordinary diagnostics. `TransportFacts.from()` drops
-unlisted headers. `IncomingRequests.decode()` decodes gateway input for policy;
-a `TypeRegistryLookup` can decode a command payload; unknown
-or malformed `Any` remains a safe type-URL-only fact.
+unlisted headers. `IncomingRequests.decode()` looks up a Command payload in `KnownTypes`
+before it passes the decoded message to policy. For an unknown type URL or malformed bytes,
+the policy receives the type URL alone.
 
 | Gateway operation | Required gate                                     | Context rule                                                 | Forwarding rule                                                       |
 | ----------------- | ------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- |

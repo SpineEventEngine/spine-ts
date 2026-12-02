@@ -15,12 +15,7 @@
 import { create, fromBinary, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createPool } from "mysql2/promise";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import {
   EventIdSchema,
   EventSchema,
@@ -461,7 +456,6 @@ describe("MysqlStorageFactory builder contract", () => {
       end: vi.fn(() => Promise.resolve()),
     } as never);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: "mysql://db.example/agent_pair" })
       .setStringifierRegistry(stringifiers)
@@ -534,7 +528,6 @@ describe("MysqlStorageFactory builder contract", () => {
       end: vi.fn(() => Promise.resolve()),
     } as never);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: "mysql://db.example/agent_transaction" })
       .setStringifierRegistry(stringifiers)

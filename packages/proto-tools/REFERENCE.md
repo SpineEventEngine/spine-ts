@@ -29,6 +29,17 @@ whose `spine-proto.json` it should read:
   outputs and the manifest, including `_query.ts` companions for eligible Entity states;
 - `spine-proto compose` accepts only application configuration and writes the
   configured model registry source;
+- `spine-proto catalog` writes `generated/application-proto.ts` and compiled
+  `dist/generated/application-proto.js` in an unconfigured package. A package
+  with `spine-proto.json` uses `application-generated/application-proto.ts` and
+  `dist/application-generated/application-proto.js` instead. Both export a `files`
+  array of application and installed dependency file descriptors;
+- `spine-proto build <entry> <outfile>` generates that catalog and links a Node
+  ESM entry point with its application schemas. It generates local application
+  Proto sources before linking;
+- `spine-proto vite dev`, `spine-proto vite build`, and `spine-proto vite test`
+  generate the catalog, load the existing Vite or Vitest config, and run the
+  selected tool with the application alias installed;
 - `spine-proto handlers` accepts an application package and writes
   `generated/spine-metadata.ts` and `generated/spine-bootstrap.ts`. The metadata module imports
   `SpineMetadata` as a type from
@@ -36,7 +47,12 @@ whose `spine-proto.json` it should read:
   rendering remain tooling-owned and never load Server at CLI runtime. Import
   the bootstrap once before Bounded Context assembly.
 
-The package also exposes `manifestFormatVersion`, `ProtoConfig`, and
+The package also exposes `applicationProtoVitePlugin(packageRoot)` for Vite
+builds, development, and Vitest, and `applicationProtoEsbuildPlugin(packageRoot)`
+for custom Node builds. Both bind Core's `#spine-application-proto` import to the
+generated catalog. `ApplicationCatalog.webpack(packageRoot)` returns a Webpack
+callback that preserves existing aliases and adds the catalog binding. The package
+also exposes `manifestFormatVersion`, `ProtoConfig`, and
 `ProtoManifest` for build tooling that needs to read or validate the same
 configuration and manifest contracts. Model configuration is format version 1;
 generated manifests are format version 2 and carry a nonempty opaque
@@ -44,6 +60,15 @@ generated manifests are format version 2 and carry a nonempty opaque
 marker. Readers reject missing, malformed, or mismatched IDs rather than using
 a version-one fallback. Generator, filesystem, parser, and handler-discovery
 implementation modules are not public APIs.
+
+Application configuration may set `protoRoot`, `generatedRoot`, and
+`catalogOutput` for local schemas. The default local roots are `proto` and
+`generated`. The catalog defaults to `application-generated/application-proto.ts`
+when `spine-proto.json` is present, and `generated/application-proto.ts` otherwise.
+A catalog-only application can omit
+`modelPackages`, and the catalog command can run without `spine-proto.json`.
+It follows ordinary installed `package.json` dependency edges, including
+mixed packages that publish Proto sources without a model manifest.
 
 ## Model configuration and package layout
 

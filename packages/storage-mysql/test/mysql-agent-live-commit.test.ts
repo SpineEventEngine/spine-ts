@@ -14,11 +14,10 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import {
   AgentHistoryEntrySchema,
   AiModelKind,
-  GenerationRequestSchema,
   ModelPreferenceSchema,
 } from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
@@ -100,7 +99,6 @@ describe.skipIf(url === undefined)("MySQL live Agent conditional persistence", (
   it("reads every current-state and attributes presence combination", async () => {
     if (url === undefined) throw new Error("Task MySQL URL is required.");
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(registry)
@@ -118,7 +116,6 @@ describe.skipIf(url === undefined)("MySQL live Agent conditional persistence", (
   it("drains an admitted Agent commit when close starts in the ID callback", async () => {
     if (url === undefined) throw new Error("Task MySQL URL is required.");
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(registry)
@@ -154,13 +151,6 @@ describe.skipIf(url === undefined)("MySQL live Agent conditional persistence", (
   it("reopens complete preferences, current state, and final audit without an execution head", async () => {
     if (url === undefined) throw new Error("Task MySQL URL is required.");
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([
-        SupportReplyAgentIdSchema,
-        SupportReplyAgentStateSchema,
-        GenerationRequestSchema,
-      ]),
-    );
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)

@@ -474,7 +474,7 @@ describe("package metadata", () => {
     expect(releaseGenerated.match(/vitest run/gu)).toHaveLength(1);
     expect(releaseGenerated).toContain("&& pnpm test:node:generated");
     expect(rootPackage.scripts["test:node:generated"]).toBe(
-      "node --test packages/testing/test/black-box.node.test.mjs packages/testing/test/black-box.lifecycle.node.test.mjs scripts/check-log-containment.test.mjs scripts/dependency-compatibility.test.mjs compatibility-tests/jvm/wire-compatibility.test.mjs",
+      "node --import ./scripts/test-node-proto.mjs --test packages/testing/test/black-box.node.test.mjs packages/testing/test/black-box.lifecycle.node.test.mjs scripts/check-log-containment.test.mjs scripts/dependency-compatibility.test.mjs compatibility-tests/jvm/wire-compatibility.test.mjs",
     );
     expect(generatedGates.match(/pnpm typecheck:build:generated/gu)).toHaveLength(1);
     expect(generatedGates.match(/pnpm docs:check:generated/gu)).toHaveLength(1);
@@ -533,10 +533,6 @@ describe("package metadata", () => {
       "./client": {
         types: "./dist/src/client/index.d.ts",
         default: "./dist/src/client/index.js",
-      },
-      "./codegen": {
-        types: "./dist/src/codegen/index.d.ts",
-        default: "./dist/src/codegen/index.js",
       },
       "./delivery": {
         types: "./dist/src/delivery/index.d.ts",

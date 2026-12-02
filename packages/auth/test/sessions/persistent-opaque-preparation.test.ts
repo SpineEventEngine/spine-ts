@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/core";
 import {
   AuthenticatedPrincipalSchema,
   OpaqueSessionRecordSchema,
@@ -204,9 +204,6 @@ function uniqueGroup(): StorageGroup {
  */
 function stringifiers(): StringifierRegistry {
   const registry = new StringifierRegistry();
-  registry.setTypeRegistry(
-    new TypeRegistry([AuthenticatedPrincipalSchema, OpaqueSessionRecordSchema]),
-  );
   return registry;
 }
 

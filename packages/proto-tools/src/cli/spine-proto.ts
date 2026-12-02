@@ -17,6 +17,10 @@ import { resolve } from "node:path";
 
 import { ProtoGeneration } from "../generation/generator.js";
 import { HandlerGeneration } from "../generation/handler-generator.js";
+import { ApplicationCatalog } from "../generation/application-catalog.js";
+import { applicationProtoEsbuildPlugin } from "../generation/application-catalog.js";
+import { ApplicationVite } from "../generation/vite-frontend.js";
+import { ApplicationCatalogEmitter } from "../generation/application-catalog-emitter.js";
 
 const root = resolve(process.cwd());
 const command = process.argv[2] ?? "generate";
@@ -26,6 +30,44 @@ if (command === "generate") {
   ProtoGeneration.compose(root);
 } else if (command === "handlers") {
   HandlerGeneration.generate(root);
+} else if (command === "catalog") {
+  ApplicationCatalog.generate(root);
+  await new ApplicationCatalogEmitter(root).compile();
+} else if (command === "build") {
+  const { build } = await import("esbuild");
+  const entry = process.argv[3];
+  const outfile = process.argv[4];
+  if (entry === undefined || outfile === undefined || process.argv.length !== 5)
+    throw new Error("spine-proto: usage: spine-proto build <entry> <outfile>");
+  ApplicationCatalog.generate(root);
+  await new ApplicationCatalogEmitter(root).compile();
+  await build({
+    absWorkingDir: root,
+    entryPoints: [entry],
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    packages: "bundle",
+    banner: {
+      js: [
+        'import { createRequire as spineCreateRequire } from "node:module";',
+        "const require = spineCreateRequire(import.meta.url);",
+      ].join("\n"),
+    },
+    plugins: [applicationProtoEsbuildPlugin(root)],
+  });
+} else if (command === "vite") {
+  const mode = process.argv[3];
+  if (mode !== "dev" && mode !== "build" && mode !== "test")
+    throw new Error("spine-proto: usage: spine-proto vite <dev|build|test> [options]");
+  const forwarded = process.argv.slice(4);
+  const rootOption = forwarded.indexOf("--package-root");
+  const packageRoot = rootOption < 0 ? root : forwarded[rootOption + 1];
+  if (packageRoot === undefined) throw new Error("spine-proto: --package-root requires a path");
+  if (rootOption >= 0) forwarded.splice(rootOption, 2);
+  await ApplicationVite.run(packageRoot, mode, forwarded);
 } else {
   throw new Error(`spine-proto: unsupported command ${command}`);
 }

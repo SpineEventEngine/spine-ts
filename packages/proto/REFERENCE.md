@@ -44,10 +44,9 @@ used by model generation.
 inclusive last-acceptance `Timestamp`. The auth store uses its ID for exact
 lookup and an indexed exact deadline for explicit maintenance.
 
-`@spine-event-engine/proto/codegen` exports `registerProtoModule` and
-`registeredProtoModules` for generated module initialization. Importing a
-generated `proto-module.js` registers its descriptors and declared dependencies
-for the shared default stringifier registry.
+Generated `proto-module.js` files export immutable `ProtoModule` values. Pass
+the required modules to `TypeRegistry.from(...)` when composing a registry
+explicitly. Runtime message lookup uses the linked application catalog.
 
 Generated wildcard paths also contain internal `spine/system/server` schemas
 used by the server runtime. They are intentionally absent from the root and

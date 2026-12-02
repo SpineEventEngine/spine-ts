@@ -75,15 +75,6 @@
     "rule": "standalone-function",
     "file": "packages/core/src/index.ts",
     "kind": "function-declaration",
-    "identity": "isProtobufRegistry()#1",
-    "name": "isProtobufRegistry",
-    "disposition": "necessity",
-    "reason": "TypeScript registry interop boundary: isProtobufRegistry validates optional registry-shaped constructor input before Stringifier composition."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/core/src/index.ts",
-    "kind": "function-declaration",
     "identity": "defaultMessageStringifier()#1",
     "name": "defaultMessageStringifier",
     "disposition": "necessity",

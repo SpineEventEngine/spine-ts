@@ -24,8 +24,8 @@ TODO_STORAGE=postgresql \
 ```
 
 The selection boundary builds `MysqlStorageFactory` or `PostgresStorageFactory`
-with the generated To-Do type registry. That registry lets durable storage
-reversibly render message-valued entity IDs and history columns. A selected
+for the selected database. The application catalog supplies the schemas used
+to render message-valued Entity IDs and history columns. A selected
 provider without its matching URL stops before startup with a message naming
 the missing variable; it never prints the supplied URL.
 

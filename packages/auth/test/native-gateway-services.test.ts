@@ -28,7 +28,8 @@ import {
   TenantIdSchema,
   UserIdSchema,
 } from "@spine-event-engine/proto";
-import { TypeRegistry, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
+import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import {
   CommandService,
   EventUpdatesSchema,
@@ -173,11 +174,9 @@ describe("createNativeGatewayServices", () => {
   });
 
   it("composes a configured UnaryGateway so native Post policy receives decoded application content", async () => {
-    const registry = new TypeRegistry([TenantIdSchema]);
     let policyMessage: unknown;
     const forwarded: unknown[] = [];
     const unaryGateway = new UnaryGateway({
-      registry,
       maxRequestBytes: 1_024,
       sessions: {
         resolve: () =>
@@ -219,14 +218,14 @@ describe("createNativeGatewayServices", () => {
         actorContext: create(ActorContextSchema, { actor: { value: "ada" } }),
       }),
       message: AnyPacker.pack(
-        TenantIdSchema,
-        create(TenantIdSchema, { kind: { case: "value", value: "application" } }),
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "project-1", name: "Application" }),
       ),
     });
 
     await gateway.command.post(command, context());
 
-    expect(policyMessage).toMatchObject({ $typeName: TenantIdSchema.typeName });
+    expect(policyMessage).toMatchObject({ $typeName: CreateProjectSchema.typeName });
     expect(forwarded).toHaveLength(1);
     expect(forwarded[0]).toMatchObject({
       service: "spine.client.CommandService",

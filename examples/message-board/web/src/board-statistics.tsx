@@ -13,7 +13,6 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import "@spine-event-engine/example-message-board-model";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ClientRequest, Subscription } from "@spine-event-engine/client-web";
 import { ReadBoardStats } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/board_queries_app_query.js";

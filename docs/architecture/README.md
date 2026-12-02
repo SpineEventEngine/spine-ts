@@ -128,8 +128,8 @@ handler and routing contract.
 
 ## Core Metadata Registry
 
-`@spine-event-engine/core` provides runtime lookup over generated schemas. Its
-registry consumes curated exports from `@spine-event-engine/proto`, derives type
+`@spine-event-engine/core` provides runtime lookup over generated schemas.
+`KnownTypes.instance()` reads the generated application catalog, derives type
 URLs from descriptor file options, and exposes immutable metadata by full type
 name, type URL, and schema identity.
 
@@ -156,13 +156,12 @@ metadata. Core `TypeRegistry` and descriptor-derived entity metadata do not
 register or expose those tags, and repository routing and runtime topics do not
 consume them.
 
-`TypeRegistry` is the application schema universe used by integration boundaries.
-`TypeRegistry.from(...modules)` composes generated Proto modules in deterministic
-dependency-first order, while `TypeRegistry.spineCore()` supplies the curated
-Spine closure. A production `ServerEnvironment` must receive the application's
-read-only `typeRegistry`; local and test environments default to
-`spineCoreRegistry`. This registry is used to validate and encode generated
-third-party events, so application event schemas must be included in production.
+`KnownTypes.instance()` resolves the application schema universe from the
+generated Proto catalog in every runtime profile. The catalog includes local and
+transitive Proto files before server startup. `TypeRegistry.from(...modules)`
+still composes a separate registry when a caller needs one, and
+`TypeRegistry.spineCore()` supplies the curated Spine closure. Integration
+boundaries use `KnownTypes` to validate and encode generated third-party Events.
 
 ## External-event integration boundary
 
@@ -203,10 +202,11 @@ receiver validates wrapper identity and payload, obtains the tenant from the
 complete Event origin through the existing `TenantBoundary`, copies only the
 external flag, and delivers through the domain or System Event Bus. Corrupt intake
 is logged and dropped. Imported Events are not republished, which prevents echo.
-Transport callbacks acknowledge Events from another Bounded Context before destination Event Bus
-handlers finish. The receiving broker tracks accepted work and drains it on
-close, so simultaneous emissions in two Bounded Contexts do not wait on each
-other's Event Bus. The broker skips a tenant-ineligible imported recipient
+The in-memory transport accepts a copied Event frame into its channel queue before
+the destination Event Bus finishes processing it. Publishers and subscribers wait
+for their accepted frames when they close. This lets simultaneous emissions in
+two Bounded Contexts proceed while their receivers process frames independently.
+The broker skips a tenant-ineligible imported recipient
 before local admission; eligible imports and direct local Events retain tenant
 validation.
 The integration broker does not add Inbox persistence, retry, replay,
@@ -759,8 +759,8 @@ Provider values follow the declared Proto types in both directions. Generated
 message IDs and ordinary message columns use a reversible `Stringifier`
 (compact Proto JSON by default); primitive values use their provider-native
 form. The same mapping converts stored values, Query operands, and continuation
-values. When compact Proto JSON expands an `Any`, the application supplies its
-generated `TypeRegistry` through the provider's `StringifierRegistry`. MySQL
+values. When compact Proto JSON expands an `Any`, Core reads the generated
+application catalog through `KnownTypes`. MySQL
 materializes these values in `ID` and declared columns; Datastore materializes
 them in the key name and declared properties. Authoritative Protobuf `bytes`
 remain the source of the returned state.
@@ -854,3 +854,6 @@ used by IntegrationBroker: `TransportFactory`, `MessageChannel`,
 `ExternalMessage` frames keyed by canonical generated type URLs and owns their
 asynchronous close. This boundary does not choose delivery policy, retries,
 process supervision, repository dispatch, or generated service behavior.
+An in-memory publication completes after queue acceptance. Closing a channel
+waits for its accepted receiver work, and closing the factory waits for all
+accepted frames. Receiver failures surface during that close.

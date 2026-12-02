@@ -128,7 +128,7 @@ Datastore int values, float/double columns use Datastore double values, bytes
 use blobs, enums use their numeric value, Timestamp uses the native timestamp,
 Version uses its number, and ordinary messages use the same compact Proto JSON
 or custom stringifier as query operands. Null is stored as native null. The
-application type registry is required when default Proto JSON expands `Any`.
+default Proto JSON stringifier looks up an enclosed message through `KnownTypes` when it expands an `Any`.
 
 Entity current records use `EntityRecord`; enabled state history uses grouped
 `EntityStateKey`/`EntityRecord`; diagnostic history uses grouped

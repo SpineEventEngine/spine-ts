@@ -20,7 +20,7 @@ import {
   type Subscription,
   type SubscriptionDelivery,
 } from "@spine-event-engine/client-node";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { KnownTypes, TypeUrls, AnyPacker } from "@spine-event-engine/core";
 import {
   BoardMessageSchema,
   BoardMessageViewSchema,
@@ -70,7 +70,7 @@ vi.mock("@spine-event-engine/server/browser", async (importOriginal) => {
   return { ...actual, BrowserServer: { open: browserHost.open, run: browserHost.run } };
 });
 
-import { MessageBoardApplication, BoardMessageAggregate, typeRegistry } from "../dist/src/index.js";
+import { MessageBoardApplication, BoardMessageAggregate } from "../dist/src/index.js";
 
 describe("MessageBoard Projection backend", () => {
   const application = new MessageBoardApplication();
@@ -85,14 +85,11 @@ describe("MessageBoard Projection backend", () => {
       text: "hello",
       postedAt: create(TimestampSchema, { seconds: 1n }),
     });
-    expect(
-      AnyPacker.tryUnpackUsing(typeRegistry, AnyPacker.pack(BoardMessageSchema, message))
-        ?.$typeName,
-    ).toBe(BoardMessageSchema.typeName);
-    expect(AnyPacker.tryUnpackUsing(typeRegistry, AnyPacker.pack(UserIdSchema, user))).toEqual(
-      user,
+    expect(AnyPacker.tryUnpack(AnyPacker.pack(BoardMessageSchema, message))?.$typeName).toBe(
+      BoardMessageSchema.typeName,
     );
-    expect(typeRegistry.findByFullName(UserIdSchema.typeName)?.schema).toBe(UserIdSchema);
+    expect(AnyPacker.tryUnpack(AnyPacker.pack(UserIdSchema, user))).toEqual(user);
+    expect(KnownTypes.instance().findByFullName(UserIdSchema.typeName)?.schema).toBe(UserIdSchema);
   });
 
   it("starts an in-memory server on loopback by default", async () => {

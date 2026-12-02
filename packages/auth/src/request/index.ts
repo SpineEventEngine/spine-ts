@@ -78,10 +78,7 @@ const IncomingRequestValues = Object.freeze({
     return {
       kind: "command",
       command,
-      message:
-        command.message === undefined || input.registry === undefined
-          ? undefined
-          : AnyPacker.tryUnpackUsing(input.registry, command.message),
+      message: AnyPacker.tryUnpack(command.message),
       messageType: command.message?.typeUrl ?? "",
       requestedContext: command.context?.actorContext ?? create(ActorContextSchema),
       transport: input.transport,

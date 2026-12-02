@@ -8,6 +8,11 @@ Publishers and subscribers are keyed by a canonical generated type URL. The
 in-memory factory fans each external message out to local consumers and closes
 its channels idempotently.
 
+`Publisher.publish()` resolves when the copied message enters the in-memory
+queue. Receiver processing continues independently in channel order. Closing a
+publisher or subscriber waits for messages it already accepted. Closing the
+factory waits for all accepted receiver work and reports processing failures.
+
 `TransportFactory.initialize()` is required before bounded-context channels are
 assembled. It validates factory configuration and awaits shared resources that
 can be established without a channel ID. Concurrent environment setup calls

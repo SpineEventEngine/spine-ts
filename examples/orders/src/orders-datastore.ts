@@ -12,10 +12,7 @@
  * the License.
  */
 
-import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
-import { TenantIdSchema, TenantSchema } from "@spine-event-engine/proto";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 
 /**
@@ -29,7 +26,7 @@ export interface OrdersDatastoreOptions {
 }
 
 /**
- * Builds Datastore storage with the identifier registry required by Orders records.
+ * Builds Datastore storage with the configured Orders project.
  *
  * @param options The configured Datastore project.
  * @returns A factory that routes complete tenant identities to namespaces.
@@ -37,10 +34,8 @@ export interface OrdersDatastoreOptions {
 export function createOrdersDatastoreFactory(
   options: OrdersDatastoreOptions,
 ): DatastoreStorageFactory {
-  const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([StringValueSchema, TenantIdSchema, TenantSchema]));
   return DatastoreStorageFactory.newBuilder()
     .setClient(new Datastore({ projectId: options.projectId }))
-    .setStringifierRegistry(stringifiers)
+
     .build();
 }

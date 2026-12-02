@@ -12,6 +12,7 @@ export default tseslint.config(
   {
     ignores: [
       "**/dist/**",
+      "**/application-generated/**",
       "**/coverage/**",
       ".worktrees/**",
       "docs/api/reference/**",

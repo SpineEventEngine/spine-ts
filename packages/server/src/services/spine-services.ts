@@ -45,8 +45,14 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import type { MessageSchema, TypeRegistryLookup } from "@spine-event-engine/core";
-import { TypeUrls, AnyPacker, Validate, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/core";
+import {
+  TypeUrls,
+  AnyPacker,
+  Validate,
+  KnownTypes,
+  QUERY_SERVICE_MAX_RESULTS,
+} from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -242,8 +248,6 @@ export class SpineServices {
 
   readonly #eventRoutes = new Map<string, EventRoute[]>();
 
-  readonly #typeRegistry: TypeRegistryLookup;
-
   readonly #subscriptions = new Map<string, SubscriptionRecord>();
 
   readonly #activationTails = new Map<string, Promise<void>>();
@@ -286,7 +290,6 @@ export class SpineServices {
     serviceAdmissions.set(this, this.#admissionShutdown);
     serviceDrains.set(this, () => this.#drainWork());
     this.#contexts = options.application.contexts();
-    this.#typeRegistry = applicationAccess.environment(options.application).typeRegistry;
     this.#queueCapacity = applicationAccess.environment(
       options.application,
     ).subscriptionQueueCapacity;
@@ -331,12 +334,6 @@ export class SpineServices {
         known.set(typeUrl, schema ?? known.get(typeUrl));
       }
     }
-    const model = [...known.values()].filter(
-      (schema): schema is MessageSchema =>
-        schema !== undefined && DomainEventSchemas.isVisible(schema),
-    );
-    for (const context of ServiceValues.uniqueContexts(this.#contexts))
-      boundedContextAccess.addEventModelSchemas(context, model);
     for (const [typeUrl, schema] of known) {
       this.#eventRoutes.set(
         typeUrl,
@@ -358,16 +355,14 @@ export class SpineServices {
    * @param typeUrl Requested payload type URL.
    * @returns Routes for every application Bounded Context, or none for another message kind.
    */
-  #registryEventRoutes(typeUrl: string): readonly EventRoute[] {
-    const schema = this.#typeRegistry.findByTypeUrl(typeUrl)?.schema;
+  #knownEventRoutes(typeUrl: string): readonly EventRoute[] {
+    const schema = KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
     if (
       schema === undefined ||
       !DomainEventSchemas.isVisible(schema) ||
       isSystemEventSchema(schema)
     )
       return [];
-    for (const context of ServiceValues.uniqueContexts(this.#contexts))
-      boundedContextAccess.addEventModelSchemas(context, [schema]);
     const routes: EventRoute[] = ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
       context,
       kind: "event",
@@ -1521,8 +1516,7 @@ export class SpineServices {
       if (state.visibility === "subscribe" || state.visibility === "full") return [state];
       throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
     }
-    const eventRoutes =
-      this.#eventRoutes.get(target.type) ?? this.#registryEventRoutes(target.type);
+    const eventRoutes = this.#eventRoutes.get(target.type) ?? this.#knownEventRoutes(target.type);
     const matches = eventRoutes.filter(
       ({ context }) =>
         ServiceValues.tenantMismatch(context.isMultitenant, tenantId, "subscription") === undefined,

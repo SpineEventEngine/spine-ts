@@ -14,7 +14,7 @@
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { create, type Message } from "@bufbuild/protobuf";
-import { Identifiers, SignalEnvelopes, spineCoreRegistry } from "@spine-event-engine/core";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   TenantSchema,
@@ -734,11 +734,9 @@ describe("ServerEnvironment delivery lifecycle", () => {
     EnvironmentTests.use(EnvironmentType.Production);
     const first = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
-      typeRegistry: spineCoreRegistry,
     });
     const second = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
-      typeRegistry: spineCoreRegistry,
     });
     const close = vi.spyOn(InMemoryTransportFactory.prototype, "close");
     expect(first.integrationChannelFactory).toBeInstanceOf(InMemoryTransportFactory);
@@ -812,7 +810,6 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
       integrationChannelFactory: factory,
-      typeRegistry: spineCoreRegistry,
     });
 
     expect(environment.integrationChannelFactory).toBe(factory);
@@ -820,14 +817,14 @@ describe("ServerEnvironment delivery lifecycle", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("requires an application schema registry in production", () => {
+  it("builds a production environment with the generated catalog", () => {
     EnvironmentTests.use(EnvironmentType.Production);
     expect(() =>
       environmentWith(EnvironmentType.Production, {
         storageFactory: new InMemoryStorageFactory(),
         integrationChannelFactory: new InMemoryTransportFactory(),
       }),
-    ).toThrow("Production ServerEnvironment requires typeRegistry.");
+    ).not.toThrow();
   });
 
   it("rejects core Delivery access for an object outside the environment registry", () => {
@@ -916,7 +913,6 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
       integrationChannelFactory: new InMemoryTransportFactory(),
-      typeRegistry: spineCoreRegistry,
       ...{ logger: logger as unknown as ILogLayer },
     });
     const production = environment;
@@ -953,7 +949,6 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
       integrationChannelFactory: new InMemoryTransportFactory(),
-      typeRegistry: spineCoreRegistry,
       ...{ logger: logger as unknown as ILogLayer },
     });
 
@@ -1019,7 +1014,6 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Production, {
       storageFactory,
       integrationChannelFactory: new InMemoryTransportFactory(),
-      typeRegistry: spineCoreRegistry,
       ...{ logger: logger as unknown as ILogLayer },
     });
 
@@ -1055,7 +1049,6 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Production, {
       storageFactory: new InMemoryStorageFactory(),
       integrationChannelFactory: new InMemoryTransportFactory(),
-      typeRegistry: spineCoreRegistry,
       ...{ logger: logger as unknown as ILogLayer },
     });
     await serverEnvironmentAccess.setup(environment);

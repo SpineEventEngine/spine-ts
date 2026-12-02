@@ -39,10 +39,9 @@ import type {
 
 import { BoardAccessPolicy, BoardContextResolver } from "./board-access.js";
 import { SystemClock } from "./system-clock.js";
-import { typeRegistry } from "./model-registry.js";
+
 import { BoardAdmission, type SignedBoardAdmission } from "./signed-admission.js";
 
-export { typeRegistry } from "./model-registry.js";
 export { messageBoardProtoModule } from "@spine-event-engine/example-message-board-model";
 export { BoardAccessPolicy, BoardContextResolver } from "./board-access.js";
 export { BoardMessageAggregate } from "@spine-event-engine/example-message-board-command-handlers";
@@ -238,7 +237,6 @@ export class MessageBoardApplication {
       .under(Environment.instance().type, (setting) => {
         setting.use({
           storageFactory: facilities.storageFactory,
-          typeRegistry,
           ...(deliveryStrategy === undefined ? {} : { deliveryStrategy }),
           ...(facilities.delivery === undefined ? {} : { delivery: facilities.delivery }),
           ...(facilities.logger === undefined ? {} : { logger: facilities.logger }),
@@ -286,7 +284,6 @@ export class MessageBoardApplication {
       host: options.host ?? "127.0.0.1",
       port: options.port ?? 0,
       origins: [options.webOrigin ?? "http://127.0.0.1:5173"],
-      registry: typeRegistry,
       ...(signed === undefined
         ? { publicAccess: true as const }
         : {

@@ -26,7 +26,6 @@ import {
   ResolveContextResponseSchema,
 } from "@spine-event-engine/proto/auth";
 import { AppQuerySchema, QuerySchema } from "@spine-event-engine/proto/client";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import {
   snapshotTrustedReader,
   type TrustedReaderContext,
@@ -152,11 +151,6 @@ export type GatewayAdmission =
  */
 export interface UnaryGatewayCollaborators {
   // prettier-ignore
-
-  /**
-   * Fixed application registry used only to decode command content for policy and context collaborators.
-   */
-  readonly registry?: TypeRegistryLookup;
 
   /**
    * Limits the number of request bytes accepted by the gateway.
@@ -312,7 +306,7 @@ export class UnaryGateway {
     if (operation.kind === "resolve-context") return this.#resolveContext(request);
     const value = request.value.slice();
     const transport = UnaryGatewayValues.snapshotTransport(operation, request.transport);
-    const source = UnaryGatewayValues.decode(operation, value, transport, this.#options.registry);
+    const source = UnaryGatewayValues.decode(operation, value, transport);
     if (source === undefined) return UnaryGatewayValues.reject("malformed-request");
     return this.#handleAuthorized(operation, source, value, transport, request);
   }
@@ -338,7 +332,7 @@ export class UnaryGateway {
     const session = await this.#session(request.credential);
     if (session === undefined) return UnaryGatewayValues.reject("unauthenticated");
     const authorizationRequest = this.#decodeRequest(operation, value, transport);
-    // The same immutable owned bytes and fixed registry decoded above already proved this shape.
+    // The same immutable bytes and KnownTypes lookup decoded above already proved this shape.
     /* v8 ignore next */
     if (authorizationRequest === undefined) return UnaryGatewayValues.reject("malformed-request");
     if (!(await this.#options.authorize(session.principal, authorizationRequest)))
@@ -372,7 +366,6 @@ export class UnaryGateway {
       operation,
       value,
       UnaryGatewayValues.snapshotTransport(operation, transport),
-      this.#options.registry,
     );
   }
 
@@ -528,14 +521,12 @@ const UnaryGatewayValues = Object.freeze({
    * @param operation The selected operation.
    * @param value The encoded request value.
    * @param transport The safe transport facts.
-   * @param registry The optional domain schema registry.
    * @returns The decoded request when supported.
    */
   decode(
     operation: ForwardOperation,
     value: Uint8Array,
     transport: TransportRequestContext,
-    registry: TypeRegistryLookup | undefined,
   ): IncomingUnary | undefined {
     const input =
       operation.kind === "command"
@@ -543,7 +534,6 @@ const UnaryGatewayValues = Object.freeze({
             kind: operation.kind,
             value,
             transport,
-            ...(registry === undefined ? {} : { registry }),
           }
         : { kind: operation.kind, value, transport };
     const result = IncomingRequests.decode(input);

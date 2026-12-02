@@ -476,8 +476,8 @@ when the application needs durable provider storage.
 
 Storage uses typed mappings. A generated message ID or message column uses a
 reversible `Stringifier`; primitive values use a provider-native form. Use the
-same mapping for stored values, query operands, and continuation values. Supply
-a `TypeRegistry` when compact Proto JSON must expand `Any` values.
+same mapping for stored values, query operands, and continuation values. The
+generated application catalog supplies schemas for compact Proto JSON `Any` values.
 
 | Concern           | What to choose deliberately                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------ |
@@ -602,37 +602,28 @@ For one process, the default `InMemoryTransportFactory` is sufficient.
 `ServerEnvironment` uses one shared factory for its Application's Bounded Contexts and closes it
 once when the environment closes. IntegrationBroker exchange is process-local
 through this message-channel factory. In production, configure
-`ServerEnvironment` with storage, optional `integrationChannelFactory`, and
-the complete application `typeRegistry`.
+`ServerEnvironment` with storage and an optional `integrationChannelFactory`.
+The in-memory transport queues a copied Event frame before `publish()` completes.
+Another Bounded Context may still be processing that Event when the posting call
+returns. Closing the Application waits for accepted frames to finish.
 
 A third-party producer supplies an Event through `ThirdPartyContext`. The
 single-tenant form forbids an actor tenant, the multitenant form requires one,
-and the actor timestamp is preserved. Configure the complete application
-`typeRegistry` containing `MessagePosted`, add the declaration to Application,
-and publish only after Application build succeeds:
+and the actor timestamp is preserved. Generate the application Proto catalog
+containing `MessagePosted`, add the declaration to Application, and emit the
+Event only after Application build succeeds:
 
 <!-- docs-snippet-path: examples/message-board/app/src/index.ts -->
 
 ```ts
-import {
-  Application,
-  EnvironmentType,
-  ServerEnvironment,
-  ThirdPartyContext,
-} from "@spine-event-engine/server";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
+import { Application, ServerEnvironment, ThirdPartyContext } from "@spine-event-engine/server";
 import type { ActorContext } from "@spine-event-engine/proto";
 import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 
 declare const messagePosted: MessagePosted;
 declare const actorContext: ActorContext;
-declare const typeRegistry: TypeRegistryLookup;
 
-const environment = ServerEnvironment.newBuilder()
-  .under(EnvironmentType.Local, (configuration) => {
-    configuration.use({ typeRegistry });
-  })
-  .build();
+const environment = ServerEnvironment.newBuilder().build();
 const imported = ThirdPartyContext.multiTenant("Partner");
 const application = await Application.newBuilder()
   .setServerEnvironment(environment)
@@ -738,12 +729,11 @@ This queue acknowledges a successful callback and redelivers its item if the cal
 After the framework saves an inbox message, the writing node publishes its
 shard number and total shard count. A consumer on any node can ask the
 framework to deliver that shard. All nodes install the same configuration. This example runs with
-`NODE_ENV=production` and supplies a type registry containing the generated Orders message schemas.
+`NODE_ENV=production` and uses a generated catalog containing the Orders message schemas.
 
 <!-- docs-snippet-path: packages/delivery-client/src/remote/delivery-builder.ts -->
 
 ```ts
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import { DeliveryBuilder } from "@spine-event-engine/delivery-client";
 import {
   Application,
@@ -757,7 +747,6 @@ import type { StorageFactory } from "@spine-event-engine/storage";
 type QueueItem = { index: number; ofTotal: number };
 
 declare const storageFactory: StorageFactory;
-declare const typeRegistry: TypeRegistryLookup;
 declare const orders: BoundedContextBuilder;
 declare const queue: {
   publish(item: QueueItem): Promise<void>;
@@ -776,7 +765,7 @@ const delivery = DeliveryBuilder.local({
 
 const environment = ServerEnvironment.newBuilder()
   .under(EnvironmentType.Production, (settings) => {
-    settings.use({ delivery, storageFactory, typeRegistry });
+    settings.use({ delivery, storageFactory });
   })
   .build();
 const application = await Application.newBuilder()

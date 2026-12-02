@@ -20,8 +20,7 @@ import {
   PersistentOpaqueSessionStore,
   type ConfiguredOidcProvider,
 } from "@spine-event-engine/auth";
-import { StringifierRegistry, Time, TypeRegistry } from "@spine-event-engine/core";
-import { fieldnotesProtoModule } from "@spine-event-engine/example-fieldnotes-model";
+import { Time } from "@spine-event-engine/core";
 import {
   Application,
   Environment,
@@ -215,17 +214,15 @@ export class FieldnotesHost {
   }
 
   /**
-   * Builds the sole deployment database factory and its generated ID stringifiers.
+   * Builds the sole deployment database factory.
    *
    * @param url Provisioned PostgreSQL database URL.
    * @returns Open single-tenant storage factory.
    */
   private static postgres(url: string): Promise<PostgresStorageFactory> {
-    const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
     return PostgresStorageFactory.newBuilder()
       .setOptions({ url })
-      .setStringifierRegistry(stringifiers)
+
       .build();
   }
 
@@ -237,12 +234,10 @@ export class FieldnotesHost {
    * @returns Completion after all listeners start.
    */
   private async start(settings: FieldnotesSettings, options: FieldnotesHostOptions): Promise<void> {
-    const registry = TypeRegistry.from(fieldnotesProtoModule);
     this.#environment = ServerEnvironment.newBuilder()
       .under(Environment.instance().type, (setting) => {
         setting.use({
           storageFactory: this.#factory,
-          typeRegistry: registry,
         });
       })
       .build();
@@ -254,13 +249,7 @@ export class FieldnotesHost {
         ? undefined
         : new FieldnotesAuthRoutes(settings, this.sessions, this.cookies, source);
     const routes = this.#authRoutes?.routes() ?? [];
-    await this.openListeners(
-      registry,
-      clock,
-      settings.publicOrigin,
-      routes,
-      options.gatewayPort ?? 0,
-    );
+    await this.openListeners(clock, settings.publicOrigin, routes, options.gatewayPort ?? 0);
   }
 
   /**
@@ -331,7 +320,6 @@ export class FieldnotesHost {
   /**
    * Starts a loopback native boundary followed by the authenticated browser gateway.
    *
-   * @param registry Generated domain schema lookup.
    * @param clock Trusted gateway clock.
    * @param publicOrigin Exact browser origin.
    * @param authRoutes Selected auth routes.
@@ -339,7 +327,6 @@ export class FieldnotesHost {
    * @returns Completion after the gateway starts.
    */
   private async openListeners(
-    registry: TypeRegistry,
     clock: FieldnotesClock,
     publicOrigin: string,
     authRoutes: readonly BrowserAuthRoute[],
@@ -367,13 +354,12 @@ export class FieldnotesHost {
     })
       .setApplication(this.#application)
       .start();
-    await this.openGateway(registry, clock, publicOrigin, proof, authRoutes, gatewayPort);
+    await this.openGateway(clock, publicOrigin, proof, authRoutes, gatewayPort);
   }
 
   /**
    * Opens the browser listener against the already running native listener.
    *
-   * @param registry Generated domain schema lookup.
    * @param clock Trusted gateway clock.
    * @param publicOrigin Exact browser origin.
    * @param proof Shared native reader proof adapter.
@@ -382,7 +368,6 @@ export class FieldnotesHost {
    * @returns Completion after browser admission starts.
    */
   private async openGateway(
-    registry: TypeRegistry,
     clock: FieldnotesClock,
     publicOrigin: string,
     proof: FieldnotesReaderProof,
@@ -398,7 +383,6 @@ export class FieldnotesHost {
       host: "127.0.0.1",
       port: gatewayPort,
       origins: [publicOrigin],
-      registry,
       sessions: this.sessions,
       cookies: this.cookies,
       authRoutes,

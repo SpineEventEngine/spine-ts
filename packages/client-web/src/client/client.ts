@@ -30,9 +30,8 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, TypeUrls, TypeRegistry } from "@spine-event-engine/core";
+import { SignalEnvelopes, AnyPacker, Time, TypeUrls, KnownTypes } from "@spine-event-engine/core";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
-import { registeredProtoModules } from "@spine-event-engine/proto/codegen";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -1592,7 +1591,7 @@ const RequestValues = Object.freeze({
     query: GenMessage<Message>;
     response: GenMessage<Message>;
   } {
-    const registry = TypeRegistry.from(...registeredProtoModules());
+    const registry = KnownTypes.instance();
     const query = registry.findByFullName(request.$typeName);
     const parent = query?.schema.parent;
     const response = parent?.nestedMessages.find((nested) => nested.name === "Response");

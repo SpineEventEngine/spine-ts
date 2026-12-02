@@ -14,8 +14,7 @@
 
 import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { type MessageSchema, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
-import { registeredProtoModules } from "@spine-event-engine/proto/codegen";
+import { type MessageSchema, KnownTypes, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventSchema,
@@ -1945,10 +1944,7 @@ export const standAccess: StandAccess = Object.freeze({
     if (!(stand instanceof Stand)) throw new TypeError("Read filters require a Stand instance.");
     if (standReadFilters.has(stand))
       throw new TypeError("Stand read filters are already installed.");
-    standReadFilters.set(
-      stand,
-      new ReadSideFilterEngine(filters, TypeRegistry.from(...registeredProtoModules())),
-    );
+    standReadFilters.set(stand, new ReadSideFilterEngine(filters, KnownTypes.instance()));
   },
 
   /**

@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "!dist/application-generated/**",
     "proto",
     "spine-proto.json",
     "spine-proto-manifest.json",

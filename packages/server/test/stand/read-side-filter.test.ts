@@ -298,11 +298,11 @@ describe("ReadSideFilter", () => {
     );
     expect(filtered?.attachment?.typeUrl).toBe(packed.typeUrl);
     if (filtered?.attachment === undefined) throw new Error("Expected filtered attachment.");
-    expect(AnyPacker.unpackUsing(custom, filtered.attachment) as ProjectIssueView).toMatchObject({
+    expect(fromBinary(ProjectIssueViewSchema, filtered.attachment.value)).toMatchObject({
       title: "Redacted",
     });
     if (input.attachment === undefined) throw new Error("Expected source attachment.");
-    expect(AnyPacker.unpackUsing(custom, input.attachment) as ProjectIssueView).toMatchObject({
+    expect(fromBinary(ProjectIssueViewSchema, input.attachment.value)).toMatchObject({
       title: "Private",
     });
     await expect(

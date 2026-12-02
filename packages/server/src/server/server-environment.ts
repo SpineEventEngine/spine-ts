@@ -15,7 +15,6 @@
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { LogLayer, StructuredTransport, type ILogLayer } from "loglayer";
 import { InMemoryTransportFactory, type TransportFactory } from "@spine-event-engine/transport";
-import { spineCoreRegistry, type TypeRegistryLookup } from "@spine-event-engine/core";
 import type { AiRegistry } from "@spine-event-engine/ai";
 
 import { CloseErrors, RetryableCloseGroup } from "./retryable-close.js";
@@ -183,12 +182,6 @@ export interface ServerEnvironmentSettings {
   readonly integrationChannelFactory?: TransportFactory;
 
   /**
-   * Complete generated application schema lookup used for ThirdParty event encoding.
-   * Production requires it; local/test environments fall back to `spineCoreRegistry` only.
-   */
-  readonly typeRegistry?: TypeRegistryLookup;
-
-  /**
    * Optional closeable Delivery port facility supplied during environment setup.
    * A remote facility may also provide `open`, `inbox`, `workRegistry`, and `source`.
    * The environment constructs its shared public Delivery separately.
@@ -246,11 +239,6 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
    * closed once with the environment.
    */
   readonly integrationChannelFactory: TransportFactory;
-
-  /**
-   * Read-only application schema lookup used by private integration boundaries.
-   */
-  readonly typeRegistry: TypeRegistryLookup;
 
   /**
    * Optional closeable remote delivery facility selected for this environment.
@@ -318,7 +306,6 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
     this.ai = settings.ai;
     this.integrationChannelFactory = settings.integrationChannelFactory;
     if (settings.privateIntegrationTransport) privateIntegrationTransports.add(this);
-    this.typeRegistry = settings.typeRegistry;
     this.#remoteDelivery = settings.delivery;
     this.#deliveryStrategy = settings.deliveryStrategy;
     this.#registerRuntimeHooks(settings.logger);
@@ -822,7 +809,6 @@ interface RequiredFacilities {
   readonly ai: AiRegistry | undefined;
   readonly integrationChannelFactory: TransportFactory;
   readonly privateIntegrationTransport: boolean;
-  readonly typeRegistry: TypeRegistryLookup;
   readonly delivery: ServerEnvironmentCloseable | undefined;
   readonly deliveryStrategy: DeliveryStrategy | undefined;
   readonly logger: ILogLayer;
@@ -1589,8 +1575,6 @@ const ServerEnvironmentValues = Object.freeze({
         "ServerEnvironment subscriptionQueueCapacity must be a nonnegative safe integer.",
       );
     const capacity = configuredCapacity ?? 100;
-    if (type === EnvironmentType.Production && settings.typeRegistry === undefined)
-      throw new Error("Production ServerEnvironment requires typeRegistry.");
     return {
       subscriptionQueueCapacity: capacity,
       storageFactory:
@@ -1601,7 +1585,6 @@ const ServerEnvironmentValues = Object.freeze({
       integrationChannelFactory:
         settings.integrationChannelFactory ?? new InMemoryTransportFactory(),
       privateIntegrationTransport: settings.integrationChannelFactory === undefined,
-      typeRegistry: settings.typeRegistry ?? spineCoreRegistry,
       delivery: settings.delivery,
       deliveryStrategy: settings.deliveryStrategy,
       logger: ServerEnvironmentValues.logger(settings.logger),

@@ -7541,3 +7541,13 @@ Detached model execution reads the exact saved triggering signal through indexed
 request history so existing provider/tool policies retain their original input.
 It verifies the admitted request before using that authorization information.
 This lookup neither loads the Agent nor reconstructs work after a restart.
+
+## Application Proto definitions (2026-12-02)
+
+The Spine build collects the executable package's local Proto definitions and its
+transitive model dependencies, including packages with both Proto and TypeScript.
+Core exposes the resulting descriptor catalog through `KnownTypes`. A linked
+Node program or browser bundle can resolve an incoming Any before server startup.
+Storage selection, handler registration and subscriptions do not determine which
+Proto definitions the program knows. In-memory integration publication completes
+when the transport accepts the message. Closing its channels joins accepted work.

@@ -22,7 +22,6 @@ import {
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
 import { PostMessageSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/commands_pb.js";
 import { UserIdSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/user_pb.js";
-import "@spine-event-engine/example-message-board-model";
 import {
   ResolveContextRequestSchema,
   ResolveContextResponseSchema,

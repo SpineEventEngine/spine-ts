@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
   ActorContextSchema,
@@ -224,15 +224,7 @@ describe("Wave 13 ThirdPartyContext", () => {
   it("publishes generated events through its direct-source broker and closes idempotently", async () => {
     const context = DirectSourceThirdPartyContext.singleTenant("DirectSourceThirdParty");
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .add(context)
       .build();
     const event = reviewEvent("direct-source");
@@ -265,15 +257,7 @@ describe("Wave 13 ThirdPartyContext", () => {
     });
     const context = DirectSourceThirdPartyContext.singleTenant("DirectSourceTimestampSource");
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .add(receiver)
       .add(context)
       .build();
@@ -330,15 +314,7 @@ describe("Wave 13 ThirdPartyContext", () => {
       dispatch: () => Promise.resolve(),
     });
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .setTenantIndex(index)
       .add(receiverBuilder)
       .add(single)
@@ -393,7 +369,7 @@ describe("Wave 13 ThirdPartyContext", () => {
         "ThirdPartyContext requires a generated event message.",
       );
       await expect(single.emittedEvent(create(ActorContextSchema), user)).rejects.toThrow(
-        "ThirdPartyContext does not know spine.core.ActorContext.",
+        "ThirdPartyContext cannot emit spine.core.ActorContext as an Event.",
       );
       await receiver.close();
       await expect(receiver.eventBus().post(tenantEvent)).rejects.toThrow(
@@ -463,7 +439,6 @@ describe("Wave 13 ThirdPartyContext", () => {
       .setServerEnvironment(server.ServerEnvironment.newBuilder()
         .under(EnvironmentType.Local, (setting) => { setting.use({
           integrationChannelFactory: factory,
-          typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
         }); })
         .build())
       .setTenantIndex(index)

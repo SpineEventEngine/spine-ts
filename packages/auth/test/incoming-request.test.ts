@@ -14,13 +14,9 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { TypeRegistry, AnyPacker } from "@spine-event-engine/core";
-import {
-  ActorContextSchema,
-  CommandContextSchema,
-  CommandSchema,
-  UserIdSchema,
-} from "@spine-event-engine/proto";
+import { AnyPacker } from "@spine-event-engine/core";
+import { ActorContextSchema, CommandContextSchema, CommandSchema } from "@spine-event-engine/proto";
+import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import {
   QuerySchema,
   SubscriptionSchema,
@@ -99,7 +95,7 @@ describe("IncomingRequests.decode", () => {
 });
 
 describe("packed command decoding", () => {
-  it("decodes a registered message but safely preserves unknown and malformed Any as type-url-only facts", () => {
+  it("decodes a catalog-known Command but preserves unknown and malformed Any as type-url-only facts", () => {
     const context = create(ActorContextSchema);
     const transport = TransportFacts.from({
       service: "spine.client.CommandService",
@@ -107,7 +103,10 @@ describe("packed command decoding", () => {
     });
     const registered = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: context }),
-      message: AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "user-1" })),
+      message: AnyPacker.pack(
+        CreateProjectSchema,
+        create(CreateProjectSchema, { id: "project-1", name: "Project One" }),
+      ),
     });
     const unknown = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: context }),
@@ -119,26 +118,23 @@ describe("packed command decoding", () => {
     const malformed = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: context }),
       message: create(AnySchema, {
-        typeUrl: "type.spine.io/spine.core.UserId",
+        typeUrl: AnyPacker.pack(CreateProjectSchema, create(CreateProjectSchema)).typeUrl,
         value: new Uint8Array([255]),
       }),
     });
-    const registry = new TypeRegistry([UserIdSchema]);
 
     expect(
       IncomingRequests.decode({
         kind: "command",
         value: toBinary(CommandSchema, registered),
         transport,
-        registry,
       }),
-    ).toMatchObject({ kind: "command", message: { value: "user-1" } });
+    ).toMatchObject({ kind: "command", message: { id: "project-1", name: "Project One" } });
     expect(
       IncomingRequests.decode({
         kind: "command",
         value: toBinary(CommandSchema, unknown),
         transport,
-        registry,
       }),
     ).toMatchObject({
       kind: "command",
@@ -150,12 +146,11 @@ describe("packed command decoding", () => {
         kind: "command",
         value: toBinary(CommandSchema, malformed),
         transport,
-        registry,
       }),
     ).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: "type.spine.io/spine.core.UserId",
+      messageType: registered.message?.typeUrl,
     });
   });
 });

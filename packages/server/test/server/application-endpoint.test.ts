@@ -48,7 +48,7 @@ import { BoundedContext } from "../../src/context/bounded-context.js";
 import { ServerEnvironment } from "../../src/server/server-environment.js";
 import { EnvironmentType } from "../../src/server/environment.js";
 import { EnvironmentTests } from "../../src/server/environment.js";
-import { spineCoreRegistry } from "@spine-event-engine/core";
+
 import { Server } from "../../src/server/server.js";
 import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { CreateReviewProjectSchema } from "../../test-fixtures/generated/validation-refusal/project_commands_pb.js";
@@ -660,13 +660,7 @@ it("constructs a Production endpoint using its supplied Application environment"
   EnvironmentTests.use(EnvironmentType.Production);
   try {
     const application = await Application.newBuilder()
-      .setServerEnvironment(
-        ServerEnvironment.newBuilder()
-          .under(EnvironmentType.Production, (setting) => {
-            setting.use({ typeRegistry: spineCoreRegistry });
-          })
-          .build(),
-      )
+      .setServerEnvironment(ServerEnvironment.newBuilder().build())
       .add(BoundedContext.singleTenant("Tasks"))
       .build({ createStorageStructures: false, startSubscriptionMonitoring: false });
     const endpoint = await Server.atPort(0).setApplication(application).start();

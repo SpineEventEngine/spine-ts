@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { InboxMessageSchema, ShardSessionRecordSchema } from "@spine-event-engine/proto/delivery";
 import { type StorageFactory } from "@spine-event-engine/storage";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
@@ -231,7 +231,6 @@ async function withSqlDelivery(run: (fixture: LiveDelivery) => Promise<void>): P
     databaseUrl.pathname = `/${database}`;
     sql = await connect(databaseUrl.href, postgres);
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
     const inboxTable = `delivery_inbox_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     const sessionTable = `delivery_session_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     factory = postgres

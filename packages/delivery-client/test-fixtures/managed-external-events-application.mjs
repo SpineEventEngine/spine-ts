@@ -19,7 +19,7 @@ import process from "node:process";
 
 import { create } from "@bufbuild/protobuf";
 import { RemoteDelivery } from "@spine-event-engine/delivery-client";
-import { TypeRegistry } from "@spine-event-engine/core";
+
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import {
   Application,
@@ -96,7 +96,6 @@ const managed = await ManagedServerApplication.run({
           delivery,
           deliveryStrategy: strategy,
           storageFactory: new InMemoryStorageFactory(),
-          typeRegistry: new TypeRegistry([ProjectCreatedSchema]),
         }),
       )
       .build();

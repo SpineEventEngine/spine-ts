@@ -14,10 +14,12 @@
 
 import { configDefaults, defineConfig } from "vitest/config";
 
+import { testApplicationProto, testNodeEnvironment } from "./scripts/test-application-proto.mjs";
 import { infrastructureTestFiles } from "./scripts/test-inventory.mjs";
 import { typescriptVitestPlugin } from "./scripts/vitest-typescript.mjs";
 
 export default defineConfig({
+  resolve: { alias: { "#spine-application-proto": testApplicationProto() } },
   oxc: false,
   esbuild: false,
   plugins: [typescriptVitestPlugin()],
@@ -25,31 +27,50 @@ export default defineConfig({
     server: {
       deps: { inline: ["@uiw/react-md-editor", "@uiw/react-markdown-preview"] },
     },
-    include: [
-      "packages/*/test/**/*.test.ts",
-      "packages/*/test/**/*.test.mjs",
-      "examples/*/src/**/*.test.ts",
-      "examples/*/src/**/*.test.tsx",
-      "examples/*/test/**/*.test.ts",
-      "examples/*/test/**/*.test.tsx",
-      "examples/*/*/src/**/*.test.ts",
-      "examples/*/*/src/**/*.test.tsx",
-      "examples/*/*/test/**/*.test.ts",
-      "examples/*/*/test/**/*.test.tsx",
-      "scripts/**/*.test.mjs",
-      "compatibility-tests/jvm/**/*.test.mjs",
-    ],
-    // Provider tests must be selected only by their explicit package commands;
-    // environment variables never broaden the release suite.
-    exclude: [
-      ...configDefaults.exclude,
-      ...infrastructureTestFiles,
-      "packages/testing/test/black-box.node.test.mjs",
-      "packages/testing/test/black-box.lifecycle.node.test.mjs",
-      "scripts/check-log-containment.test.mjs",
-      "scripts/dependency-compatibility.test.mjs",
-      "compatibility-tests/jvm/wire-compatibility.test.mjs",
-      "examples/release-notes/test/e2e/**",
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "application",
+          env: testNodeEnvironment(),
+          include: [
+            "packages/*/test/**/*.test.ts",
+            "packages/*/test/**/*.test.mjs",
+            "examples/*/src/**/*.test.ts",
+            "examples/*/src/**/*.test.tsx",
+            "examples/*/test/**/*.test.ts",
+            "examples/*/test/**/*.test.tsx",
+            "examples/*/*/src/**/*.test.ts",
+            "examples/*/*/src/**/*.test.tsx",
+            "examples/*/*/test/**/*.test.ts",
+            "examples/*/*/test/**/*.test.tsx",
+            "scripts/**/*.test.mjs",
+            "compatibility-tests/jvm/**/*.test.mjs",
+          ],
+          // Provider tests must be selected only by their explicit package commands;
+          // environment variables never broaden the release suite.
+          exclude: [
+            ...configDefaults.exclude,
+            "packages/core/test/**",
+            ...infrastructureTestFiles,
+            "packages/testing/test/black-box.node.test.mjs",
+            "packages/testing/test/black-box.lifecycle.node.test.mjs",
+            "scripts/check-log-containment.test.mjs",
+            "scripts/dependency-compatibility.test.mjs",
+            "compatibility-tests/jvm/wire-compatibility.test.mjs",
+            "examples/release-notes/test/e2e/**",
+          ],
+        },
+      },
+      {
+        extends: true,
+        resolve: { alias: { "#spine-application-proto": testApplicationProto(true) } },
+        test: {
+          name: "core",
+          env: testNodeEnvironment(true),
+          include: ["packages/core/test/**/*.test.ts"],
+        },
+      },
     ],
     coverage: {
       provider: "v8",
@@ -69,6 +90,9 @@ export default defineConfig({
       exclude: [
         "**/*.test.ts",
         "**/*.d.ts",
+        // These files contain linked copies of the application and its npm dependencies.
+        "**/dist/linked/**",
+        "**/application-generated/**",
         "packages/*/generated/**",
         "packages/*/dist/generated/**",
         "examples/*/generated/**",

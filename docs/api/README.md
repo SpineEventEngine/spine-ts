@@ -205,14 +205,15 @@ Broker channels carry these exact Protobuf messages; they do not use JSON or
 V8 serialization.
 
 Core exports include deterministic type URL derivation, registry and metadata
-types, the default registry for the curated Spine schema set, single-message
+types, `KnownTypes` for the generated application catalog, the curated Spine
+schema registry, single-message
 validation result/check helpers, `ValidationException`, structured
 `ValidationError` creation, the transition-validation seam,
 `RejectionThrowable`, `RejectionThrowable.create()`, `RejectionThrowable.is()`,
 `Identifiers`, `Stringifiers`, and `StringifierRegistry`. The storage helpers
 pack supported typed IDs and map generated messages reversibly, using compact
-Proto JSON by default and an application `TypeRegistry` when `Any` values must
-be expanded. Generated rejection companions create validated
+Proto JSON by default. `KnownTypes` expands application `Any` values from the
+generated catalog. Generated rejection companions create validated
 throwables through this factory contract. Repository command execution
 recognizes them only through the guard after rollback and schedules a regular
 rejection event for independent EventBus posting. Build-time analysis
@@ -229,7 +230,6 @@ best-effort: a publication failure is logged and does not change the client
 `Ack` or promise a retry.
 Core envelope construction exports include
 `AnyPacker.pack()`, `AnyPacker.unpack()`, `AnyPacker.tryUnpack()`,
-`AnyPacker.unpackUsing()`, `AnyPacker.tryUnpackUsing()`,
 `SignalEnvelopes.command()`, `SignalEnvelopes.event()`, `SignalValidationOptions`, `PackCommandInput`, and
 `PackEventInput`.
 
@@ -588,7 +588,7 @@ when attached to a production `ServerEnvironment`.
 an independent configuration using `under(type, callback)` and callback `use(settings)`.
 Its synchronous build opens no connections. Application build performs service setup.
 Storage and integration transport retain memory defaults, including Production;
-Production still requires a complete generated typeRegistry.
+`KnownTypes` supplies application schemas from the generated catalog in every profile.
 
 `Server.atPort(port).setApplication(application).start()` exposes an already built
 Application and defaults to `127.0.0.1`. Broader hosts are explicit ServerOptions.
@@ -611,7 +611,7 @@ other framework services may prepare their separate storage.
 
 The environment's optional integrationChannelFactory supplies each Bounded Context's
 integration broker. The default factory is shared within that environment and is
-in memory. typeRegistry supplies the complete application schema lookup used by
+in memory. `KnownTypes` supplies the application schema lookup used by
 ThirdPartyContext. Commands, queries, and subscriptions continue through generated
 services and Buses; integration transport is not another public signal ingress API.
 

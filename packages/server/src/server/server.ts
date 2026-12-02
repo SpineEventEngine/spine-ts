@@ -36,8 +36,7 @@ import { AppQueryExecution } from "../services/app-query-execution.js";
 import type { AppQueryHandler } from "../handler/app-query-handler.js";
 import { ReadSideFilter } from "../stand/read-side-filter.js";
 import { ReadSideFilterEngine } from "../stand/read-side-filter-engine.js";
-import { TypeRegistry } from "@spine-event-engine/core";
-import { registeredProtoModules } from "@spine-event-engine/proto/codegen";
+import { KnownTypes } from "@spine-event-engine/core";
 import { ProcessServerCoordinator } from "./process-server-coordinator.js";
 import { CloseErrors, RetryableCloseGroup } from "./retryable-close.js";
 import { managedApplicationCapture } from "./managed-application-capture.js";
@@ -577,10 +576,7 @@ export class Server {
     const filters =
       this.#readFilters.length === 0
         ? undefined
-        : new ReadSideFilterEngine(
-            this.#readFilters,
-            TypeRegistry.from(...registeredProtoModules()),
-          );
+        : new ReadSideFilterEngine(this.#readFilters, KnownTypes.instance());
     const queries = new AppQueryExecution(this.#appQueries, routes, filters);
     const services = new SpineServices({
       application: this.#requireApplication(),

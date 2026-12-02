@@ -4,10 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "load": "pnpm -C ../.. typecheck:build && node dist/scripts/load.mjs",
+    "load": "pnpm -C ../.. typecheck:build && node dist/linked/load.js",
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b"
+    "prepack": "pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/projects"
   },
   "exports": {
     "./spine": {
@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "!dist/application-generated/**",
     "scripts",
     "proto",
     "spine-proto.json",

@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "load": "pnpm -C ../.. typecheck:build && node dist/scripts/load.mjs",
-    "postgres:load": "pnpm -C ../.. typecheck:build && node dist/scripts/postgres-load.mjs",
-    "datastore:load": "pnpm -C ../.. typecheck:build && node dist/scripts/datastore-load.mjs",
+    "load": "pnpm -C ../.. typecheck:build && node dist/linked/load.js",
+    "postgres:load": "pnpm -C ../.. typecheck:build && node dist/linked/postgres-load.js",
+    "datastore:load": "pnpm -C ../.. typecheck:build && node dist/linked/datastore-load.js",
     "test:postgres": "pnpm -C ../.. typecheck:build && pnpm exec vitest --root ../.. --config vitest.infrastructure.config.ts run examples/orders/test/postgres-live.test.ts --testTimeout=15000",
     "test:datastore": "pnpm -C ../.. typecheck:build && pnpm exec vitest --root ../.. --config vitest.infrastructure.config.ts run examples/orders/test/datastore-live.test.ts",
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b"
+    "prepack": "pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/orders"
   },
   "exports": {
     "./spine": {
@@ -31,6 +31,7 @@
   },
   "files": [
     "dist",
+    "!dist/application-generated/**",
     "scripts",
     "proto",
     "spine-proto.json",

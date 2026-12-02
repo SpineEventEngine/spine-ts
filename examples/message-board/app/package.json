@@ -4,14 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node dist/src/local-application-server.js",
-    "start:application": "node dist/src/application-server.js",
-    "start:multi-process": "node dist/src/multi-process-app.js",
-    "start:combined": "node dist/src/combined-server.js",
-    "session:issue": "node dist/src/issue-board-session.js",
-    "proto:compose": "spine-proto compose",
+    "start": "node dist/linked/local-application-server.js",
+    "start:application": "node dist/linked/application-server.js",
+    "start:multi-process": "node dist/linked/multi-process-app.js",
+    "start:combined": "node dist/linked/combined-server.js",
+    "session:issue": "node dist/linked/issue-board-session.js",
     "handlers:generate": "spine-proto handlers",
-    "prepack": "pnpm handlers:generate && tsc -b"
+    "prepack": "pnpm handlers:generate && tsc -b && node ../../../scripts/link-node-applications.mjs examples/message-board/app"
   },
   "exports": {
     "./spine": {

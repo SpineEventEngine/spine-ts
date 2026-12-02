@@ -6,4 +6,4 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"
 pnpm typecheck:build
-exec node examples/todo/dist/src/single-process-app.js
+exec node examples/todo/dist/linked/single-process-app.js
