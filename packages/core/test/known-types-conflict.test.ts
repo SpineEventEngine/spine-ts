@@ -43,3 +43,14 @@ it("keeps the first schema identity for equivalent catalog files", async () => {
   expect(KnownTypes.instance().getBySchema(UserIdSchema).schema).toBe(UserIdSchema);
   expect(KnownTypes.descriptors().getMessage(UserIdSchema.typeName)).toBe(UserIdSchema);
 });
+
+it("reports the missing build link when an unlinked program first asks for a type", async () => {
+  vi.resetModules();
+  vi.doMock("#spine-application-proto", () => ({ files: undefined }));
+  const { AnyPacker, KnownTypes } = await import("../src/index.js");
+  const user = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "reader" }));
+
+  expect(() => AnyPacker.unpack(user)).toThrow("Build this program with spine-proto build");
+  expect(() => KnownTypes.descriptors()).toThrow("Application Proto catalog is unavailable");
+  expect(() => KnownTypes.files()).toThrow("Application Proto catalog is unavailable");
+});
