@@ -345,7 +345,11 @@ function startRuntimeMatrix({ messageBoard, network, owned, signal, suffix }) {
     messageBoard,
   ]);
   waitForLog(combined, /MessageBoard combined server ready/u);
-  exerciseRegistry(network, "http://combined:18081", "http://localhost:18081", messageBoard);
+  try {
+    exerciseRegistry(network, "http://combined:18081", "http://localhost:18081", messageBoard);
+  } catch (error) {
+    throw new Error(`Combined subscription failed.\n${containerLogs(combined)}`, { cause: error });
+  }
   owned.unshift(gateway);
   start([
     "--name",
@@ -422,52 +426,12 @@ function stopWithin(container, signal) {
 function exerciseRegistry(network, target, origin, image) {
   const script = `
     import { create } from "@bufbuild/protobuf";
-    import { Client } from "@spine-event-engine/client-web";
-    import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
-    import { ActorContextSchema } from "@spine-event-engine/proto";
-    import {
-      CompositeFilterSchema,
-      CompositeFilter_CompositeOperator,
-      FilterSchema,
-      Filter_Operator,
-      QueryIdSchema,
-      QuerySchema,
-      TargetFiltersSchema,
-      TargetSchema,
-      TopicIdSchema,
-      TopicSchema,
-    } from "@spine-event-engine/proto/client";
+    import { Client, eq, state } from "@spine-event-engine/client-web";
     import {
       BoardIdSchema,
       BoardMessageViewSchema,
     } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
     const board = create(BoardIdSchema, { value: "general" });
-    const target = create(TargetSchema, {
-      type: TypeUrls.derive(BoardMessageViewSchema),
-      criterion: {
-        case: "filters",
-        value: create(TargetFiltersSchema, {
-          filter: [create(CompositeFilterSchema, {
-            operator: CompositeFilter_CompositeOperator.ALL,
-            filter: [create(FilterSchema, {
-              fieldPath: { fieldName: ["board"] },
-              operator: Filter_Operator.EQUAL,
-              value: AnyPacker.pack(BoardIdSchema, board),
-            })],
-          })],
-        }),
-      },
-    });
-    const query = create(QuerySchema, {
-      id: create(QueryIdSchema, { value: "image-registry-check" }),
-      context: create(ActorContextSchema),
-      target,
-    });
-    const topic = create(TopicSchema, {
-      id: create(TopicIdSchema, { value: "image-registry-check" }),
-      context: create(ActorContextSchema),
-      target,
-    });
     const client = Client.forConnect(process.env.TARGET, {
       onRequestMetadata: () => {
         const metadata = new Headers();
@@ -475,10 +439,11 @@ function exerciseRegistry(network, target, origin, image) {
         return metadata;
       },
     });
-    const subscription = await client.onBehalfOf("ada").createSubscription(topic, {
-      kind: "entity",
-      queryOnReconnect: () => query,
-    });
+    const subscription = await client.onBehalfOf("ada").createSubscription([
+      state(BoardMessageViewSchema)
+        .where(eq(BoardMessageViewSchema.field.board, board))
+        .observe(() => {}),
+    ]);
     await subscription.activate();
     await subscription.cancel();
     await client.close();
