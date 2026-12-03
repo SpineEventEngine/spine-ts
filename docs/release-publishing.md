@@ -4,9 +4,10 @@ NPM trusted publishing uses a short-lived GitHub Actions OIDC identity instead o
 an npm token. Never add a token fallback.
 
 1. Push a feature branch; a human maintainer opens a pull request to `master`.
-2. `build.yml` audits all and production dependencies before release verification,
-   prepares the saved archives, and transfers them to a fresh Node-only job for
-   an offline publication trial.
+2. Run `pnpm verify:release` locally. It audits all dependencies and then the
+   production dependencies before building. The PR workflow runs the same
+   command, prepares the archives, and transfers them to a fresh Node-only job
+   for an offline publication trial.
 3. A human merges the pull request.
 4. `publish.yml` runs for the `master` push. It uses npm `11.16.0` to publish
    the tested package archives with OIDC authentication and provenance.

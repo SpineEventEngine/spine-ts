@@ -13,8 +13,6 @@ runs:
     - shell: bash
       run: pnpm install --frozen-lockfile --ignore-scripts
     - shell: bash
-      run: pnpm audit:release
-    - shell: bash
       run: pnpm verify:release
     - shell: bash
       run: node --version | grep -Fx 'v24.18.0' && npm --version | grep -Fx '11.16.0'

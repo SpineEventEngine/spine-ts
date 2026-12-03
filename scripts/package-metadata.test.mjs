@@ -487,7 +487,13 @@ describe("package metadata", () => {
     expect(rootPackage.scripts["audit:release"]).toBe(
       "pnpm audit --audit-level=low && pnpm audit --prod --audit-level=low",
     );
-    expect(rootPackage.scripts["verify:publish"]).toBe("pnpm verify:release && pnpm audit:release");
+    expect(release.split(" && ")).toEqual([
+      "pnpm check:node",
+      "pnpm audit:release",
+      "pnpm proto:generate",
+      "pnpm verify:release:generated",
+    ]);
+    expect(rootPackage.scripts["verify:publish"]).toBe("pnpm verify:release");
     expect(release).not.toContain("pnpm verify:generated");
     expect(rootPackage.scripts["docs:api:check"]).toBe("node scripts/check-api-docs.mjs");
     expect(rootPackage.scripts["docs:audience:check"]).toBe("node scripts/check-doc-audience.mjs");

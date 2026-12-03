@@ -791,6 +791,12 @@ snippet/API-prohibition, formatting, generated-cleanliness where applicable,
 and `git diff --check` gates. Standard bounded-package and example tasks use
 `verify:task` unless their recorded impact requires the release profile.
 
+Local release verification and CI must both run `pnpm verify:release`. It runs
+`pnpm audit:release` before Proto generation and tests. The audit checks the
+full dependency graph and the production dependency graph at the low severity
+threshold. A finding or a registry error stops verification. After updating
+dependencies, use the committed lockfile for both local verification and CI.
+
 After merge, rerun the full gate only when `origin/master` moved after the
 task's last synchronization, conflict resolution changed the verified tree, shared
 build/dependency/generated infrastructure changed, or high-risk integration
