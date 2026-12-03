@@ -1301,6 +1301,35 @@ describe("build-time handler analyzer", () => {
     );
   });
 
+  it("typechecks and analyzes an exported public AbstractSubscriber", () => {
+    const program = programWithSources(
+      "src/public-subscriber.ts",
+      {
+        "src/public-subscriber.ts": `
+          import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";
+          import { type TaskCreated } from "../generated/events_pb.js";
+
+          export class OpenTaskReporter extends AbstractSubscriber {
+            @Subscribe
+            onTaskCreated(event: TaskCreated): void { void event; }
+          }
+        `,
+        "generated/events_pb.ts": generatedTypedModule(
+          "spine/examples/todo/task_events.proto",
+          "TaskCreated",
+        ),
+      },
+      true,
+    );
+    const result = analyzeBuildHandlers(program);
+
+    expect(compilerMessages(program)).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.receivers).toMatchObject([
+      { receiverKind: "standalone", className: "OpenTaskReporter" },
+    ]);
+  });
+
   it("analyzes the standalone handler contract and rejects invalid standalone declarations", () => {
     const valid = analyzeBuildHandlers(
       standaloneContractProgram(
@@ -1426,6 +1455,55 @@ describe("build-time handler analyzer", () => {
       "INVALID_WHERE",
     ]);
   });
+
+  it.each([
+    [
+      'import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";',
+      "AbstractSubscriber",
+      "@Subscribe",
+    ],
+    [
+      'import { AbstractSubscriber as Subscriber, Subscribe } from "@spine-event-engine/server";',
+      "Subscriber",
+      "@Subscribe",
+    ],
+    [
+      'import * as Server from "@spine-event-engine/server";',
+      "Server.AbstractSubscriber",
+      "@Server.Subscribe",
+    ],
+  ])(
+    "analyzes exported AbstractSubscriber Event and Entity state subscriptions (%s)",
+    (imports, base, subscribe) => {
+      const result = analyzeBuildHandlers(
+        standaloneContractProgram(
+          "src/open-task-reporter.ts",
+          `
+          ${imports}
+          import { type TaskCreated } from "../generated/events_pb.js";
+          import { type Task } from "../generated/task_pb.js";
+
+          export class OpenTaskReporter extends ${base} {
+            ${subscribe}
+            onTaskCreated(event: TaskCreated): void { void event; }
+
+            ${subscribe}
+            onTaskState(state: Task): void { void state; }
+          }
+        `,
+        ),
+      );
+
+      expect(result.diagnostics).toEqual([]);
+      expect(result.receivers).toMatchObject([
+        {
+          receiverKind: "standalone",
+          className: "OpenTaskReporter",
+          handlers: [{ kind: "event-subscription" }, { kind: "state-subscription" }],
+        },
+      ]);
+    },
+  );
 
   it("rejects every @Command handler declared on an Aggregate", () => {
     const result = analyzeBuildHandlers(

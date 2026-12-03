@@ -595,6 +595,7 @@ const standaloneBaseNames = new Set([
   "AbstractCommander",
   "AbstractEventReactor",
   "AbstractEventSubscriber",
+  "AbstractSubscriber",
 ]);
 const maxAliasDepth = 50;
 // `spine.options.entity` in the frozen `spine/options.proto` contract.
@@ -2195,7 +2196,8 @@ const HandlerSources = Object.freeze({
       ((base === "AbstractAssignee" || base === "AsyncCommandHandler") && decorator === "Assign") ||
       (base === "AbstractCommander" && decorator === "Command") ||
       (base === "AbstractEventReactor" && decorator === "React") ||
-      (base === "AbstractEventSubscriber" && decorator === "Subscribe")
+      ((base === "AbstractEventSubscriber" || base === "AbstractSubscriber") &&
+        decorator === "Subscribe")
     );
   },
 

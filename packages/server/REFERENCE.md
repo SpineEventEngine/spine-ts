@@ -798,7 +798,7 @@ methods subscribe to `MessagePosted` with the same predicate:
 import { AbstractSubscriber, Subscribe, type External } from "@spine-event-engine/server";
 import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 
-class DuplicatePosts extends AbstractSubscriber {
+export class DuplicatePosts extends AbstractSubscriber {
   /**
    * Observes a posted message.
    *
