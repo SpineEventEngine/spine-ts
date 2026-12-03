@@ -35,7 +35,7 @@ services:
   application-node-1: &application
     image: spine-ts/message-board:${MESSAGE_BOARD_IMAGE_TAG:-local}
     command:
-      [node_modules/@spine-event-engine/example-message-board-app/dist/src/multi-process-app.js]
+      [node_modules/@spine-event-engine/example-message-board-app/dist/linked/multi-process-app.js]
     environment: &application-environment
       HOST: 0.0.0.0
       PORT: 8080

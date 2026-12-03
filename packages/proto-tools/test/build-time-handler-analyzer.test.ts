@@ -39,6 +39,47 @@ function entityReceivers(analysis: ReturnType<typeof BuildHandlerAnalyzer.analyz
 }
 
 describe("build-time handler analyzer", () => {
+  it("retains ordinary Event receptors with the same input across Entity families", () => {
+    for (const entityBase of ["Aggregate", "ProcessManager", "Projection"]) {
+      const stateSchema = entityBase === "Aggregate" ? "TaskSchema" : "TaskListSchema";
+      const result = analyzeBuildHandlers(
+        programWithSources(
+          "src/receptors.ts",
+          {
+            "src/receptors.ts": handlerFixtureSource(
+              entityBase,
+              stateSchema,
+              `
+                @Subscribe
+                first(event: TaskCreated): void { void event; }
+                @Subscribe
+                second(event: TaskCreated): void { void event; }
+              `,
+              'import { type TaskCreated } from "../generated/events_pb.js";',
+            ),
+            [`generated/${stateSchema === "TaskSchema" ? "task" : "task_list"}_pb.ts`]:
+              generatedModuleWithDescriptorMessages("spine/examples/todo/state.proto", [
+                {
+                  exportName: stateSchema.replace(/Schema$/u, ""),
+                  descriptorName: stateSchema.replace(/Schema$/u, ""),
+                  entityState: true,
+                },
+              ]),
+            "generated/events_pb.ts": generatedModule(
+              "spine/examples/todo/events.proto",
+              "TaskCreated",
+            ),
+          },
+          true,
+        ),
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.receivers[0]?.handlers.map(({ methodName }) => methodName)).toEqual([
+        "first",
+        "second",
+      ]);
+    }
+  });
   it("associates grouped and imported generated App Query types with a concrete handler", () => {
     const program = programWithSources("src/top-issues.ts", {
       "src/top-issues.ts": `
@@ -1257,6 +1298,35 @@ describe("build-time handler analyzer", () => {
     );
   });
 
+  it("typechecks and analyzes an exported public AbstractSubscriber", () => {
+    const program = programWithSources(
+      "src/public-subscriber.ts",
+      {
+        "src/public-subscriber.ts": `
+          import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";
+          import { type TaskCreated } from "../generated/events_pb.js";
+
+          export class OpenTaskReporter extends AbstractSubscriber {
+            @Subscribe
+            onTaskCreated(event: TaskCreated): void { void event; }
+          }
+        `,
+        "generated/events_pb.ts": generatedTypedModule(
+          "spine/examples/todo/task_events.proto",
+          "TaskCreated",
+        ),
+      },
+      true,
+    );
+    const result = analyzeBuildHandlers(program);
+
+    expect(compilerMessages(program)).toEqual([]);
+    expect(result.diagnostics).toEqual([]);
+    expect(result.receivers).toMatchObject([
+      { receiverKind: "standalone", className: "OpenTaskReporter" },
+    ]);
+  });
+
   it("analyzes the standalone handler contract and rejects invalid standalone declarations", () => {
     const valid = analyzeBuildHandlers(
       standaloneContractProgram(
@@ -1329,7 +1399,7 @@ describe("build-time handler analyzer", () => {
         `
       import {
         AbstractAssignee, AbstractCommander, AbstractEventReactor, AbstractEventSubscriber,
-        Assign, Command, External, React, Subscribe, Where,
+        Assign, Command, React, Subscribe, Where,
       } from "@spine-event-engine/server";
       import { type CreateTask, type RenameTask } from "../generated/commands_pb.js";
       import { type TaskCreated } from "../generated/events_pb.js";
@@ -1359,11 +1429,7 @@ describe("build-time handler analyzer", () => {
           throw new Error(String(event));
         }
         @Subscribe
-        observeExternalState(state: External<Task>): void {
-          void state;
-        }
         @Where({ eventField: "id", equals: "task-1" })
-        @Subscribe
         observeFilteredState(state: Task): void {
           void state;
         }
@@ -1378,10 +1444,58 @@ describe("build-time handler analyzer", () => {
       "INVALID_SIGNAL_TYPE",
       "INVALID_EMITTED_SCHEMA",
       "INVALID_SUBSCRIBE_RETURN",
-      "INVALID_SIGNAL_TYPE",
       "INVALID_WHERE",
     ]);
   });
+
+  it.each([
+    [
+      'import { AbstractSubscriber, Subscribe } from "@spine-event-engine/server";',
+      "AbstractSubscriber",
+      "@Subscribe",
+    ],
+    [
+      'import { AbstractSubscriber as Subscriber, Subscribe } from "@spine-event-engine/server";',
+      "Subscriber",
+      "@Subscribe",
+    ],
+    [
+      'import * as Server from "@spine-event-engine/server";',
+      "Server.AbstractSubscriber",
+      "@Server.Subscribe",
+    ],
+  ])(
+    "analyzes exported AbstractSubscriber Event and Entity state subscriptions (%s)",
+    (imports, base, subscribe) => {
+      const result = analyzeBuildHandlers(
+        standaloneContractProgram(
+          "src/open-task-reporter.ts",
+          `
+          ${imports}
+          import { type TaskCreated } from "../generated/events_pb.js";
+          import { type Task } from "../generated/task_pb.js";
+
+          export class OpenTaskReporter extends ${base} {
+            ${subscribe}
+            onTaskCreated(event: TaskCreated): void { void event; }
+
+            ${subscribe}
+            onTaskState(state: Task): void { void state; }
+          }
+        `,
+        ),
+      );
+
+      expect(result.diagnostics).toEqual([]);
+      expect(result.receivers).toMatchObject([
+        {
+          receiverKind: "standalone",
+          className: "OpenTaskReporter",
+          handlers: [{ kind: "event-subscription" }, { kind: "state-subscription" }],
+        },
+      ]);
+    },
+  );
 
   it("rejects every @Command handler declared on an Aggregate", () => {
     const result = analyzeBuildHandlers(
@@ -1754,8 +1868,8 @@ describe("build-time handler analyzer", () => {
 
   it("records Where declarations for all Event-consuming handler kinds", () => {
     const methods = `
-      @Where({ eventField: "board", equals: "announcements" })
       @Subscribe
+      @Where({ eventField: "board", equals: "announcements" })
       observe(event: TaskCreated): void { void event; }
 
       @Where({ eventField: "board", equals: "archive" })
@@ -1799,37 +1913,37 @@ describe("build-time handler analyzer", () => {
 
   it("rejects every non-static or unsupported Where declaration", () => {
     const methods = `
-      @Where(filter)
       @Subscribe
+      @Where(filter)
       variable(event: TaskCreated): void { void event; }
 
-      @Where({ ...filter })
       @Subscribe
+      @Where({ ...filter })
       spread(event: TaskCreated): void { void event; }
 
-      @Where({ ["eventField"]: "board", equals: "one" })
       @Subscribe
+      @Where({ ["eventField"]: "board", equals: "one" })
       computed(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board" })
       @Subscribe
+      @Where({ eventField: "board" })
       missing(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", eventField: "other", equals: "one" })
       @Subscribe
+      @Where({ eventField: "board", eventField: "other", equals: "one" })
       duplicate(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", equals: "one", unexpected: "value" })
       @Subscribe
+      @Where({ eventField: "board", equals: "one", unexpected: "value" })
       unknown(event: TaskCreated): void { void event; }
 
-      @Where({ eventField: "board", equals: 42 })
       @Subscribe
+      @Where({ eventField: "board", equals: 42 })
       nonString(event: TaskCreated): void { void event; }
 
+      @Subscribe
       @Where({ eventField: "board", equals: "one" })
       @Where({ eventField: "board", equals: "two" })
-      @Subscribe
       multiple(event: TaskCreated): void { void event; }
 
       @Where({ eventField: "board", equals: "one" })
@@ -1886,8 +2000,8 @@ describe("build-time handler analyzer", () => {
           "Projection",
           "TaskListSchema",
           `
-            @Where({ eventField: "id", equals: "one" })
             @Subscribe
+            @Where({ eventField: "id", equals: "one" })
             state(state: ObservedState): void { void state; }
           `,
           `import { type ObservedState } from "../generated/state_pb.js";`,
@@ -2867,7 +2981,7 @@ function handlerRecord(
   return {
     kind,
     methodName,
-    input: { schema: inputSchema, origin: "domestic" },
+    input: { schema: inputSchema },
     outcomes: { returned, thrown: [] },
     parameterCount,
   };

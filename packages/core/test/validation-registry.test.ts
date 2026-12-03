@@ -69,7 +69,7 @@ describe("shared validation with application types", () => {
       tags: { team: "platform" },
     });
 
-    const result = Validate.message(FindProjectsSchema, query, registry);
+    const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.valid).toBe(false);
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
@@ -89,7 +89,7 @@ describe("shared validation with application types", () => {
       tags: { team: "platform" },
     });
 
-    const result = Validate.message(FindProjectsSchema, query, registry);
+    const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.valid).toBe(false);
     expect(result.violations[0]?.fieldPath?.fieldName).toEqual(["criteria"]);
@@ -104,7 +104,7 @@ describe("shared validation with application types", () => {
       tags: { team: "platform" },
     });
 
-    expect(Validate.message(FindProjectsSchema, query, registry).valid).toBe(true);
+    expect(Validate.message(FindProjectsSchema, query).valid).toBe(true);
   });
 
   it("rejects missing values inside required lists and maps", () => {
@@ -133,7 +133,7 @@ describe("shared validation with application types", () => {
       advanced: { case: "advancedCriteria", value: invalid },
     });
 
-    const result = Validate.message(FindProjectsSchema, query, registry);
+    const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
       ["alternatives", "0", "keyword"],
@@ -162,11 +162,11 @@ describe("shared validation with application types", () => {
     });
 
     expect(
-      Validate.message(FindProjectsSchema, invalid, registry).violations.map(
+      Validate.message(FindProjectsSchema, invalid).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
     ).toEqual([["selected_criteria", "keyword"]]);
-    expect(Validate.message(FindProjectsSchema, defaults, registry).valid).toBe(true);
+    expect(Validate.message(FindProjectsSchema, defaults).valid).toBe(true);
   });
 
   it("checks selected scalar oneof constraints and require presence", () => {
@@ -337,7 +337,7 @@ describe("shared validation with application types", () => {
     });
 
     expect(
-      Validate.message(ProjectCriteriaSetSchema, criteria, registry).violations.map(
+      Validate.message(ProjectCriteriaSetSchema, criteria).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
     ).toEqual([
@@ -379,7 +379,7 @@ describe("shared validation with application types", () => {
     });
 
     expect(
-      Validate.message(ProjectCriteriaSetSchema, criteria, registry).violations.map(
+      Validate.message(ProjectCriteriaSetSchema, criteria).violations.map(
         (item) => item.fieldPath?.fieldName,
       ),
     ).toEqual([["alternatives", "0"]]);
@@ -397,37 +397,11 @@ describe("shared validation with application types", () => {
       tags: { team: "platform" },
     });
 
-    const result = Validate.message(FindProjectsSchema, query, registry);
+    const result = Validate.message(FindProjectsSchema, query);
 
     expect(result.violations.map((item) => item.fieldPath?.fieldName)).toEqual([
       ["criteria", "detail", "term", "0"],
     ]);
     expect(result.violations[0]?.typeName).toBe(FindProjectsSchema.typeName);
-  });
-
-  it("sanitizes a throwing application registry lookup as a technical error", () => {
-    const query = create(FindProjectsSchema, {
-      criteria: AnyPacker.pack(ProjectCriteriaSchema, create(ProjectCriteriaSchema, {})),
-      projectId: ["p1"],
-      tags: { team: "platform" },
-    });
-    const throwing = {
-      findByTypeUrl: () => {
-        throw new Error("raw registry payload secret");
-      },
-    } as unknown as TypeRegistry;
-
-    for (const invoke of [
-      () => Validate.message(FindProjectsSchema, query, throwing),
-      () => Validate.check(FindProjectsSchema, query, throwing),
-    ]) {
-      expect(invoke).toThrow("Validation runtime failed.");
-      try {
-        invoke();
-      } catch (error) {
-        expect(error).not.toHaveProperty("violations");
-        expect(JSON.stringify(error)).not.toContain("raw registry payload secret");
-      }
-    }
   });
 });

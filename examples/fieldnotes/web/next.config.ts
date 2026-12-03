@@ -13,6 +13,9 @@
  */
 
 import type { NextConfig } from "next";
+import { ApplicationCatalog } from "@spine-event-engine/proto-tools";
+
+const root = import.meta.dirname;
 
 /**
  * Keeps callback query credentials out of development request logs.
@@ -21,6 +24,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   logging: { incomingRequests: false },
   agentRules: false,
+
+  webpack: ApplicationCatalog.webpack(root),
 };
 
 export default config;

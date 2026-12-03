@@ -14,7 +14,7 @@ transport semantic tags.
 
 Import from `@spine-event-engine/core`. The package exports `Validate`,
 `ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeUrls`, `TypeRegistry`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
+`TypeUrls`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
 `StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
 result, and metadata types.
 
@@ -134,22 +134,20 @@ application subscription API and is not exported from the core root.
 `Identifiers` packs and unpacks the generated-message and supported primitive
 identifier kinds used by storage contracts. `Stringifiers.forMessage()` maps a
 generated message reversibly to compact Proto JSON by default.
-`defaultStringifierRegistry` supplies the shared provider default. Generated
-model modules register their descriptors when imported, so its Proto JSON
-conversion can resolve `Any` messages registered after a factory is built.
+`defaultStringifierRegistry` supplies the shared provider default. The
+generated application catalog supplies descriptors for Proto JSON `Any`
+conversion before a factory is built.
 Register a custom converter before that schema is first used by the shared
-registry; its choice is fixed after use. An explicit `StringifierRegistry` can
-instead register reversible mappings and a `TypeRegistry`. Providers snapshot
-an explicit registry at construction. Use the same mapping for stored IDs or
+registry; its choice is fixed after use. A `StringifierRegistry` can
+instead register reversible mappings. Use the same mapping for stored IDs or
 columns and their query operands.
 
 ## Validation
 
-`Validate.message(schema, message, registry?)` returns a `MessageValidationResult` whose
+`Validate.message(schema, message)` returns a `MessageValidationResult` whose
 `valid` discriminator controls access to either an empty violation list or a
 non-empty list and a `ValidationError`. Annotated `Any` fields use the generated
-Proto modules registered in the process; pass a `TypeRegistryLookup` only to
-override that inventory. Known malformed payloads and missing-valued members of required
+application catalog. Known malformed payloads and missing-valued members of required
 collections produce sanitized violations. Unknown `Any` types retain the
 model's allowance, and unannotated fields remain opaque. Validator or
 configuration failures throw a sanitized technical `Error`.
@@ -157,7 +155,7 @@ Selected oneof members receive their declared constraints on recursive
 `(validate)` edges, including members inside known annotated `Any` payloads;
 default singular nested messages retain the validator's skip semantics.
 
-`Validate.check(schema, message, registry?)` returns the supplied message when valid and
+`Validate.check(schema, message)` returns the supplied message when valid and
 throws `ValidationException` otherwise. `ValidationException.asMessage()`
 returns the structured validation message. `Validate.transition(request,
 rules)` applies only the supplied state-transition rules; it does not perform
@@ -178,10 +176,11 @@ route, persist, or publish themselves.
 `type.googleapis.com` when no prefix is present. A fallback prefix must be
 non-empty and whitespace-free. `AnyPacker.pack(schema, message)` preserves
 unknown fields and does not validate domain constraints; `pack(any)` returns
-the same envelope unchanged. `unpack()` requires the exact derived type URL,
-and `unpackUsing()` requires an exact registered URL; both throw on mismatch
-or malformed bytes. `tryUnpack()` and `tryUnpackUsing()` return `undefined`
-for mismatch, unregistered URL, or malformed bytes. Signal entry points
+the same envelope unchanged. `unpack(packed, schema)` requires the exact
+derived type URL. `unpack(packed)` resolves the exact URL through
+`KnownTypes.instance()`. Both throw on mismatch or malformed bytes.
+`tryUnpack()` returns `undefined` for mismatch, unregistered URL, or malformed
+bytes. Signal entry points
 continue to validate inputs unless explicitly configured otherwise.
 
 `SignalEnvelopes.command()` and `.event()` generate fresh secure UUID v4 IDs,
@@ -206,7 +205,8 @@ schema identity. Duplicate full names, URLs, or conflicting schema identities
 throw during `register()`. `getBy*()` throws for a missing registration;
 `findBy*()` returns `undefined`; `list()` preserves registration order.
 `TypeRegistry.from(...modules)` composes `ProtoModule` dependencies in
-dependency order. `spineCoreRegistry` is lookup-only; callers needing a mutable
+dependency order. `KnownTypes.instance()` reads the generated application
+catalog, including transitive Proto dependencies. `spineCoreRegistry` is lookup-only; callers needing a mutable
 copy use `TypeRegistry.spineCore()`. Copied Proto `(is)` and `(every_is)` options
 are wire metadata, not TypeRegistry data or repository-routing/runtime-topic
 input.

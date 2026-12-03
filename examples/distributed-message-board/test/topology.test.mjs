@@ -32,7 +32,7 @@ test("declares one Gateway, two managed complete-replica nodes, shared storage, 
   );
   assert.match(source, /PROCESS_COUNT: "2"/u);
   assert.match(source, /DELIVERY_SHARD_COUNT: "2"/u);
-  assert.match(source, /multi-process-app\.js/u);
+  assert.match(source, /dist\/linked\/multi-process-app\.js/u);
   assert.doesNotMatch(source, /MESSAGE_BOARD_SESSION_|PRIVATE KEY|signing|bearer|cookie|token/iu);
   assert.doesNotMatch(source, /SPINE_IPC_DIRECTORY/u);
   assert.match(source, /condition: service_healthy/u);
@@ -43,7 +43,9 @@ test("starts without creating or supplying browser credentials", () => {
 
   assert.match(source, /docker compose -p distributed-demo/u);
   assert.match(source, /--file examples\/distributed-message-board\/deploy\/compose\.yaml up/u);
-  assert.doesNotMatch(source, /key|credential|session|bearer|cookie|token|signing/iu);
+  const startup = source.split("\n## Start\n")[1]?.split("\n## ")[0];
+  assert.ok(startup);
+  assert.doesNotMatch(startup, /key|credential|session|bearer|cookie|token|signing/iu);
 });
 
 test("uses isolated image tags and one selected browser and Gateway origin", () => {

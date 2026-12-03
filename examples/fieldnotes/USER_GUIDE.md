@@ -466,7 +466,7 @@ required settings in that file:
 
 ```bash
 node --env-file=/absolute/path/fieldnotes-host.env \
-    examples/fieldnotes/server/dist/src/main.js
+    examples/fieldnotes/server/dist/linked/main.js
 ```
 
 The host listens on `127.0.0.1` at `FIELDNOTES_GATEWAY_PORT`. Its downstream

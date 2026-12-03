@@ -735,7 +735,6 @@ const RegistrySource = Object.freeze({
       `          methodName: ${RegistrySource.stringLiteral(handler.methodName)},`,
       "          input: {",
       `            schema: ${schemaName(handler.input.schema)},`,
-      `            origin: ${RegistrySource.stringLiteral(handler.input.origin)},`,
       ...RegistrySource.renderWhere(handler.input.where),
       "          },",
       "          outcomes: {",

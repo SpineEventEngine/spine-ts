@@ -16,8 +16,10 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFile } from "node:fs/promises";
 import { build } from "esbuild";
+import { ApplicationCatalog, applicationProtoEsbuildPlugin } from "@spine-event-engine/proto-tools";
 
 const directory = resolve(fileURLToPath(new URL("..", import.meta.url)));
+ApplicationCatalog.generate(directory);
 await build({
   entryPoints: {
     index: resolve(directory, "src/main.ts"),
@@ -33,5 +35,6 @@ await build({
     js: 'import { createRequire as createNodeRequire } from "node:module"; const require = createNodeRequire(import.meta.url);',
   },
   outExtension: { ".js": ".js" },
+  plugins: [applicationProtoEsbuildPlugin(directory)],
 });
 await writeFile(resolve(directory, ".studio-build/package.json"), '{"type":"module"}\n');

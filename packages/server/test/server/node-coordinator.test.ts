@@ -759,8 +759,9 @@ describe("NodeCoordinator", () => {
       );
       const subscription = await client.subscribe(coordinatorTopic());
       const malformed = clone(SubscriptionSchema, subscription);
-      if (malformed.topic?.target === undefined) throw new Error("Expected topic target.");
-      malformed.topic.target.criterion = { case: "includeAll", value: false };
+      const target = malformed.topic?.target[0];
+      if (target === undefined) throw new Error("Expected topic target.");
+      target.criterion = { case: "includeAll", value: false };
 
       await expect(client.cancel(malformed)).rejects.toMatchObject({ code: Code.InvalidArgument });
       const iterator = client.activate(malformed)[Symbol.asyncIterator]();
@@ -1848,7 +1849,7 @@ describe("NodeCoordinator", () => {
     );
     const topic = create(TopicSchema, {
       id: { value: "drain-topic" },
-      target: coordinatorTarget(),
+      target: [coordinatorTarget()],
       context: create(ActorContextSchema, {
         actor: { value: "actor" },
         timestamp: create(TimestampSchema, { seconds: 1n }),
@@ -2397,7 +2398,7 @@ function coordinatorActorContext() {
 function coordinatorTopic() {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: "topic" }),
-    target: coordinatorTarget(),
+    target: [coordinatorTarget()],
     context: coordinatorActorContext(),
   });
 }
@@ -2428,7 +2429,7 @@ function trustedTopic(): Uint8Array {
     TopicSchema,
     create(TopicSchema, {
       id: { value: "topic" },
-      target: coordinatorTarget(),
+      target: [coordinatorTarget()],
       context: create(ActorContextSchema, {
         actor: { value: "actor" },
         timestamp: create(TimestampSchema, { seconds: 1n }),

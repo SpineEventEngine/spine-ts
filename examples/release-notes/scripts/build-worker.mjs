@@ -15,13 +15,22 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { ApplicationCatalog, applicationProtoEsbuildPlugin } from "@spine-event-engine/proto-tools";
 
 const directory = resolve(fileURLToPath(new URL("..", import.meta.url)));
+ApplicationCatalog.generate(directory);
 await build({
   entryPoints: [resolve(directory, "src/trusted/git-worker-main.ts")],
   bundle: true,
   platform: "node",
   format: "esm",
   target: "node24",
+  banner: {
+    js: [
+      'import { createRequire as createNodeRequire } from "node:module";',
+      'const require = createNodeRequire(import.meta.url);',
+    ].join("\n"),
+  },
   outfile: resolve(directory, ".studio-build/git-worker.mjs"),
+  plugins: [applicationProtoEsbuildPlugin(directory)],
 });

@@ -14,12 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -877,7 +872,6 @@ function eventRecord(id: string, entityId: string, version: number): Event {
 
 function postgresFactory() {
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema, TaskCreatedSchema]));
   return PostgresStorageFactory.newBuilder()
     .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
     .setStringifierRegistry(stringifiers)

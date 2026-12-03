@@ -38,7 +38,6 @@ import {
   BoardAccessPolicy,
   BoardContextResolver,
   MessageBoardApplication,
-  typeRegistry,
 } from "../../../../../examples/message-board/app/dist/src/index.js";
 import { SystemClock } from "../../../../../examples/message-board/app/dist/src/system-clock.js";
 import { renderEnvoy } from "../../../../../interop/envoy/render.mjs";
@@ -211,7 +210,6 @@ export async function startTopology({ lifecycle = {}, authenticated = false } = 
         ),
     };
     const unary = new UnaryGateway({
-      registry: typeRegistry,
       maxRequestBytes: 1_048_576,
       ...(authenticated ? { sessions } : { publicAccess: true }),
       authorize: policy.authorize.bind(policy),

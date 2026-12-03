@@ -55,10 +55,13 @@ import { ServerEnvironment } from "../../src/server/server-environment.js";
 import { EnvironmentType } from "../../src/server/environment.js";
 import { TestTenantIndex, requireTenantDirectory } from "../tenant-index-fixture.js";
 import {
-  NativeProjectStateSchema,
   NativeProcessManagerStateSchema,
   NativeProjectOverviewStateSchema,
 } from "../../test-fixtures/native-subscription-fixtures.js";
+// prettier-ignore
+import {
+  NativeSubscribedProjectStateSchema as NativeProjectStateSchema,
+} from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   type AssignReviewTask,
   AssignReviewTaskSchema,
@@ -455,10 +458,12 @@ function createEntityTopic(schema: MessageSchema, id: string): Topic {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `topic-${id}` }),
     context: createActorContext(),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(schema),
-      criterion: { case: "includeAll", value: true },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(schema),
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
   });
 }
 

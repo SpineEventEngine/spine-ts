@@ -162,10 +162,12 @@ describe("release notes through BlackBox", () => {
       );
       const topic = create(TopicSchema, {
         id: create(TopicIdSchema, { value: randomUUID() }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(ReleaseGenerationInputsConflictSchema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(ReleaseGenerationInputsConflictSchema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: new SignalMetadata().actorContext({
           actor: create(UserIdSchema, { value: "guest" }),
         }),

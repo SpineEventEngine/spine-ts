@@ -1,13 +1,13 @@
 {
   "name": "@spine-event-engine/example-project-management",
-  "version": "2.0.0-snapshot.33",
+  "version": "2.0.0-snapshot.34",
   "private": true,
   "type": "module",
   "scripts": {
-    "load": "pnpm -C ../.. typecheck:build && node dist/scripts/load.mjs",
+    "load": "pnpm -C ../.. typecheck:build && node dist/linked/load.js",
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b"
+    "prepack": "pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/projects"
   },
   "exports": {
     "./spine": {
@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "!dist/application-generated/**",
     "scripts",
     "proto",
     "spine-proto.json",
@@ -39,10 +40,10 @@
     "@connectrpc/connect-node": "2.1.2",
     "@spine-event-engine/client-node": "workspace:*",
     "@spine-event-engine/core": "workspace:*",
-    "@spine-event-engine/proto": "2.0.0-snapshot.33",
+    "@spine-event-engine/proto": "2.0.0-snapshot.34",
     "@spine-event-engine/server": "workspace:*"
   },
   "devDependencies": {
-    "@spine-event-engine/proto-tools": "2.0.0-snapshot.33"
+    "@spine-event-engine/proto-tools": "2.0.0-snapshot.34"
   }
 }

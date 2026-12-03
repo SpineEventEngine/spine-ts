@@ -85,7 +85,7 @@ it("ends an active private entity stream when its app session is logged out", as
         context: create(ActorContextSchema, {
           actor: create(UserIdSchema, { value: principalId }),
         }),
-        target,
+        target: target ? [target] : [],
       }),
       { headers },
     );

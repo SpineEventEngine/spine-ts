@@ -172,6 +172,7 @@ describe("@spine-event-engine/server", () => {
         "AbstractCommander",
         "AbstractEventReactor",
         "AbstractEventSubscriber",
+        "AbstractSubscriber",
         "Application",
         "ApplicationBuilder",
         "Agent",
@@ -328,7 +329,6 @@ describe("@spine-event-engine/server", () => {
       | "INVALID_PARAMETER_COUNT"
       | "INVALID_SCHEMA"
       | "INVALID_SIGNAL_ORIGIN"
-      | "EXTERNAL_COMMAND_RECEIVER"
       | "MISSING_EMITTED_SCHEMAS"
       | "UNEXPECTED_EMITTED_SCHEMAS"
     >();

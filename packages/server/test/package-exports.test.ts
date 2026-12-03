@@ -191,11 +191,8 @@ describe("@spine-event-engine/server package exports", () => {
         "--input-type=module",
         "--eval",
         `import * as root from "@spine-event-engine/server";
-         import { spineCoreRegistry } from "@spine-event-engine/core";
          const initialType = root.Environment.instance().type;
          const environment = root.ServerEnvironment.newBuilder()
-           .under(root.EnvironmentType.Production, (configuration) =>
-             configuration.use({ typeRegistry: spineCoreRegistry }))
            .build();
          process.stdout.write(JSON.stringify({
            initialType,

@@ -29,6 +29,11 @@ export {
   type CommandAcknowledgement,
   type PostAndSubscribeOptions,
   type PostAndSubscribeResult,
+  type PostAndObserveOptions,
+  type PostAndObserveResult,
+  type ObservationHandle,
+  type ObservationOptions,
+  type ObservationErrorOptions,
   type SubscriptionActivationOptions,
   type ClientRequest,
   type AppQueryClientResponse,
@@ -45,3 +50,13 @@ export {
   type SubscriptionRuntimeOptions,
   type SubscriptionScheduler,
 } from "./client/client.js";
+export {
+  eq,
+  event,
+  state,
+  EventReceptor,
+  StateReceptor,
+  type EqualityCondition,
+  type Receptor,
+  type StateId,
+} from "./client/receptors.js";

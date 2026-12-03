@@ -24,6 +24,19 @@ const closureSeeds = [
   "spine/core/command.proto",
   "spine/core/event.proto",
 ];
+// Two files advanced to the multi-target JVM contract. Pin what the older
+// archive contains as well, so unrelated archive differences still fail.
+const subscriptionRevision = "5436f869d3c74a16dfa838b7fe913abc969c2e38";
+const archivedSubscriptions = new Map([
+  [
+    "spine/client/subscription.proto",
+    "412b903043fa11db4416b39ea37a9eaeb2f45164955216109bd88a5fb306baae",
+  ],
+  [
+    "spine/client/subscription_service.proto",
+    "79afe76dca62a39d9889d223a88634e722632222342f4f36824b0ebae5531655",
+  ],
+]);
 const frozenProvenance = Object.freeze({
   pomDigest: "23b875e2a0b80f14e4fa908f6ced51e05ac84211fd73281c949a3acffae85857",
   coordinates: Object.freeze([
@@ -31,7 +44,13 @@ const frozenProvenance = Object.freeze({
     "io.spine:spine-base-types:2.0.0-SNAPSHOT.224",
     "io.spine:spine-time:2.0.0-SNAPSHOT.244",
   ]),
-  categories: Object.freeze({ compared: 16, unresolvedWire: 6, annotationOnly: 1, googleWkt: 8 }),
+  categories: Object.freeze({
+    compared: 14,
+    revised: 2,
+    unresolvedWire: 6,
+    annotationOnly: 1,
+    googleWkt: 8,
+  }),
 });
 
 /**
@@ -89,7 +108,8 @@ export function assertPomProvenance(pom, expected = frozenProvenance) {
 
 export function assertImportCategories(categories) {
   if (
-    categories.compared !== 16 ||
+    categories.compared !== 14 ||
+    categories.revised !== 2 ||
     categories.unresolvedWire !== 6 ||
     categories.annotationOnly !== 1 ||
     categories.googleWkt !== 8
@@ -104,6 +124,7 @@ async function compareProtoClosure(source) {
   const annotationOnlyExternals = {};
   const missingWireFiles = [];
   const digests = [];
+  const revised = [];
   const archiveFiles = await archiveProtoFiles(source);
   const sourceManifest = JSON.parse(
     await readFile(resolve(root, "packages/proto/proto/spine-sources.json"), "utf8"),
@@ -130,9 +151,17 @@ async function compareProtoClosure(source) {
       else missingWireFiles.push(file);
     } else {
       const upstream = await readArchiveProto(archivePaths, file);
-      if (!upstream.equals(restored))
+      const archivedDigest = createHash("sha256").update(upstream).digest("hex");
+      if (upstream.equals(restored)) {
+        digests.push(`${file}:${archivedDigest}`);
+      } else if (
+        archivedSubscriptions.get(file) === archivedDigest &&
+        sources.get(`packages/proto/proto/${file}`)?.commit === subscriptionRevision
+      ) {
+        revised.push(file);
+      } else {
         throw new Error(`file incompatibility: bytes differ for ${file}`);
-      digests.push(`${file}:${createHash("sha256").update(upstream).digest("hex")}`);
+      }
     }
     for (const imported of importsOf(restored)) {
       const reason = imported.startsWith("google/protobuf/") ? "Google well-known type" : undefined;
@@ -157,7 +186,7 @@ async function compareProtoClosure(source) {
   };
   if (inventory.missingWireFiles.length > 0)
     throw new Error(
-      `file incompatibility: missing wire-bearing imports (${inventory.missingWireFiles.length}): ${inventory.missingWireFiles.join(", ")}; compared=${digests.length}; annotation-only=${Object.keys(inventory.annotationOnlyExternals).length}; wkt=${Object.keys(inventory.excludedImports).length}`,
+      `file incompatibility: missing wire-bearing imports (${inventory.missingWireFiles.length}): ${inventory.missingWireFiles.join(", ")}; compared=${digests.length}; revised=${revised.sort().join(",")}; annotation-only=${Object.keys(inventory.annotationOnlyExternals).length}; wkt=${Object.keys(inventory.excludedImports).length}`,
     );
   return inventory;
 }
@@ -173,7 +202,8 @@ async function compareProtoClosure(source) {
 export function restoreFrozenProto(file, repository, sources) {
   const path = `packages/proto/proto/${file}`;
   const entry = sources.get(path);
-  if (entry === undefined) throw new Error(`file incompatibility: missing source manifest for ${file}`);
+  if (entry === undefined)
+    throw new Error(`file incompatibility: missing source manifest for ${file}`);
   const local = createHash("sha256").update(repository).digest("hex");
   if (local !== (entry.localAdaptation?.sha256 ?? entry.sha256))
     throw new Error(`file incompatibility: local checksum differs for ${file}`);
@@ -244,7 +274,10 @@ export async function verifyTypeScriptFixtures() {
   });
   const topic = protobuf.create(client.TopicSchema, {
     id: { value: "fixture-topic" },
-    target: { type: "type.example/Fixture", criterion: { case: "includeAll", value: true } },
+    target: [
+      { type: "type.example/State", criterion: { case: "includeAll", value: true } },
+      { type: "type.example/FixtureEvent", criterion: { case: "includeAll", value: true } },
+    ],
     context: actor,
   });
   const subscription = protobuf.create(client.SubscriptionSchema, {
@@ -271,7 +304,10 @@ export async function verifyTypeScriptFixtures() {
         status: response,
       },
     ],
-    [client.QuerySchema, { id: { value: "fixture-query" }, target: topic.target, context: actor }],
+    [
+      client.QuerySchema,
+      { id: { value: "fixture-query" }, target: topic.target[0], context: actor },
+    ],
     [
       client.QueryResponseSchema,
       {
@@ -312,6 +348,7 @@ export async function verifyTypeScriptFixtures() {
       {
         subscription,
         response: { status: response },
+        targetIndex: 1,
         update: { case: "eventUpdates", value: { event: [event] } },
       },
     ],

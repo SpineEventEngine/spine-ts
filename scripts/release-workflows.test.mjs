@@ -38,7 +38,7 @@ describe("release workflows", () => {
     expect(read("build.yml")).not.toMatch(/id-token|npm publish|secrets\./u);
   });
 
-  it("shares pinned preparation steps and runs audits before release verification", () => {
+  it("runs the same release verification as local builds after the frozen install", () => {
     const action = YAML.parse(
       readFileSync(join(root, ".github/actions/prepare-release/action.yml"), "utf8"),
     );
@@ -49,8 +49,11 @@ describe("release workflows", () => {
     ).toEqual({
       version: "11.9.0",
     });
-    expect(runs).toContain("pnpm install --frozen-lockfile --ignore-scripts");
-    expect(runs.indexOf("pnpm audit:release")).toBeLessThan(runs.indexOf("pnpm verify:release"));
+    expect(runs.slice(0, 2)).toEqual([
+      "pnpm install --frozen-lockfile --ignore-scripts",
+      "pnpm verify:release",
+    ]);
+    expect(runs).not.toContain("pnpm audit:release");
     expect(runs).toContain("node --test scripts/npm-rekor-recovery.repro.mjs");
     expect(runs).toContain('node scripts/release-cli.mjs prepare --output "$RUNNER_TEMP/release"');
     for (const name of ["build.yml", "publish.yml"])

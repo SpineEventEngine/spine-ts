@@ -377,10 +377,12 @@ const metadata = new SignalMetadata();
 function projectOverviewTopic() {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: "t0209" }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
-      criterion: { case: "includeAll", value: true },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(ProjectOverviewStateSchema),
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
     context: create(ActorContextSchema, {
       ...metadata.actorContext({ actor: create(UserIdSchema, { value: "t0209" }) }),
       timestamp: metadata.timestamp(),

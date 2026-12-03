@@ -34,11 +34,10 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ProjectStateSchema } from "../../core/test-fixtures/generated/project_states_pb.js";
 import { ProjectIdSchema } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { entityInput } from "../../storage/test/entity/agent-live-fixtures.js";
 import {
-  SupportReplyAgentIdSchema,
   SupportReplyAgentStateSchema,
   type SupportReplyAgentId,
   type SupportReplyAgentState,
@@ -502,9 +501,6 @@ describe("DatastoreStorageFactory", () => {
   it("rechecks Agent metadata after a failed mandatory preference probe", async () => {
     const client = new MetadataClient();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([SupportReplyAgentIdSchema, SupportReplyAgentStateSchema]),
-    );
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)
@@ -556,9 +552,6 @@ describe("DatastoreStorageFactory", () => {
   it("checks only required Agent families without optional histories and retries a failed recheck", async () => {
     const client = new MetadataClient();
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([SupportReplyAgentIdSchema, SupportReplyAgentStateSchema]),
-    );
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .setStringifierRegistry(stringifiers)

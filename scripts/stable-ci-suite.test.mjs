@@ -23,6 +23,9 @@ import infrastructureConfig from "../vitest.infrastructure.config.ts";
 import ordinaryConfig from "../vitest.config.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const applicationSuite = ordinaryConfig.test.projects.find(
+  (project) => project.test?.name === "application",
+).test;
 const expectedInfrastructureFiles = [
   "examples/fieldnotes/server/test/firebase-emulator.test.ts",
   "examples/fieldnotes/server/test/postgres-live.test.ts",
@@ -53,7 +56,7 @@ describe("stable CI test inventory", () => {
     const nativeTest = "scripts/dependency-compatibility.test.mjs";
     const rootPackage = JSON.parse(readFileSync(join(root, "package.json")));
     expect(rootPackage.scripts["test:node:generated"]).toContain(nativeTest);
-    expect(ordinaryConfig.test?.exclude).toContain(nativeTest);
+    expect(applicationSuite.exclude).toContain(nativeTest);
   });
 
   it("keeps the exact external-provider files outside the ordinary Vitest suite", () => {
@@ -63,7 +66,7 @@ describe("stable CI test inventory", () => {
       expect(existsSync(join(root, file))).toBe(true);
     }
 
-    expect(ordinaryConfig.test?.exclude).toEqual(expect.arrayContaining(infrastructureTestFiles));
+    expect(applicationSuite.exclude).toEqual(expect.arrayContaining(infrastructureTestFiles));
   });
 
   it("keeps provider tests available only through explicit infrastructure commands", () => {
@@ -148,8 +151,8 @@ describe("stable CI test inventory", () => {
     const managedDeliveryTest =
       "packages/delivery-client/test/managed-remote-delivery-readiness.integration.test.ts";
     expect(infrastructureTestFiles).not.toContain(managedDeliveryTest);
-    expect(ordinaryConfig.test?.exclude).not.toContain(managedDeliveryTest);
-    const ordinaryFiles = (ordinaryConfig.test?.include ?? []).flatMap((pattern) =>
+    expect(applicationSuite.exclude).not.toContain(managedDeliveryTest);
+    const ordinaryFiles = (applicationSuite.include ?? []).flatMap((pattern) =>
       globSync(pattern, { cwd: root }),
     );
     expect(ordinaryFiles).toContain(managedDeliveryTest);

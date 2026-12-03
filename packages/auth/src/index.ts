@@ -13,7 +13,6 @@
  */
 
 import type { Message } from "@bufbuild/protobuf";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import type { AuthorityFact } from "@spine-event-engine/core/spi/trusted-reader";
 import type {
   ActorContext,
@@ -202,9 +201,9 @@ export interface IncomingSubscription {
   readonly topic: Topic;
 
   /**
-   * Carries the topic target.
+   * Lists the ordered targets in the decoded topic.
    */
-  readonly target: Target;
+  readonly targets: readonly Target[];
 
   /**
    * Carries the context requested by the caller.
@@ -602,7 +601,7 @@ export type IncomingRequestInput =
     };
 
 /**
- * Wire command envelope with an optional registry for content-aware policy.
+ * Wire command envelope for content-aware policy.
  */
 export interface CommandRequestInput {
   // prettier-ignore
@@ -621,11 +620,6 @@ export interface CommandRequestInput {
    * Carries allowlisted transport facts.
    */
   readonly transport: TransportRequestContext;
-
-  /**
-   * Supplies message types used to unpack the command when available.
-   */
-  readonly registry?: TypeRegistryLookup;
 }
 
 /**

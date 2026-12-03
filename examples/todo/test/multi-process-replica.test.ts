@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from "vitest";
 const calls = vi.hoisted(() => {
   const delivery = { open: vi.fn(() => Promise.resolve()) };
   const storageFactory = {};
-  const typeRegistry = {};
   const subscriptionRegistry = {};
   const context = {};
   const application = {};
@@ -53,13 +52,9 @@ const calls = vi.hoisted(() => {
     start,
     storageFactory,
     subscriptionRegistry,
-    typeRegistry,
   };
 });
 
-vi.mock("@spine-event-engine/core", () => ({
-  TypeRegistry: { from: vi.fn(() => calls.typeRegistry) },
-}));
 vi.mock("@spine-event-engine/delivery-client", () => ({
   DeliveryBuilder: { remote: vi.fn(() => calls.delivery) },
 }));
@@ -108,7 +103,6 @@ describe("To-Do multi-process replica", () => {
     configure({ use });
     expect(use).toHaveBeenCalledWith({
       storageFactory: calls.storageFactory,
-      typeRegistry: calls.typeRegistry,
       delivery: calls.delivery,
       deliveryStrategy: calls.shardStrategy,
     });

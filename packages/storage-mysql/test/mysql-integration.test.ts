@@ -28,7 +28,7 @@ import {
   UserIdSchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -122,15 +122,6 @@ live("MySQL-family record layout", () => {
   beforeAll(async () => {
     if (url === undefined) throw new Error("SPINE_TS_MYSQL_URL is required.");
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([
-        StringValueSchema,
-        TaskIdSchema,
-        TaskListIdSchema,
-        TaskSchema,
-        TaskCreatedSchema,
-      ]),
-    );
     factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)

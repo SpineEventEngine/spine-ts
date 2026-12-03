@@ -392,18 +392,50 @@ an error inside `QueryResponse`. Unexpected read faults fail with sanitized
 
 ### Observe a Command's outcomes
 
-Use `postAndSubscribe` when the application needs to observe Events or rejections
-caused by a particular Command. Pass the generated Command schema and message,
-plus arrays of possible Event and rejection schemas. The client creates one
-Command, activates the subscriptions, then posts it once. An accepted result
-contains the acknowledgement and a continuing subscription. It does not wait
-for one Event or stop after the first outcome.
+A To-Do client posts `CreateTask` and wants to show the new task, the assignee,
+and the updated task list. Pass the generated Command schema, the Command
+message, and one callback for each result the application uses.
 
-Consume `subscription.updates` in an asynchronous function with error handling.
-Waiting for an update suspends that function, not the browser thread or Node
-event loop. In React, use the subscription hook's `onDelivery` callback when
-every update matters; latest-value state can combine several updates into one
-render. Post Commands from user actions, not effects that React may restart.
+<!-- docs-snippet-path: examples/todo/src/docs/query-client.ts -->
+
+```ts
+import { event, state, type ClientRequest } from "@spine-event-engine/client-node";
+import {
+  CreateTaskSchema,
+  type CreateTask,
+} from "../../generated/spine/examples/todo/task_commands_pb.js";
+import {
+  TaskAssignedSchema,
+  TaskCreatedSchema,
+} from "../../generated/spine/examples/todo/task_events_pb.js";
+import type { TaskListId } from "../../generated/spine/examples/todo/task_id_pb.js";
+import { TaskListSchema } from "../../generated/spine/examples/todo/task_list_pb.js";
+
+async function createAndWatch(request: ClientRequest, command: CreateTask, listId: TaskListId) {
+  return request.postAndSubscribe(CreateTaskSchema, command, [
+    event(TaskCreatedSchema).observe((created) => console.log("Created", created.id?.value)),
+    event(TaskAssignedSchema).observe((assigned) =>
+      console.log("Assignee", assigned.assignee?.value),
+    ),
+    state(TaskListSchema)
+      .byId(listId)
+      .observe((list) => console.log("Tasks", list.tasks.length)),
+  ]);
+}
+```
+
+The client activates one subscription, then posts the Command once. Each Event
+callback receives an Event caused directly by that Command. The state callback
+observes the selected list, including changes caused by other Commands. An
+unassigned task can be created without producing a task assignment. The
+accepted result contains the acknowledgement and a handle that the application
+cancels when it finishes observing. A refusal carries the acknowledgement for
+the application to inspect.
+
+The raw API also accepts arrays of Event and rejection schemas. Its handle
+exposes `subscription.updates` as an async iterable. In React, use the
+subscription hook's `onDelivery` callback when every update matters. Post
+Commands from user actions to avoid a second post when React restarts an effect.
 
 Both startup timeouts are optional and absent by default. `activationTimeoutMs`
 limits setup; failure prevents the helper from posting. `firstUpdateTimeoutMs`
@@ -415,7 +447,7 @@ failure or make resending safe.
 The [browser client examples](../packages/client-web/README.md) show the API and
 update consumers. Message Board uses it in its posting form while keeping its
 board-view subscription active. The [Todo smoke client](../examples/todo/scripts/smoke.mjs)
-receives multiple outcomes and separately checks Projection state. Explicitly
+receives both Events and the TaskList Projection through the same subscription. Explicitly
 cancel a subscription when the application no longer needs it.
 
 For a browser, put native services behind one authenticated Gateway. The
@@ -444,8 +476,8 @@ when the application needs durable provider storage.
 
 Storage uses typed mappings. A generated message ID or message column uses a
 reversible `Stringifier`; primitive values use a provider-native form. Use the
-same mapping for stored values, query operands, and continuation values. Supply
-a `TypeRegistry` when compact Proto JSON must expand `Any` values.
+same mapping for stored values, query operands, and continuation values. The
+generated application catalog supplies schemas for compact Proto JSON `Any` values.
 
 | Concern           | What to choose deliberately                                                                |
 | ----------------- | ------------------------------------------------------------------------------------------ |
@@ -540,30 +572,27 @@ the `SINGLE_TENANT` partition of a multitenant Bounded Context. There is no tena
 No matching records means an empty result, not a tenant mismatch. Finding the
 right Bounded Context does not wait for its read-side to catch up with recent Events.
 
-## 7a. Connect bounded contexts with external events
+## 7a. Event and state subscriptions across Bounded Contexts
 
-An integration broker is created privately for every bounded context. Declare
-an external receptor with the type-only `External<T>` marker on its first
-parameter; the generated registry then filters imported events to that
-handler:
+An integration broker is created privately for every Bounded Context. An
+ordinary `@Subscribe` method receives matching Events emitted locally or by
+another Bounded Context. For example,
+[`AnnouncementBoardProjection.onAnnouncement`](../examples/message-board/view-handlers/src/index.ts)
+takes `MessagePosted` without an origin marker. Put `@Subscribe` above `@Where`
+when a subscriber filters an Event field.
 
-<!-- docs-snippet-path: examples/message-board/app/src/index.ts -->
+A standalone `AbstractSubscriber` or Entity can override
+`takesEventsOfOtherContexts()` and return `false` to receive only local Events
+and Entity state updates. A custom `EventDispatcher` can return `false` from
+the same method.
 
-```ts
-import { Subscribe, type External } from "@spine-event-engine/server";
-import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
+The broker advertises the Event types accepted by the Bounded Context. An
+Entity state subscriber instead advertises the state type. State updates travel
+as `EntityStateChanged` Events on that state type's channel and enter the
+consumer's System Event Bus. A dispatcher that takes all
+`EntityStateChanged` Events uses the broad Event channel. The broker forwards locally emitted Events of the requested types. It ignores frames from the
+same Bounded Context and its paired System Context. Each receiving Bounded Context checks the tenant before delivering an external Event.
 
-class ImportedBoard {
-  @Subscribe
-  onMessage(event: External<MessagePosted>): void {
-    void event;
-  }
-}
-```
-
-The exporting context publishes only requested event types. Domestic events go
-to domestic handlers and imported events go to external handlers; this
-origin/tenant filtering prevents loops. External commands are not supported.
 Received unknown or malformed broker frames are logged safely, dropped, and
 the broker continues. The transport is best effort: it has no broker retry,
 replay, deduplication, or durable queue, so consumers should re-query or make
@@ -573,37 +602,32 @@ For one process, the default `InMemoryTransportFactory` is sufficient.
 `ServerEnvironment` uses one shared factory for its Application's Bounded Contexts and closes it
 once when the environment closes. IntegrationBroker exchange is process-local
 through this message-channel factory. In production, configure
-`ServerEnvironment` with storage, optional `integrationChannelFactory`, and
-the complete application `typeRegistry`.
+`ServerEnvironment` with storage and an optional `integrationChannelFactory`.
+The in-memory transport queues a copied Event frame before `publish()` completes.
+Another Bounded Context may still be processing that Event when the call to
+`publish()` returns. All receivers registered when the frame is accepted get a chance to
+process it, even if another receiver fails. Closing the Application waits for
+accepted frames to finish and reports processing failures.
+Calling `BoundedContext.close()` immediately rejects new public Command and Event
+posts while accepted imported Events drain.
 
-To import an event from a third-party producer, use `ThirdPartyContext`. The
+A third-party producer supplies an Event through `ThirdPartyContext`. The
 single-tenant form forbids an actor tenant, the multitenant form requires one,
-and the actor timestamp is preserved. Configure the complete application
-`typeRegistry` containing `MessagePosted`, add the declaration to Application,
-and publish only after Application build succeeds:
+and the actor timestamp is preserved. Generate the application Proto catalog
+containing `MessagePosted`, add the declaration to Application, and emit the
+Event only after Application build succeeds:
 
 <!-- docs-snippet-path: examples/message-board/app/src/index.ts -->
 
 ```ts
-import {
-  Application,
-  EnvironmentType,
-  ServerEnvironment,
-  ThirdPartyContext,
-} from "@spine-event-engine/server";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
+import { Application, ServerEnvironment, ThirdPartyContext } from "@spine-event-engine/server";
 import type { ActorContext } from "@spine-event-engine/proto";
 import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 
 declare const messagePosted: MessagePosted;
 declare const actorContext: ActorContext;
-declare const typeRegistry: TypeRegistryLookup;
 
-const environment = ServerEnvironment.newBuilder()
-  .under(EnvironmentType.Local, (configuration) => {
-    configuration.use({ typeRegistry });
-  })
-  .build();
+const environment = ServerEnvironment.newBuilder().build();
 const imported = ThirdPartyContext.multiTenant("Partner");
 const application = await Application.newBuilder()
   .setServerEnvironment(environment)
@@ -612,6 +636,10 @@ const application = await Application.newBuilder()
 await imported.emittedEvent(messagePosted, actorContext);
 await application.close();
 ```
+
+`emittedEvent()` returns when the private transport accepts the Event. A receiving
+Bounded Context may process it later; `application.close()` waits for accepted
+work. Imported Events do not appear in client Event subscriptions.
 
 Unknown local generated message schemas fail clearly; a valid event with no interested
 external receptor is simply not delivered. See the [server reference](../packages/server/REFERENCE.md)
@@ -709,12 +737,11 @@ This queue acknowledges a successful callback and redelivers its item if the cal
 After the framework saves an inbox message, the writing node publishes its
 shard number and total shard count. A consumer on any node can ask the
 framework to deliver that shard. All nodes install the same configuration. This example runs with
-`NODE_ENV=production` and supplies a type registry containing the generated Orders message schemas.
+`NODE_ENV=production` and uses a generated catalog containing the Orders message schemas.
 
 <!-- docs-snippet-path: packages/delivery-client/src/remote/delivery-builder.ts -->
 
 ```ts
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import { DeliveryBuilder } from "@spine-event-engine/delivery-client";
 import {
   Application,
@@ -728,7 +755,6 @@ import type { StorageFactory } from "@spine-event-engine/storage";
 type QueueItem = { index: number; ofTotal: number };
 
 declare const storageFactory: StorageFactory;
-declare const typeRegistry: TypeRegistryLookup;
 declare const orders: BoundedContextBuilder;
 declare const queue: {
   publish(item: QueueItem): Promise<void>;
@@ -747,7 +773,7 @@ const delivery = DeliveryBuilder.local({
 
 const environment = ServerEnvironment.newBuilder()
   .under(EnvironmentType.Production, (settings) => {
-    settings.use({ delivery, storageFactory, typeRegistry });
+    settings.use({ delivery, storageFactory });
   })
   .build();
 const application = await Application.newBuilder()

@@ -235,11 +235,6 @@ export interface BuildHandlerInput {
   readonly schema: SchemaReference;
 
   /**
-   * Origin required for an Event input.
-   */
-  readonly origin: "domestic" | "external";
-
-  /**
    * Optional generated Event field filter.
    */
   readonly where?: BuildWhereOptions;
@@ -304,8 +299,6 @@ export type BuildHandlerDiagnosticCode =
   | "INVALID_PARAMETER_COUNT"
   | "INVALID_SIGNAL_TYPE"
   | "INVALID_APP_QUERY_PAIR"
-  | "INVALID_EXTERNAL_ORIGIN"
-  | "EXTERNAL_COMMAND_RECEIVER"
   | "INVALID_SUBSCRIBE_RETURN"
   | "INVALID_THROWS"
   | "INVALID_WHERE"
@@ -601,6 +594,7 @@ const standaloneBaseNames = new Set([
   "AbstractCommander",
   "AbstractEventReactor",
   "AbstractEventSubscriber",
+  "AbstractSubscriber",
 ]);
 const maxAliasDepth = 50;
 // `spine.options.entity` in the frozen `spine/options.proto` contract.
@@ -700,7 +694,8 @@ const HandlerSources = Object.freeze({
         lineage?.receiverKind,
         scope,
       );
-      if (handler !== undefined) handlers.push(handler);
+      if (handler === undefined) continue;
+      handlers.push(handler);
     }
     return handlers;
   },
@@ -795,9 +790,9 @@ const HandlerSources = Object.freeze({
   analyzeValidMethod(input: AnalyzedMethodInput): BuildHandlerRecord | undefined {
     const { className, handler, method, node, scope } = input;
     const parameters = node.parameters;
-    const origin = HandlerSources.externalOrigin(parameters, scope, className, method);
-    if (origin === undefined) return undefined;
-    const schemas = HandlerSources.methodSchemaUses(node, handler, origin.type, scope);
+    const firstType = parameters[0]?.type;
+    if (firstType === undefined) return undefined;
+    const schemas = HandlerSources.methodSchemaUses(node, handler, firstType, scope);
     if (schemas === undefined || method === undefined) return undefined;
     const { signal, returnedSchemas } = schemas;
     if (!HandlerSources.validContextParameter(parameters, signal.kind, scope, className, method))
@@ -811,7 +806,6 @@ const HandlerSources = Object.freeze({
       method,
       returnedSchemas,
       declarations.thrown,
-      origin.value,
       declarations.where,
     );
   },
@@ -888,7 +882,6 @@ const HandlerSources = Object.freeze({
    * @param handler The recognized handler decorator.
    * @param method The handler method name.
    * @param node The syntax node being inspected.
-   * @param origin Whether the input is domestic or external.
    * @param returnedSchemas The generated schemas emitted by the handler.
    * @param signal The resolved input schema and signal kind.
    * @param thrownSchemas The rejection schemas declared by the handler.
@@ -902,13 +895,12 @@ const HandlerSources = Object.freeze({
     method: string,
     returnedSchemas: readonly SchemaReference[],
     thrownSchemas: readonly SchemaReference[],
-    origin: "domestic" | "external",
     where: BuildWhereOptions | undefined,
   ): BuildHandlerRecord {
     return {
       kind: HandlerSources.handlerKind(handler.name, signal.kind),
       methodName: method,
-      input: { schema: signal.reference, origin, ...(where === undefined ? {} : { where }) },
+      input: { schema: signal.reference, ...(where === undefined ? {} : { where }) },
       outcomes: { returned: returnedSchemas, thrown: thrownSchemas },
       parameterCount: node.parameters.length as GeneratedHandlerParameterCount,
     };
@@ -1708,21 +1700,8 @@ const HandlerSources = Object.freeze({
     method: string | undefined,
   ): boolean {
     if (HandlerSources.parameterShapeIssue(node, decorator, scope, className, method)) return true;
-    const origin = HandlerSources.externalOrigin(node.parameters, scope, className, method);
-    if (origin === undefined) return true;
-    const signal = HandlerSources.schemaUseFromType(origin.type, scope.imports);
+    const signal = HandlerSources.schemaUseFromType(node.parameters[0]?.type, scope.imports);
     if (signal !== undefined && HandlerSources.acceptsSignalKind(decorator, signal.kind)) {
-      if (origin.value === "external" && signal.kind === "command") {
-        HandlerTypes.pushDiagnostic(
-          scope,
-          "EXTERNAL_COMMAND_RECEIVER",
-          node.parameters[0]?.type ?? node,
-          "Command receivers cannot declare External<Command>.",
-          className,
-          method,
-        );
-        return true;
-      }
       return false;
     }
     HandlerTypes.pushDiagnostic(
@@ -1868,11 +1847,7 @@ const HandlerSources = Object.freeze({
     scope: AnalyzerScope,
   ): GeneratedHandlerKind {
     const first = node.parameters[0]?.type;
-    const input =
-      first === undefined
-        ? undefined
-        : (HandlerSources.externalMarker(first, scope)?.type ?? first);
-    const signal = HandlerSources.schemaUseFromType(input, scope.imports);
+    const signal = HandlerSources.schemaUseFromType(first, scope.imports);
     return HandlerSources.handlerKind(decorator, signal?.kind);
   },
 
@@ -2154,7 +2129,8 @@ const HandlerSources = Object.freeze({
       ((base === "AbstractAssignee" || base === "AsyncCommandHandler") && decorator === "Assign") ||
       (base === "AbstractCommander" && decorator === "Command") ||
       (base === "AbstractEventReactor" && decorator === "React") ||
-      (base === "AbstractEventSubscriber" && decorator === "Subscribe")
+      ((base === "AbstractEventSubscriber" || base === "AbstractSubscriber") &&
+        decorator === "Subscribe")
     );
   },
 
@@ -3214,50 +3190,6 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Finds the handler input type and domestic or external origin.
-   *
-   * @param className The receiver class name used in records and diagnostics.
-   * @param method The handler method name.
-   * @param parameters The handler parameter declarations.
-   * @param scope The current source, imports, program, and diagnostic collection.
-   * @returns The input type and domestic or external origin, or undefined when invalid.
-   */
-  externalOrigin(
-    parameters: readonly ts.ParameterDeclaration[],
-    scope: AnalyzerScope,
-    className: string,
-    method: string | undefined,
-  ): { readonly value: "domestic" | "external"; readonly type: ts.TypeNode } | undefined {
-    const first = parameters[0]?.type;
-    if (first === undefined) return undefined;
-    const marker = HandlerSources.externalMarker(first, scope);
-    const laterMarker = parameters
-      .slice(1)
-      .some((parameter) =>
-        parameter.type === undefined
-          ? false
-          : HandlerSources.containsExternalMarker(parameter.type, scope),
-      );
-    const nestedMarker =
-      marker === undefined && HandlerSources.containsExternalMarker(first, scope);
-    if (laterMarker || nestedMarker || (marker !== undefined && !marker.direct)) {
-      HandlerTypes.pushDiagnostic(
-        scope,
-        "INVALID_EXTERNAL_ORIGIN",
-        laterMarker ? (parameters[1]?.type ?? first) : first,
-        "External<T> is valid only as the direct first receptor parameter type.",
-        className,
-        method,
-      );
-      return undefined;
-    }
-    if (marker?.direct === true && marker.type !== undefined) {
-      return { value: "external", type: marker.type };
-    }
-    return { value: "domestic", type: first };
-  },
-
-  /**
    * Checks the optional context parameter for the input signal kind.
    *
    * @param className The receiver class name used in records and diagnostics.
@@ -3314,95 +3246,6 @@ const HandlerSources = Object.freeze({
       ts.isIdentifier(type.typeName.left) &&
       scope.imports.protoNamespaces.has(type.typeName.left.text) &&
       type.typeName.right.text === expected
-    );
-  },
-
-  /**
-   * Finds an External marker in a handler parameter type.
-   *
-   * @param scope The current source, imports, program, and diagnostic collection.
-   * @param type The checked or declared type under inspection.
-   * @returns The type wrapped by External, or undefined when absent or invalid.
-   */
-  externalMarker(
-    type: ts.TypeNode,
-    scope: AnalyzerScope,
-  ): { readonly direct: boolean; readonly type?: ts.TypeNode } | undefined {
-    if (!ts.isTypeReferenceNode(type)) return undefined;
-    const canonical =
-      (ts.isIdentifier(type.typeName) &&
-        scope.imports.serverSymbols.get(type.typeName.text) === "External") ||
-      (ts.isQualifiedName(type.typeName) &&
-        ts.isIdentifier(type.typeName.left) &&
-        type.typeName.right.text === "External" &&
-        scope.imports.serverNamespaces.has(type.typeName.left.text));
-    if (!canonical || !HandlerSources.isCanonicalExternal(type.typeName, scope.program))
-      return undefined;
-    const argument = type.typeArguments?.[0];
-    return argument === undefined
-      ? { direct: false }
-      : { direct: type.typeArguments?.length === 1, type: argument };
-  },
-
-  /**
-   * Finds nested type nodes for an External marker.
-   *
-   * @param scope The current source, imports, program, and diagnostic collection.
-   * @param seen The declarations already visited during traversal.
-   * @param type The checked or declared type under inspection.
-   * @returns Whether a nested type contains the External marker.
-   */
-  containsExternalMarker(
-    type: ts.TypeNode,
-    scope: AnalyzerScope,
-    seen: ReadonlySet<string> = new Set(),
-  ): boolean {
-    if (HandlerSources.externalMarker(type, scope) !== undefined) return true;
-    if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)) {
-      const alias = scope.imports.localTypeAliases.get(type.typeName.text);
-      if (alias !== undefined && !seen.has(type.typeName.text)) {
-        const next = new Set(seen);
-        next.add(type.typeName.text);
-        if (HandlerSources.containsExternalMarker(alias, scope, next)) return true;
-      }
-    }
-    let found = false;
-    const visit = (node: ts.Node): void => {
-      if (found) return;
-      if (ts.isTypeNode(node) && HandlerSources.externalMarker(node, scope) !== undefined) {
-        found = true;
-        return;
-      }
-      ts.forEachChild(node, visit);
-    };
-    ts.forEachChild(type, visit);
-    return found;
-  },
-
-  /**
-   * Checks that an External type names the framework declaration.
-   *
-   * @param name The symbol, class, or member name to resolve.
-   * @param program The TypeScript program supplying source files and type information.
-   * @returns Whether the type is the framework External declaration.
-   */
-  isCanonicalExternal(name: ts.EntityName, program: ts.Program): boolean {
-    const checker = program.getTypeChecker();
-    const location = ts.isQualifiedName(name) ? name.right : name;
-    let symbol = checker.getSymbolAtLocation(location);
-    if (symbol === undefined) return false;
-    if ((symbol.flags & ts.SymbolFlags.Alias) !== 0) {
-      symbol = checker.getAliasedSymbol(symbol);
-    }
-    return (symbol.declarations ?? []).some(
-      (declaration) =>
-        ts.isTypeAliasDeclaration(declaration) &&
-        declaration.name.text === "External" &&
-        PackageIdentity.nameFor(declaration.getSourceFile().fileName) ===
-          "@spine-event-engine/server" &&
-        /^external(?:\.d)?\.ts$/u.test(
-          declaration.getSourceFile().fileName.split(/[\\/]/u).at(-1) ?? "",
-        ),
     );
   },
 
@@ -3657,7 +3500,7 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Records framework context and External types from an import.
+   * Records framework context and signal types from an import.
    *
    * @param bindings The named import bindings being indexed.
    * @param state The mutable import index receiving declarations.

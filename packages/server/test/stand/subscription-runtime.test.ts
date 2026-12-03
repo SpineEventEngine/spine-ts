@@ -39,6 +39,66 @@ import {
 } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 
 describe("SubscriptionRuntime", () => {
+  it("attaches every matching target under one durable subscription", async () => {
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({
+      context: { name: "MultiTargetRuntime", multitenant: false },
+      storageFactory,
+    });
+    const bus = new EventBus(
+      new EventStore({ name: "MultiTargetRuntime", multitenant: false }, storageFactory),
+    );
+    eventBusAccess.registerSchemas(bus, [TaskCreatedSchema]);
+    const registry = new InMemorySubscriptionRegistry();
+    const id = create(SubscriptionIdSchema, { value: "two-event-targets" });
+    const target = create(TargetSchema, {
+      type: TypeUrls.derive(TaskCreatedSchema),
+      criterion: { case: "includeAll", value: true },
+    });
+    await registry.create(
+      create(SubscriptionSchema, {
+        id,
+        topic: { id: { value: "two-event-topic" }, target: [target, target] },
+      }),
+    );
+    await registry.activate(id);
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry);
+    const updates: number[] = [];
+    try {
+      await runtime.start();
+      const consumer = await runtime.consume(id.value, (update) =>
+        updates.push(update.targetIndex),
+      );
+      await bus.post(
+        create(EventSchema, {
+          id: { value: "event-two-targets" },
+          context: create(EventContextSchema, {
+            producerId: AnyPacker.pack(
+              TaskListIdSchema,
+              create(TaskListIdSchema, {
+                value: "list-two-targets",
+              }),
+            ),
+          }),
+          message: AnyPacker.pack(
+            TaskCreatedSchema,
+            create(TaskCreatedSchema, {
+              id: create(TaskIdSchema, { value: "task-two-targets" }),
+              title: "Two targets",
+              taskListId: create(TaskListIdSchema, { value: "list-two-targets" }),
+            }),
+          ),
+        }),
+      );
+      expect(updates).toEqual([0, 1]);
+      consumer.unsubscribe();
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+    }
+  });
+
   it("validates and clears package-private logger metadata", async () => {
     const logger = { withMetadata: vi.fn(() => ({ warn: vi.fn() })) };
     const runtime = new SubscriptionRuntime(
@@ -210,10 +270,12 @@ describe("SubscriptionRuntime", () => {
         id,
         topic: create(TopicSchema, {
           id: create(TopicIdSchema, { value: "race-topic" }),
-          target: create(TargetSchema, {
-            type: TypeUrls.derive(TaskCreatedSchema),
-            criterion: { case: "includeAll", value: true },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(TaskCreatedSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
         }),
       }),
     );
@@ -273,10 +335,12 @@ describe("SubscriptionRuntime", () => {
         id,
         topic: create(TopicSchema, {
           id: create(TopicIdSchema, { value: "reader-topic" }),
-          target: create(TargetSchema, {
-            type: TypeUrls.derive(TaskCreatedSchema),
-            criterion: { case: "includeAll", value: true },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(TaskCreatedSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
         }),
       });
       const firstReader = { kind: "principal" as const, id: "reader-one" };
@@ -329,10 +393,12 @@ describe("SubscriptionRuntime", () => {
         id,
         topic: create(TopicSchema, {
           id: create(TopicIdSchema, { value: "monitor-topic" }),
-          target: create(TargetSchema, {
-            type: TypeUrls.derive(TaskCreatedSchema),
-            criterion: { case: "includeAll", value: true },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(TaskCreatedSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
         }),
       }),
     );

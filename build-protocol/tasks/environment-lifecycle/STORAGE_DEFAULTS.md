@@ -133,114 +133,27 @@ and use the same names; do not fold tenant identity into names or Event IDs.
 
 ## 2. Shared default StringifierRegistry contract
 
-Export `defaultStringifierRegistry` from `@spine-event-engine/core`. All three storage
-builders and lower-level ID/column/record mappings use it by default. Applications
-normally only build their factory. Optional custom conversion is:
+`defaultStringifierRegistry` is exported from `@spine-event-engine/core`. Storage
+builders and lower-level ID, column, and record mappings use it by default.
+Applications may register a custom converter before preparing or using its type:
 
 ```ts
 defaultStringifierRegistry.register(CustomerIdSchema, customerIdStringifier);
 ```
 
-Perform this startup configuration before preparing or using that type in storage.
-Keep the existing `StringifierRegistry` class and explicit `setStringifierRegistry`
-escape hatch for isolated converters. Do not require applications to construct one,
-call `setTypeRegistry`, enumerate schemas, or pre-create default converters.
+Generated application descriptors come from the linked application catalog.
+`KnownTypes.descriptors()` supplies Proto JSON conversion for packed messages.
+Generated `ProtoModule` exports are immutable values; importing one does not
+register schemas globally. `TypeRegistry.from(...modules)` remains a pure,
+explicit composition operation with duplicate and cycle checks. There is no
+`@spine-event-engine/proto/codegen` inventory or `setTypeRegistry` setting.
 
-### Mutation, lifetime, and stable identifiers
-
-Separate additive generated descriptors from custom conversion policy:
-
-1. Generated schema registration is additive and idempotent for the same module /
-   schema definitions. Conflicting module or full-type definitions fail clearly;
-   never silently replace an existing type. Build a candidate descriptor registry
-   before publishing it so a failed addition leaves the previous valid lookup intact.
-2. Default message stringifiers resolve the current generated descriptor inventory
-   when `toString`/`fromString` runs. A factory, ID mapper, or stringifier created before
-   application module import therefore sees those descriptors once registration runs.
-   Cache the built Protobuf-ES registry by inventory snapshot/revision; do not rebuild
-   the entire schema graph for each cell conversion.
-3. Unknown nonempty `Any` payload types fail conversion before storage mutation.
-   Preserve current Proto JSON strictness; do not add a raw-bytes JSON fallback that
-   would change identifier text once the descriptor later arrives.
-4. For the shared singleton, pin the custom/default converter choice for a schema
-   on the first `forMessage` lookup (also reached through `forField`). Reject attempts
-   to register or replace that schema's converter afterwards; re-registering the
-   identical converter reference may be idempotent. This allows late unrelated model
-   loads while preventing a running store's identifier mapping from changing. A global
-   freeze on first factory construction is unnecessary and breaks late module loading.
-5. Keep standalone mutable-registry/copy behavior for explicit custom registries.
-   Provider `setStringifierRegistry(custom)` snapshots custom converters at configuration
-   as today. Default generated descriptor lookup is a live fallback even for these
-   copies unless a caller explicitly supplied an isolated `setTypeRegistry` lookup.
-   Explicitly supplied descriptor registries retain their existing snapshot semantics.
-   Do not let `setTypeRegistry` replace the generated inventory on the shared singleton;
-   reject that misuse clearly. No global reset/unregister API is needed for production.
-
-Audit **all** `new StringifierRegistry(source)` calls. ID and column mappings in all
-three providers currently copy registries, and Datastore additionally copies in the
-factory constructor. Keep the shared singleton reference when it is the default;
-retain copies only for intentionally isolated custom conversion configuration. A
-copy must not turn the live generated descriptor source into an empty snapshot.
-
-Continue using `AnyJsonUrls.restore` and the existing Proto JSON representation.
-Preserve arbitrary original `Any.typeUrl` values, including nested messages, list/map/
-oneof fields and nested Any, as current tests require. Adding unrelated descriptors
-must not change a previously successful identifier string. Capture one descriptor
-registry at the start of each synchronous conversion and use it for JSON parse/write
-and URL restoration within that conversion.
-
-### Generated startup without an import cycle
-
-Do not import core from the generated module of `@spine-event-engine/proto`: core
-already imports proto, and proto intentionally has no core dependency. Do not require
-every schema-only application model to gain a new core dependency merely to register
-its inventory.
-
-Add a small generated-code inventory leaf beside the existing `ProtoModule` contract
-in the proto package. Expose it on `@spine-event-engine/proto/codegen`, not as a new
-ordinary application registry. Its required operations are only:
-
-- `registerProtoModule(module: ProtoModule): ProtoModule`, returning the same module;
-- a read-only stable snapshot of registered module roots for core's descriptor lookup.
-
-The leaf imports only types and, if needed, Protobuf descriptor helpers. It must not
-import proto's root barrel, core, server, storage or any generated model. Register
-the same root idempotently; a conflicting same-name module must be rejected. A changed
-snapshot gives core a cheap cache invalidation signal. Core reuses `TypeRegistry.from`
-to compose dependencies and preserve its existing duplicate/cycle/metadata validation;
-do not invent a second metadata/type-URL system.
-
-`ProtoGenerator.writeModule` emits the registration as part of the exported module
-initializer, around the existing frozen object. Generated application composition
-continues to import the declared model modules and export `typeRegistry`; evaluating
-those imports now automatically installs the whole declared dependency graph. The
-framework proto module uses a relative import to the inventory leaf because it is
-inside that package; external models use the codegen subpath. This special case
-avoids a self-root barrel cycle without adding a dependency.
-
-`TypeRegistry.from` itself stays a pure composition operation: test registries and
-ad hoc explicitly scoped registries must not globally install arbitrary schemas.
-
-JavaScript must execute a generated module. Existing application-mode startup imports
-the generated `model-registry.ts`; keep that connection. Model-mode applications such
-as Todo must retain a runtime import of `generated/proto-module.js` in startup/storage
-assembly after removing their manual registry setup. A side-effect import is sufficient.
-Directly importing an individual `_pb` leaf cannot discover unrelated declared model
-packages and is not a substitute for the generated startup entrypoint. Do not add a
-filesystem/package scan or hidden dynamic imports.
-
-Preserve the startup module under bundling: generated registration calls must not be
-marked pure. A package with `sideEffects: false` or a restrictive list must include the
-generated proto-module / application-registry runtime path. Validate this in proto-tools
-and give a clear generation-time error if its metadata would discard registration;
-do not silently rewrite unrelated package metadata. Current workspace manifests do
-not declare `sideEffects`, so they already retain side effects. Cover a bundler fixture
-with an allowed side-effect path and a rejected blanket-false declaration. Imports of
-generated dependency modules remain deterministic, as in the existing model graph.
-
-The singleton is shared within the application's loaded canonical core package/module
-instance, as normal ESM singletons are. Do not introduce `globalThis` symbols to merge
-different installed framework versions or worker isolates.
+The shared stringifier registry pins a custom or default converter on its first
+lookup for each schema. Explicit custom registries remain isolated and can be
+passed to storage providers through `setStringifierRegistry`. Unknown nonempty
+`Any` payload types fail conversion before storage mutation. Preserve original
+`Any.typeUrl` values and stable identifier text through Proto JSON conversion,
+including nested messages, lists, maps, and oneof fields.
 
 ## 3. Bounded Inbox correction
 
@@ -257,9 +170,8 @@ not an additional architecture milestone. No index or Inbox routing redesign.
 
 Prove readable defaults and exact overrides across providers; collision rejection
 for names and domain/System roles; agreement across preparation, atomic commits,
-ordinary writes and reads; and unchanged tenant and Event identity. Generated
-model imports must supply application Any schemas without manual registry setup,
-including when a converter was created before import. Preserve original Any URLs,
+ordinary writes and reads; and unchanged tenant and Event identity. The linked application catalog must supply application Any schemas without
+manual registry setup. Preserve original Any URLs,
 stable successful key strings, explicit custom-registry isolation and package
 initialization without import cycles. Remove only the unused Inbox materializations.
 

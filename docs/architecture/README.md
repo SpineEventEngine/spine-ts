@@ -128,8 +128,8 @@ handler and routing contract.
 
 ## Core Metadata Registry
 
-`@spine-event-engine/core` provides runtime lookup over generated schemas. Its
-registry consumes curated exports from `@spine-event-engine/proto`, derives type
+`@spine-event-engine/core` provides runtime lookup over generated schemas.
+`KnownTypes.instance()` reads the generated application catalog, derives type
 URLs from descriptor file options, and exposes immutable metadata by full type
 name, type URL, and schema identity.
 
@@ -156,13 +156,12 @@ metadata. Core `TypeRegistry` and descriptor-derived entity metadata do not
 register or expose those tags, and repository routing and runtime topics do not
 consume them.
 
-`TypeRegistry` is the application schema universe used by integration boundaries.
-`TypeRegistry.from(...modules)` composes generated Proto modules in deterministic
-dependency-first order, while `TypeRegistry.spineCore()` supplies the curated
-Spine closure. A production `ServerEnvironment` must receive the application's
-read-only `typeRegistry`; local and test environments default to
-`spineCoreRegistry`. This registry is used to validate and encode generated
-third-party events, so application event schemas must be included in production.
+`KnownTypes.instance()` resolves the application schema universe from the
+generated Proto catalog in every runtime profile. The catalog includes local and
+transitive Proto files before server startup. `TypeRegistry.from(...modules)`
+still composes a separate registry when a caller needs one, and
+`TypeRegistry.spineCore()` supplies the curated Spine closure. Integration
+boundaries use `KnownTypes` to validate and encode generated third-party Events.
 
 ## External-event integration boundary
 
@@ -174,22 +173,40 @@ channel. Contexts publish complete `ExternalEventsWanted` documents, and produce
 registration is reference-counted by requesting context. The public application
 surface does not construct or access the broker.
 
-Handler origin is build-time metadata. The server exports the type-only marker
-`External<T>`; on the first receptor parameter, the canonical marker unwraps to
-`T` and the unversioned generated receiver registry emits `origin: "external"`. Unmarked handlers emit
-`origin: "domestic"`. `EventDispatcher.messageSchemas()` remains the complete
-schema universe; optional `externalEventSchemas()` declares its external subset,
-from which the domestic complement is derived. Event-bus and repository dispatch
-filter by `EventContext.external`, including mixed-origin handlers for one event
-type. External commands are rejected; external events, rejections, and supported
-state subscriptions use the origin-aware handler path.
+Generated receptor metadata records the input schema without an origin field.
+An ordinary Event receptor takes matching Events from every Bounded Context.
+`EventDispatcher.takesEventsOfOtherContexts()` defaults to `true`; a dispatcher
+can return `false` for local-only intake. `AbstractSubscriber` and Entity
+instances expose the same method.
+
+State subscribers advertise the Entity state types they take. A state update is
+an `EntityStateChanged` Event sent on the channel named after its state type.
+The System Event Bus receives imported updates. If a dispatcher takes broad
+`EntityStateChanged` Events as well as typed states, the broker observes the
+broad channel and filters typed receptors by the state type.
+Other imported System Events enter the System Event Bus if a System dispatcher
+requests their type. Local-only typed state subscribers still check an assembled
+source's visibility, and they make no transport request for an absent source.
+Application assembly checks each typed state subscription against registered
+Entity state targets. A missing source fails startup with the receiver and
+state type when integration uses the default private transport. With a
+configured transport, the server records the unresolved local source and keeps
+listening for a peer in another deployment. An assembled source needs
+`SUBSCRIBE` or `FULL` visibility for typed delivery; `NONE` and `QUERY` sources
+are rejected, and their updates are not published on state-type channels.
 
 Incoming broker frames are the exact generated `ExternalMessage` Protobuf. The
 receiver validates wrapper identity and payload, obtains the tenant from the
 complete Event origin through the existing `TenantBoundary`, copies only the
-external flag, and posts through the ordinary domain `EventBus`. Corrupt intake
-is logged and dropped. Imported events are delivered to external handlers and
-are never republished as domestic events, which is the loop-prevention boundary.
+external flag, and delivers through the domain or System Event Bus. Corrupt intake
+is logged and dropped. Imported Events are not republished, which prevents echo.
+The in-memory transport accepts a copied Event frame into its channel queue before
+the destination Event Bus finishes processing it. Publishers and subscribers wait
+for their accepted frames when they close. This lets simultaneous emissions in
+two Bounded Contexts proceed while their receivers process frames independently.
+The broker skips a tenant-ineligible imported recipient
+before local admission; eligible imports and direct local Events retain tenant
+validation.
 The integration broker does not add Inbox persistence, retry, replay,
 deduplication, fencing, or producer election; the configured message transport
 determines delivery strength. Many bounded contexts may consume an event, while
@@ -740,8 +757,8 @@ Provider values follow the declared Proto types in both directions. Generated
 message IDs and ordinary message columns use a reversible `Stringifier`
 (compact Proto JSON by default); primitive values use their provider-native
 form. The same mapping converts stored values, Query operands, and continuation
-values. When compact Proto JSON expands an `Any`, the application supplies its
-generated `TypeRegistry` through the provider's `StringifierRegistry`. MySQL
+values. When compact Proto JSON expands an `Any`, Core reads the generated
+application catalog through `KnownTypes`. MySQL
 materializes these values in `ID` and declared columns; Datastore materializes
 them in the key name and declared properties. Authoritative Protobuf `bytes`
 remain the source of the returned state.
@@ -835,3 +852,6 @@ used by IntegrationBroker: `TransportFactory`, `MessageChannel`,
 `ExternalMessage` frames keyed by canonical generated type URLs and owns their
 asynchronous close. This boundary does not choose delivery policy, retries,
 process supervision, repository dispatch, or generated service behavior.
+An in-memory publication completes after queue acceptance. Closing a channel
+waits for its accepted receiver work, and closing the factory waits for all
+accepted frames. Receiver failures surface during that close.

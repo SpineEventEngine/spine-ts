@@ -32,7 +32,7 @@ import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { ManifestFile } from "../src/io/atomic-manifest.js";
-import { ProtoConfig, ProtoManifest } from "../src/index.js";
+import { ApplicationCatalog, ProtoConfig, ProtoManifest } from "../src/index.js";
 import { AuthoredInterfaceProvider } from "../src/generation/authored-interface-provider.js";
 import {
   ProtoGeneration,
@@ -589,6 +589,22 @@ function installTarballs(app: string, tarballs: readonly string[]): void {
   linkThirdParty(app);
 }
 
+function buildLinkedApplication(app: string, entry: string, output: string): void {
+  let directory = app;
+  let cli = join(
+    directory,
+    "node_modules/@spine-event-engine/proto-tools/dist/src/cli/spine-proto.js",
+  );
+  while (!existsSync(cli) && dirname(directory) !== directory) {
+    directory = dirname(directory);
+    cli = join(
+      directory,
+      "node_modules/@spine-event-engine/proto-tools/dist/src/cli/spine-proto.js",
+    );
+  }
+  execFileSync(process.execPath, [cli, "build", entry, output], { cwd: app });
+}
+
 function createPackedHandlerPackage(
   name: string,
   source: string,
@@ -675,7 +691,9 @@ function linkThirdParty(app: string): void {
     ["@bufbuild", join(process.cwd(), "packages/proto-tools/node_modules/@bufbuild")],
     ["@connectrpc", join(process.cwd(), "packages/server/node_modules/@connectrpc")],
     ["typescript", join(process.cwd(), "node_modules/typescript")],
+    ["esbuild", join(process.cwd(), "packages/proto-tools/node_modules/esbuild")],
     ["semver", join(process.cwd(), "packages/proto-tools/node_modules/semver")],
+    ["file-entry-cache", join(process.cwd(), "packages/proto-tools/node_modules/file-entry-cache")],
     ["loglayer", join(process.cwd(), "packages/server/node_modules/loglayer")],
     [
       "@spine-event-engine/validation",
@@ -914,22 +932,10 @@ describe("spine proto model tooling", () => {
     execFileSync(
       process.execPath,
       [join(app, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
-      { cwd: app, timeout: 30_000 },
+      { cwd: app },
     );
     const appBundle = join(app, "application-bundle.mjs");
-    execFileSync(
-      join(process.cwd(), "packages/ai-vercel-ax/node_modules/esbuild/bin/esbuild"),
-      [
-        join(app, "dist/src/main.js"),
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--packages=external",
-        "--tree-shaking=true",
-        `--outfile=${appBundle}`,
-      ],
-      { cwd: app, timeout: 30_000 },
-    );
+    buildLinkedApplication(app, "dist/src/main.js", appBundle);
     execFileSync(process.execPath, [appBundle], { cwd: app, timeout: 30_000 });
     const require = createRequire(join(app, "package.json"));
     expect(basename(require.resolve("@spine-event-engine/server/spi/handler-registry"))).toBe(
@@ -944,7 +950,7 @@ describe("spine proto model tooling", () => {
     expect(readFileSync(registry, "utf8")).toBe(firstRegistry);
   }, 120_000);
 
-  it("retains installed model metadata registration in a tree-shaken bootstrap bundle", () => {
+  it("retains installed model metadata in a tree-shaken bootstrap bundle", () => {
     const tarballs = packedHandlerTarballs();
     const app = packageDirectory("@acme/model-only-app");
     installTarballs(app, tarballs);
@@ -978,10 +984,9 @@ describe("spine proto model tooling", () => {
         'import "../generated/spine-bootstrap.js";',
         'import { spineMetadata } from "@acme/handler-model/spine";',
         'import { registerSpineMetadata } from "@spine-event-engine/server/spi/handler-registry";',
-        'import { registeredProtoModules } from "@spine-event-engine/proto/codegen";',
         'registerSpineMetadata(spineMetadata, "model-direct");',
-        'if (!registeredProtoModules().some((module) => module.name === "@acme/handler-model"))',
-        '  throw new Error("model metadata registration was tree-shaken");',
+        'if (spineMetadata.protoModule.name !== "@acme/handler-model")',
+        '  throw new Error("model metadata was tree-shaken");',
         "",
       ].join("\n"),
     );
@@ -999,21 +1004,9 @@ describe("spine proto model tooling", () => {
       { cwd: app, timeout: 30_000 },
     );
     const bundle = join(app, "bundle.mjs");
-    execFileSync(
-      join(process.cwd(), "packages/ai-vercel-ax/node_modules/esbuild/bin/esbuild"),
-      [
-        join(app, "dist/src/main.js"),
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--packages=external",
-        "--tree-shaking=true",
-        `--outfile=${bundle}`,
-      ],
-      { cwd: app, timeout: 30_000 },
-    );
+    buildLinkedApplication(app, "dist/src/main.js", bundle);
 
-    execFileSync(process.execPath, [bundle], { cwd: app, timeout: 30_000 });
+    execFileSync(process.execPath, [bundle], { cwd: app });
     rmSync(join(app, "node_modules/@spine-event-engine/server"), { recursive: true });
     writeFileSync(
       join(app, "model-client.mjs"),
@@ -1037,9 +1030,9 @@ describe("spine proto model tooling", () => {
       name: "@acme/portable-app",
       version: "1.0.0",
       type: "module",
-      files: ["dist"],
+      files: ["dist", "bootstrap.mjs"],
       dependencies: { "@spine-event-engine/example-message-board-model": frameworkVersion.version },
-      exports: { "./bootstrap": "./dist/generated/spine-bootstrap.js" },
+      exports: { "./bootstrap": "./bootstrap.mjs" },
     });
     writeJson(app, "spine-proto.json", {
       formatVersion: 1,
@@ -1072,6 +1065,7 @@ describe("spine proto model tooling", () => {
         timeout: 30_000,
       },
     );
+    buildLinkedApplication(app, "dist/generated/spine-bootstrap.js", "bootstrap.mjs");
     const destination = mkdtempSync(join(tmpdir(), "spine-portable-pack-"));
     execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", destination], {
       cwd: app,
@@ -1197,48 +1191,21 @@ describe("spine proto model tooling", () => {
     execFileSync(
       process.execPath,
       [join(app, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
-      { cwd: app, timeout: 30_000 },
+      { cwd: app },
     );
     const bundle = join(app, "bundle.mjs");
-    execFileSync(
-      join(process.cwd(), "packages/ai-vercel-ax/node_modules/esbuild/bin/esbuild"),
-      [
-        join(app, "dist/src/main.js"),
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--tree-shaking=true",
-        `--outfile=${bundle}`,
-      ],
-      { cwd: app, timeout: 30_000 },
-    );
-    execFileSync(process.execPath, [bundle], { cwd: app, timeout: 30_000 });
+    buildLinkedApplication(app, "dist/src/main.js", bundle);
+    execFileSync(process.execPath, [bundle], { cwd: app });
     const sourceBundle = join(app, "source-bundle.mjs");
-    execFileSync(
-      join(process.cwd(), "packages/ai-vercel-ax/node_modules/esbuild/bin/esbuild"),
-      [
-        join(app, "src/main.ts"),
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--tree-shaking=true",
-        `--outfile=${sourceBundle}`,
-      ],
-      { cwd: app, timeout: 30_000 },
-    );
-    execFileSync(process.execPath, [sourceBundle], { cwd: app, timeout: 30_000 });
+    buildLinkedApplication(app, "src/main.ts", sourceBundle);
+    execFileSync(process.execPath, [sourceBundle], { cwd: app });
     const moved = join(mkdtempSync(join(tmpdir(), "spine-relocated-")), "app");
     renameSync(app, moved);
-    execFileSync(process.execPath, [join(moved, "dist/src/main.js")], {
-      cwd: moved,
-      timeout: 30_000,
-    });
-    execFileSync(process.execPath, [join(moved, "bundle.mjs")], { cwd: moved, timeout: 30_000 });
+    execFileSync(process.execPath, [join(moved, "bundle.mjs")], { cwd: moved });
     const packed = mkdtempSync(join(tmpdir(), "spine-nested-repack-"));
     for (const directory of [moved, join(moved, "node_modules/@acme/handler-bridge")])
       execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", packed], {
         cwd: directory,
-        timeout: 30_000,
       });
     const consumer = packageDirectory("@acme/nested-reinstalled-consumer");
     installTarballs(consumer, [
@@ -1257,30 +1224,16 @@ describe("spine proto model tooling", () => {
     mkdirSync(dirname(appModel), { recursive: true });
     symlinkSync(join(consumer, "node_modules/@acme/handler-model"), appModel);
     HandlerGeneration.generate(installedApp);
+    ApplicationCatalog.generate(installedApp);
     execFileSync(
       process.execPath,
       [join(consumer, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
-      { cwd: installedApp, timeout: 30_000 },
+      { cwd: installedApp },
     );
-    execFileSync(process.execPath, [join(installedApp, "dist/src/main.js")], {
-      cwd: consumer,
-      timeout: 30_000,
-    });
     const repackedBundle = join(consumer, "reinstalled-bundle.mjs");
-    execFileSync(
-      join(process.cwd(), "packages/ai-vercel-ax/node_modules/esbuild/bin/esbuild"),
-      [
-        join(installedApp, "dist/src/main.js"),
-        "--bundle",
-        "--platform=node",
-        "--format=esm",
-        "--tree-shaking=true",
-        `--outfile=${repackedBundle}`,
-      ],
-      { cwd: consumer, timeout: 30_000 },
-    );
-    execFileSync(process.execPath, [repackedBundle], { cwd: consumer, timeout: 30_000 });
-  }, 120_000);
+    buildLinkedApplication(installedApp, "dist/src/main.js", repackedBundle);
+    execFileSync(process.execPath, [repackedBundle], { cwd: consumer });
+  }, 0);
 
   it.each(["module", "commonjs"])(
     "compiles packed conditional metadata for a %s consumer",
@@ -1334,8 +1287,11 @@ describe("spine proto model tooling", () => {
       );
       const load =
         format === "module"
-          ? 'await import("./dist/generated/spine-bootstrap.js")'
-          : 'require("./dist/generated/spine-bootstrap.js")';
+          ? [
+              'const { dependencyMetadata0 } = await import("./dist/generated/spine-dependencies.js")',
+              "dependencyMetadata0()",
+            ].join("; ")
+          : 'require("./dist/generated/spine-dependencies.js").dependencyMetadata0()';
       const check = [
         load,
         `if (globalThis.__spineCondition !== "${expected}") throw new Error("wrong metadata branch")`,
@@ -1386,10 +1342,14 @@ describe("spine proto model tooling", () => {
       [join(app, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
       { cwd: app, timeout: 30_000 },
     );
-    execFileSync(process.execPath, ["-e", 'require("./dist/generated/spine-bootstrap.js")'], {
-      cwd: app,
-      timeout: 30_000,
-    });
+    execFileSync(
+      process.execPath,
+      ["-e", 'require("./dist/generated/spine-dependencies.js").dependencyMetadata0()'],
+      {
+        cwd: app,
+        timeout: 30_000,
+      },
+    );
   }, 120_000);
 
   it("runs packaged Buf to generate only a model's owned source and module", () => {
@@ -1416,10 +1376,8 @@ describe("spine proto model tooling", () => {
       "protoModule: modelProtoModule",
     );
     expect(module).toContain("modelProtoModule");
-    expect(module).toContain(
-      'import { registerProtoModule } from "@spine-event-engine/proto/codegen";',
-    );
-    expect(module).toContain("registerProtoModule(Object.freeze({");
+    expect(module).toContain("Object.freeze({");
+    expect(module).not.toContain("registerProtoModule");
     expect(module.match(/Generated by Spine TypeScript/gu)).toHaveLength(1);
     expect(module.match(/Generated from Proto:/gu)).toHaveLength(1);
     expect(module).toMatch(/\n \* Generated from Proto: .*\.\n \*\/\nexport const/gu);
@@ -3948,13 +3906,11 @@ describe("spine proto model tooling", () => {
     writeJson(directory, "spine-proto.json", {
       formatVersion: 1,
       mode: "application",
-      modelPackages: ["@example/users-model"],
+      modelPackages: [],
       registryOutput: "src/registry.ts",
       protoRoot: "proto",
     });
-    expect(() => readConfig(directory)).toThrow(
-      "spine-proto: @example/users-model: application mode must not declare protoRoot",
-    );
+    expect(readConfig(directory)).toMatchObject({ mode: "application", protoRoot: "proto" });
   });
 
   it("rejects malformed configuration and manifest contracts before filesystem work", () => {

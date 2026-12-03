@@ -104,7 +104,7 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
     const subscription = await subscriptions.subscribe(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "interop-topic" }),
-        target: query.target,
+        target: query.target ? [query.target] : [],
         context,
       }),
     );
@@ -145,8 +145,8 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
     assert.ok(update, `subscription update timeout ${JSON.stringify(topology.counters())}`);
     assert.equal(update.done, false);
     assert.deepEqual(
-      toBinary(TargetSchema, update.value.subscription?.topic?.target),
-      toBinary(TargetSchema, subscription.topic?.target),
+      toBinary(TargetSchema, update.value.subscription?.topic?.target[0]),
+      toBinary(TargetSchema, subscription.topic?.target[0]),
       "the public update must retain the accepted subscription target",
     );
     controller.abort();
@@ -240,7 +240,7 @@ test("keeps a direct native passive subscription alive for three sequential writ
     const subscription = await subscriptions.subscribe(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "native-passive-viewer" }),
-        target: query.target,
+        target: query.target ? [query.target] : [],
         context,
       }),
     );

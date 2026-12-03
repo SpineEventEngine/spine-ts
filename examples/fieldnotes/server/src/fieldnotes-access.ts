@@ -146,12 +146,19 @@ export class FieldnotesAccess implements AuthorizationPolicy {
         request.message !== undefined && commandTypes.has(request.message.$typeName),
       );
     if (request.kind === "app-query") return Promise.resolve(false);
-    if (request.target.type === TypeUrls.derive(PlaceViewSchema)) {
-      if (request.kind === "query")
-        return Promise.resolve(this.queryTarget(principal.id, request.target));
-      return Promise.resolve(equals(TargetSchema, request.target, this.authorTarget(principal.id)));
-    }
-    return Promise.resolve(request.kind === "subscribe" && outcomeTypes.has(request.target.type));
+    if (request.kind === "query")
+      return Promise.resolve(
+        request.target.type === TypeUrls.derive(PlaceViewSchema) &&
+          this.queryTarget(principal.id, request.target),
+      );
+    return Promise.resolve(
+      request.targets.length > 0 &&
+        request.targets.every((target) =>
+          target.type === TypeUrls.derive(PlaceViewSchema)
+            ? equals(TargetSchema, target, this.authorTarget(principal.id))
+            : outcomeTypes.has(target.type),
+        ),
+    );
   }
 
   /**

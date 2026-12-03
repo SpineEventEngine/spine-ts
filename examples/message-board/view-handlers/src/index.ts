@@ -15,7 +15,7 @@
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { EventContext } from "@spine-event-engine/proto";
-import { Projection, Subscribe, Where, type External } from "@spine-event-engine/server";
+import { Projection, Subscribe, Where } from "@spine-event-engine/server";
 import {
   AnnouncementBoardViewSchema,
   BoardIdSchema,
@@ -104,9 +104,9 @@ export class AnnouncementBoardProjection extends Projection<
    * @param context Accepted Event metadata and timestamp.
    * @param event The admitted message Event.
    */
-  @Where({ eventField: "board", equals: '{"value":"announcements"}' })
   @Subscribe
-  onAnnouncement(event: External<MessagePosted>, context: EventContext): void {
+  @Where({ eventField: "board", equals: '{"value":"announcements"}' })
+  onAnnouncement(event: MessagePosted, context: EventContext): void {
     const author = event.author;
     const occurred = context.timestamp;
     if (author === undefined || occurred === undefined)

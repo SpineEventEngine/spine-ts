@@ -13,7 +13,6 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import "@spine-event-engine/example-message-board-model";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ClientRequest, Subscription } from "@spine-event-engine/client-web";
 import { ReadBoardStats } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/board_queries_app_query.js";
@@ -84,7 +83,7 @@ const StatsQueries = Object.freeze({
         try {
           const response = await request.query(
             create(ReadBoardStats.querySchema, { board: boardId }),
-            { signal: controller.signal },
+            { abortOn: controller.signal },
           );
           if (generation !== state.generation) return;
           onValue(response.message[0]);
@@ -165,7 +164,7 @@ const StatsTopics = Object.freeze({
     try {
       const created = await request.createSubscription(topic, {
         kind: "entity",
-        authoritativeQuery: () => viewQuery,
+        queryOnReconnect: () => viewQuery,
       });
       state.subscription = created;
       if (!state.active) return;
@@ -228,7 +227,7 @@ export const useBoardStatistics = (board: string, request: ClientRequest): Stats
     () =>
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: `board-statistics-${board}` }),
-        target: viewQuery.target,
+        target: viewQuery.target ? [viewQuery.target] : [],
       }),
     [board, viewQuery],
   );

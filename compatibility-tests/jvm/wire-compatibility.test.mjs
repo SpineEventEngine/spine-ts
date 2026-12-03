@@ -48,7 +48,7 @@ test("creates deterministic populated TypeScript-owned fixtures and preserves un
 test("fails closed after inventorying missing frozen wire dependencies and removes extraction", async () => {
   await assert.rejects(
     verifyWireCompatibility(),
-    /file incompatibility: missing wire-bearing imports \(6\): spine\/base\/error\.proto, spine\/base\/field_path\.proto, spine\/net\/email_address\.proto, spine\/net\/internet_domain\.proto, spine\/time\/time\.proto, spine\/ui\/language\.proto; compared=16; annotation-only=1; wkt=8/,
+    /file incompatibility: missing wire-bearing imports \(6\): spine\/base\/error\.proto, spine\/base\/field_path\.proto, spine\/net\/email_address\.proto, spine\/net\/internet_domain\.proto, spine\/time\/time\.proto, spine\/ui\/language\.proto; compared=14; revised=spine\/client\/subscription\.proto,spine\/client\/subscription_service\.proto; annotation-only=1; wkt=8/,
   );
   await assert.rejects(access(resolve("compatibility-tests/jvm/.cache/staging")));
 });

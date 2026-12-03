@@ -90,13 +90,6 @@ export function createWave13OriginRegistry(): { readonly clear: () => void; read
             outcomes: { returned: [], thrown: [] },
             parameterCount: 2,
           },
-          {
-            kind: "event-subscription",
-            methodName: "onExternal",
-            input: { schema: ReviewTaskAssignedSchema, origin: "external" },
-            outcomes: { returned: [], thrown: [] },
-            parameterCount: 2,
-          },
         ],
       },
     ],

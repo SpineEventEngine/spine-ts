@@ -152,7 +152,7 @@ the module. Choose one admission mode for it: authenticated mode supplies
 sessions and may supply named durable subscription bindings; public mode
 supplies `publicAccess: true`, and the framework owns process-local bindings.
 Both modes supply authorization, trusted actor-context resolution, allowed
-origins, a clock, and a type registry. The complete
+origins and a clock. The complete
 [server browser guide](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/server/README.md#browser-gateway-setup) and
 [browser authentication guide](https://github.com/SpineEventEngine/spine-ts/blob/master/docs/BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md)
 explain those application integration points.
@@ -197,7 +197,7 @@ export const GatewayEntrypoint = Object.freeze({
 The [complete Gateway entrypoint](examples/gateway.ts) receives your typed
 browser collaborators as `GatewayOptions`. In authenticated mode, supply
 sessions, authorization, trusted actor-context resolution, allowed origins, a
-clock, type registry, and optionally named durable subscription bindings. In
+clock, and optionally named durable subscription bindings. In
 public mode, supply `publicAccess: true` with the shared collaborators; it
 cannot accept bindings because the framework owns process-local ones.
 
@@ -253,10 +253,9 @@ The [complete application entrypoint](examples/application.ts) receives its
 typed bounded-context, service, and resource configuration as
 `ApplicationOptions`.
 Before invoking it in a production Coordinator, configure that process's
-`ServerEnvironment` with the application's Proto model registry. Each child
-configures its own environment inside `createServer`. The repository's
-`examples/todo/src/multi-process-app.ts` shows the parent configuration using
-its actual `todoProtoModule`.
+`ServerEnvironment` with the services used by its replica. The linked application
+supplies `KnownTypes` to each process. See the To-Do replica assembly in
+`examples/todo/src/multi-process-replica.ts`.
 
 The ConfigMap in the template exposes matching service and port values as a
 simple convention. Adapt the names or use another configuration loader; Spine

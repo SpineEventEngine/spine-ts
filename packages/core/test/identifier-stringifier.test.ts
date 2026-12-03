@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, createRegistry, toBinary } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
@@ -31,7 +31,6 @@ import {
   Identifiers,
   StringifierRegistry,
   Stringifiers,
-  TypeRegistry,
   type Stringifier,
 } from "../src/index.js";
 
@@ -172,13 +171,6 @@ describe("JVM-compatible identifier and stringifier contracts", () => {
     expect(stringifier.fromString(stored)).toEqual(id);
   });
 
-  it("accepts a native Protobuf registry for compact JSON", () => {
-    const id = create(EventIdSchema, { value: "event-42" });
-    const stringifier = Stringifiers.forMessage(EventIdSchema, createRegistry(EventIdSchema));
-
-    expect(stringifier.fromString(stringifier.toString(id))).toEqual(id);
-  });
-
   it("restores repeated Proto JSON fields and native-registry Any values", () => {
     const mask = create(FieldMaskSchema, { paths: ["state.name"] });
     const maskStringifier = Stringifiers.forMessage(FieldMaskSchema);
@@ -188,7 +180,7 @@ describe("JVM-compatible identifier and stringifier contracts", () => {
       typeUrl: `type.spine.io/${UserIdSchema.typeName}`,
       value: toBinary(UserIdSchema, create(UserIdSchema, { value: "user-42" })),
     });
-    const anyStringifier = Stringifiers.forMessage(AnySchema, createRegistry(UserIdSchema));
+    const anyStringifier = Stringifiers.forMessage(AnySchema);
     const restored = anyStringifier.fromString(anyStringifier.toString(packed));
     expect(restored.typeUrl).toBe(`type.spine.io/${UserIdSchema.typeName}`);
     expect(restored.value).toEqual(packed.value);
@@ -251,9 +243,8 @@ describe("JVM-compatible identifier and stringifier contracts", () => {
     expect(snapshot.forMessage(EventIdSchema).toString(createEventId("42"))).toBe("first:42");
   });
 
-  it("uses the configured generated-type registry for compact Any JSON", () => {
+  it("uses known types for compact Any JSON", () => {
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([UserIdSchema]));
     const packed = create(AnySchema, {
       typeUrl: `type.spine.io/${UserIdSchema.typeName}`,
       value: toBinary(UserIdSchema, create(UserIdSchema, { value: "task" })),

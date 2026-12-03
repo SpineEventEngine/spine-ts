@@ -16,4 +16,4 @@ DATASTORE_EMULATOR_HOST="${TODO_DATASTORE_EMULATOR_HOST:-$datastore_host:$datast
 DELIVERY_SERVER_URL="${TODO_DELIVERY_URL:-http://$delivery_host:$delivery_port}" \
 PROCESS_COUNT="${TODO_PROCESS_COUNT:-2}" \
 DELIVERY_SHARD_COUNT="${TODO_DELIVERY_SHARD_COUNT:-2}" \
-  node examples/todo/dist/src/multi-process-app.js
+  node examples/todo/dist/linked/multi-process-app.js

@@ -101,11 +101,9 @@ const userId = create(UserIdSchema, { value: "ava" });
 Validate.check(UserIdSchema, userId);
 ```
 
-Use `Validate.message()` when the caller needs the returned violations instead
-of an exception. Pass the application's `TypeRegistryLookup` as the third
-argument only to override the registry assembled from generated Proto modules
-registered in the process. Annotated `Any` fields use that module inventory by
-default. Known malformed payloads and missing members
+Use `Validate.message(schema, message)` to read the violations. It looks up the
+payload of each annotated `Any` field in the application's `KnownTypes` catalog.
+Malformed bytes for a known type and missing members
 of required collections become sanitized violations. Validator failures throw
 a technical error.
 Selected oneof members on recursive `(validate)` edges receive declared
@@ -126,28 +124,34 @@ import { UserIdSchema } from "@spine-event-engine/proto";
 
 const userId = create(UserIdSchema, { value: "ava" });
 const packed = AnyPacker.pack(UserIdSchema, userId);
-const unpacked = AnyPacker.tryUnpack(packed, UserIdSchema);
+const decoded = AnyPacker.unpack(packed);
+console.log(decoded.$typeName); // spine.core.UserId
+
+const user = AnyPacker.unpack(packed, UserIdSchema);
+console.log(user.value); // ava
 ```
 
 `AnyPacker.pack(existingAny)` returns the same envelope unchanged.
 
-## 🗂️ Build a schema registry
+## 🗂️ Application schemas
 
-Applications normally give model modules to the server, which creates a
-registry. A standalone integration can create a registry directly.
+The Spine build finds Proto files in the application and its installed model
+packages, including transitive dependencies. It generates a catalog that both
+the Node program and the browser bundle can read. A module that receives a
+type name can look up the schema before a server or client has started.
 
 ```ts
-import { TypeRegistry } from "@spine-event-engine/core";
-import { UserIdSchema } from "@spine-event-engine/proto";
+import { KnownTypes } from "@spine-event-engine/core";
 
-const registry = new TypeRegistry([UserIdSchema]);
-const user = registry.getByFullName("spine.core.UserId");
+const types = KnownTypes.instance();
+const user = types.getByFullName("spine.core.UserId");
 console.log(user.typeUrl);
 ```
 
-`spineCoreRegistry` is a read-only registry of the Spine schemas supplied by
-`@spine-event-engine/proto`. Use `TypeRegistry.spineCore()` if registrations
-must be added.
+Use `getByTypeUrl(packed.typeUrl)` when the input is a Protobuf `Any`. To read
+its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
+The reference describes `TypeRegistry` for code that explicitly constructs a
+separate set of schemas.
 
 ## 🔤 Turn message IDs into storage values
 
@@ -172,10 +176,8 @@ MySQL and Datastore use the same mapping when they write an ID or `(column)`
 value and when they later build a Query operand. This symmetry is what makes
 `board == BoardId("general")` find a row whose `board` column was written from
 that generated `BoardId`. An application can register another reversible
-mapping in `StringifierRegistry`. Generated model modules register their
-descriptors on import, so the shared default can expand `Any` values without
-manual registry setup. An explicit registry may still call `setTypeRegistry()`
-with the application's generated `TypeRegistry`.
+mapping in `StringifierRegistry`. The build catalog lets the shared default
+expand `Any` values without manual registry setup.
 
 ## Query Projection state
 

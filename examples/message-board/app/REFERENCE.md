@@ -12,7 +12,7 @@ before either Bounded Context starts processing work. The native Server uses
 `setApplication()` and registers `ReadBoardStats` and Server read filters.
 
 Each Bounded Context has a distinct logical subscription storage group. Startup
-prepares that group, including when a registry is supplied by the caller.
+prepares that group, including when the caller provides subscription storage.
 `create(environment, options)` returns the Application, both Bounded Contexts,
 and the Server builder. A caller using this lower-level method closes every
 started endpoint before closing the Application.
@@ -27,17 +27,9 @@ Public admission accepts the demonstration actor without claiming verified ident
 
 ## Generated code
 
-`spine-proto compose` writes `src/model-registry.ts` from `spine-proto.json`.
-`spine-proto handlers` writes
-`generated/spine-metadata.ts` and `generated/spine-bootstrap.ts` from decorated classes.
-Both are generated outputs.
+The build generates `application-generated/application-proto.ts` from the application and its model dependencies. `AnyPacker.unpack(envelope)` resolves the enclosed message type from this catalog. For example, the Gateway can decode `PostMessage` before it authorizes the incoming Command.
 
-```bash
-cd examples/message-board/app
-pnpm proto:compose
-pnpm handlers:generate
-pnpm exec tsc -b
-```
+Run `pnpm typecheck:build` at the repository root to generate the model, compile the TypeScript and link the Node programs. The application package's startup commands run those programs from `dist/linked/`. The generated handler metadata and bootstrap describe the application’s registered classes.
 
 ## Domain invariants
 

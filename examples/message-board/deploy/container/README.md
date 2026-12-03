@@ -24,11 +24,15 @@ temporary context after success, failure, `SIGINT`, or `SIGTERM`.
 | `spine-ts/simple-delivery-server:local` | The in-memory simple delivery server            |
 | `spine-ts/message-board-web:local`      | Static browser assets and runtime configuration |
 
+The combined and standalone Gateway images start the linked application bundles
+at `dist/linked/combined-server.js` and `dist/linked/gateway-server.js`.
+The build produces these bundles before the application package is packed.
+
 The Message Board image also contains application-only and managed entrypoints. A
 deployment can override its command with:
 
 ```text
-node_modules/@spine-event-engine/example-message-board-app/dist/src/multi-process-app.js
+node_modules/@spine-event-engine/example-message-board-app/dist/linked/multi-process-app.js
 ```
 
 ## ⚙️ Configure the processes
@@ -90,7 +94,7 @@ docker run --rm --name message-board-app \
   --env DELIVERY_SERVER_URL=http://delivery:8484 \
   --env PROCESS_COUNT=2 --env DELIVERY_SHARD_COUNT=2 \
   spine-ts/message-board:local \
-  node_modules/@spine-event-engine/example-message-board-app/dist/src/multi-process-app.js
+  node_modules/@spine-event-engine/example-message-board-app/dist/linked/multi-process-app.js
 ```
 
 Stop the application with `Ctrl-C`, then remove the Delivery server, emulator,

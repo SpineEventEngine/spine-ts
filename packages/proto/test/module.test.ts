@@ -70,7 +70,6 @@ import * as agentModelSchemas from "../generated/spine/agent/model_pb.js";
 import * as agentModelCallSchemas from "../generated/spine/agent/model_call_pb.js";
 import * as agentRejectionSchemas from "../generated/spine/agent/rejections_pb.js";
 import { spineProtoModule } from "../generated/proto-module.js";
-import { registerProtoModule, registeredProtoModules } from "../src/codegen/index.js";
 
 interface SpineManifest {
   readonly formatVersion: number;
@@ -138,31 +137,6 @@ describe("spineProtoModule", () => {
     ]);
   });
 
-  it("registers the generated root once and keeps failed additions atomic", () => {
-    const snapshot = registeredProtoModules();
-    expect(snapshot).toContain(spineProtoModule);
-    expect(registerProtoModule(spineProtoModule)).toBe(spineProtoModule);
-    expect(registeredProtoModules()).toBe(snapshot);
-    const dependencies: ProtoModule[] = [];
-    const cyclic: ProtoModule = { name: "cyclic-module", schemas: [], dependencies };
-    dependencies.push(cyclic);
-    expect(() => registerProtoModule(cyclic)).toThrow(/dependency cycle/u);
-    expect(registeredProtoModules()).toBe(snapshot);
-    expect(() => registerProtoModule({ ...spineProtoModule })).toThrow(
-      /Conflicting Protobuf module/u,
-    );
-    const firstSchema = spineProtoModule.schemas[0];
-    if (firstSchema === undefined) throw new Error("Expected a generated Spine schema.");
-    expect(() =>
-      registerProtoModule({
-        name: "another-spine-module",
-        schemas: [firstSchema],
-        dependencies: [],
-      }),
-    ).toThrow(/Conflicting Protobuf type/u);
-    expect(registeredProtoModules()).toBe(snapshot);
-  });
-
   it("retains the public descriptor documentation in generated source", () => {
     const source = readFileSync(new URL("../generated/proto-module.ts", import.meta.url), "utf8");
 
@@ -189,7 +163,8 @@ describe("spineProtoModule", () => {
       dependencies: [],
       moduleExport: "spineProtoModule",
     });
-    expect(manifest.protoFiles).toHaveLength(66);
+    expect(manifest.protoFiles).toHaveLength(67);
+    expect(manifest.protoFiles).toContain("spine/client/subscription_validation.proto");
     expect(manifest.generationId).toEqual(expect.stringMatching(/\S/u));
     expect(
       JSON.parse(

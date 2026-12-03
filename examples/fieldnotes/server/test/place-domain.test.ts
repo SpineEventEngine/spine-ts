@@ -315,10 +315,12 @@ describe("Fieldnotes Place domain", () => {
     const topic = (schema: typeof PlaceUnavailableSchema | typeof PlaceAlreadyExistsSchema) =>
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(schema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(schema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: metadata.actorContext({ actor: create(UserIdSchema, { value: "author" }) }),
       });
     const unavailable = await author.createSubscription(topic(PlaceUnavailableSchema), {
@@ -450,10 +452,12 @@ describe("Fieldnotes Place domain", () => {
     const topic = (schema: typeof PlaceUnavailableSchema | typeof PlaceRevisionConflictSchema) =>
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(schema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(schema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: metadata.actorContext({ actor: create(UserIdSchema, { value: "author" }) }),
       });
     const refusalSubscription = await author.createSubscription(topic(PlaceUnavailableSchema), {

@@ -18,10 +18,13 @@ import {
   BoolValueSchema,
   BytesValueSchema,
   DoubleValueSchema,
+  FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
   TimestampSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
 import {
@@ -48,11 +51,232 @@ import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/ser
 import {
   type ProjectOverviewState,
   ProjectOverviewStateSchema,
+  ProjectDraftStateSchema,
+  ProjectEnvelopeStateSchema,
+  ProjectOverviewIdSchema,
+  ProjectPortfolioStateSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 let eventSequence = 0;
 
 describe("SubscriptionObservers", () => {
+  it("matches message-valued Entity IDs and preserves their declared wire type", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const selected = create(ProjectOverviewIdSchema, { value: "selected" });
+    const observer = observeSubscription(
+      filteredSubscription(
+        ProjectPortfolioStateSchema,
+        AnyPacker.pack(ProjectOverviewIdSchema, selected),
+      ),
+      bus,
+      (typeUrl) =>
+        typeUrl === TypeUrls.derive(ProjectPortfolioStateSchema)
+          ? { schema: ProjectPortfolioStateSchema, idField: "id" }
+          : undefined,
+      (update) => received.push(update),
+    );
+    for (const value of ["other", "selected"]) {
+      const id = create(ProjectOverviewIdSchema, { value });
+      await postObservedStateChange(
+        bus,
+        ProjectPortfolioStateSchema,
+        create(ProjectPortfolioStateSchema, { id, name: value }),
+        AnyPacker.pack(ProjectOverviewIdSchema, id),
+      );
+    }
+    expect(received).toHaveLength(1);
+    expect(AnyPacker.unpack(entityUpdateId(received[0]), ProjectOverviewIdSchema)).toEqual(
+      selected,
+    );
+    observer?.unsubscribe();
+    await bus.close();
+  });
+  it("reports a separate target index for each matching Event target", async () => {
+    const bus = createBus();
+    const updates: SubscriptionUpdate[] = [];
+    const target = {
+      type: TypeUrls.derive(ReviewTaskAssignedSchema),
+      criterion: { case: "includeAll" as const, value: true },
+    };
+    const subscription = create(SubscriptionSchema, {
+      topic: { target: [target, target] },
+    });
+    const first = SubscriptionObservers.observeEvent(
+      subscription,
+      bus,
+      (update) => updates.push(update),
+      0,
+    );
+    const second = SubscriptionObservers.observeEvent(
+      subscription,
+      bus,
+      (update) => updates.push(update),
+      1,
+    );
+
+    await postProjectionEvent(bus, "two-targets", eventContext());
+
+    expect(updates.map((update) => update.targetIndex)).toEqual([0, 1]);
+    first?.unsubscribe();
+    second?.unsubscribe();
+    await bus.close();
+  });
+
+  it("ignores raw external Events on an application Event target", async () => {
+    const bus = createBus();
+    const updates: SubscriptionUpdate[] = [];
+    const observer = SubscriptionObservers.observeEvent(
+      subscriptionFor(ReviewTaskAssignedSchema),
+      bus,
+      (update) => updates.push(update),
+    );
+    const imported = eventContext();
+    imported.external = true;
+    await postProjectionEvent(bus, "external-event", imported);
+    await postProjectionEvent(bus, "local-event", eventContext());
+
+    expect(updates).toHaveLength(1);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("keeps independent state criteria and removals for two targets", async () => {
+    const bus = createSystemBus();
+    const updates: SubscriptionUpdate[] = [];
+    const type = TypeUrls.derive(ProjectOverviewStateSchema);
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        target: [
+          { type, criterion: { case: "includeAll", value: true } },
+          {
+            type,
+            criterion: {
+              case: "filters",
+              value: {
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["priority"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          Int32ValueSchema,
+                          create(Int32ValueSchema, { value: 1 }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const state = { schema: ProjectOverviewStateSchema, idField: "id" };
+    const first = SubscriptionObservers.observeState(
+      subscription,
+      state,
+      bus,
+      (update) => updates.push(update),
+      0,
+    );
+    const second = SubscriptionObservers.observeState(
+      subscription,
+      state,
+      bus,
+      (update) => updates.push(update),
+      1,
+    );
+
+    await postStateChange(bus, createState("task-independent", "Open", 1));
+    await postStateChange(
+      bus,
+      createState("task-independent", "Closed", 2),
+      createState("task-independent", "Open", 1),
+    );
+
+    expect(updates.map((update) => update.targetIndex)).toEqual([0, 1, 0, 1]);
+    expect(
+      updates[3]?.update.case === "entityUpdates"
+        ? updates[3].update.value.update[0]?.kind.case
+        : undefined,
+    ).toBe("noLongerMatching");
+    first?.unsubscribe();
+    second?.unsubscribe();
+    await bus.close();
+  });
+
+  it("matches only the active oneof branch in an Entity state filter", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        target: [
+          {
+            type: TypeUrls.derive(ProjectDraftStateSchema),
+            criterion: {
+              case: "filters",
+              value: {
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["explicit_id"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          StringValueSchema,
+                          create(StringValueSchema, { value: "draft-1" }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
+            },
+          },
+        ],
+      },
+    });
+    const observer = SubscriptionObservers.observeState(
+      subscription,
+      { schema: ProjectDraftStateSchema, idField: "explicitId" },
+      bus,
+      (update) => received.push(update),
+    );
+    for (const [id, identifier] of [
+      ["draft-1", { case: "explicitId", value: "draft-1" }],
+      ["draft-2", { case: undefined }],
+    ] as const) {
+      await bus.post(
+        create(EventSchema, {
+          id: { value: `draft-event-${id}` },
+          context: eventContext(),
+          message: AnyPacker.pack(
+            EntityLog.EntityStateChangedSchema,
+            create(EntityLog.EntityStateChangedSchema, {
+              entity: { id: packString(id), typeUrl: TypeUrls.derive(ProjectDraftStateSchema) },
+              signalId: [
+                { id: packString(`signal-${id}`), typeUrl: TypeUrls.derive(StringValueSchema) },
+              ],
+              newState: AnyPacker.pack(
+                ProjectDraftStateSchema,
+                create(ProjectDraftStateSchema, { identifier }),
+              ),
+            }),
+          ),
+        }),
+      );
+    }
+
+    expect(received).toHaveLength(1);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
   it("keeps event and entity-state observers on their explicitly selected buses", () => {
     expect(
       Object.getOwnPropertyDescriptor(SubscriptionObservers, "observeEvent")?.value,
@@ -71,7 +295,7 @@ describe("SubscriptionObservers", () => {
       () => undefined,
     );
     const emptyTarget = observeSubscription(
-      create(SubscriptionSchema, { topic: { target: { type: "" } } }),
+      create(SubscriptionSchema, { topic: { target: [{ type: "" }] } }),
       undefined,
       () => state,
       () => undefined,
@@ -102,30 +326,32 @@ describe("SubscriptionObservers", () => {
     const received: SubscriptionUpdate[] = [];
     const subscription = create(SubscriptionSchema, {
       topic: {
-        target: {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
-          criterion: {
-            case: "filters",
-            value: {
-              idFilter: { id: [packString("task-1")] },
-              filter: [
-                create(CompositeFilterSchema, {
-                  operator: CompositeFilter_CompositeOperator.ALL,
-                  filter: [
-                    create(FilterSchema, {
-                      fieldPath: { fieldName: ["priority"] },
-                      operator: Filter_Operator.EQUAL,
-                      value: AnyPacker.pack(
-                        Int32ValueSchema,
-                        create(Int32ValueSchema, { value: 1 }),
-                      ),
-                    }),
-                  ],
-                }),
-              ],
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: {
+              case: "filters",
+              value: {
+                idFilter: { id: [packString("task-1")] },
+                filter: [
+                  create(CompositeFilterSchema, {
+                    operator: CompositeFilter_CompositeOperator.ALL,
+                    filter: [
+                      create(FilterSchema, {
+                        fieldPath: { fieldName: ["priority"] },
+                        operator: Filter_Operator.EQUAL,
+                        value: AnyPacker.pack(
+                          Int32ValueSchema,
+                          create(Int32ValueSchema, { value: 1 }),
+                        ),
+                      }),
+                    ],
+                  }),
+                ],
+              },
             },
           },
-        },
+        ],
         fieldMask: { paths: ["name"] },
       },
     });
@@ -170,35 +396,37 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       create(SubscriptionSchema, {
         topic: {
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: {
-              case: "filters",
-              value: {
-                idFilter: { id: [packString("task-either")] },
-                filter: [
-                  create(CompositeFilterSchema, {
-                    operator: CompositeFilter_CompositeOperator.EITHER,
-                    filter: [
-                      create(FilterSchema, {
-                        fieldPath: { fieldName: ["name"] },
-                        operator: Filter_Operator.EQUAL,
-                        value: packString("Named match"),
-                      }),
-                      create(FilterSchema, {
-                        fieldPath: { fieldName: ["priority"] },
-                        operator: Filter_Operator.EQUAL,
-                        value: AnyPacker.pack(
-                          Int32ValueSchema,
-                          create(Int32ValueSchema, { value: 5 }),
-                        ),
-                      }),
-                    ],
-                  }),
-                ],
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: {
+                case: "filters",
+                value: {
+                  idFilter: { id: [packString("task-either")] },
+                  filter: [
+                    create(CompositeFilterSchema, {
+                      operator: CompositeFilter_CompositeOperator.EITHER,
+                      filter: [
+                        create(FilterSchema, {
+                          fieldPath: { fieldName: ["name"] },
+                          operator: Filter_Operator.EQUAL,
+                          value: packString("Named match"),
+                        }),
+                        create(FilterSchema, {
+                          fieldPath: { fieldName: ["priority"] },
+                          operator: Filter_Operator.EQUAL,
+                          value: AnyPacker.pack(
+                            Int32ValueSchema,
+                            create(Int32ValueSchema, { value: 5 }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  ],
+                },
               },
             },
-          },
+          ],
           fieldMask: { paths: [] },
         },
       }),
@@ -245,20 +473,22 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         create(SubscriptionSchema, {
           topic: {
-            target: {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
-              criterion: {
-                case: "filters",
-                value: {
-                  filter: [
-                    create(CompositeFilterSchema, {
-                      operator: CompositeFilter_CompositeOperator.ALL,
-                      filter: [filter],
-                    }),
-                  ],
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: {
+                  case: "filters",
+                  value: {
+                    filter: [
+                      create(CompositeFilterSchema, {
+                        operator: CompositeFilter_CompositeOperator.ALL,
+                        filter: [filter],
+                      }),
+                    ],
+                  },
                 },
               },
-            },
+            ],
           },
         }),
         bus,
@@ -278,8 +508,12 @@ describe("SubscriptionObservers", () => {
     const cases = [
       { schema: StringValueSchema, value: "text", rendered: StringValueSchema },
       { schema: BoolValueSchema, value: true, rendered: BoolValueSchema },
-      { schema: Int32ValueSchema, value: 7, rendered: DoubleValueSchema },
+      { schema: Int32ValueSchema, value: 7, rendered: Int32ValueSchema },
+      { schema: UInt32ValueSchema, value: 8, rendered: UInt32ValueSchema },
       { schema: Int64ValueSchema, value: 9n, rendered: Int64ValueSchema },
+      { schema: UInt64ValueSchema, value: 10n, rendered: UInt64ValueSchema },
+      { schema: FloatValueSchema, value: 1.5, rendered: FloatValueSchema },
+      { schema: DoubleValueSchema, value: 2.5, rendered: DoubleValueSchema },
       { schema: BytesValueSchema, value: new Uint8Array([1, 2]), rendered: BytesValueSchema },
     ] as const;
     const bus = createSystemBus();
@@ -326,25 +560,31 @@ describe("SubscriptionObservers", () => {
       BytesValueSchema,
       create(BytesValueSchema, { value: new Uint8Array([4, 6]) }),
     );
-    const observers = [anyId, otherAnyId, bytesId, otherBytesId].map((id) =>
+    const observers = [
+      { schema: ProjectEnvelopeStateSchema, id: anyId },
+      { schema: ProjectEnvelopeStateSchema, id: otherAnyId },
+      { schema: BytesValueSchema, id: bytesId },
+      { schema: BytesValueSchema, id: otherBytesId },
+    ].map(({ schema, id }) =>
       observeSubscription(
-        filteredSubscription(StringValueSchema, id),
+        filteredSubscription(schema, id),
         bus,
-        () => ({ schema: StringValueSchema, idField: "value" }),
+        (typeUrl) =>
+          typeUrl === TypeUrls.derive(schema) ? { schema, idField: "value" } : undefined,
         (update) => received.push(update),
       ),
     );
 
     await postObservedStateChange(
       bus,
-      StringValueSchema,
-      create(StringValueSchema, { value: "Any ID" }),
+      ProjectEnvelopeStateSchema,
+      create(ProjectEnvelopeStateSchema, { id: anyId, name: "Any ID" }),
       anyId,
     );
     await postObservedStateChange(
       bus,
-      StringValueSchema,
-      create(StringValueSchema, { value: "Bytes ID" }),
+      BytesValueSchema,
+      create(BytesValueSchema, { value: new Uint8Array([4, 5]) }),
       bytesId,
     );
 
@@ -362,10 +602,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -467,7 +709,7 @@ describe("SubscriptionObservers", () => {
     );
 
     expect(received).toHaveLength(2);
-    expect(received[0]?.subscription?.topic?.target?.type).toBe(
+    expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(
       TypeUrls.derive(ProjectOverviewStateSchema),
     );
     expect(
@@ -476,6 +718,97 @@ describe("SubscriptionObservers", () => {
           update.update.case === "entityUpdates" && update.update.value.update[0]?.kind.case,
       ),
     ).toEqual(["noLongerMatching", "noLongerMatching"]);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("keeps state subscriptions unchanged when lifecycle Events omit optional states", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const observer = observeSubscription(
+      subscriptionFor(ProjectOverviewStateSchema),
+      bus,
+      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      (update) => received.push(update),
+    );
+    const entity = {
+      id: packString("task-without-state"),
+      typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+    };
+    const signalId = [
+      { id: packString("lifecycle-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+    ];
+    await bus.post(
+      create(EventSchema, {
+        id: { value: "archive-without-state" },
+        context: eventContext(),
+        message: AnyPacker.pack(
+          EntityLog.EntityArchivedSchema,
+          create(EntityLog.EntityArchivedSchema, { entity, signalId }),
+        ),
+      }),
+    );
+    await bus.post(
+      create(EventSchema, {
+        id: { value: "restore-without-state" },
+        context: eventContext(),
+        message: AnyPacker.pack(
+          EntityLog.EntityRestoredSchema,
+          create(EntityLog.EntityRestoredSchema, { entity, signalId }),
+        ),
+      }),
+    );
+    expect(received).toEqual([]);
+    observer?.unsubscribe();
+    await bus.close();
+  });
+
+  it("restores only the selected tenant when lifecycle version is absent", async () => {
+    const bus = createSystemBus();
+    const received: SubscriptionUpdate[] = [];
+    const subscription = create(SubscriptionSchema, {
+      topic: {
+        context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
+        target: [
+          {
+            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
+      },
+    });
+    const observer = observeSubscription(
+      subscription,
+      bus,
+      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      (update) => received.push(update),
+    );
+    for (const tenantId of ["tenant-b", "tenant-a"]) {
+      await bus.post(
+        create(EventSchema, {
+          id: { value: `restore-${tenantId}` },
+          context: tenantContext(tenantId),
+          message: AnyPacker.pack(
+            EntityLog.EntityRestoredSchema,
+            create(EntityLog.EntityRestoredSchema, {
+              entity: {
+                id: packString("task-restored"),
+                typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              },
+              signalId: [
+                { id: packString("restore-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+              ],
+              state: AnyPacker.pack(
+                ProjectOverviewStateSchema,
+                createState("task-restored", "Restored", 1),
+              ),
+            }),
+          ),
+        }),
+      );
+    }
+    expect(received).toHaveLength(1);
+    expect(received[0]?.update.case).toBe("entityUpdates");
     observer?.unsubscribe();
     await bus.close();
   });
@@ -529,10 +862,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -650,10 +985,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
-          target: {
-            type: TypeUrls.derive(ReviewTaskAssignedSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -711,10 +1048,12 @@ describe("SubscriptionObservers", () => {
       create(SubscriptionSchema, {
         topic: {
           context: { tenantId: domain },
-          target: {
-            type: TypeUrls.derive(ReviewTaskAssignedSchema),
-            criterion: { case: "includeAll", value: true },
-          },
+          target: [
+            {
+              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              criterion: { case: "includeAll", value: true },
+            },
+          ],
         },
       }),
       bus,
@@ -762,7 +1101,7 @@ function observeSubscription(
   ) => { readonly schema: MessageSchema; readonly idField: string } | undefined,
   onUpdate: (update: SubscriptionUpdate) => void,
 ) {
-  const typeUrl = subscription.topic?.target?.type;
+  const typeUrl = subscription.topic?.target[0]?.type;
   if (typeUrl === undefined || typeUrl.length === 0) return undefined;
   const state = findState(typeUrl);
   return state === undefined
@@ -796,10 +1135,12 @@ function createBus(schemas: readonly MessageSchema[] = []): EventBus {
 function subscriptionFor(schema: MessageSchema) {
   return create(SubscriptionSchema, {
     topic: {
-      target: {
-        type: TypeUrls.derive(schema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(schema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     },
   });
 }
@@ -807,13 +1148,15 @@ function subscriptionFor(schema: MessageSchema) {
 function filteredSubscription(schema: MessageSchema, id: ReturnType<typeof AnyPacker.pack>) {
   return create(SubscriptionSchema, {
     topic: {
-      target: {
-        type: TypeUrls.derive(schema),
-        criterion: {
-          case: "filters",
-          value: { idFilter: { id: [id] } },
+      target: [
+        {
+          type: TypeUrls.derive(schema),
+          criterion: {
+            case: "filters",
+            value: { idFilter: { id: [id] } },
+          },
         },
-      },
+      ],
     },
   });
 }

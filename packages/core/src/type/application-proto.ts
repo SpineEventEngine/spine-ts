@@ -12,4 +12,9 @@
  * the License.
  */
 
-export { registerProtoModule, registeredProtoModules } from "./proto-module-inventory.js";
+import type { DescFile } from "@bufbuild/protobuf";
+
+/**
+ * Placeholder replaced by the linked application Proto catalog.
+ */
+export const files: readonly DescFile[] | undefined = undefined;

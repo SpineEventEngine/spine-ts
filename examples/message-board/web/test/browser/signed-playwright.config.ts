@@ -30,7 +30,7 @@ const signing = {
   MESSAGE_BOARD_READER_PROOF_KEY_BASE64: randomBytes(32).toString("base64"),
 };
 const issuer = fileURLToPath(
-  new URL("../../../app/dist/src/issue-board-session.js", import.meta.url),
+  new URL("../../../app/dist/linked/issue-board-session.js", import.meta.url),
 );
 function credential(id: string, boards: string, restricted: boolean): string {
   return execFileSync("node", [issuer], {
@@ -65,13 +65,17 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
   webServer: [
     {
-      command: `node --input-type=module --eval 'import { MessageBoardApplication } from "../app/dist/src/index.js"; await new MessageBoardApplication().run({ port: ${String(gatewayPort)}, webOrigin: "${webUrl}" });'`,
+      command: "node ../app/dist/linked/local-application-server.js",
       cwd: "../..",
       port: gatewayPort,
-      env: signing,
+      env: {
+        ...signing,
+        MESSAGE_BOARD_LOCAL_PORT: String(gatewayPort),
+        MESSAGE_BOARD_WEB_PORT: String(webPort),
+      },
     },
     {
-      command: `pnpm exec vite --host 127.0.0.1 --port ${String(webPort)}`,
+      command: `node ../../../packages/proto-tools/bin/spine-proto.mjs vite dev --host 127.0.0.1 --port ${String(webPort)}`,
       cwd: "../..",
       env: {
         VITE_MESSAGE_BOARD_GATEWAY_URL: webUrl,
@@ -82,6 +86,7 @@ export default defineConfig({
       },
       url: webUrl,
       ignoreHTTPSErrors: true,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 0 },
     },
   ],
 });

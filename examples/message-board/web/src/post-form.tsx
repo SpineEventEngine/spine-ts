@@ -242,7 +242,7 @@ class PostAttempt {
       const result = await this.props.request.postAndSubscribe(PostMessageSchema, this.command, {
         events: [MessagePostedSchema],
         rejections: [MessageAlreadyPostedSchema],
-        signal: this.controller.signal,
+        abortOn: this.controller.signal,
         activationTimeoutMs: 5_000,
         firstUpdateTimeoutMs: 5_000,
         onFirstUpdateTimeout: () => this.notifyLate(),

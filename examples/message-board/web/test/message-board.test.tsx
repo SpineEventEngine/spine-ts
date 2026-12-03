@@ -44,6 +44,7 @@ import type {
   ClientRequest,
   PostAndSubscribeOptions,
   PostAndSubscribeResult,
+  Receptor,
 } from "@spine-event-engine/client-web";
 import {
   EntityStateUpdateSchema,
@@ -414,10 +415,10 @@ describe("MessageBoardApp", () => {
     const request = requestFixture();
     render(createElement(MessageBoardApp, { actor: "ada", request, board: "general" }));
     await waitFor(() => expect(request.subscription.activate).toHaveBeenCalledTimes(1));
-    request.subscription.authoritativeQuery?.();
+    request.subscription.queryOnReconnect?.();
     request.subscription.emitRecovery(responseRows("recovered message"));
     await screen.findByText("recovered message");
-    expect(request.subscription.authoritativeQuery).toHaveBeenCalledTimes(1);
+    expect(request.subscription.queryOnReconnect).toHaveBeenCalledTimes(1);
     expect(request.messageSend).toHaveBeenCalledTimes(1);
   });
 
@@ -587,7 +588,7 @@ describe("MessageBoardApp", () => {
     rendered.unmount();
     request.queryDeferred.resolveAt(1, responseRows("late recovery"));
 
-    expect(options.signal.aborted).toBe(true);
+    expect(options.abortOn.aborted).toBe(true);
     await Promise.resolve();
     expect(screen.queryByText("late recovery")).toBeNull();
   });
@@ -639,7 +640,7 @@ describe("MessageBoardApp", () => {
     await waitFor(() => expect(request.messageSend).toHaveBeenCalledTimes(2));
     const options = calledOptions(request.messageSend, 1);
     rendered.unmount();
-    expect(options.signal.aborted).toBe(true);
+    expect(options.abortOn.aborted).toBe(true);
     request.queryDeferred.resolveAt(1, responseRows("late refresh"));
     await Promise.resolve();
     expect(screen.queryByText("late refresh")).toBeNull();
@@ -1060,7 +1061,7 @@ describe("MessageBoardApp", () => {
     await waitFor(() => expect(request.postCalls).toHaveBeenCalledTimes(1));
     const options = postedOptions(request.postCalls, 0);
     rendered.unmount();
-    expect(options.signal.aborted).toBe(true);
+    expect(options.abortOn.aborted).toBe(true);
     request.postDeferred.resolve({ kind: "ok" });
     await Promise.resolve();
     expect(screen.queryByText("Message was not posted. Please retry.")).toBeNull();
@@ -1104,8 +1105,8 @@ describe("MessageBoardApp", () => {
 
     rendered.rerender(createElement(MessageBoardApp, { actor: "ada", request, board: "board-b" }));
 
-    expect(refreshOptions.signal.aborted).toBe(true);
-    expect(postOptions.signal.aborted).toBe(true);
+    expect(refreshOptions.abortOn.aborted).toBe(true);
+    expect(postOptions.abortOn.aborted).toBe(true);
     await waitFor(() => expect(request.messageSend).toHaveBeenCalledTimes(3));
     expect(oldSubscription.cancel).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Post message" })).not.toHaveProperty(
@@ -1202,8 +1203,11 @@ function requestFixture(
     postAndSubscribe<Schema extends GenMessage<Message>>(
       schema: Schema,
       message: MessageShape<Schema>,
-      options: PostAndSubscribeOptions,
+      selection: PostAndSubscribeOptions | readonly Receptor[],
     ): Promise<PostAndSubscribeResult> {
+      if (Array.isArray(selection))
+        throw new Error("Message Board uses a raw outcome subscription.");
+      const options = selection as PostAndSubscribeOptions;
       if (schema.typeName !== PostMessageSchema.typeName)
         return Promise.reject(new TypeError("Fixture expects a PostMessage Command."));
       return postCalls(
@@ -1215,26 +1219,21 @@ function requestFixture(
     createSubscription: vi.fn(async (topic, subscriptionOptions) => {
       const kind: FixtureSubscription["kind"] = Array.isArray(topic)
         ? "event"
-        : topic.target?.type === TypeUrls.derive(BoardMessageViewSchema)
+        : topic.target[0]?.type === TypeUrls.derive(BoardMessageViewSchema)
           ? "message"
-          : topic.target?.type === TypeUrls.derive(AnnouncementBoardViewSchema)
+          : topic.target[0]?.type === TypeUrls.derive(AnnouncementBoardViewSchema)
             ? "announcement"
             : "other";
       const subscription = Object.assign(
         subscriptionFixture({
-          cancelEnds: !(
-            fixtureOptions.retainCancelledSubscription &&
-            topic.target?.type === TypeUrls.derive(BoardMessageViewSchema)
-          ),
+          cancelEnds: !(fixtureOptions.retainCancelledSubscription && kind === "message"),
         }),
         { kind },
       );
       subscriptions.push(subscription);
       if (subscription.kind === "other" && fixtureOptions.statsActivationFailure)
         subscription.activate.mockRejectedValue(new Error("statistics Topic unavailable"));
-      subscription.authoritativeQuery = vi.fn<() => unknown>(
-        subscriptionOptions.authoritativeQuery,
-      );
+      subscription.queryOnReconnect = vi.fn<() => unknown>(subscriptionOptions.queryOnReconnect);
       return subscription;
     }),
     get subscription() {
@@ -1374,7 +1373,7 @@ function subscriptionFixture(options: { readonly cancelEnds?: boolean } = {}) {
     lifecycle: lifecycle.values,
     updates: updates.values,
     updatePulls: updates.nextRequested,
-    authoritativeQuery: undefined as undefined | ReturnType<typeof vi.fn<() => unknown>>,
+    queryOnReconnect: undefined as undefined | ReturnType<typeof vi.fn<() => unknown>>,
     emitLifecycle(value: unknown) {
       lifecycle.push(value as never);
     },
@@ -1507,20 +1506,20 @@ function validationOutcome(): CommandAcknowledgement {
 function calledOptions(
   mock: ReturnType<typeof vi.fn<FixtureSend>>,
   index: number,
-): FixtureOptions & { signal: AbortSignal } {
+): FixtureOptions & { abortOn: AbortSignal } {
   const options = mock.mock.calls[index]?.[1];
-  if (options?.signal === undefined)
+  if (options?.abortOn === undefined)
     throw new Error("Expected request options with an AbortSignal.");
-  return { signal: options.signal };
+  return { abortOn: options.abortOn };
 }
 
 function postedOptions(
   mock: ReturnType<typeof vi.fn<FixturePost>>,
   index: number,
-): FixtureOptions & { signal: AbortSignal } {
+): FixtureOptions & { abortOn: AbortSignal } {
   const options = mock.mock.calls[index]?.[2];
-  if (options?.signal === undefined) throw new Error("Expected post options with an AbortSignal.");
-  return { signal: options.signal };
+  if (options?.abortOn === undefined) throw new Error("Expected post options with an AbortSignal.");
+  return { abortOn: options.abortOn };
 }
 
 function postPayload(message: unknown): {

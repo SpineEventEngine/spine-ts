@@ -16,7 +16,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { Client } from "@spine-event-engine/client-web";
+import { Client, eq, event, state, type Subscription } from "@spine-event-engine/client-web";
 import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
@@ -24,6 +24,7 @@ import {
   CompositeFilter_CompositeOperator,
   FilterSchema,
   Filter_Operator,
+  QueryIdSchema,
   QuerySchema,
   SubscriptionSchema,
   SubscriptionService,
@@ -67,6 +68,7 @@ const client = (
 });
 const request = client.onBehalfOf(actor);
 const query = create(QuerySchema, {
+  id: create(QueryIdSchema, { value: "read-board" }),
   target: create(TargetSchema, {
     type: TypeUrls.derive(BoardMessageViewSchema),
     criterion: {
@@ -90,7 +92,7 @@ const query = create(QuerySchema, {
 });
 const topic = create(TopicSchema, {
   id: create(TopicIdSchema, { value: "browser-general" }),
-  target: query.target,
+  target: query.target ? [query.target] : [],
   context: create(ActorContextSchema, {
     actor: create(UserIdSchema, { value: actor }),
     ...(tenant === null
@@ -99,7 +101,7 @@ const topic = create(TopicSchema, {
   }),
 });
 let sequence = 0;
-let passiveSubscription: Awaited<ReturnType<typeof request.createSubscription>> | undefined;
+let passiveSubscription: Subscription | undefined;
 let passiveUpdates: AsyncIterator<unknown> | undefined;
 const bigintAsString = (_key: string, value: unknown): unknown =>
   typeof value === "bigint" ? value.toString() : value;
@@ -117,7 +119,7 @@ const cancelPublicSubscription = (bytes: readonly number[]) =>
 const startActiveSubscription = async () => {
   const subscription = await request.createSubscription(topic, {
     kind: "entity",
-    authoritativeQuery: () => query,
+    queryOnReconnect: () => query,
   });
   await subscription.activate();
   const updates = subscription.updates[Symbol.asyncIterator]();
@@ -149,54 +151,62 @@ const post = () => request.post(PostMessageSchema, nextPost());
 
 const postAndConfirm = async () => {
   const command = nextPost();
-  const result = await request.postAndSubscribe(PostMessageSchema, command, {
-    events: [MessagePostedSchema],
-    rejections: [MessageAlreadyPostedSchema],
-    activationTimeoutMs: 5_000,
-    firstUpdateTimeoutMs: 5_000,
-    onFirstUpdateTimeout: (subscription) => subscription.cancel(),
-  });
+  const outcome = Promise.withResolvers<string | Error>();
+  const result = await request.postAndSubscribe(
+    PostMessageSchema,
+    command,
+    [
+      event(MessagePostedSchema).observe((posted) => {
+        if (posted.id?.value === command.id?.value) outcome.resolve("confirmed");
+      }),
+      event(MessageAlreadyPostedSchema).observe((duplicate) => {
+        if (duplicate.id?.value === command.id?.value) outcome.resolve("alreadyPosted");
+      }),
+    ],
+    {
+      activationTimeoutMs: 5_000,
+      firstUpdateTimeoutMs: 5_000,
+      onFirstUpdateTimeout: () => {
+        outcome.resolve(new Error("Post confirmation timed out."));
+      },
+      onStreamingError: (error) => {
+        outcome.resolve(error);
+      },
+    },
+  );
   if (result.kind === "refused")
     return { kind: "refused", acknowledgement: result.acknowledgement.kind };
   try {
-    for await (const delivery of result.subscription.updates) {
-      if (delivery.kind !== "update" || delivery.update.update.case !== "eventUpdates") continue;
-      for (const event of delivery.update.update.value.event) {
-        const posted = event.message && AnyPacker.tryUnpack(event.message, MessagePostedSchema);
-        if (posted?.id?.value === command.id?.value)
-          return { kind: "confirmed", acknowledgement: result.acknowledgement.kind };
-        const duplicate =
-          event.message && AnyPacker.tryUnpack(event.message, MessageAlreadyPostedSchema);
-        if (duplicate?.id?.value === command.id?.value)
-          return { kind: "alreadyPosted", acknowledgement: result.acknowledgement.kind };
-      }
-    }
-    throw new Error("post confirmation stream ended");
+    const kind = await outcome.promise;
+    if (kind instanceof Error) throw kind;
+    return { kind, acknowledgement: result.acknowledgement.kind };
   } finally {
     await result.subscription.cancel();
   }
 };
 
 const subscribe = async () => {
-  const subscription = await request.createSubscription(topic, {
-    kind: "entity",
-    authoritativeQuery: () => query,
-  });
-  await subscription.activate();
-  const updates = subscription.updates[Symbol.asyncIterator]();
+  const command = nextPost();
+  const general = create(BoardIdSchema, { value: board });
+  const emitted = Promise.withResolvers<string>();
+  const projected = Promise.withResolvers<string>();
+  const subscription = await request.createSubscription([
+    event(MessagePostedSchema).observe((posted) => {
+      if (posted.id?.value === command.id?.value) emitted.resolve(posted.text);
+    }),
+    state(BoardMessageViewSchema)
+      .where(eq(BoardMessageViewSchema.field.board, general))
+      .observe((view) => {
+        if (view.id?.value === command.id?.value) projected.resolve(view.text);
+      }),
+  ]);
   try {
-    const next = updates.next();
-    for (let probe = 0; probe < 10; probe += 1) {
-      await post();
-      const update = await Promise.race([
-        next,
-        new Promise<undefined>((resolve) => setTimeout(resolve, 200)),
-      ]);
-      if (update !== undefined) return update;
-    }
-    throw new Error("subscription update timeout");
+    await subscription.activate();
+    const acknowledgement = await request.post(PostMessageSchema, command);
+    if (acknowledgement.kind !== "ok") throw new Error("Message post was refused.");
+    const [eventText, stateText] = await Promise.all([emitted.promise, projected.promise]);
+    return { eventText, stateText };
   } finally {
-    await updates.return?.();
     await subscription.cancel();
     await client.close();
   }
@@ -206,7 +216,7 @@ const startPassiveSubscription = async () => {
   if (passiveSubscription !== undefined) throw new Error("passive subscription is already active");
   passiveSubscription = await request.createSubscription(topic, {
     kind: "entity",
-    authoritativeQuery: () => query,
+    queryOnReconnect: () => query,
   });
   await passiveSubscription.activate();
   passiveUpdates = passiveSubscription.updates[Symbol.asyncIterator]();

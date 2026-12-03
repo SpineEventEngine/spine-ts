@@ -376,17 +376,19 @@ function createQuery(id: string, actorContext: ReturnType<typeof metadata.actorC
 function createTopic(id: string, actorContext: ReturnType<typeof metadata.actorContext>) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `project-topic-${id}` }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(ProjectSummarySchema),
-      criterion: {
-        case: "filters",
-        value: create(TargetFiltersSchema, {
-          idFilter: {
-            id: [AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }))],
-          },
-        }),
-      },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(ProjectSummarySchema),
+        criterion: {
+          case: "filters",
+          value: create(TargetFiltersSchema, {
+            idFilter: {
+              id: [AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }))],
+            },
+          }),
+        },
+      }),
+    ],
     context: actorContext,
   });
 }

@@ -229,6 +229,30 @@ describe("EventBus", () => {
     );
   });
 
+  it("keeps local-only and cross-Bounded-Context receivers independent on one Event type", async () => {
+    const bus = eventBusAccess.createForgettingBus();
+    const seen: string[] = [];
+    const localOnly = createEventDispatcher([ReviewTaskAssignedSchema], () => {
+      seen.push("local-only");
+      return Promise.resolve();
+    });
+    localOnly.takesEventsOfOtherContexts = () => false;
+    const crossContext = createEventDispatcher([ReviewTaskAssignedSchema], () => {
+      seen.push("cross-context");
+      return Promise.resolve();
+    });
+    bus.register(localOnly);
+    bus.register(crossContext);
+    await bus.post(createReviewTaskAssigned("local-event"));
+    const imported = createReviewTaskAssigned("foreign-event");
+    imported.context = create(EventContextSchema, {
+      external: true,
+      producerId: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "task-1" })),
+    });
+    await bus.post(imported);
+    expect(seen).toEqual(["local-only", "cross-context", "cross-context"]);
+  });
+
   it("rejects system schemas from a domain bus before EventStore access", () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
@@ -335,7 +359,7 @@ describe("EventBus", () => {
     await expect(bus.post(createValidatedEvent("event-forgotten-invalid", ""))).rejects.toThrow();
     await bus.close();
 
-    expect(observed).toEqual(["validate", "validate"]);
+    expect(observed).toEqual(["validate"]);
     storage.expectNoAccess();
     storage.restore();
   });
@@ -565,7 +589,7 @@ describe("EventBus", () => {
     });
 
     await expect(bus.post(createValidatedEvent("event-invalid-post", ""))).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     let followUp!: Promise<void>;
@@ -576,13 +600,13 @@ describe("EventBus", () => {
       );
     });
     await expect(followUp).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     await expect(
       eventBusAccess.postStored(bus, createValidatedEvent("event-invalid-stored", "")),
     ).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
 
     let storedFollowUp!: Promise<void>;
@@ -594,7 +618,7 @@ describe("EventBus", () => {
     });
     await expect(storedFollowUp).rejects.toThrow();
 
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     expect(observed).toEqual([]);
     await expect(store.read()).resolves.toEqual([]);
   });

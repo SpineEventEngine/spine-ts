@@ -83,10 +83,10 @@ try {
 The builder always uses a client supplied by the caller. Legacy record reads
 continue through provider cursor pages until the query result is complete.
 Pass the factory to the server or create record storage
-through the normal storage API. Generated model modules register descriptors
-on import, allowing the shared default stringifier to convert `Any` values.
-An explicitly supplied `StringifierRegistry` can use the application's
-`TypeRegistry`; the layout section below explains why that mapping must remain reversible.
+through the normal storage API. The generated application catalog supplies
+descriptors to the shared default stringifier for `Any` values. An explicitly
+supplied `StringifierRegistry` can register reversible custom mappings; the
+layout section below explains why those mappings must remain reversible.
 
 `build()` is synchronous and does not contact Datastore. `await factory.checkConnection()`
 performs a read-only, keys-only query for the exact shared `__namespace__` metadata
@@ -158,9 +158,8 @@ types IDs only; Datastore checks the string filter name and `unknown` value
 against the record descriptor and column mapping, then applies the registry
 mapping used on write.
 
-Message-valued IDs and columns use compact Proto JSON by default. Supply the
-application `TypeRegistry` as shown above when a stored framework value contains
-an `Any`; it tells Proto JSON how to expand the packed application type.
+Message-valued IDs and columns use compact Proto JSON by default. The generated
+application catalog lets Proto JSON expand packed application types in `Any`.
 Applications can also register one reversible custom `Stringifier`. The same
 mapping is used for writes, key lookups, filters, ordering continuations, and
 reads. Primitive values use their native Datastore representation. There is no

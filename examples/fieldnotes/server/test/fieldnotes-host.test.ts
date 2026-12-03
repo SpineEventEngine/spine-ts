@@ -246,9 +246,9 @@ describe("Fieldnotes host private Connect boundary", () => {
       return reader.createSubscription(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
-          target: query.build().target,
+          target: [query.build().target].filter((target) => target !== undefined),
         }),
-        { kind: "entity", authoritativeQuery: () => query },
+        { kind: "entity", queryOnReconnect: () => query },
       );
     };
     try {
@@ -292,7 +292,7 @@ describe("Fieldnotes host private Connect boundary", () => {
     const topic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
       context: create(ActorContextSchema, { actor: create(UserIdSchema, { value: "author-a" }) }),
-      target,
+      target: target ? [target] : [],
     });
     try {
       const wire = await service.subscribe(topic, firstHeaders);
@@ -473,9 +473,9 @@ describe("Fieldnotes host private Connect boundary", () => {
     const subscription = await author.createSubscription(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
-        target: query.build().target,
+        target: [query.build().target].filter((target) => target !== undefined),
       }),
-      { kind: "entity", authoritativeQuery: () => query },
+      { kind: "entity", queryOnReconnect: () => query },
     );
     const seen: string[] = [];
     const collect = (async () => {
@@ -554,9 +554,9 @@ describe("Fieldnotes host private Connect boundary", () => {
       return author.createSubscription(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
-          target: query.build().target,
+          target: [query.build().target].filter((target) => target !== undefined),
         }),
-        { kind: "entity", authoritativeQuery: () => query },
+        { kind: "entity", queryOnReconnect: () => query },
       );
     };
     const stream = await subscribe(observer, observerRequest);

@@ -12,8 +12,76 @@
  * the License.
  */
 
-import { ClientProtocolError as WebClientProtocolError } from "@spine-event-engine/client-web";
-import { SubscriptionActivationTimeoutError as WebActivationTimeoutError } from "@spine-event-engine/client-web";
+import type { Message } from "@bufbuild/protobuf";
+import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
+import {
+  ClientProtocolError as WebClientProtocolError,
+  eq as WebEq,
+  event as WebEvent,
+  EventReceptor as WebEventReceptor,
+  state as WebState,
+  StateReceptor as WebStateReceptor,
+  SubscriptionActivationTimeoutError as WebActivationTimeoutError,
+} from "@spine-event-engine/client-web";
+
+/**
+ * Creates a generated field equality condition for a callback target.
+ */
+const eq: typeof WebEq = WebEq;
+
+/**
+ * Creates a decoded Event callback target.
+ */
+const event: typeof WebEvent = WebEvent;
+
+/**
+ * Creates a decoded Entity state callback target.
+ */
+const state: typeof WebState = WebState;
+
+/**
+ * The decoded Event callback target constructor from the browser-safe client.
+ */
+const EventReceptor: typeof WebEventReceptor = WebEventReceptor;
+
+/**
+ * The decoded Entity state callback target constructor from the browser-safe client.
+ */
+const StateReceptor: typeof WebStateReceptor = WebStateReceptor;
+
+/**
+ * A generated field equality condition for a decoded callback target.
+ */
+export type EqualityCondition = import("@spine-event-engine/client-web").EqualityCondition;
+
+/**
+ * A decoded Event or Entity state callback target.
+ */
+export type Receptor = import("@spine-event-engine/client-web").Receptor;
+
+/**
+ * The Entity ID decoded from a generated Entity state schema.
+ *
+ * @typeParam Schema The generated Entity state schema.
+ */
+export type StateId<Schema extends GenMessage<Message>> =
+  import("@spine-event-engine/client-web").StateId<Schema>;
+
+/**
+ * A typed decoded Event callback target.
+ *
+ * @typeParam Schemas The selected generated Event schemas.
+ */
+export type EventReceptor<Schemas extends readonly GenMessage<Message>[]> =
+  import("@spine-event-engine/client-web").EventReceptor<Schemas>;
+
+/**
+ * A typed decoded Entity state callback target.
+ *
+ * @typeParam Schema The generated Entity state schema.
+ */
+export type StateReceptor<Schema extends GenMessage<Message>> =
+  import("@spine-event-engine/client-web").StateReceptor<Schema>;
 
 /**
  * The same protocol-error constructor exported by `@spine-event-engine/client-web`.
@@ -48,6 +116,7 @@ export {
 export { Client } from "./client/node-client.js";
 export { ClientProtocolError };
 export { SubscriptionActivationTimeoutError };
+export { eq, event, state, EventReceptor, StateReceptor };
 
 /**
  * Shared browser-safe client returned by each Node factory.
@@ -73,15 +142,43 @@ export type CommandAcknowledgement =
 
 /**
  * Shared result of Command posting with continuing selected Event updates.
+ *
+ * @typeParam Handle The subscription control returned after acceptance.
  */
-export type PostAndSubscribeResult =
-  import("@spine-event-engine/client-web").PostAndSubscribeResult;
+export type PostAndSubscribeResult<Handle extends ObservationHandle = Subscription> =
+  import("@spine-event-engine/client-web").PostAndSubscribeResult<Handle>;
 
 /**
  * Shared Event/rejection selection and timing options.
  */
 export type PostAndSubscribeOptions =
   import("@spine-event-engine/client-web").PostAndSubscribeOptions;
+
+/**
+ * Callback-target timing and cancellation options.
+ */
+export type PostAndObserveOptions = import("@spine-event-engine/client-web").PostAndObserveOptions;
+
+/**
+ * Command admission with a continuing callback handle.
+ */
+export type PostAndObserveResult = import("@spine-event-engine/client-web").PostAndObserveResult;
+
+/**
+ * Controls a decoded callback subscription without raw updates.
+ */
+export type ObservationHandle = import("@spine-event-engine/client-web").ObservationHandle;
+
+/**
+ * Shared callbacks and timing for an inactive decoded callback Topic.
+ */
+export type ObservationOptions = import("@spine-event-engine/client-web").ObservationOptions;
+
+/**
+ * Shared callbacks for stream and consumer failures.
+ */
+export type ObservationErrorOptions =
+  import("@spine-event-engine/client-web").ObservationErrorOptions;
 
 /**
  * Shared initial activation options.

@@ -308,14 +308,13 @@ export {
   type WhereOptions,
 } from "./handler/handler-decorators.js";
 
-export type { External } from "./handler/external.js";
-
 export {
   AbstractAssignee,
   AsyncCommandHandler,
   AbstractCommander,
   AbstractEventReactor,
   AbstractEventSubscriber,
+  AbstractSubscriber,
 } from "./handler/standalone.js";
 
 export {

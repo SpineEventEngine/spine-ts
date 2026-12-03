@@ -30,7 +30,8 @@ pnpm --filter @spine-event-engine/example-todo smoke
 
 The [smoke client](scripts/smoke.mjs) uses `postAndSubscribe` to observe
 Command outcomes. It receives both `TaskCreated` and `TaskAssigned` for a task
-created with an assignee, selects alternative assignment Events and rejections,
+created with an assignee and the updated TaskList through one subscription. It
+then selects alternative assignment Events and rejections,
 and checks a real rejection. It still reads the TaskList Projection to verify
 that the business state has caught up. Each subscription continues until the
 client explicitly cancels it.
@@ -91,8 +92,7 @@ starts the repository's Delivery server, waits for both, then starts the
 parent process that accepts requests and forwards them to workers (the
 Coordinator) in [`multi-process-app.ts`](src/multi-process-app.ts). The parent
 uses [`multi-process-coordinator.ts`](src/multi-process-coordinator.ts)
-for readiness and shutdown and configures the production Proto model registry
-before managed startup, while every worker (a replica) uses
+for readiness and shutdown. Every worker (a replica) uses
 [`multi-process-replica.ts`](src/multi-process-replica.ts) to assemble a full
 To-Do application area with Datastore and Delivery. A Delivery shard is one
 independent partition of Delivery work. Settings are parsed in

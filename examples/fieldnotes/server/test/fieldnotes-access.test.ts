@@ -16,8 +16,8 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { IncomingRequest } from "@spine-event-engine/auth";
 import { AnyPacker } from "@spine-event-engine/core";
-import { UserIdSchema } from "@spine-event-engine/proto";
-import { TargetSchema, type Target } from "@spine-event-engine/proto/client";
+import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
+import { TopicSchema, TargetSchema, type Target } from "@spine-event-engine/proto/client";
 import { PlaceIdSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { describe, expect, it } from "vitest";
@@ -189,12 +189,20 @@ describe("Fieldnotes gateway access", () => {
       .is(create(UserIdSchema, { value: principal.id }))
       .build()
       .build().target;
-    const subscribe = (selected: typeof target) =>
-      ({
+    const subscribe = (selected: typeof target): IncomingRequest => {
+      const requestedContext = create(ActorContextSchema);
+      const topic = create(TopicSchema, {
+        context: requestedContext,
+        target: selected === undefined ? [] : [selected],
+      });
+      return {
         kind: "subscribe",
-        target: selected,
-        requestedContext: {},
-      }) as IncomingRequest;
+        topic,
+        targets: topic.target,
+        requestedContext,
+        transport: { service: "spine.client.SubscriptionService", method: "Subscribe" },
+      };
+    };
     expect(await policy.authorize(principal, subscribe(target))).toBe(true);
     expect(
       await policy.authorize(principal, subscribe(PlaceViewQuery.create().build().build().target)),

@@ -109,10 +109,11 @@ export class BoardView {
    * @returns The board topic.
    */
   topic(): Topic {
+    const target = this.query().target;
     return create(TopicSchema, {
       id: create(TopicIdSchema, { value: `message-board-${this.board}` }),
       context: create(ActorContextSchema),
-      target: this.query().target,
+      target: target ? [target] : [],
     });
   }
 

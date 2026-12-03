@@ -35,7 +35,6 @@ import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/ser
 
 import type { CommandDispatcher } from "../bus/command-dispatcher.js";
 import type { EventDispatcher } from "../bus/event-dispatcher.js";
-import { EventDispatcherOriginSchemas } from "../bus/event-dispatcher-origin-schemas.js";
 import type {
   GeneratedHandlerRecordInput,
   GeneratedStandaloneHandlerGroup,
@@ -43,11 +42,12 @@ import type {
 import { DeclaredRejections } from "../handler/declared-rejections.js";
 import {
   EventHandlerFilters,
+  type EventHandlerFilterCandidate,
   type EventHandlerFilterPlan,
 } from "../handler/event-handler-filter.js";
 import { SignalMetadata } from "./signal-metadata.js";
 import { SignalPublisher } from "./signal-publisher.js";
-import { AsyncCommandHandler } from "../handler/standalone.js";
+import { AbstractEventSubscriber, AsyncCommandHandler } from "../handler/standalone.js";
 import { withoutDeliveryCommitFence } from "../repository/commit-fence.js";
 
 const asyncCommandScope = new AsyncLocalStorage<Command>();
@@ -71,7 +71,7 @@ export class StandaloneHandlerRuntime {
 
   readonly #bindings: readonly Binding[];
 
-  readonly #eventFilters: ReadonlyMap<string, EventHandlerFilterPlan<Binding>>;
+  readonly #eventFilters: readonly EventFilterGroup[];
 
   readonly #asyncTasks = new Set<Promise<void>>();
 
@@ -146,21 +146,12 @@ export class StandaloneHandlerRuntime {
       externalEventSchemas: () =>
         Object.freeze(
           StandaloneHandlerRuntime.schemas(
-            bindings.filter(({ handler }) => handler.input.origin === "external"),
+            bindings.filter((binding) => binding.takesEventsOfOtherContexts),
           ),
         ),
       dispatch: async (event) => this.#dispatchEvent(event, bindings),
     };
-    const originAware = EventDispatcherOriginSchemas.define(
-      dispatcher,
-      StandaloneHandlerRuntime.schemas(
-        bindings.filter(({ handler }) => handler.input.origin === "domestic"),
-      ),
-      StandaloneHandlerRuntime.schemas(
-        bindings.filter(({ handler }) => handler.input.origin === "external"),
-      ),
-    );
-    return originAware;
+    return dispatcher;
   }
 
   /**
@@ -173,6 +164,16 @@ export class StandaloneHandlerRuntime {
     if (bindings.length === 0) return undefined;
     return {
       messageSchemas: () => Object.freeze([EntityLog.EntityStateChangedSchema]),
+      externalEventSchemas: () =>
+        bindings.some((binding) => binding.takesEventsOfOtherContexts)
+          ? [EntityLog.EntityStateChangedSchema]
+          : [],
+      stateSchemas: () =>
+        Object.freeze(
+          StandaloneHandlerRuntime.schemas(
+            bindings.filter((binding) => binding.takesEventsOfOtherContexts),
+          ),
+        ),
       dispatch: async (event) => {
         const changed =
           event.message === undefined
@@ -180,6 +181,7 @@ export class StandaloneHandlerRuntime {
             : AnyPacker.tryUnpack(event.message, EntityLog.EntityStateChangedSchema);
         if (changed?.newState === undefined) return;
         for (const binding of bindings) {
+          if (event.context?.external === true && !binding.takesEventsOfOtherContexts) continue;
           const state = AnyPacker.tryUnpack(changed.newState, binding.handler.input.schema);
           if (state !== undefined) {
             const output = await binding.invoke(
@@ -191,6 +193,19 @@ export class StandaloneHandlerRuntime {
         }
       },
     };
+  }
+
+  /**
+   * Lists every locally declared typed state subscription, including local-only receivers.
+   *
+   * @returns Unique subscribed Entity state schemas.
+   */
+  stateSubscriptionSchemas(): readonly MessageSchema[] {
+    return Object.freeze(
+      StandaloneHandlerRuntime.schemas(
+        this.#bindings.filter(({ handler }) => handler.kind === "state-subscription"),
+      ),
+    );
   }
 
   /**
@@ -302,7 +317,7 @@ export class StandaloneHandlerRuntime {
   }
 
   /**
-   * Invokes standalone Event handlers selected by message type, origin, and filters.
+   * Invokes standalone Event handlers selected by message type and filters.
    *
    * @param event Event envelope containing the payload and invocation context.
    * @param bindings Registered Event receivers to consider.
@@ -325,20 +340,19 @@ export class StandaloneHandlerRuntime {
   #selectedEventBindings(event: Event, bindings: readonly Binding[]): readonly Binding[] {
     if (event.message === undefined)
       throw new Error("Standalone event handler requires a message.");
-    const origin = event.context?.external === true ? "external" : "domestic";
     const selected: Binding[] = [];
-    for (const [key, filter] of this.#eventFilters) {
-      const binding = bindings.find(
-        (candidate) =>
-          StandaloneHandlerRuntime.eventFilterKey(
-            candidate.handler.input.schema.typeName,
-            origin,
-          ) === key,
-      );
-      if (binding === undefined) continue;
-      const message = AnyPacker.tryUnpack(event.message, binding.handler.input.schema);
+    for (const { schema, filter } of this.#eventFilters) {
+      const message = AnyPacker.tryUnpack(event.message, schema);
       if (message === undefined) continue;
-      selected.push(...filter.select(message));
+      selected.push(
+        ...filter
+          .select(message)
+          .filter(
+            (binding) =>
+              bindings.includes(binding) &&
+              (event.context?.external !== true || binding.takesEventsOfOtherContexts),
+          ),
+      );
     }
     return selected;
   }
@@ -528,6 +542,8 @@ export class StandaloneHandlerRuntime {
     return Object.freeze({
       group,
       handler,
+      takesEventsOfOtherContexts:
+        !(instance instanceof AbstractEventSubscriber) || instance.takesEventsOfOtherContexts(),
       invoke: (message: unknown, context: unknown): unknown =>
         Reflect.apply(
           method,
@@ -555,35 +571,51 @@ export class StandaloneHandlerRuntime {
    * Builds Event filters for standalone Event receptors.
    *
    * @param bindings The bindings to organize.
-   * @returns Filter plans keyed by signal schema and origin.
+   * @returns One filter plan per receiver and Event schema.
    */
-  static eventFilters(
-    bindings: readonly Binding[],
-  ): ReadonlyMap<string, EventHandlerFilterPlan<Binding>> {
+  static eventFilters(bindings: readonly Binding[]): readonly EventFilterGroup[] {
     const eventBindings = bindings.filter(
       ({ handler }) =>
         handler.kind === "command-reaction" ||
         handler.kind === "event-reaction" ||
         handler.kind === "event-subscription",
     );
-    const grouped = Map.groupBy(eventBindings, ({ handler }) =>
-      StandaloneHandlerRuntime.eventFilterKey(handler.input.schema.typeName, handler.input.origin),
+    const groups = Map.groupBy(eventBindings, (binding) => binding.group);
+    return Object.freeze(
+      [...groups.values()].flatMap((groupBindings) => {
+        const byType = Map.groupBy(
+          groupBindings,
+          (binding) => binding.handler.input.schema.typeName,
+        );
+        return [...byType.values()].flatMap((candidates) => {
+          const first = candidates[0];
+          if (first === undefined) return [];
+          return [
+            {
+              schema: first.handler.input.schema,
+              filter: EventHandlerFilters.compile(
+                candidates.map((binding) => StandaloneHandlerRuntime.filterCandidate(binding)),
+              ),
+            },
+          ];
+        });
+      }),
     );
-    return new Map(
-      [...grouped].map(([typeName, candidates]) => [
-        typeName,
-        EventHandlerFilters.compile(
-          candidates.map((binding) => ({
-            value: binding,
-            handler: binding.handler,
-            schema: binding.handler.input.schema,
-            ...(binding.handler.input.where === undefined
-              ? {}
-              : { where: binding.handler.input.where }),
-          })),
-        ),
-      ]),
-    );
+  }
+
+  /**
+   * Builds a named Event filter candidate from one standalone method.
+   *
+   * @param binding Bound standalone method.
+   * @returns Candidate consumed by Event filter compilation.
+   */
+  static filterCandidate(binding: Binding): EventHandlerFilterCandidate<Binding> {
+    return {
+      value: binding,
+      schema: binding.handler.input.schema,
+      methodName: binding.handler.methodName,
+      ...(binding.handler.input.where === undefined ? {} : { where: binding.handler.input.where }),
+    };
   }
 
   /**
@@ -608,17 +640,6 @@ export class StandaloneHandlerRuntime {
     return event.context === undefined
       ? create(EventContextSchema)
       : clone(EventContextSchema, event.context);
-  }
-
-  /**
-   * Creates a key for one Event schema and origin.
-   *
-   * @param typeName The Event schema type name.
-   * @param origin The required Event origin.
-   * @returns The filter-map key.
-   */
-  static eventFilterKey(typeName: string, origin: "domestic" | "external"): string {
-    return `${typeName}\u0000${origin}`;
   }
 
   /**
@@ -670,6 +691,11 @@ interface Binding {
   readonly handler: GeneratedHandlerRecordInput;
 
   /**
+   * Whether this registered instance takes external Events and state updates.
+   */
+  readonly takesEventsOfOtherContexts: boolean;
+
+  /**
    * Invokes the application method with the argument count declared in metadata.
    *
    * @param message Unpacked input signal or Entity state.
@@ -677,4 +703,19 @@ interface Binding {
    * @returns The application's synchronous result or Promise.
    */
   readonly invoke: (message: unknown, context: unknown) => unknown;
+}
+
+/**
+ * One receiver's Event filter plan for one generated Event schema.
+ */
+interface EventFilterGroup {
+  /**
+   * Event schema accepted by the plan.
+   */
+  readonly schema: MessageSchema;
+
+  /**
+   * Selects matching receptor methods on this receiver.
+   */
+  readonly filter: EventHandlerFilterPlan<Binding>;
 }

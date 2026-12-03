@@ -98,10 +98,12 @@ describe("DurableSubscriptionBindings", () => {
     const fullTopic = create(TopicSchema, {
       id: { value: "topic-reopen" },
       context,
-      target: {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     });
     const wire = await first.create({
       topic: { kind: "subscription-topic", bytes: toBinary(TopicSchema, fullTopic) },
@@ -151,10 +153,12 @@ describe("DurableSubscriptionBindings", () => {
     const completeTopic = create(TopicSchema, {
       id: { value: "topic-active-reader" },
       context,
-      target: {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     });
     const wire = await bindings.create({
       topic: { kind: "subscription-topic", bytes: toBinary(TopicSchema, completeTopic) },
@@ -214,10 +218,12 @@ describe("DurableSubscriptionBindings", () => {
     const completeTopic = create(TopicSchema, {
       id: { value: "topic-legacy" },
       context,
-      target: {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     });
     const stored = rawRecord({ id: "s-legacy", whenExpires: 10_000, topic: completeTopic });
     // @ts-expect-error Fault fixture exposes only the record storage used by this test.
@@ -270,10 +276,12 @@ describe("DurableSubscriptionBindings", () => {
     const completeTopic = create(TopicSchema, {
       id: { value: "topic-reader" },
       context,
-      target: {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
-        criterion: { case: "includeAll", value: true },
-      },
+      target: [
+        {
+          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          criterion: { case: "includeAll", value: true },
+        },
+      ],
     });
     const wire = await bindings.create({
       topic: { kind: "subscription-topic", bytes: toBinary(TopicSchema, completeTopic) },

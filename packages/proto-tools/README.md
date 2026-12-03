@@ -1,9 +1,9 @@
 # Protobuf tooling for Spine applications
 
-Use this build-time package to generate TypeScript from application Proto
-models, assemble model registries, and generate handler registries. Models can
-define commands, events, and state used by Aggregates or Projections; this tool
-does not run inside a server process.
+Use this build-time package to generate TypeScript from application Proto,
+link application descriptors into Node and browser builds, and generate handler
+registries. Models can define commands, events, and states used by Aggregates
+or Projections. The CLI runs during the build.
 
 This is an experimental snapshot. Install the snapshot explicitly while its CLI
 and generated-output contract continue to evolve:
@@ -20,10 +20,51 @@ For configuration, manifest, and generated-output details, read the
 - ✅ Authors of Node.js/pnpm Spine model packages and application packages.
 - ✅ Teams with canonical `.proto` sources, the `spine-proto` CLI, and the
   required Protobuf compiler/plugins available to their workspace.
-- ❌ Runtime application code; import the generated model module and registry
-  instead of invoking this CLI from a server.
+- ❌ Runtime application code; run the CLI during the build.
 
-## 🚀 Generate and compile one model
+## 🚀 Build an application
+
+Install the CLI alongside the application dependencies. Place any local Proto
+files under `proto/`, then link a Node entry point:
+
+```sh
+pnpm exec spine-proto build src/main.ts dist/main.js
+node dist/main.js
+```
+
+The build command generates application-local schemas and
+`generated/application-proto.ts`. That catalog imports descriptors from the
+application and its installed dependencies. The emitted Node file binds Core's
+`#spine-application-proto` import to the catalog. No `modelPackages` list or
+registry import is needed. A package with raw local Proto declares
+`@bufbuild/protobuf` as a runtime dependency.
+
+The command also emits `dist/generated/application-proto.js` for direct Node
+imports. It compiles local generated schemas into the same shared module graph,
+so importing a local schema and looking up that file in the catalog returns the
+same descriptor object. The compiled files can move with the installed
+application and its dependencies.
+
+Node linking keeps installed packages that do not use Core as native modules.
+Their `import.meta.url`, package assets, and CommonJS imports resolve from the
+installed package after deployment. The linked file records declared dependency
+names and the relative path back to the application package, so moving between
+pnpm nested and npm hoisted installations does not retain build-machine paths.
+Deploy the linked file inside the application package with its `package.json`
+and installed runtime dependencies.
+
+A package with `spine-proto.json` writes application-only catalog files under
+`application-generated/` and compiled files under `dist/application-generated/`.
+This keeps model and handler generation in `generated/` independent. The build
+adapters select the right catalog path from the package configuration.
+
+For a Vite application, use `spine-proto vite dev`, `spine-proto vite build`, or
+`spine-proto vite test`. These commands preserve the project's Vite or Vitest
+config and install the catalog alias. Install dependencies before building.
+The test command also transforms installed dependencies, so a package that
+imports Core through another dependency uses the same catalog during Vitest.
+
+## Generate and compile one model
 
 Start in a Node.js/pnpm workspace with the CLI installed, a model package, and
 the Protobuf compiler/plugin toolchain available. A model package keeps its
@@ -53,18 +94,13 @@ tsc -b
 ```
 
 Do not edit generated output by hand: change the Proto source or configuration,
-then run generation again.
-The generated `proto-module.js` registers its descriptor graph when imported.
-If the model package lists restrictive `sideEffects` paths, include its
-published runtime module (for example `./dist/generated/proto-module.js`), not
-only the TypeScript source. An application using restrictive `sideEffects`
-metadata must likewise retain the emitted JavaScript path of its composed
-`registryOutput` so startup imports execute.
+then run generation again. A model's published schema modules provide the
+descriptors used by the application catalog.
 
-## 🧩 Compose an application after the first model succeeds
+## Explicit model registry composition
 
-An application lists its direct model packages and a source location for the
-generated registry.
+Use `compose` only when application code needs an authored registry source
+that lists direct model packages. Provide its output path in `spine-proto.json`:
 
 ```json
 {
@@ -80,6 +116,35 @@ pnpm exec spine-proto compose
 pnpm exec spine-proto handlers
 tsc -b
 ```
+
+`catalog` writes `generated/application-proto.ts` and a portable compiled
+`dist/generated/application-proto.js` in a package without `spine-proto.json`.
+Configured packages use the `application-generated/` paths described above.
+The catalog's `files` export contains
+Protobuf file descriptors from application-local Proto files and installed direct
+and transitive dependencies. An installed model declared as a peer or optional
+dependency contributes its schemas too. For example, an optional billing model
+adds its Invoice schema when that model is installed. The catalog imports
+generated schema modules directly, so
+loading the catalog does not start application handlers. The command works when
+an application has no `modelPackages` list or no `spine-proto.json` file. Local
+schemas use `proto/` and `generated/` by default; application configuration can
+set `protoRoot`, `generatedRoot`, and `catalogOutput`.
+When a dependency publishes Proto source without generated schema exports, the
+CLI compiles each raw file with the Proto imports it needs and adds its descriptor
+to the catalog. This keeps independent dependency Proto trees from interfering
+with one another.
+Run `catalog` after `tsc` if the same build compiles the generated TypeScript;
+the command then writes the portable JavaScript modules last.
+
+`applicationProtoVitePlugin(packageRoot)` is available for custom Vite entry
+points. `applicationProtoAlias(packageRoot)` and
+`applicationProtoEsbuildPlugin(packageRoot)` expose the same binding for custom
+builds. For Node builds with `outdir`, code splitting, or `write: false`, the
+plugin rewrites every affected emitted JavaScript module. Persist all
+`outputFiles` returned by esbuild when using `write: false`. Next.js Webpack
+configurations can assign
+`webpack: ApplicationCatalog.webpack(packageRoot)` after generating the catalog.
 
 `compose` follows declared model dependencies transitively. `handlers` creates
 passive `generated/spine-metadata.ts`, the static application bootstrap, and

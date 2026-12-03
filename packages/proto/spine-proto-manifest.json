@@ -1,7 +1,7 @@
 {
   "formatVersion": 2,
   "packageName": "@spine-event-engine/proto",
-  "packageVersion": "2.0.0-snapshot.33",
+  "packageVersion": "2.0.0-snapshot.34",
   "protoFiles": [
     "grpc/health/v1/health.proto",
     "spine/agent/agent_id.proto",
@@ -30,6 +30,7 @@
     "spine/client/subscription.proto",
     "spine/client/subscription_record.proto",
     "spine/client/subscription_service.proto",
+    "spine/client/subscription_validation.proto",
     "spine/core/ack.proto",
     "spine/core/actor_context.proto",
     "spine/core/bounded_context.proto",
@@ -98,6 +99,7 @@
     "spine/client/subscription.proto": "generated/spine/client/subscription_pb.js",
     "spine/client/subscription_record.proto": "generated/spine/client/subscription_record_pb.js",
     "spine/client/subscription_service.proto": "generated/spine/client/subscription_service_pb.js",
+    "spine/client/subscription_validation.proto": "generated/spine/client/subscription_validation_pb.js",
     "spine/core/ack.proto": "generated/spine/core/ack_pb.js",
     "spine/core/actor_context.proto": "generated/spine/core/actor_context_pb.js",
     "spine/core/bounded_context.proto": "generated/spine/core/bounded_context_pb.js",
@@ -140,5 +142,5 @@
   },
   "dependencies": [],
   "moduleExport": "spineProtoModule",
-  "generationId": "cff17135-b905-4efd-a4f7-570e4a46edac"
+  "generationId": "d74abc5f-88e7-4608-832e-0e168c486c2b"
 }

@@ -112,9 +112,7 @@ describe("Client iterator disposal", () => {
       transport: {} as Transport,
       close: () => closed++,
     });
-    const subscription = await client
-      .asGuest()
-      .createSubscription(create(TopicSchema), { kind: "event" });
+    const subscription = await client.asGuest().createSubscription(eventTopic(), { kind: "event" });
     const updates = subscription.updates[Symbol.asyncIterator]();
 
     await subscription.activate();
@@ -141,9 +139,7 @@ describe("Client iterator disposal", () => {
     const client = Client.usingTransport({
       transport: {} as Transport,
     });
-    const subscription = await client
-      .asGuest()
-      .createSubscription(create(TopicSchema), { kind: "event" });
+    const subscription = await client.asGuest().createSubscription(eventTopic(), { kind: "event" });
     await subscription.activate();
     const cancelling = subscription.cancel();
     await vi.waitFor(() => {
@@ -171,9 +167,7 @@ describe("Client iterator disposal", () => {
         },
       },
     );
-    const subscription = await client
-      .asGuest()
-      .createSubscription(create(TopicSchema), { kind: "event" });
+    const subscription = await client.asGuest().createSubscription(eventTopic(), { kind: "event" });
 
     await subscription.activate();
     await vi.waitFor(() => {
@@ -222,9 +216,9 @@ describe("Client iterator disposal", () => {
     );
     const subscription = await client
       .asGuest()
-      .createSubscription(create(TopicSchema, { target }), {
+      .createSubscription(create(TopicSchema, { target: [target] }), {
         kind: "entity",
-        authoritativeQuery: () => create(QuerySchema, { target }),
+        queryOnReconnect: () => create(QuerySchema, { target }),
       });
     const updates = subscription.updates[Symbol.asyncIterator]();
 
@@ -250,10 +244,10 @@ describe("Client iterator disposal", () => {
     connect.holdAck = true;
     const caller = new AbortController();
     const client = Client.usingTransport({ transport: {} as Transport });
-    const subscription = await client.asGuest().createSubscription(create(TopicSchema), {
+    const subscription = await client.asGuest().createSubscription(eventTopic(), {
       kind: "event",
     });
-    const activation = subscription.activate({ signal: caller.signal });
+    const activation = subscription.activate({ abortOn: caller.signal });
     void activation.catch(() => undefined);
     await vi.waitFor(() => {
       expect(connect.ackStarted).toHaveBeenCalledTimes(1);
@@ -279,7 +273,7 @@ describe("Client iterator disposal", () => {
         },
       },
     );
-    const subscription = await client.asGuest().createSubscription(create(TopicSchema), {
+    const subscription = await client.asGuest().createSubscription(eventTopic(), {
       kind: "event",
     });
     const updates = subscription.updates[Symbol.asyncIterator]();
@@ -305,7 +299,7 @@ describe("Client iterator disposal", () => {
         },
       },
     );
-    const subscription = await client.asGuest().createSubscription(create(TopicSchema), {
+    const subscription = await client.asGuest().createSubscription(eventTopic(), {
       kind: "event",
     });
     const updates = subscription.updates[Symbol.asyncIterator]();
@@ -322,7 +316,7 @@ describe("Client iterator disposal", () => {
       response: create(SubscriptionUpdateSchema, {
         subscription: create(SubscriptionSchema, {
           id: create(SubscriptionIdSchema, { value: "different" }),
-          topic: create(TopicSchema),
+          topic: eventTopic(),
         }),
         response: create(ResponseSchema, {
           status: create(StatusSchema, { status: { case: "ok", value: {} } }),
@@ -335,7 +329,7 @@ describe("Client iterator disposal", () => {
       response: create(SubscriptionUpdateSchema, {
         subscription: create(SubscriptionSchema, {
           id: create(SubscriptionIdSchema, { value: "wire" }),
-          topic: create(TopicSchema),
+          topic: eventTopic(),
         }),
         response: create(ResponseSchema, {
           status: create(StatusSchema, { status: { case: "error", value: {} } }),
@@ -352,7 +346,7 @@ describe("Client iterator disposal", () => {
         return: () => Promise.resolve({ done: true, value: undefined }),
       };
       const client = Client.usingTransport({ transport: {} as Transport });
-      const subscription = await client.asGuest().createSubscription(create(TopicSchema), {
+      const subscription = await client.asGuest().createSubscription(eventTopic(), {
         kind: "event",
       });
       await expect(subscription.activate()).rejects.toThrow(message);
@@ -369,4 +363,15 @@ function requireReturn(
   const iteratorReturn = returns[index];
   if (iteratorReturn === undefined) throw new Error("iterator return is missing");
   return iteratorReturn;
+}
+
+function eventTopic(): Topic {
+  return create(TopicSchema, {
+    target: [
+      create(TargetSchema, {
+        type: "type.example/TestEvent",
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
+  });
 }

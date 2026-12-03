@@ -83,7 +83,7 @@ The production-shaped source files are named for the process they start:
 | [`gateway-server.ts`](src/gateway-server.ts)                       | Starts only the browser-facing Gateway; it contains no Bounded Context and does not run Delivery work. |
 | [`combined-server.ts`](src/combined-server.ts)                     | Starts the application and Gateway together in one process.                                            |
 | [`multi-process-app.ts`](src/multi-process-app.ts)                 | Selects the Coordinator parent or complete replica startup role.                                       |
-| [`multi-process-coordinator.ts`](src/multi-process-coordinator.ts) | Configures the production model registry and starts the managed Coordinator and child replicas.        |
+| [`multi-process-coordinator.ts`](src/multi-process-coordinator.ts) | Starts the managed Coordinator and child replicas.                                                     |
 | [`multi-process-replica.ts`](src/multi-process-replica.ts)         | Builds and synchronizes one complete replica with shared Delivery.                                     |
 | [`deployment-config.ts`](src/deployment-config.ts)                 | Validates the environment and assembles facilities shared by those entrypoints.                        |
 | [`index.ts`](src/index.ts)                                         | Exports the reusable complete application assembly.                                                    |
@@ -106,10 +106,8 @@ current board, and resume live updates.
 The public mode has no browser credential. Signed mode uses the protected configuration above.
 Each entrypoint constructs one Datastore client from
 `DATASTORE_PROJECT_ID` and hands that exact client to the storage factory.
-It also gives the storage factory the application's generated Protobuf type
-registry. This lets message-valued IDs and `(column)` values inside `Any`
-metadata use the same compact JSON representation when they are written and
-queried. See the small setup in
+The generated application Proto catalog supplies the types used to encode
+message-valued IDs and `(column)` values inside `Any` metadata. See the storage setup in
 [`deployment-config.ts`](src/deployment-config.ts).
 The [container image guide](../deploy/container/README.md) lists the production
 commands, fixed image tags, and runtime values.

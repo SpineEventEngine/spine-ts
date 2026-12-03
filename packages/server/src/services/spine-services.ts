@@ -46,7 +46,13 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import { TypeUrls, AnyPacker, Validate, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import {
+  TypeUrls,
+  AnyPacker,
+  Validate,
+  KnownTypes,
+  QUERY_SERVICE_MAX_RESULTS,
+} from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -105,6 +111,8 @@ import {
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { BoundedContext, boundedContextAccess } from "../context/bounded-context.js";
+import { DomainEventSchemas } from "../context/domain-event-schema.js";
+import { isSystemEventSchema } from "../bus/event-bus.js";
 import { EffectiveTenants } from "../context/effective-tenant.js";
 import { CommandValidationError } from "../bus/command-errors.js";
 import type { EntityFamily } from "../entity/entity.js";
@@ -238,7 +246,7 @@ export class SpineServices {
 
   readonly #stateRoutes = new Map<string, StateRoute>();
 
-  readonly #eventRoutes = new Map<string, EventRoute>();
+  readonly #eventRoutes = new Map<string, EventRoute[]>();
 
   readonly #subscriptions = new Map<string, SubscriptionRecord>();
 
@@ -308,13 +316,61 @@ export class SpineServices {
           );
         this.#commandRoutes.set(typeUrl, { context, typeUrl });
       }
+    }
+    this.#registerEventRoutes();
+  }
 
+  /**
+   * Routes each known domain Event type to every application Bounded Context.
+   */
+  #registerEventRoutes(): void {
+    const known = new Map<string, MessageSchema | undefined>();
+    for (const context of this.#contexts) {
       for (const typeUrl of context.eventBus().acceptedEventTypes()) {
-        if (!this.#eventRoutes.has(typeUrl)) {
-          this.#eventRoutes.set(typeUrl, { context, kind: "event", typeUrl });
-        }
+        const schema =
+          context instanceof BoundedContext
+            ? boundedContextAccess.eventSchema(context, typeUrl)
+            : undefined;
+        known.set(typeUrl, schema ?? known.get(typeUrl));
       }
     }
+    for (const [typeUrl, schema] of known) {
+      this.#eventRoutes.set(
+        typeUrl,
+        ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
+          context,
+          kind: "event",
+          typeUrl,
+          schema:
+            context instanceof BoundedContext
+              ? (boundedContextAccess.eventSchema(context, typeUrl) ?? schema)
+              : schema,
+        })),
+      );
+    }
+  }
+
+  /**
+   * Finds a generated domain Event visible to this application even without a registered handler.
+   * @param typeUrl Requested payload type URL.
+   * @returns Routes for every application Bounded Context, or none for another message kind.
+   */
+  #knownEventRoutes(typeUrl: string): readonly EventRoute[] {
+    const schema = KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
+    if (
+      schema === undefined ||
+      !DomainEventSchemas.isVisible(schema) ||
+      isSystemEventSchema(schema)
+    )
+      return [];
+    const routes: EventRoute[] = ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
+      context,
+      kind: "event",
+      typeUrl,
+      schema,
+    }));
+    this.#eventRoutes.set(typeUrl, routes);
+    return routes;
   }
 
   /**
@@ -341,6 +397,7 @@ export class SpineServices {
         kind: "state",
         schema,
         typeUrl,
+        visibility: repository.metadata.visibility,
       });
     }
   }
@@ -970,17 +1027,12 @@ export class SpineServices {
    */
   #subscribe(topic: Topic, reader: ReaderIdentity): Promise<Subscription> {
     ReadRequestStatus.check("topic", () => Validate.check(TopicSchema, topic));
-    const route = this.#subscriptionRoute(topic);
-    ServiceValues.checkTopicSemantics(topic, route);
+    const routes = this.#subscriptionRoutes(topic);
+    ServiceValues.checkTopicSemantics(topic, routes);
     const tenantId = ServiceValues.topicTenant(topic);
-    const tenantError = ServiceValues.tenantMismatch(
-      route.context.isMultitenant,
-      tenantId,
-      "subscription",
-    );
-
-    if (tenantError !== undefined) {
-      throw ReadRequestStatus.tenant(tenantError.type, tenantError.message);
+    for (const context of ServiceValues.routeContexts(routes)) {
+      const error = ServiceValues.tenantMismatch(context.isMultitenant, tenantId, "subscription");
+      if (error !== undefined) throw ReadRequestStatus.tenant(error.type, error.message);
     }
 
     const subscription = create(SubscriptionSchema, {
@@ -993,10 +1045,84 @@ export class SpineServices {
       throw new ConnectError("Subscription ID is required.", Code.InvalidArgument);
     }
 
-    const registry = boundedContextAccess.subscriptionRegistry(route.context);
-    return TenantStatuses.require(route.context, tenantId, async () => {
-      await registry.create(subscription, reader);
-    }).then(() => clone(SubscriptionSchema, subscription));
+    return this.#createSubscription(subscription, routes, tenantId, reader);
+  }
+
+  /**
+   * Checks every target context before retaining the same definition in each registry.
+   * @param subscription Canonical definition.
+   * @param routes Validated target routes.
+   * @param tenantId Effective Topic tenant.
+   * @param reader Admitted reader identity.
+   * @returns Detached canonical subscription.
+   */
+  async #createSubscription(
+    subscription: Subscription,
+    routes: readonly TargetRoute[],
+    tenantId: TenantId | undefined,
+    reader: ReaderIdentity,
+  ): Promise<Subscription> {
+    const contexts = ServiceValues.routeContexts(routes);
+    const created: BoundedContext[] = [];
+    let missing: ConnectError | undefined;
+    try {
+      for (const context of contexts) {
+        const skipped = await this.#createInContext(
+          context,
+          routes,
+          subscription,
+          tenantId,
+          reader,
+        );
+        if (skipped === undefined) created.push(context);
+        else missing = skipped;
+      }
+      if (created.length === 0) throw missing ?? ReadRequestStatus.unknownSubscription();
+    } catch (error) {
+      const failures = await this.#deleteFromContexts(
+        subscription.id?.value ?? "",
+        created,
+        reader,
+        subscription,
+      );
+      throw failures.length === 0 ? error : new AggregateError([error, ...failures]);
+    }
+    return clone(SubscriptionSchema, subscription);
+  }
+
+  /**
+   * Retains a definition in one eligible context or skips a missing Event tenant.
+   * @param context Candidate target context.
+   * @param routes Validated target routes.
+   * @param subscription Canonical definition.
+   * @param tenantId Effective Topic tenant.
+   * @param reader Admitted reader.
+   * @returns Missing-tenant status when this Event-only context is skipped.
+   */
+  async #createInContext(
+    context: BoundedContext,
+    routes: readonly TargetRoute[],
+    subscription: Subscription,
+    tenantId: TenantId | undefined,
+    reader: ReaderIdentity,
+  ): Promise<ConnectError | undefined> {
+    try {
+      await TenantStatuses.require(context, tenantId, async () => {
+        await boundedContextAccess.subscriptionRegistry(context).create(subscription, reader);
+      });
+      return undefined;
+    } catch (error) {
+      const stateTarget = routes.some(
+        ({ route }) => route.context === context && route.kind === "state",
+      );
+      if (
+        stateTarget ||
+        !(error instanceof ConnectError) ||
+        !(error.cause instanceof TenantUnknownError)
+      )
+        throw error;
+      return error;
+    }
   }
 
   /**
@@ -1096,10 +1222,14 @@ export class SpineServices {
     work: SubscriptionReadWork,
     facts: ReadSideContext,
   ): Promise<SubscriptionUpdate | null> {
-    const source = await work.filter(facts);
+    const scoped =
+      work.producingContext === undefined
+        ? facts
+        : { ...facts, producingContext: work.producingContext };
+    const source = await work.filter(scoped);
     return source === null
       ? null
-      : SubscriptionReadFilters.apply(source, serviceReadFilters.get(this), facts);
+      : SubscriptionReadFilters.apply(source, serviceReadFilters.get(this), scoped);
   }
 
   /**
@@ -1133,7 +1263,7 @@ export class SpineServices {
     reader: ReaderIdentity,
     signal?: AbortSignal,
   ): Promise<SubscriptionRecord | undefined> {
-    const record = this.#subscriptions.get(id) ?? (await this.#findSubscription(id));
+    const record = this.#subscriptions.get(id) ?? (await this.#findSubscription(id, reader));
     if (record === undefined) throw ReadRequestStatus.unknownSubscription();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
     let attached: SubscriptionRecord | undefined;
@@ -1158,31 +1288,82 @@ export class SpineServices {
     signal?: AbortSignal,
   ): Promise<SubscriptionRecord | undefined> {
     if (record.delivery.active) return undefined;
-    const activation = await boundedContextAccess
-      .subscriptionRegistry(record.route.context)
-      .activate(create(SubscriptionIdSchema, { value: id }), reader);
-    if (activation.kind === "denied") throw this.#readerDenied();
-    if (!("entry" in activation)) throw ReadRequestStatus.unknownSubscription();
-    if (!equals(SubscriptionSchema, record.subscription, activation.entry.subscription))
-      throw ReadRequestStatus.unknownSubscription();
-    if (record.delivery.closed) return undefined;
+    const activated: BoundedContext[] = [];
     try {
+      const entries = await this.#activateEntries(record, id, reader, activated);
+      if (record.delivery.closed) return undefined;
       this.#subscriptions.set(id, record);
       record.delivery.track(signal);
-      await this.#activateRecord(record, activation.entry);
+      await this.#activateRecord(record, entries);
       await this.#checkAttachedRecord(record, id, reader, signal);
       return record;
     } catch (error) {
       if (record.delivery.invalidated) throw error;
-      try {
-        await this.#removeSubscription(id);
-      } catch (cleanupError) {
-        throw new AggregateError(
-          [error, cleanupError],
-          "Subscription activation and cleanup failed.",
-        );
-      }
+      await this.#rollbackActivation(record, id, reader, activated, error);
       throw error;
+    }
+  }
+
+  /**
+   * Activates each target registry and validates its canonical definition.
+   * @param record Admitted subscription definition.
+   * @param id Canonical subscription ID.
+   * @param reader Admitted reader identity.
+   * @param activated Receives contexts whose entries matched.
+   * @returns Exact entries to consume after all activations succeed.
+   */
+  async #activateEntries(
+    record: SubscriptionRecord,
+    id: string,
+    reader: ReaderIdentity,
+    activated: BoundedContext[],
+  ): Promise<Map<BoundedContext, StandSubscriptionEntry>> {
+    const entries = new Map<BoundedContext, StandSubscriptionEntry>();
+    for (const context of ServiceValues.routeContexts(record.routes)) {
+      const activation = await boundedContextAccess
+        .subscriptionRegistry(context)
+        .activate(create(SubscriptionIdSchema, { value: id }), reader);
+      if (activation.kind === "denied") throw this.#readerDenied();
+      if (!("entry" in activation)) throw ReadRequestStatus.unknownSubscription();
+      if (!equals(SubscriptionSchema, record.subscription, activation.entry.subscription))
+        throw ReadRequestStatus.unknownSubscription();
+      activated.push(context);
+      entries.set(context, activation.entry);
+    }
+    return entries;
+  }
+
+  /**
+   * Removes activated definitions after an attachment failure without deleting replacements.
+   * @param record Canonical definition.
+   * @param id Canonical subscription ID.
+   * @param reader Admitted reader.
+   * @param activated Contexts whose original entries were activated.
+   * @param error Initial activation failure.
+   */
+  async #rollbackActivation(
+    record: SubscriptionRecord,
+    id: string,
+    reader: ReaderIdentity,
+    activated: readonly BoundedContext[],
+    error: unknown,
+  ): Promise<void> {
+    try {
+      if (this.#subscriptions.has(id)) await this.#removeSubscription(id);
+      else if (activated.length > 0) {
+        const failures = await this.#deleteFromContexts(
+          id,
+          ServiceValues.routeContexts(record.routes),
+          reader,
+          record.subscription,
+        );
+        if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
+      }
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Subscription activation and cleanup failed.",
+      );
     }
   }
 
@@ -1200,11 +1381,13 @@ export class SpineServices {
     signal?: AbortSignal,
   ): Promise<void> {
     if (!record.delivery.invalidated || signal?.aborted === true) return;
-    const current = await boundedContextAccess
-      .subscriptionRegistry(record.route.context)
-      .get(create(SubscriptionIdSchema, { value: id }));
-    if (current !== undefined && !ReaderIdentities.matches(current.reader, reader))
-      throw this.#readerDenied();
+    for (const context of ServiceValues.routeContexts(record.routes)) {
+      const current = await boundedContextAccess
+        .subscriptionRegistry(context)
+        .get(create(SubscriptionIdSchema, { value: id }));
+      if (current !== undefined && !ReaderIdentities.matches(current.reader, reader))
+        throw this.#readerDenied();
+    }
     throw ReadRequestStatus.unknownSubscription();
   }
 
@@ -1259,17 +1442,18 @@ export class SpineServices {
    */
   async #cancelKnown(id: string, reader: ReaderIdentity): Promise<Response> {
     const live = this.#subscriptions.get(id);
-    const record = live ?? (await this.#findSubscription(id));
+    const record = live ?? (await this.#findSubscription(id, reader));
     if (record === undefined) return ServiceValues.okResponse();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
     await this.#requireSubscriptionTenant(record, async () => {
       if (live !== undefined) return this.#removeSubscription(id, reader);
-      await this.#registryOperation(record.route.context, async () => {
-        const outcome = await boundedContextAccess
-          .subscriptionRegistry(record.route.context)
-          .delete(create(SubscriptionIdSchema, { value: id }), reader);
-        if (outcome === "denied") throw this.#readerDenied();
-      });
+      const failures = await this.#deleteFromContexts(
+        id,
+        ServiceValues.routeContexts(record.routes),
+        reader,
+        record.subscription,
+      );
+      if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
     });
     return ServiceValues.okResponse();
   }
@@ -1294,26 +1478,57 @@ export class SpineServices {
     record: SubscriptionRecord,
     onReady?: () => Promise<void>,
   ): Promise<void> {
-    await TenantStatuses.require(record.route.context, record.tenantId, onReady);
+    for (const context of ServiceValues.routeContexts(record.routes))
+      await TenantStatuses.require(context, record.tenantId);
+    await onReady?.();
   }
 
   /**
-   * Finds the registered state or event route for a Topic target.
-   *
+   * Finds every local route for each Topic target in declared order.
    * @param topic Framework subscription Topic.
-   * @returns The matching subscription route.
-   */ #subscriptionRoute(topic: Topic): SubscriptionRoute {
-    const target = topic.target;
-    const route =
-      target === undefined
-        ? undefined
-        : (this.#stateRoutes.get(target.type) ?? this.#eventRoutes.get(target.type));
+   * @returns Matched target and Bounded Context routes.
+   */
+  #subscriptionRoutes(topic: Topic): readonly TargetRoute[] {
+    const routes: TargetRoute[] = [];
+    const tenantId = ServiceValues.topicTenant(topic);
+    for (const [index, target] of topic.target.entries()) {
+      for (const route of this.#subscriptionTargetRoutes(target, tenantId))
+        routes.push({ index, route });
+    }
+    if (routes.length === 0)
+      throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
+    return routes;
+  }
 
-    if (target === undefined || route === undefined) {
+  /**
+   * Selects subscription-visible Entity or tenancy-fitting Event routes for one target.
+   *
+   * @param target Requested Entity or Event target.
+   * @param tenantId Effective Topic tenant, if present.
+   * @returns Routes accepted for this target.
+   */
+  #subscriptionTargetRoutes(
+    target: Target,
+    tenantId: TenantId | undefined,
+  ): readonly SubscriptionRoute[] {
+    const state = this.#stateRoutes.get(target.type);
+    if (state !== undefined) {
+      if (state.visibility === "subscribe" || state.visibility === "full") return [state];
       throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
     }
-
-    return route;
+    const eventRoutes = this.#eventRoutes.get(target.type) ?? this.#knownEventRoutes(target.type);
+    const matches = eventRoutes.filter(
+      ({ context }) =>
+        ServiceValues.tenantMismatch(context.isMultitenant, tenantId, "subscription") === undefined,
+    );
+    if (matches.length > 0) return matches;
+    const candidate = eventRoutes[0];
+    const mismatch =
+      candidate === undefined
+        ? undefined
+        : ServiceValues.tenantMismatch(candidate.context.isMultitenant, tenantId, "subscription");
+    if (mismatch !== undefined) throw ReadRequestStatus.tenant(mismatch.type, mismatch.message);
+    throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
   }
 
   /**
@@ -1324,23 +1539,55 @@ export class SpineServices {
    * @param expected Exact entry activated for this reader.
    */ async #activateRecord(
     record: SubscriptionRecord,
-    expected: StandSubscriptionEntry,
+    expected: ReadonlyMap<BoundedContext, StandSubscriptionEntry>,
   ): Promise<void> {
-    const consumer = await boundedContextAccess.consumeSubscription(
-      record.route.context,
+    const consumers: SubscriptionAttachment[] = [];
+    try {
+      for (const [context, entry] of expected) {
+        consumers.push(await this.#consumeRecordTarget(record, context, entry));
+      }
+    } catch (error) {
+      const failures = ServiceValues.unsubscribeAll(consumers);
+      throw failures.length === 0 ? error : new AggregateError([error, ...failures]);
+    }
+    record.delivery.attach({
+      get closed() {
+        return consumers.every((consumer) => consumer.closed);
+      },
+      unsubscribe() {
+        const failures = ServiceValues.unsubscribeAll(consumers);
+        if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
+      },
+    });
+    managedChildSubscriptionAccess.installed(record.id);
+  }
+
+  /**
+   * Connects one target context to the shared stream delivery.
+   * @param record Canonical subscription record.
+   * @param context Context producing target updates.
+   * @param entry Exact registry entry admitted for this context.
+   * @returns Consumer handle for the target context.
+   */
+  #consumeRecordTarget(
+    record: SubscriptionRecord,
+    context: BoundedContext,
+    entry: StandSubscriptionEntry,
+  ): Promise<SubscriptionAttachment> {
+    return boundedContextAccess.consumeSubscription(
+      context,
       record.id,
       (work) => {
-        record.delivery.push(work);
+        record.delivery.push({ ...work, producingContext: context });
         if (record.delivery.closed) this.#removeDetachedSubscription(record.id);
       },
       () => {
         if (this.#subscriptions.get(record.id) === record) this.#subscriptions.delete(record.id);
         record.delivery.invalidate();
+        this.#cleanupInvalidated(record);
       },
-      expected,
+      entry,
     );
-    record.delivery.attach(consumer);
-    managedChildSubscriptionAccess.installed(record.id);
   }
 
   /**
@@ -1383,7 +1630,8 @@ export class SpineServices {
    * Cleans up delivery after a subscription record is detached.
    *
    * @param id The stable identifier for this record.
-   */ #removeDetachedSubscription(id: string): void {
+   */
+  #removeDetachedSubscription(id: string): void {
     // spine-log-boundary: server.subscription_cleanup_failure
     void this.#removeSubscription(id).catch(() => {
       const logger = serviceLoggers.get(this);
@@ -1395,6 +1643,33 @@ export class SpineServices {
         });
       }
     });
+  }
+
+  /**
+   * Removes still-matching peer definitions after one target registry invalidates the stream.
+   * @param record Canonical definition whose local observers have closed.
+   */
+  #cleanupInvalidated(record: SubscriptionRecord): void {
+    // spine-log-boundary: server.invalidated_subscription_cleanup
+    void this.#deleteFromContexts(
+      record.id,
+      ServiceValues.routeContexts(record.routes),
+      record.reader,
+      record.subscription,
+      true,
+    )
+      .then((failures) => {
+        if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
+      })
+      .catch(() => {
+        const logger = serviceLoggers.get(this);
+        if (logger !== undefined)
+          emitServerWarning(logger, "Subscription cleanup failed.", {
+            subscriptionId: record.id,
+            operation: "service.subscription_cleanup",
+            reasonCode: "cleanup_failed",
+          });
+      });
   }
 
   /**
@@ -1415,10 +1690,13 @@ export class SpineServices {
   ): Promise<void> {
     try {
       if (record !== undefined) {
-        const deleted = await boundedContextAccess
-          .subscriptionRegistry(record.route.context)
-          .delete(create(SubscriptionIdSchema, { value: id }), reader);
-        if (deleted === "denied") throw this.#readerDenied();
+        const failures = await this.#deleteFromContexts(
+          id,
+          ServiceValues.routeContexts(record.routes),
+          reader,
+          record.subscription,
+        );
+        if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
         if (reader !== undefined) {
           record.delivery.close();
           this.#subscriptions.delete(id);
@@ -1437,6 +1715,47 @@ export class SpineServices {
         this.#removals.delete(id);
       }
     }
+  }
+
+  /**
+   * Removes one ID from every target registry, continuing after a failure.
+   * @param id Canonical subscription ID.
+   * @param contexts Bounded Contexts retaining the definition.
+   * @param reader Admitted reader when this is public cancellation.
+   * @param expected Definition to preserve a successor with the same ID.
+   * @param activeOnly Preserve pending records during runtime reconciliation.
+   * @returns Failures from each attempted registry removal.
+   */
+  async #deleteFromContexts(
+    id: string,
+    contexts: readonly BoundedContext[],
+    reader?: ReaderIdentity,
+    expected?: Subscription,
+    activeOnly = false,
+  ): Promise<unknown[]> {
+    const failures: unknown[] = [];
+    for (const context of contexts) {
+      try {
+        await this.#registryOperation(context, async () => {
+          const registry = boundedContextAccess.subscriptionRegistry(context);
+          const subscriptionId = create(SubscriptionIdSchema, { value: id });
+          if (expected !== undefined) {
+            const current = await registry.get(subscriptionId);
+            if (
+              current === undefined ||
+              !equals(SubscriptionSchema, current.subscription, expected)
+            )
+              return;
+            if (activeOnly && current.phase !== "active") return;
+          }
+          const outcome = await registry.delete(subscriptionId, reader);
+          if (outcome === "denied") throw this.#readerDenied();
+        });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return failures;
   }
 
   /**
@@ -1462,35 +1781,149 @@ export class SpineServices {
    *
    * @param id The stable identifier for this record.
    * @returns The retained record, if present.
-   */ async #findSubscription(id: string): Promise<SubscriptionRecord | undefined> {
+   */ async #findSubscription(
+    id: string,
+    reader: ReaderIdentity,
+  ): Promise<SubscriptionRecord | undefined> {
     const subscriptionId = create(SubscriptionIdSchema, { value: id });
     for (const context of ServiceValues.uniqueContexts(this.#contexts)) {
       let entry: Awaited<ReturnType<StandSubscriptionRegistry["get"]>>;
       await this.#registryOperation(context, async () => {
         entry = await boundedContextAccess.subscriptionRegistry(context).get(subscriptionId);
       });
-      const subscription = entry?.subscription;
-      const topic = subscription?.topic;
-      if (entry === undefined || subscription === undefined || topic === undefined) continue;
-      const canonicalTopic = clone(TopicSchema, topic);
-      const route = this.#subscriptionRoute(canonicalTopic);
-      if (route.context !== context) continue;
-      const tenantId = ServiceValues.topicTenant(canonicalTopic);
-      if (
-        ServiceValues.tenantMismatch(context.isMultitenant, tenantId, "subscription") !== undefined
-      ) {
-        continue;
-      }
-      return ServiceValues.createSubscriptionRecord({
-        id,
-        subscription: clone(SubscriptionSchema, subscription),
-        shape: ServiceValues.createSubscriptionShape(canonicalTopic, route),
-        tenantId,
-        queueCapacity: this.#queueCapacity,
-        ...(entry.reader === undefined ? {} : { reader: entry.reader }),
-      });
+      const record = await this.#recordFromEntry(id, context, entry, reader);
+      if (record !== undefined) return record;
     }
     return undefined;
+  }
+
+  /**
+   * Restores all target routes and reader facts from a durable entry.
+   * @param id Canonical subscription ID.
+   * @param context Registry containing this entry.
+   * @param entry Stored definition and reader binding.
+   * @param reader Admitted actor attempting recovery.
+   * @returns Recovered delivery record when every target is still routable.
+   */
+  #recordFromEntry(
+    id: string,
+    context: BoundedContext,
+    entry: StandSubscriptionEntry | undefined,
+    reader: ReaderIdentity,
+  ): Promise<SubscriptionRecord | undefined> {
+    const subscription = entry?.subscription;
+    const topic = subscription?.topic;
+    if (entry === undefined || subscription === undefined || topic === undefined)
+      return Promise.resolve(undefined);
+    const canonicalTopic = clone(TopicSchema, topic);
+    const candidates = this.#subscriptionRoutes(canonicalTopic);
+    if (!ServiceValues.routeContexts(candidates).includes(context))
+      return Promise.resolve(undefined);
+    return this.#recoverRecord(id, context, entry, canonicalTopic, candidates, reader);
+  }
+
+  /**
+   * Restores only target contexts that retain the same canonical subscription.
+   * @param id Canonical subscription ID.
+   * @param context Registry containing the discovered entry.
+   * @param entry Discovered durable entry.
+   * @param canonicalTopic Detached Topic.
+   * @param candidates Routes inferred from application schemas.
+   * @param reader Admitted actor attempting recovery.
+   * @returns Recovered delivery record.
+   */
+  async #recoverRecord(
+    id: string,
+    context: BoundedContext,
+    entry: StandSubscriptionEntry,
+    canonicalTopic: Topic,
+    candidates: readonly TargetRoute[],
+    reader: ReaderIdentity,
+  ): Promise<SubscriptionRecord | undefined> {
+    const available = await this.#retainedContexts(id, context, entry, candidates);
+    if (available === undefined) return undefined;
+    if (candidates.some(({ route }) => route.kind === "state" && !available.has(route.context))) {
+      await this.#cleanupPartialRecord(id, entry, available, reader);
+      return undefined;
+    }
+    const routes = candidates.filter(({ route }) => available.has(route.context));
+    const first = routes[0];
+    const target = first === undefined ? undefined : canonicalTopic.target[first.index];
+    if (first === undefined || target === undefined) return undefined;
+    const tenantId = ServiceValues.topicTenant(canonicalTopic);
+    if (!this.#recoveredTenantFits(routes, tenantId)) return undefined;
+    return ServiceValues.createSubscriptionRecord({
+      id,
+      subscription: clone(SubscriptionSchema, entry.subscription),
+      shape: ServiceValues.createSubscriptionShape(target, first.route),
+      routes,
+      tenantId,
+      queueCapacity: this.#queueCapacity,
+      ...(entry.reader === undefined ? {} : { reader: entry.reader }),
+    });
+  }
+
+  /**
+   * Checks each retained route's tenant mode against the original Topic.
+   * @param routes Retained Event and Entity routes.
+   * @param tenantId Effective Topic tenant.
+   * @returns Whether every retained route accepts this tenant mode.
+   */
+  #recoveredTenantFits(routes: readonly TargetRoute[], tenantId: TenantId | undefined): boolean {
+    return ServiceValues.routeContexts(routes).every(
+      (source) =>
+        ServiceValues.tenantMismatch(source.isMultitenant, tenantId, "subscription") === undefined,
+    );
+  }
+
+  /**
+   * Removes matching partial entries for the admitted reader after an Entity holder disappears.
+   *
+   * @param id Canonical subscription ID.
+   * @param entry Original retained definition.
+   * @param available Contexts retaining that same definition.
+   * @param reader Admitted actor attempting recovery.
+   * @returns Completion after eligible partial entries are removed.
+   */
+  async #cleanupPartialRecord(
+    id: string,
+    entry: StandSubscriptionEntry,
+    available: ReadonlySet<BoundedContext>,
+    reader: ReaderIdentity,
+  ): Promise<void> {
+    if (!ReaderIdentities.matches(entry.reader, reader)) return;
+    const failures = await this.#deleteFromContexts(id, [...available], reader, entry.subscription);
+    if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
+  }
+
+  /**
+   * Finds target contexts retaining the same definition after a service restart.
+   * @param id Canonical subscription ID.
+   * @param context Registry containing the discovered entry.
+   * @param entry Discovered durable entry.
+   * @param candidates Routes inferred from application schemas.
+   * @returns Contexts with matching retained entries, or nothing after a conflicting definition.
+   */
+  async #retainedContexts(
+    id: string,
+    context: BoundedContext,
+    entry: StandSubscriptionEntry,
+    candidates: readonly TargetRoute[],
+  ): Promise<ReadonlySet<BoundedContext> | undefined> {
+    const available = new Set<BoundedContext>([context]);
+    for (const candidate of ServiceValues.routeContexts(candidates)) {
+      if (candidate === context) continue;
+      let peer: StandSubscriptionEntry | undefined;
+      await this.#registryOperation(candidate, async () => {
+        peer = await boundedContextAccess
+          .subscriptionRegistry(candidate)
+          .get(create(SubscriptionIdSchema, { value: id }));
+      });
+      if (peer === undefined) continue;
+      if (!equals(SubscriptionSchema, peer.subscription, entry.subscription)) return undefined;
+      available.add(candidate);
+    }
+    return available;
   }
 
   /**
@@ -1640,6 +2073,11 @@ interface StateRoute {
   readonly kind: "state";
   readonly schema: MessageSchema;
   readonly typeUrl: string;
+
+  /**
+   * Effective Entity visibility used only for subscription admission.
+   */
+  readonly visibility: import("../entity/entity-metadata.js").EntityVisibility;
 }
 
 /**
@@ -1658,6 +2096,7 @@ interface EventRoute {
   readonly context: BoundedContext;
   readonly kind: "event";
   readonly typeUrl: string;
+  readonly schema: MessageSchema | undefined;
 }
 
 /**
@@ -1674,6 +2113,7 @@ interface SubscriptionRecordBase {
   readonly reader?: ReaderIdentity;
   readonly tenantId: TenantId | undefined;
   readonly delivery: SubscriptionDelivery;
+  readonly routes: readonly TargetRoute[];
 }
 
 /**
@@ -1689,6 +2129,14 @@ interface SubscriptionRemoval {
  * Active Event or Entity state subscription record.
  */
 type SubscriptionRecord = EventSubscriptionRecord | StateSubscriptionRecord;
+
+/**
+ * One Topic target matched to a local Event or state route.
+ */
+interface TargetRoute {
+  readonly index: number;
+  readonly route: SubscriptionRoute;
+}
 
 /**
  * Active Event subscription and its publishing route.
@@ -2554,6 +3002,7 @@ const SubscriptionLimits = Object.freeze({
   readonly id: string;
   readonly subscription: Subscription;
   readonly shape: SubscriptionShape;
+  readonly routes: readonly TargetRoute[];
   readonly tenantId: TenantId | undefined;
   readonly queueCapacity: number;
   readonly reader?: ReaderIdentity;
@@ -2564,6 +3013,7 @@ const SubscriptionLimits = Object.freeze({
     ...(input.reader === undefined ? {} : { reader: input.reader }),
     tenantId: input.tenantId === undefined ? undefined : clone(TenantIdSchema, input.tenantId),
     delivery: new SubscriptionDelivery(input.queueCapacity),
+    routes: input.routes,
     ...input.shape,
   };
 }
@@ -2604,7 +3054,10 @@ const SubscriptionLimits = Object.freeze({
   if (topic.context === undefined) {
     throw new ConnectError("Subscription topic context is required.", Code.InvalidArgument);
   }
-  if (topic.target?.criterion.case === undefined) {
+  if (
+    topic.target.length === 0 ||
+    topic.target.some((target) => target.criterion.case === undefined)
+  ) {
     throw new ConnectError("Subscription topic criterion is required.", Code.InvalidArgument);
   }
 }
@@ -2616,13 +3069,9 @@ const SubscriptionLimits = Object.freeze({
  * @param route Registered target route with schema and tenancy.
  * @returns The normalized subscription shape.
  */
-function createSubscriptionShape(topic: Topic, route: SubscriptionRoute): SubscriptionShape {
-  const target = topic.target;
-  if (target === undefined) {
-    throw new ConnectError("Subscription topic target is required.", Code.InvalidArgument);
-  }
+function createSubscriptionShape(target: Target, route: SubscriptionRoute): SubscriptionShape {
   if (route.kind === "event") {
-    validateEventSubscriptionTopic(target);
+    validateEventSubscriptionTopic(target, route.schema);
     return { kind: "event", route };
   }
 
@@ -2651,7 +3100,7 @@ function createSubscriptionShape(topic: Topic, route: SubscriptionRoute): Subscr
  *
  * @param target Declared query or Topic target.
  */
-function validateEventSubscriptionTopic(target: Target): void {
+function validateEventSubscriptionTopic(target: Target, schema?: MessageSchema): void {
   switch (target.criterion.case) {
     case "includeAll":
       if (!target.criterion.value) {
@@ -2662,7 +3111,7 @@ function validateEventSubscriptionTopic(target: Target): void {
       }
       return;
     case "filters":
-      EventOriginFilters.compile(target.criterion.value);
+      EventOriginFilters.compile(target.criterion.value, schema);
       return;
     default:
       throw new ConnectError(
@@ -3278,12 +3727,17 @@ const ServiceValues = Object.freeze({
    * Maps supported Topic shape errors to structured public failures.
    *
    * @param topic Constraint-valid Topic to inspect.
-   * @param route Registered state or Event route.
+   * @param routes Registered state and Event routes.
    */
-  checkTopicSemantics(topic: Topic, route: SubscriptionRoute): void {
+  checkTopicSemantics(topic: Topic, routes: readonly TargetRoute[]): void {
     try {
       ServiceValues.validateTopic(topic);
-      ServiceValues.createSubscriptionShape(topic, route);
+      for (const { index, route } of routes) {
+        const target = topic.target[index];
+        if (target === undefined)
+          throw new ConnectError("Subscription topic target is required.", Code.InvalidArgument);
+        ServiceValues.createSubscriptionShape(target, route);
+      }
     } catch (error) {
       if (error instanceof ConnectError && error.code === Code.InvalidArgument) {
         throw ReadRequestStatus.invalid("topic", false, error.rawMessage);
@@ -3467,6 +3921,44 @@ const ServiceValues = Object.freeze({
   commandTenant,
   createReadPlan,
   createSubscriptionRecord,
+
+  /**
+   * Lists each target's Bounded Context once in first-appearance order.
+   *
+   * @param routes Validated target routes.
+   * @returns Distinct Bounded Contexts.
+   */
+  routeContexts(routes: readonly TargetRoute[]): readonly BoundedContext[] {
+    return uniqueContexts(routes.map(({ route }) => route.context));
+  },
+
+  /**
+   * Returns a single cleanup error or an aggregate of multiple failures.
+   *
+   * @param failures Failed cleanup attempts.
+   * @returns One error carrying every failure.
+   */
+  cleanupFailure(failures: readonly unknown[]): unknown {
+    return failures.length === 1 ? failures[0] : new AggregateError(failures);
+  },
+
+  /**
+   * Collects failures while detaching every active target consumer.
+   *
+   * @param consumers Active local consumers.
+   * @returns Detach failures in consumer order.
+   */
+  unsubscribeAll(consumers: readonly SubscriptionAttachment[]): unknown[] {
+    const failures: unknown[] = [];
+    for (const consumer of consumers) {
+      try {
+        consumer.unsubscribe();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return failures;
+  },
   createSubscriptionRemoval,
   createSubscriptionShape,
   defaultSubscriptionLimit: DEFAULT_SUBSCRIPTION_LIMIT,

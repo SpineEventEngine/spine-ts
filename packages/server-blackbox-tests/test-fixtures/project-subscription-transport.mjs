@@ -27,7 +27,7 @@ import { fileURLToPath, URL } from "node:url";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import {
   QueryIdSchema,
   QuerySchema,
@@ -56,16 +56,8 @@ import { Client as WebClient } from "@spine-event-engine/client-web";
 import { CreateProjectSchema } from "../dist/generated/spine/server/testing/project_commands_pb.js";
 import { ProjectCreatedSchema } from "../dist/generated/spine/server/testing/project_events_pb.js";
 import {
-  OrganizationIdSchema,
-  PlanningIdSchema,
-  PlanningStateSchema,
-  PortfolioIdSchema,
-  PortfolioStateSchema,
   ProjectIdSchema,
-  ProjectProjectionStateSchema,
   ProjectStateSchema,
-  StaffingIdSchema,
-  StaffingStateSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflow, projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 import { waitUntil } from "./project-subscription-wait.mjs";
@@ -195,22 +187,6 @@ try {
   const databaseUrl = new URL(provider.urls.spine_test);
   databaseUrl.pathname = `/${database}`;
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(
-    new TypeRegistry([
-      OrganizationIdSchema,
-      ProjectIdSchema,
-      PlanningIdSchema,
-      StaffingIdSchema,
-      PortfolioIdSchema,
-      CreateProjectSchema,
-      ProjectCreatedSchema,
-      ProjectStateSchema,
-      PlanningStateSchema,
-      StaffingStateSchema,
-      PortfolioStateSchema,
-      ProjectProjectionStateSchema,
-    ]),
-  );
   const Factory = postgres ? PostgresStorageFactory : MysqlStorageFactory;
   factory = await Factory.newBuilder()
     .setOptions({ url: databaseUrl.href })
@@ -515,10 +491,12 @@ try {
   const subscription = await client.asGuest().createSubscription(
     create(TopicSchema, {
       id: create(TopicIdSchema, { value: `topic-${database}` }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ProjectCreatedSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
+      target: [
+        create(TargetSchema, {
+          type: TypeUrls.derive(ProjectCreatedSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
     }),
     { kind: "event" },
   );
@@ -848,14 +826,16 @@ try {
       const entitySubscription = await client.asGuest().createSubscription(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `state-topic-${database}` }),
-          target: create(TargetSchema, {
-            type: TypeUrls.derive(ProjectStateSchema),
-            criterion: { case: "includeAll", value: true },
-          }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(ProjectStateSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
         }),
         {
           kind: "entity",
-          authoritativeQuery: () =>
+          queryOnReconnect: () =>
             create(QuerySchema, {
               id: create(QueryIdSchema, { value: `query-${database}` }),
               target: create(TargetSchema, {
@@ -958,10 +938,12 @@ try {
         const observer = await client.asGuest().createSubscription(
           create(TopicSchema, {
             id: create(TopicIdSchema, { value: `observer-${database}` }),
-            target: create(TargetSchema, {
-              type: TypeUrls.derive(ProjectCreatedSchema),
-              criterion: { case: "includeAll", value: true },
-            }),
+            target: [
+              create(TargetSchema, {
+                type: TypeUrls.derive(ProjectCreatedSchema),
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
           }),
           { kind: "event" },
         );

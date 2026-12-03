@@ -99,13 +99,13 @@ const target = create(TargetSchema, {
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });
 const topic = create(TopicSchema, {
   id: create(TopicIdSchema, { value: "messages" }),
-  target,
+  target: [target],
   context: create(ActorContextSchema, { actor: { value: "alice" } }),
 });
 const response = await request.send(query);
 const subscription = await request.createSubscription(topic, {
   kind: "entity",
-  authoritativeQuery: () => query,
+  queryOnReconnect: () => query,
 });
 await subscription.activate();
 await subscription.cancel();
@@ -122,23 +122,17 @@ returns the server's `error` acknowledgement. This lets a form display the same
 validation messages as every other client instead of maintaining browser-only
 rules.
 
-## Observe Command outcomes
+## Command outcomes
 
-Use `postAndSubscribe` when you need to observe Events or rejections caused by
-a Command. It activates the selected subscriptions before posting, so a fast
-outcome can arrive safely before the posting acknowledgement. Both `events`
-and `rejections` accept several generated schemas.
-
-This example receives a generated Message Board Command from application code.
-It keeps listening after the first update; application code decides when to
-call `subscription.cancel()`. The actual [Message Board form](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/message-board/web/src/post-form.tsx)
-uses the same API and cancels after it handles its post's outcome.
+A Message Board client posts a `PostMessage` Command. The application can emit
+`MessagePosted` or reject the Command with `MessageAlreadyPosted`. The client
+gives each type its callback before posting. Both callbacks receive decoded
+messages and share one subscription.
 
 <!-- docs-snippet-path: examples/message-board/web/src/post-form.tsx -->
 
 ```ts
-import { AnyPacker } from "@spine-event-engine/core";
-import { Client, type Subscription } from "@spine-event-engine/client-web";
+import { Client, event, type ObservationHandle } from "@spine-event-engine/client-web";
 import {
   PostMessageSchema,
   type PostMessage,
@@ -149,107 +143,73 @@ import { MessageAlreadyPostedSchema } from "@spine-event-engine/example-message-
 const client = Client.forGrpcWeb("http://127.0.0.1:8090");
 const request = client.onBehalfOf("alice");
 
-async function postMessage(command: PostMessage): Promise<Subscription | undefined> {
-  const result = await request.postAndSubscribe(PostMessageSchema, command, {
-    events: [MessagePostedSchema],
-    rejections: [MessageAlreadyPostedSchema],
-    activationTimeoutMs: 3_000,
-    firstUpdateTimeoutMs: 10_000,
-    onFirstUpdateTimeout: () => {
-      console.info("Still waiting for confirmation. The subscription remains active.");
+async function postMessage(command: PostMessage): Promise<ObservationHandle | undefined> {
+  const result = await request.postAndSubscribe(
+    PostMessageSchema,
+    command,
+    [
+      event(MessagePostedSchema).observe((posted) => console.info(posted.text)),
+      event(MessageAlreadyPostedSchema).observe((rejection) => console.info(rejection.id)),
+    ],
+    {
+      activationTimeoutMs: 3_000,
+      firstUpdateTimeoutMs: 10_000,
+      onFirstUpdateTimeout: () => console.info("Still waiting for the outcome."),
     },
-  });
+  );
   if (result.kind === "refused") {
-    console.error("Command was not accepted:", result.acknowledgement);
+    console.error(result.acknowledgement);
     return undefined;
   }
-  console.info("Command accepted; its outcomes arrive separately.");
-  void receiveUpdates(result.subscription).catch(console.error);
-  void observeLifecycle(result.subscription).catch(console.error);
   return result.subscription;
 }
 
-async function receiveUpdates(subscription: Subscription): Promise<void> {
-  for await (const delivery of subscription.updates) {
-    if (delivery.kind !== "update" || delivery.update.update.case !== "eventUpdates") continue;
-    for (const event of delivery.update.update.value.event) {
-      if (event.message === undefined) continue;
-      const posted = AnyPacker.tryUnpack(event.message, MessagePostedSchema);
-      const rejected = AnyPacker.tryUnpack(event.message, MessageAlreadyPostedSchema);
-      if (posted !== undefined) console.info("Message posted:", posted.text);
-      if (rejected !== undefined) console.info("Message was already posted:", rejected.id);
-    }
-  }
-}
-
-async function observeLifecycle(subscription: Subscription): Promise<void> {
-  for await (const notice of subscription.lifecycle) {
-    if (notice.state === "failed" || notice.state === "notificationFailed") {
-      console.error(notice.error);
-    }
-  }
-}
-
-// Call postMessage(command).catch(...) from a user action.
-// Keep its returned handle and await handle.cancel() when observation ends.
-// Await client.close() when the application releases this connection.
+// The caller keeps the returned handle and awaits handle.cancel() when finished.
 void postMessage;
 ```
 
-`postMessage()` rejects on activation, protocol, or transport failure; handle
-that error at the user action. The `for await` loops suspend only their
-asynchronous functions while waiting. The browser remains responsive, and the
-caller receives the subscription without waiting for the loops to finish.
+The client activates the subscription and then posts the Command once. A fast
+outcome can arrive before the posting acknowledgement. An accepted response
+confirms the server accepted the Command. The callbacks report its outcomes.
+The Event must identify this Command as its immediate Origin, including its
+actor context.
 
-The example's three- and ten-second values are application choices.
-**Neither timeout has a default.** Activation timeout prevents posting if setup
-is not ready. First-update timeout calls the notification once and leaves the
-subscription active. The first matching update clears it at receipt; there is
-no timeout between subsequent updates. A rejection counts as an update. The
-callback can accept the subscription argument and explicitly cancel it if that
-is the application's policy.
+The three-second activation timeout and ten-second first-update timeout are
+choices made by this example. Both are optional and have no default. If
+activation times out, the helper rejects before posting. If the first update
+takes ten seconds, the notification runs once and observation continues. An
+Event or a rejection clears that timer. An application can cancel observation
+in the timeout callback when that is its policy. Setup and transport failures
+reject the operation. The helper never reposts the Command or replays Events.
 
-A successful acknowledgement means acceptance, not completed processing. A
-missing update does not prove failure. The helper never reposts a Command
-or replays Events. It matches the immediate Command Origin using Spine JVM's
-full comparison, including the actor context.
+## Several Event types on an ordinary subscription
 
-## Observe several Event types without posting
-
-An ordinary subscription uses the same timing options and continuing updates:
+A board monitor can observe the same Event types across Commands. Here both
+types trigger the same action, so the callback can sit beside the group. The
+ordinary subscription starts when the monitor activates its handle.
 
 <!-- docs-snippet-path: examples/message-board/web/src/post-form.tsx -->
 
 ```ts
-import { Client } from "@spine-event-engine/client-web";
+import { Client, event } from "@spine-event-engine/client-web";
 import { MessagePostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 import { MessageAlreadyPostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/rejections_pb.js";
 
 const client = Client.forGrpcWeb("http://127.0.0.1:8090");
 const request = client.onBehalfOf("alice");
-const subscription = await request.createSubscription(
-  [MessagePostedSchema, MessageAlreadyPostedSchema],
-  {
-    kind: "event",
-    firstUpdateTimeoutMs: 10_000,
-    onFirstUpdateTimeout: () => console.info("No update yet; still listening."),
-  },
-);
+const subscription = await request.createSubscription([
+  event(MessagePostedSchema, MessageAlreadyPostedSchema).observe((outcome) => {
+    console.info(outcome.$typeName);
+  }),
+]);
+await subscription.activate();
 
-async function start(): Promise<void> {
-  await subscription.activate({ activationTimeoutMs: 3_000 });
-  for await (const update of subscription.updates) console.info(update);
-}
-
-void start().catch(console.error);
-// Keep the UI running. Its stop action can await subscription.cancel().
-// The application closes client when it releases this connection.
+// When the monitor closes, await subscription.cancel().
+// When the application releases the connection, await client.close().
 ```
 
-This observes those types generally. `postAndSubscribe` additionally selects
-outcomes caused by its particular Command. All selected types share one logical
-subscription; readiness requires every member, and a terminal member failure
-ends the group. No total ordering is promised across separate Event streams.
+One cancellation ends observation of both types. The callback sees each
+matching Event. Updates to different targets have no shared ordering guarantee.
 
 If remote cleanup fails, retry `subscription.cancel()` or `client.close()`.
 `client.cleanupFailures` exposes retained errors even when failed setup never
@@ -259,7 +219,7 @@ retry and continues to reject new work.
 ## 🔄 Handle reconnects
 
 Subscriptions are useful notifications, not complete history. After an Entity
-reconnect, provide `authoritativeQuery` so the client can re-read current
+reconnect, provide `queryOnReconnect` so the client can re-read current
 state. Event subscriptions report that a gap may have occurred; they do not
 replay missing events.
 

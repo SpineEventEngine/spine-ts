@@ -15,7 +15,6 @@
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { LogLayer, StructuredTransport, type ILogLayer } from "loglayer";
 import { InMemoryTransportFactory, type TransportFactory } from "@spine-event-engine/transport";
-import { spineCoreRegistry, type TypeRegistryLookup } from "@spine-event-engine/core";
 import type { AiRegistry } from "@spine-event-engine/ai";
 
 import { CloseErrors, RetryableCloseGroup } from "./retryable-close.js";
@@ -183,12 +182,6 @@ export interface ServerEnvironmentSettings {
   readonly integrationChannelFactory?: TransportFactory;
 
   /**
-   * Complete generated application schema lookup used for ThirdParty event encoding.
-   * Production requires it; local/test environments fall back to `spineCoreRegistry` only.
-   */
-  readonly typeRegistry?: TypeRegistryLookup;
-
-  /**
    * Optional closeable Delivery port facility supplied during environment setup.
    * A remote facility may also provide `open`, `inbox`, `workRegistry`, and `source`.
    * The environment constructs its shared public Delivery separately.
@@ -246,11 +239,6 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
    * closed once with the environment.
    */
   readonly integrationChannelFactory: TransportFactory;
-
-  /**
-   * Read-only application schema lookup used by private integration boundaries.
-   */
-  readonly typeRegistry: TypeRegistryLookup;
 
   /**
    * Optional closeable remote delivery facility selected for this environment.
@@ -317,7 +305,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
     this.subscriptionQueueCapacity = settings.subscriptionQueueCapacity;
     this.ai = settings.ai;
     this.integrationChannelFactory = settings.integrationChannelFactory;
-    this.typeRegistry = settings.typeRegistry;
+    if (settings.privateIntegrationTransport) privateIntegrationTransports.add(this);
     this.#remoteDelivery = settings.delivery;
     this.#deliveryStrategy = settings.deliveryStrategy;
     this.#registerRuntimeHooks(settings.logger);
@@ -820,7 +808,7 @@ interface RequiredFacilities {
   readonly subscriptionQueueCapacity: number;
   readonly ai: AiRegistry | undefined;
   readonly integrationChannelFactory: TransportFactory;
-  readonly typeRegistry: TypeRegistryLookup;
+  readonly privateIntegrationTransport: boolean;
   readonly delivery: ServerEnvironmentCloseable | undefined;
   readonly deliveryStrategy: DeliveryStrategy | undefined;
   readonly logger: ILogLayer;
@@ -1007,6 +995,13 @@ interface ServerEnvironmentAccess {
   loggerFor(environment: ServerEnvironment): ILogLayer;
 
   /**
+   * Returns whether this Application alone can provide integration messages.
+   * @param environment Resolved server environment.
+   * @returns True for the default private in-memory transport.
+   */
+  privateIntegrationTransport(environment: ServerEnvironment): boolean;
+
+  /**
    * Records a warning when a production context uses a volatile registry.
    *
    * @param environment Resolved server environment.
@@ -1016,6 +1011,7 @@ interface ServerEnvironmentAccess {
 }
 
 const environmentSetups = new WeakMap<ServerEnvironment, Promise<void>>();
+const privateIntegrationTransports = new WeakSet<ServerEnvironment>();
 const environmentInitializers = new WeakMap<ServerEnvironment, () => Promise<void>>();
 const startupControls = new WeakMap<
   ServerEnvironment,
@@ -1229,7 +1225,7 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
   },
 
   /**
-   * Reports whether this environment uses remote Delivery ports.
+   * Returns whether this environment uses remote Delivery ports.
    */
   remoteObserved(environment: ServerEnvironment): boolean {
     return remoteObservedEnvironments.has(environment);
@@ -1309,7 +1305,7 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
   },
 
   /**
-   * Reports whether a required environment startup phase has failed.
+   * Returns whether a required environment startup phase has failed.
    */
   hasStartupFailure(environment: ServerEnvironment): boolean {
     return startupControls.get(environment)?.failed() ?? false;
@@ -1361,6 +1357,13 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
    */
   loggerFor(environment: ServerEnvironment): ILogLayer {
     return ServerEnvironmentValues.loggerFor(environment);
+  },
+
+  /**
+   * Distinguishes the default private integration bus from a caller-selected transport.
+   */
+  privateIntegrationTransport(environment: ServerEnvironment): boolean {
+    return privateIntegrationTransports.has(environment);
   },
 
   /**
@@ -1572,8 +1575,6 @@ const ServerEnvironmentValues = Object.freeze({
         "ServerEnvironment subscriptionQueueCapacity must be a nonnegative safe integer.",
       );
     const capacity = configuredCapacity ?? 100;
-    if (type === EnvironmentType.Production && settings.typeRegistry === undefined)
-      throw new Error("Production ServerEnvironment requires typeRegistry.");
     return {
       subscriptionQueueCapacity: capacity,
       storageFactory:
@@ -1583,7 +1584,7 @@ const ServerEnvironmentValues = Object.freeze({
       ai: settings.ai,
       integrationChannelFactory:
         settings.integrationChannelFactory ?? new InMemoryTransportFactory(),
-      typeRegistry: settings.typeRegistry ?? spineCoreRegistry,
+      privateIntegrationTransport: settings.integrationChannelFactory === undefined,
       delivery: settings.delivery,
       deliveryStrategy: settings.deliveryStrategy,
       logger: ServerEnvironmentValues.logger(settings.logger),

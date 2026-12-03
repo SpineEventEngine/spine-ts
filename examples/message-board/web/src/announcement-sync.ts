@@ -135,7 +135,7 @@ const useAnnouncementSource = () => {
     () =>
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "board-announcements" }),
-        target: query.target,
+        target: query.target ? [query.target] : [],
       }),
     [query],
   );
@@ -207,7 +207,7 @@ const AnnouncementRecoveries = Object.freeze({
     controller: AbortController,
   ): Promise<void> {
     try {
-      const response = await request.send(query, { signal: controller.signal });
+      const response = await request.send(query, { abortOn: controller.signal });
       if (
         !state.mounted.current ||
         current !== state.generation.current ||

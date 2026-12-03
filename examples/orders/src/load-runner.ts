@@ -643,7 +643,7 @@ class OrdersUserRun {
   private topic() {
     return create(TopicSchema, {
       id: create(TopicIdSchema, { value: `load-topic-${this.id}` }),
-      target: this.target(),
+      target: [this.target()],
       context: this.actorContext,
     });
   }

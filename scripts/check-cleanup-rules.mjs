@@ -858,7 +858,6 @@ function buildImportState(source, context) {
 function cloneState(state) {
   return {
     serverDecoratorAliases: new Map(state.serverDecoratorAliases),
-    externalTypeAliases: new Set(state.externalTypeAliases),
     forbiddenApiAliases: new Map(state.forbiddenApiAliases),
     coreNamespaces: new Set(state.coreNamespaces),
     coreSignalEnvelopeOwners: new Set(state.coreSignalEnvelopeOwners),
@@ -881,7 +880,6 @@ function cloneState(state) {
 function createImportState(context) {
   return {
     serverDecoratorAliases: new Map(),
-    externalTypeAliases: new Set(),
     forbiddenApiAliases: new Map(),
     coreNamespaces: new Set(),
     coreSignalEnvelopeOwners: new Set(),
@@ -998,7 +996,6 @@ function recordServerImport(clause, state) {
     if (valueElement) {
       state.serverDecoratorAliases.set(element.name.text, importedName);
     }
-    if (importedName === "External") state.externalTypeAliases.add(element.name.text);
     if (isForbiddenEndUserServerApi(importedName)) {
       state.forbiddenApiAliases.set(element.name.text, importedName);
     }
@@ -2172,8 +2169,6 @@ function readSignalKind(typeNode, importState, state) {
 
   const { typeName } = typeNode;
   if (ts.isIdentifier(typeName)) {
-    if (importState.externalTypeAliases.has(typeName.text) && typeNode.typeArguments?.length === 1)
-      return readSignalKind(typeNode.typeArguments[0], importState, state);
     const aliasedType = importState.localTypeAliases.get(typeName.text);
     if (aliasedType !== undefined) {
       if (state.seen.has(typeName.text)) {

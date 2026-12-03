@@ -16,7 +16,8 @@ const datastoreEmulator = "google/cloud-sdk:578.0.0-emulators";
 test("local image builds regenerate application output before packing it", () => {
   const builder = readFileSync(new URL("build-local-images.mjs", containerRoot), "utf8");
   assert.match(builder, /phase\("build Message Board application"\)/u);
-  assert.match(builder, /\["typecheck:build"\]/u);
+  assert.match(builder, /\["proto:generate"\]/u);
+  assert.match(builder, /"scripts\/link-node-applications\.mjs", "examples\/message-board\/app"/u);
   assert.ok(
     builder.indexOf('phase("build Message Board application")') <
       builder.indexOf('phase("pack local artifacts")'),
@@ -61,15 +62,19 @@ test("local images have a fixed build contract", () => {
   assert.equal(existsSync(new URL("Dockerfile", containerRoot)), true);
   assert.equal(existsSync(new URL("build-local-images.mjs", containerRoot)), true);
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/combined-server.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/combined-server.js")),
     true,
   );
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/application-server.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/application-server.js")),
     true,
   );
   assert.equal(
-    existsSync(join(process.cwd(), "examples/message-board/app/dist/src/multi-process-app.js")),
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/gateway-server.js")),
+    true,
+  );
+  assert.equal(
+    existsSync(join(process.cwd(), "examples/message-board/app/dist/linked/multi-process-app.js")),
     true,
   );
   const dockerfile = readFileSync(new URL("Dockerfile", containerRoot), "utf8");
@@ -77,6 +82,14 @@ test("local images have a fixed build contract", () => {
   assert.match(dockerfile, /corepack pnpm install --offline/u);
   assert.match(dockerfile, /pnpm-workspace\.yaml/u);
   assert.match(dockerfile, /ENTRYPOINT \["node"\]/u);
+  assert.match(
+    dockerfile,
+    /message-board\nCMD \["node_modules\/[^"\n]+\/dist\/linked\/combined-server\.js"\]/u,
+  );
+  assert.match(
+    dockerfile,
+    /standalone-gateway\nCMD \["node_modules\/[^"\n]+\/dist\/linked\/gateway-server\.js"\]/u,
+  );
   assert.match(helper, /COPYFILE_DISABLE/u);
   assert.match(helper, /-exec", "xattr", "-c"/u);
   assert.match(helper, /-exec", "xattr", "-s", "-c"/u);
@@ -161,12 +174,14 @@ test("MessageBoard commands share one artifact and required compiled modules imp
       "--entrypoint",
       "sha256sum",
       messageBoard,
-      "node_modules/@spine-event-engine/example-message-board-app/dist/src/model-registry.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/application-generated/application-proto.js",
       "node_modules/@spine-event-engine/example-message-board-app/dist/generated/spine-bootstrap.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/linked/combined-server.js",
+      "node_modules/@spine-event-engine/example-message-board-app/dist/linked/gateway-server.js",
     ],
     { encoding: "utf8" },
   );
-  assert.equal(hashes.trim().split("\n").length, 2);
+  assert.equal(hashes.trim().split("\n").length, 4);
   for (const image of [messageBoard, "spine-ts/standalone-gateway:local"]) {
     execFileSync(
       "docker",
@@ -178,7 +193,7 @@ test("MessageBoard commands share one artifact and required compiled modules imp
         image,
         "--input-type=module",
         "-e",
-        "await import('@spine-event-engine/example-message-board-model'); await import('/app/node_modules/@spine-event-engine/example-message-board-app/dist/src/model-registry.js');",
+        "const { files } = await import('/app/node_modules/@spine-event-engine/example-message-board-app/dist/application-generated/application-proto.js'); if (!files.some(f => f.messages.some(m => m.name === 'MessagePosted'))) throw Error('Missing MessagePosted descriptor');",
       ],
       { stdio: "inherit" },
     );
@@ -304,7 +319,7 @@ function startRuntimeMatrix({ messageBoard, network, owned, signal, suffix }) {
     "--env",
     "DELIVERY_SHARD_COUNT=1",
     messageBoard,
-    "node_modules/@spine-event-engine/example-message-board-app/dist/src/multi-process-app.js",
+    "node_modules/@spine-event-engine/example-message-board-app/dist/linked/multi-process-app.js",
   ]);
   waitForLog(application, /MessageBoard managed coordinator ready/u);
   owned.unshift(combined);
@@ -330,7 +345,11 @@ function startRuntimeMatrix({ messageBoard, network, owned, signal, suffix }) {
     messageBoard,
   ]);
   waitForLog(combined, /MessageBoard combined server ready/u);
-  exerciseRegistry(network, "http://combined:18081", "http://localhost:18081", messageBoard);
+  try {
+    exerciseRegistry(network, "http://combined:18081", "http://localhost:18081", messageBoard);
+  } catch (error) {
+    throw new Error(`Combined subscription failed.\n${containerLogs(combined)}`, { cause: error });
+  }
   owned.unshift(gateway);
   start([
     "--name",
@@ -407,52 +426,12 @@ function stopWithin(container, signal) {
 function exerciseRegistry(network, target, origin, image) {
   const script = `
     import { create } from "@bufbuild/protobuf";
-    import { Client } from "@spine-event-engine/client-web";
-    import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
-    import { ActorContextSchema } from "@spine-event-engine/proto";
-    import {
-      CompositeFilterSchema,
-      CompositeFilter_CompositeOperator,
-      FilterSchema,
-      Filter_Operator,
-      QueryIdSchema,
-      QuerySchema,
-      TargetFiltersSchema,
-      TargetSchema,
-      TopicIdSchema,
-      TopicSchema,
-    } from "@spine-event-engine/proto/client";
+    import { Client, eq, state } from "@spine-event-engine/client-web";
     import {
       BoardIdSchema,
       BoardMessageViewSchema,
     } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
     const board = create(BoardIdSchema, { value: "general" });
-    const target = create(TargetSchema, {
-      type: TypeUrls.derive(BoardMessageViewSchema),
-      criterion: {
-        case: "filters",
-        value: create(TargetFiltersSchema, {
-          filter: [create(CompositeFilterSchema, {
-            operator: CompositeFilter_CompositeOperator.ALL,
-            filter: [create(FilterSchema, {
-              fieldPath: { fieldName: ["board"] },
-              operator: Filter_Operator.EQUAL,
-              value: AnyPacker.pack(BoardIdSchema, board),
-            })],
-          })],
-        }),
-      },
-    });
-    const query = create(QuerySchema, {
-      id: create(QueryIdSchema, { value: "image-registry-check" }),
-      context: create(ActorContextSchema),
-      target,
-    });
-    const topic = create(TopicSchema, {
-      id: create(TopicIdSchema, { value: "image-registry-check" }),
-      context: create(ActorContextSchema),
-      target,
-    });
     const client = Client.forConnect(process.env.TARGET, {
       onRequestMetadata: () => {
         const metadata = new Headers();
@@ -460,10 +439,11 @@ function exerciseRegistry(network, target, origin, image) {
         return metadata;
       },
     });
-    const subscription = await client.onBehalfOf("ada").createSubscription(topic, {
-      kind: "entity",
-      authoritativeQuery: () => query,
-    });
+    const subscription = await client.onBehalfOf("ada").createSubscription([
+      state(BoardMessageViewSchema)
+        .where(eq(BoardMessageViewSchema.field.board, board))
+        .observe(() => {}),
+    ]);
     await subscription.activate();
     await subscription.cancel();
     await client.close();

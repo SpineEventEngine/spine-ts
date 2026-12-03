@@ -166,10 +166,12 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
     expect(prepared[0]?.snapshot?.sourceVersion).toEqual(edited?.version);
     const staleExportTopic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ReleaseExportUnavailableSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
+      target: [
+        create(TargetSchema, {
+          type: TypeUrls.derive(ReleaseExportUnavailableSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
       context: new SignalMetadata().actorContext({
         actor: create(UserIdSchema, { value: "guest" }),
       }),
@@ -319,10 +321,12 @@ test("audience changes preserve edited notes while comparison changes invalidate
     });
     const topic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ReleaseInputsConflictSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
+      target: [
+        create(TargetSchema, {
+          type: TypeUrls.derive(ReleaseInputsConflictSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
       context: new SignalMetadata().actorContext({
         actor: create(UserIdSchema, { value: "guest" }),
       }),

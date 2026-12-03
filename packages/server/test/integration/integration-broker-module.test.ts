@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,
@@ -35,6 +35,14 @@ import {
   wrapExternalEvent,
 } from "../../src/integration/external-messages.js";
 import { RecordingTransportFactory } from "./wave13-red-support.js";
+// prettier-ignore
+import {
+  EntityStateChangedSchema,
+} from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
+import {
+  ProjectOverviewStateSchema,
+  ProjectStateSchema,
+} from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ReviewStartedSchema,
   ReviewTaskAssignedSchema,
@@ -55,6 +63,186 @@ describe("IntegrationBroker module", () => {
   const brokers: IntegrationBroker[] = [];
   afterEach(async () => {
     await Promise.all(brokers.splice(0).map((broker) => broker.close().catch(() => undefined)));
+  });
+
+  it("routes a requested Entity state update on its state-type channel", async () => {
+    const factory = new RecordingTransportFactory();
+    const sourceBus = eventBusAccess.createForgettingBus();
+    const sourceSystemBus = eventBusAccess.createSystemBus(undefined);
+    sourceSystemBus.register({
+      messageSchemas: () => [EntityStateChangedSchema],
+      dispatch: () => Promise.resolve(),
+    });
+    const received: Event[] = [];
+    const errors: string[] = [];
+    const producer = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "state-producer" }),
+      transportFactory: factory,
+      eventBus: sourceBus,
+      systemEventBus: sourceSystemBus,
+      providedStateTypeUrls: [TypeUrls.derive(ProjectStateSchema)],
+      externalEventSchemas: [],
+      postImported: () => Promise.resolve(),
+    });
+    const consumer = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "state-consumer" }),
+      transportFactory: factory,
+      eventBus: eventBusAccess.createForgettingBus(),
+      systemEventBus: eventBusAccess.createSystemBus(undefined),
+      stateUpdateSchemas: [ProjectStateSchema],
+      logger: {
+        withMetadata: () => ({ error: (message: string) => errors.push(message) }),
+      } as never,
+      externalEventSchemas: [],
+      postImported: () => Promise.resolve(),
+      postImportedState: (update) => Promise.resolve(received.push(update)).then(() => undefined),
+    });
+    brokers.push(producer, consumer);
+    await producer.open();
+    await consumer.open();
+    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ProjectStateSchema));
+    expect(
+      factory.created.filter(
+        ({ kind, channel }) =>
+          kind === "subscriber" &&
+          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+      ),
+    ).toHaveLength(1);
+    const state = create(ProjectStateSchema, { id: "project-1" });
+    await sourceSystemBus.post(
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: "update-1" }),
+        context: validEventContext(),
+        message: AnyPacker.pack(
+          EntityStateChangedSchema,
+          create(EntityStateChangedSchema, {
+            entity: {
+              id: Identifiers.pack("string", "project-1"),
+              typeUrl: TypeUrls.derive(ProjectStateSchema),
+            },
+            newState: AnyPacker.pack(ProjectStateSchema, state),
+            signalId: [
+              {
+                id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-1" })),
+                typeUrl: TypeUrls.derive(EventIdSchema),
+              },
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(
+      factory.published.filter(
+        ({ channel }) =>
+          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+      ),
+    ).toHaveLength(1);
+    expect(errors).toEqual([]);
+    expect(received.map((update) => update.id?.value)).toEqual(["update-1"]);
+    expect(received[0]?.context?.external).toBe(true);
+    await sourceSystemBus.post(
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: "mismatched-state-type" }),
+        context: validEventContext(),
+        message: AnyPacker.pack(
+          EntityStateChangedSchema,
+          create(EntityStateChangedSchema, {
+            entity: {
+              id: Identifiers.pack("string", "project-1"),
+              typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+            },
+            newState: AnyPacker.pack(ProjectStateSchema, state),
+            signalId: [
+              {
+                id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
+                typeUrl: TypeUrls.derive(EventIdSchema),
+              },
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(
+      factory.published.filter(
+        ({ channel }) =>
+          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("uses the broad state-update channel once when typed and broad interests coexist", async () => {
+    const factory = new RecordingTransportFactory();
+    const sourceSystemBus = eventBusAccess.createSystemBus(undefined);
+    const received: Event[] = [];
+    const producer = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "broad-producer" }),
+      transportFactory: factory,
+      eventBus: eventBusAccess.createForgettingBus(),
+      systemEventBus: sourceSystemBus,
+      providedStateTypeUrls: [TypeUrls.derive(ProjectStateSchema)],
+      externalEventSchemas: [],
+      postImported: () => Promise.resolve(),
+    });
+    const consumer = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "broad-consumer" }),
+      transportFactory: factory,
+      eventBus: eventBusAccess.createForgettingBus(),
+      systemEventBus: eventBusAccess.createSystemBus(undefined),
+      externalEventSchemas: [EntityStateChangedSchema],
+      stateUpdateSchemas: [ProjectStateSchema],
+      postImported: () => Promise.resolve(),
+      postImportedState: (update) => Promise.resolve(received.push(update)).then(() => undefined),
+    });
+    brokers.push(producer, consumer);
+    await producer.open();
+    await consumer.open();
+    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(EntityStateChangedSchema));
+    await sourceSystemBus.post(
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: "broad-update" }),
+        context: validEventContext(),
+        message: AnyPacker.pack(
+          EntityStateChangedSchema,
+          create(EntityStateChangedSchema, {
+            entity: {
+              id: Identifiers.pack("string", "project-2"),
+              typeUrl: TypeUrls.derive(ProjectStateSchema),
+            },
+            newState: AnyPacker.pack(
+              ProjectStateSchema,
+              create(ProjectStateSchema, { id: "project-2" }),
+            ),
+            signalId: [
+              {
+                id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
+                typeUrl: TypeUrls.derive(EventIdSchema),
+              },
+            ],
+          }),
+        ),
+      }),
+    );
+    expect(
+      factory.published.filter(
+        ({ channel }) =>
+          (channel as { targetType?: string }).targetType ===
+          TypeUrls.derive(EntityStateChangedSchema),
+      ),
+    ).toHaveLength(1);
+    expect(received.map((update) => update.id?.value)).toEqual(["broad-update"]);
+    expect(
+      factory.published.filter(
+        ({ channel }) =>
+          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+      ),
+    ).toHaveLength(0);
+    expect(
+      factory.published.filter(
+        ({ channel }) =>
+          (channel as { targetType?: string }).targetType ===
+          TypeUrls.derive(EntityStateChangedSchema),
+      ),
+    ).toHaveLength(1);
   });
 
   it("keeps another same-channel subscriber active after one subscriber closes", async () => {
@@ -784,21 +972,148 @@ describe("IntegrationBroker module", () => {
     expect(calls).toBe(0);
   });
 
-  it("propagates a postImported failure after an external event decodes", async () => {
+  it("reports import failures through the publisher while continuing later delivery", async () => {
     const factory = new RecordingTransportFactory();
+    const delivered: string[] = [];
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: "downstream-failure" }),
       transportFactory: factory,
       eventBus: registeredEventBus(),
       externalEventSchemas: [ReviewTaskAssignedSchema],
-      postImported: () => Promise.reject(new Error("import downstream failed")),
+      postImported: (imported) => {
+        const id = imported.id?.value ?? "";
+        if (id !== "later") return Promise.reject(new Error(`import ${id} failed`));
+        delivered.push(id);
+        return Promise.resolve();
+      },
     });
     brokers.push(broker);
     await broker.open();
 
-    await expect(publishExternal(factory, event("downstream"), "source")).rejects.toThrow(
-      "import downstream failed",
+    await expect(publishExternal(factory, event("first"), "source")).rejects.toThrow(
+      "import first failed",
     );
+    await expect(publishExternal(factory, event("second"), "source")).rejects.toThrow(
+      "import second failed",
+    );
+    await expect(publishExternal(factory, event("later"), "source")).resolves.toBeUndefined();
+    await broker.close();
+    expect(delivered).toEqual(["later"]);
+  });
+
+  it("reports an imported System Event without a System intake callback", async () => {
+    const factory = new RecordingTransportFactory();
+    const domain: Event[] = [];
+    const broker = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "missing-system-intake" }),
+      transportFactory: factory,
+      eventBus: eventBusAccess.createForgettingBus(),
+      systemEventBus: eventBusAccess.createSystemBus(undefined),
+      externalEventSchemas: [EntityStateChangedSchema],
+      postImported: (value) => {
+        domain.push(value);
+        return Promise.resolve();
+      },
+    });
+    brokers.push(broker);
+    await broker.open();
+    const update = create(EventSchema, {
+      id: create(EventIdSchema, { value: "system-update" }),
+      context: validEventContext(),
+      message: AnyPacker.pack(EntityStateChangedSchema, create(EntityStateChangedSchema)),
+    });
+    const frame = wrapExternalEvent(
+      update,
+      create(BoundedContextNameSchema, { value: "system-source" }),
+    );
+    const publisher = await factory.createPublisher(
+      create(ChannelIdSchema, { targetType: TypeUrls.derive(EntityStateChangedSchema) }),
+    );
+    await expect(
+      publisher.publish(required(frame.id, "system frame identity"), frame),
+    ).rejects.toThrow("IntegrationBroker requires postImportedState");
+    await publisher.close();
+    await broker.close();
+    expect(domain).toEqual([]);
+  });
+
+  it("drops a corrupt external Event without a logger and keeps later delivery", async () => {
+    const factory = new RecordingTransportFactory();
+    const delivered: string[] = [];
+    const broker = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "unlogged-corruption" }),
+      transportFactory: factory,
+      eventBus: registeredEventBus(),
+      externalEventSchemas: [ReviewTaskAssignedSchema],
+      postImported: (value) => {
+        delivered.push(value.id?.value ?? "missing");
+        return Promise.resolve();
+      },
+    });
+    brokers.push(broker);
+    await broker.open();
+    const corrupt = event("corrupt");
+    corrupt.message = create(AnySchema, {
+      typeUrl: "type.example/Unknown",
+      value: new Uint8Array(),
+    });
+    await publishExternal(factory, corrupt, "source");
+    await publishExternal(factory, event("valid"), "source");
+    await broker.close();
+    expect(delivered).toEqual(["valid"]);
+  });
+
+  it("rejects typed state frames whose Entity identity disagrees with the state channel", async () => {
+    const factory = new RecordingTransportFactory();
+    const delivered: string[] = [];
+    const broker = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "typed-state-validation" }),
+      transportFactory: factory,
+      eventBus: eventBusAccess.createForgettingBus(),
+      systemEventBus: eventBusAccess.createSystemBus(undefined),
+      externalEventSchemas: [],
+      stateUpdateSchemas: [ProjectStateSchema],
+      postImported: () => Promise.resolve(),
+      postImportedState: (value) => {
+        delivered.push(value.id?.value ?? "missing");
+        return Promise.resolve();
+      },
+    });
+    brokers.push(broker);
+    await broker.open();
+    const channelType = TypeUrls.derive(ProjectStateSchema);
+    const publisher = await factory.createPublisher(
+      create(ChannelIdSchema, { targetType: channelType }),
+    );
+    const publish = async (
+      id: string,
+      entityType: string,
+      stateType: typeof ProjectStateSchema | typeof ProjectOverviewStateSchema,
+    ) => {
+      const state = create(stateType, { id: "project-1" });
+      const update = create(EventSchema, {
+        id: create(EventIdSchema, { value: id }),
+        context: validEventContext(),
+        message: AnyPacker.pack(
+          EntityStateChangedSchema,
+          create(EntityStateChangedSchema, {
+            entity: { id: Identifiers.pack("string", "project-1"), typeUrl: entityType },
+            newState: AnyPacker.pack(stateType, state),
+          }),
+        ),
+      });
+      const frame = wrapExternalEvent(
+        update,
+        create(BoundedContextNameSchema, { value: "source" }),
+      );
+      await publisher.publish(required(frame.id, "typed state frame identity"), frame);
+    };
+    await publish("wrong-entity", TypeUrls.derive(ProjectOverviewStateSchema), ProjectStateSchema);
+    await publish("wrong-state", channelType, ProjectOverviewStateSchema);
+    await publish("valid-state", channelType, ProjectStateSchema);
+    await publisher.close();
+    await broker.close();
+    expect(delivered).toEqual(["valid-state"]);
   });
 
   it("does not re-export an imported event and creates one subscription per canonical external type", async () => {

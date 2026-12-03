@@ -4296,12 +4296,9 @@ PostgreSQL and MySQL/MariaDB store this as `TEXT`; Datastore stores it as a
 string. The `@type` entry tells the reader which message defines the remaining fields.
 
 To produce or read that JSON, Spine needs the generated `BrowserInfo` schema.
-Generated model modules register their schemas when imported. The shared
-`defaultStringifierRegistry` uses that information automatically. An ordinary
-application no longer needs to construct a registry and pass it to each
-factory. Keep the generated model-registry import in the application's startup
-code. A model-only package's generated `proto-module` import also registers its
-schemas.
+The application build includes that file descriptor in `KnownTypes`. When the
+storage factory reads the JSON, its default stringifier uses the enclosed
+type URL to find the schema and reconstruct the message.
 
 If the schema for a packed type has never been imported, conversion fails
 with an unknown-type error. A type URL alone cannot describe all the fields
@@ -4571,14 +4568,9 @@ const factory = await PostgresStorageFactory.newBuilder()
 
 MySQL and Datastore builders expose the same `setStringifierRegistry` method.
 The factory takes a snapshot of this explicit registry's converter settings.
-Editing it afterwards does not reconfigure the factory. Generated modules imported later can still supply schemas to either registry
-unless the explicit registry has been given its own `TypeRegistry`. Converter
-settings and schema availability are separate concerns.
-
-A separate registry can also use an explicit `TypeRegistry` through
-`setTypeRegistry`. That is useful when you deliberately need to restrict which
-schemas it resolves. The shared default gets its schemas from generated modules
-and does not allow that source to be replaced.
+Editing it afterwards does not reconfigure the factory. The generated
+application catalog supplies schemas to every registry. Converter settings and
+schema availability are separate concerns.
 
 Changing a key format does not rename existing records. Select the intended
 format before storing data with that factory.
@@ -5164,8 +5156,6 @@ import {
   type ReplyAssistant,
 } from "../generated/example/support/storage_layout_pb.js";
 import type { AiRegistry } from "@spine-event-engine/ai";
-import { TypeRegistry } from "@spine-event-engine/core";
-import { serverBlackBoxTestsProtoModule as supportProtoModule } from "../generated/proto-module.js";
 import type { StorageFactory } from "@spine-event-engine/storage";
 import {
   Agent,
@@ -5189,10 +5179,7 @@ declare const agentAi: NonNullable<GeneratedRepositoryOptions<typeof ReplyAssist
 
 const environment = ServerEnvironment.newBuilder()
   .under(EnvironmentType.Production, (configuration) => {
-    configuration.use({
-      storageFactory: factory,
-      typeRegistry: TypeRegistry.from(supportProtoModule),
-    });
+    configuration.use({ storageFactory: factory });
   })
   .build();
 

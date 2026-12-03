@@ -148,6 +148,185 @@ function domainHandler(kind: GeneratedHandlerRecordInput["kind"]): GeneratedHand
 }
 
 describe("generated handler registry ingestion", () => {
+  it("names conflicting legacy origin methods while keeping ordinary groups and separate receivers", () => {
+    class PairSubscriber extends AbstractEventSubscriber {
+      first(): void {
+        return;
+      }
+      second(): void {
+        return;
+      }
+    }
+    class OtherSubscriber extends AbstractEventSubscriber {
+      first(): void {
+        return;
+      }
+    }
+    const handler = (methodName: string, origin?: "domestic" | "external", equals?: string) => ({
+      kind: "event-subscription" as const,
+      methodName,
+      input: {
+        schema: ReviewStartedSchema,
+        ...(origin === undefined ? {} : { origin }),
+        ...(equals === undefined ? {} : { where: { eventField: "id", equals } }),
+      },
+      outcomes: { returned: [], thrown: [] },
+      parameterCount: 1 as const,
+    });
+    const receiver = (
+      receiverType: typeof PairSubscriber | typeof OtherSubscriber,
+      handlers: readonly ReturnType<typeof handler>[],
+    ) => ({
+      receiverKind: "standalone" as const,
+      receiverType,
+      handlers,
+    });
+    const ingestor = new HandlerRegistryIngestor();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "domestic"), handler("second", "external")]),
+        ],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first"), handler("second", "external")])],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first", "external"), handler("second")])],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [
+            handler("first", "domestic", "same"),
+            handler("second", "external", "same"),
+          ]),
+        ],
+      }),
+    ).toThrow(/first.*second/u);
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [
+            handler("first", "domestic", "one"),
+            handler("second", "external", "two"),
+          ]),
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [receiver(PairSubscriber, [handler("first"), handler("second")])],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "external"), handler("second", "external")]),
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "domestic"), handler("second", "domestic")]),
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      ingestor.ingest({
+        receivers: [
+          receiver(PairSubscriber, [handler("first", "domestic")]),
+          receiver(OtherSubscriber, [handler("first", "external")]),
+        ],
+      }),
+    ).not.toThrow();
+  });
+  it("keeps distinct Event receptor kinds on one Entity", () => {
+    class MixedManager extends ProcessManager<string, typeof StateSchema> {
+      react(): void {
+        return;
+      }
+
+      subscribe(): void {
+        return;
+      }
+    }
+    const handler = (kind: "event-reaction" | "event-subscription", methodName: string) => ({
+      kind,
+      methodName,
+      input: { schema: ReviewStartedSchema },
+      outcomes: { returned: [], thrown: [] },
+      parameterCount: 1 as const,
+    });
+    expect(() =>
+      new HandlerRegistryIngestor().ingest({
+        receivers: [
+          {
+            receiverKind: "entity",
+            receiverType: MixedManager,
+            stateSchema: StateSchema,
+            handlers: [
+              handler("event-reaction", "react"),
+              handler("event-subscription", "subscribe"),
+            ],
+          },
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      new HandlerRegistryIngestor().ingest({
+        receivers: [
+          {
+            receiverKind: "entity",
+            receiverType: MixedManager,
+            stateSchema: StateSchema,
+            handlers: [
+              handler("event-subscription", "react"),
+              handler("event-subscription", "subscribe"),
+            ],
+          },
+        ],
+      }),
+    ).not.toThrow();
+  });
+  it("keeps distinct predicates whose message field needs an application stringifier", () => {
+    class CustomSubscriber extends AbstractEventSubscriber {
+      first(): void {
+        return;
+      }
+
+      second(): void {
+        return;
+      }
+    }
+    const handler = (methodName: string, equals: string) => ({
+      kind: "event-subscription" as const,
+      methodName,
+      input: {
+        schema: SupportTicketUpdatedSchema,
+        where: { eventField: "agent", equals },
+      },
+      outcomes: { returned: [], thrown: [] },
+      parameterCount: 1 as const,
+    });
+    expect(() =>
+      new HandlerRegistryIngestor().ingest({
+        receivers: [
+          {
+            receiverKind: "standalone",
+            receiverType: CustomSubscriber,
+            handlers: [handler("first", "agent-1"), handler("second", "agent-2")],
+          },
+        ],
+      }),
+    ).not.toThrow();
+  });
   it("ingests Agent native handler roles and rejects generated subscriptions", () => {
     const handlers: GeneratedHandlerRecordInput[] = [
       {
@@ -350,7 +529,7 @@ describe("generated handler registry ingestion", () => {
       else expect(ingest).toThrow(HandlerRegistryIngestionError);
     }
   });
-  it("enforces standalone handler input, output, origin, and filter semantics", () => {
+  it("enforces standalone handler input, output, and filter semantics", () => {
     const ingestor = new HandlerRegistryIngestor();
     const standalone =
       (
@@ -469,12 +648,45 @@ describe("generated handler registry ingestion", () => {
         ...stateSubscription,
         input: { ...stateSubscription.input, origin: "external" },
       }),
-    ).toThrow(HandlerRegistryIngestionError);
+    ).not.toThrow();
     expect(
       standalone(Subscriber, {
         ...stateSubscription,
         input: {
           ...stateSubscription.input,
+          where: { eventField: "id", equals: "review-1" },
+        },
+      }),
+    ).toThrow(HandlerRegistryIngestionError);
+  });
+  it("rejects malformed or inapplicable generated Event predicates", () => {
+    const invalidPredicates: readonly unknown[] = [
+      null,
+      [],
+      new Date(),
+      { equals: "review-1" },
+      { eventField: "id" },
+      { eventField: " ", equals: "review-1" },
+      { eventField: "id", equals: 1 },
+      { eventField: "id", equals: "review-1", other: true },
+    ];
+    const ingestor = new HandlerRegistryIngestor();
+    const ingest = (handler: GeneratedHandlerRecordInput) =>
+      ingestor.ingest({
+        receivers: [{ receiverKind: "standalone", receiverType: Subscriber, handlers: [handler] }],
+      });
+    for (const where of invalidPredicates) {
+      const handler = domainHandler("event-subscription");
+      expect(() =>
+        ingest({ ...handler, input: { ...handler.input, where: where as never } }),
+      ).toThrow(/invalid Event field filter/u);
+    }
+    const handler = domainHandler("event-subscription");
+    expect(() =>
+      ingest({
+        ...handler,
+        input: {
+          schema: StartReviewSchema,
           where: { eventField: "id", equals: "review-1" },
         },
       }),

@@ -21,7 +21,6 @@ import type {
   SessionResolver,
   SubscriptionBindings,
 } from "@spine-event-engine/auth";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import type { ReaderProofIssuer } from "@spine-event-engine/core/spi/reader-forwarding";
 import type { NodeDiscovery } from "@spine-event-engine/deployment";
 
@@ -202,11 +201,6 @@ export interface BrowserServerCollaborators {
    * Exact canonical HTTP(S) origins permitted to call Spine RPCs.
    */
   readonly origins: readonly string[];
-
-  /**
-   * Registry used to decode requests before authorization.
-   */
-  readonly registry?: TypeRegistryLookup;
 
   /**
    * Authorizes every decoded operation after admission.

@@ -123,22 +123,27 @@ export const ReadRequestStatus = {
    * @param subscription Validated activation or cancellation request.
    */
   checkLifecycleCriterion(subscription: Subscription): void {
-    const criterion = subscription.topic?.target?.criterion;
-    if (criterion?.case === "includeAll" && criterion.value) return;
-    if (criterion?.case === "filters") {
-      const filters = criterion.value;
-      if ((filters.idFilter?.id.length ?? 0) > 0 || filters.filter.length > 0) return;
+    const targets = subscription.topic?.target ?? [];
+    if (targets.length === 0)
+      throw ReadRequestStatus.invalid("subscription", false, "Subscription requires a target.");
+    for (const target of targets) {
+      const criterion = target.criterion;
+      if (criterion.case === "includeAll" && criterion.value) continue;
+      if (criterion.case === "filters") {
+        const filters = criterion.value;
+        if ((filters.idFilter?.id.length ?? 0) > 0 || filters.filter.length > 0) continue;
+        throw ReadRequestStatus.invalid(
+          "subscription",
+          false,
+          "Subscription requires an ID filter or field filter.",
+        );
+      }
       throw ReadRequestStatus.invalid(
         "subscription",
         false,
-        "Subscription requires an ID filter or field filter.",
+        "Subscription requires filters or include_all = true.",
       );
     }
-    throw ReadRequestStatus.invalid(
-      "subscription",
-      false,
-      "Subscription requires filters or include_all = true.",
-    );
   },
 
   /**

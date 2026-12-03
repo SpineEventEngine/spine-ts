@@ -359,11 +359,11 @@ describe("multi-package Message Board", () => {
     const entity = await client.asGuest().createSubscription(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "board-messages" }),
-        target,
+        target: [target],
       }),
       {
         kind: "entity",
-        authoritativeQuery: () =>
+        queryOnReconnect: () =>
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "board-messages-query" }),
             target,

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
+import { clone, create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import {
   AnySchema,
@@ -94,8 +94,17 @@ interface StateMatcher {
  * Contains local field names resolved from a filter path and metadata for its leaf field.
  */
 interface ResolvedPath {
-  readonly local: readonly string[];
-  readonly leaf: { readonly localName: string; readonly message?: MessageSchema } | undefined;
+  readonly local: readonly {
+    readonly localName: string;
+    readonly oneof?: { readonly localName: string };
+  }[];
+  readonly leaf:
+    | {
+        readonly localName: string;
+        readonly message?: MessageSchema;
+        readonly oneof?: { readonly localName: string };
+      }
+    | undefined;
 }
 
 /**
@@ -127,6 +136,7 @@ export class SubscriptionObservers {
    * @param subscription Defines the event target and tenant filter.
    * @param domainEventBus Delivers accepted domain events.
    * @param onUpdate Receives the rendered client update.
+   * @param targetIndex Index of this target in the canonical Topic.
    * @returns Returns an attachment when the target is valid.
    * @internal
    */
@@ -134,13 +144,15 @@ export class SubscriptionObservers {
     subscription: Subscription,
     domainEventBus: EventBus | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex = 0,
   ): EventSubscription | undefined {
-    const typeUrl = subscription.topic?.target?.type;
+    const target = subscription.topic?.target[targetIndex];
+    const typeUrl = target?.type;
     if (typeUrl === undefined || typeUrl.length === 0 || domainEventBus === undefined)
       return undefined;
-    const criterion = subscription.topic?.target?.criterion;
+    const criterion = target?.criterion;
     const matches = criterion?.case === "filters"
-      ? EventOriginFilters.compile(criterion.value)
+      ? EventOriginFilters.compile(criterion.value, eventBusAccess.schema(domainEventBus, typeUrl))
       : undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
     return eventBusAccess.subscribe(domainEventBus, typeUrl, {
@@ -148,13 +160,14 @@ export class SubscriptionObservers {
        * Applies tenant and origin filters to a domain Event, then forwards its rendered subscription update.
        */
       onEvent(event) {
+        if (event.context?.external === true) return;
         if (
           tenantId !== undefined &&
           !SubscriptionObservers.#sameTenant(SubscriptionObservers.#eventTenant(event), tenantId)
         )
           return;
         if (matches !== undefined && !matches(event)) return;
-        onUpdate(SubscriptionObservers.#createEventUpdate(subscription, event));
+        onUpdate(SubscriptionObservers.#createEventUpdate(subscription, event, targetIndex));
       },
     });
   }
@@ -166,6 +179,7 @@ export class SubscriptionObservers {
    * @param state Supplies registered entity-state metadata.
    * @param systemEventBus Delivers Entity state and lifecycle System events.
    * @param onUpdate Receives the rendered client update.
+   * @param targetIndex Index of this target in the canonical Topic.
    * @returns Returns an attachment when the System bus is available.
    * @internal
    */
@@ -174,88 +188,132 @@ export class SubscriptionObservers {
     state: StandObservedState,
     systemEventBus: EventBus | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex = 0,
   ): EventSubscription | undefined {
     if (systemEventBus === undefined) return undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
-    const render = SubscriptionObservers.#createStateRenderer(subscription, state);
-    const subscriptions = [
-      eventBusAccess.subscribe(
-        systemEventBus,
-        TypeUrls.derive(EntityLog.EntityStateChangedSchema),
-        {
-          /**
-           * Converts a matching EntityStateChanged System Event into a rendered state subscription update.
-           */
-          onEvent(event) {
-            const update = SubscriptionObservers.#stateChangeUpdate(event, state, tenantId);
-            if (update !== undefined) {
-              const rendered = render(update);
-              if (rendered !== undefined) onUpdate(rendered);
-            }
-          },
-        },
-      ),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityArchivedSchema), {
-        /**
-         * Handles an EntityArchived System Event by emitting removal when the prior state matched.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleRemoval(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityArchivedSchema,
-            subscription,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityDeletedSchema), {
-        /**
-         * Handles an EntityDeleted System Event by emitting removal when the prior state matched.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleRemoval(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityDeletedSchema,
-            subscription,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityUnarchivedSchema), {
-        /**
-         * Handles an EntityUnarchived System Event by rendering the restored current state when it matches.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleState(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityUnarchivedSchema,
-            render,
-            onUpdate,
-          );
-        },
-      }),
-      eventBusAccess.subscribe(systemEventBus, TypeUrls.derive(EntityLog.EntityRestoredSchema), {
-        /**
-         * Handles an EntityRestored System Event by rendering the restored current state when it matches.
-         */
-        onEvent(event) {
-          SubscriptionObservers.#lifecycleState(
-            event,
-            state,
-            tenantId,
-            EntityLog.EntityRestoredSchema,
-            render,
-            onUpdate,
-          );
-        },
-      }),
-    ];
+    const render = SubscriptionObservers.#createStateRenderer(subscription, state, targetIndex);
+    const subscriptions = [this.#observeChange(systemEventBus, state, tenantId, render, onUpdate)];
+    for (const schema of [EntityLog.EntityArchivedSchema, EntityLog.EntityDeletedSchema])
+      subscriptions.push(
+        this.#observeRemoval(
+          systemEventBus,
+          schema,
+          subscription,
+          state,
+          tenantId,
+          onUpdate,
+          targetIndex,
+        ),
+      );
+    for (const schema of [EntityLog.EntityUnarchivedSchema, EntityLog.EntityRestoredSchema])
+      subscriptions.push(
+        this.#observeRestoration(systemEventBus, schema, state, tenantId, render, onUpdate),
+      );
+    return this.#groupStateSubscriptions(subscriptions);
+  }
+
+  /**
+   * Attaches a state-change observer to the System bus.
+   * @param bus Paired System bus.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param render Target-specific update renderer.
+   * @param onUpdate Receives rendered updates.
+   * @returns Attached Event subscription.
+   */
+  static #observeChange(
+    bus: EventBus,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    render: (update: StandUpdate) => SubscriptionUpdate | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(EntityLog.EntityStateChangedSchema), {
+      /**
+       * Converts a matching state change into one target update.
+       */
+      onEvent(event) {
+        const update = SubscriptionObservers.#stateChangeUpdate(event, state, tenantId);
+        if (update === undefined) return;
+        const rendered = render(update);
+        if (rendered !== undefined) onUpdate(rendered);
+      },
+    });
+  }
+
+  /**
+   * Attaches an archive or delete observer to the System bus.
+   * @param bus Paired System bus.
+   * @param schema Lifecycle Event payload schema.
+   * @param subscription Canonical subscription.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param onUpdate Receives rendered updates.
+   * @param targetIndex Index of this target.
+   * @returns Attached Event subscription.
+   */
+  static #observeRemoval(
+    bus: EventBus,
+    schema: MessageSchema,
+    subscription: Subscription,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+      /**
+       * Emits a removal when the previous state matched this target.
+       */
+      onEvent(event) {
+        SubscriptionObservers.#lifecycleRemoval(
+          event,
+          state,
+          tenantId,
+          schema,
+          subscription,
+          onUpdate,
+          targetIndex,
+        );
+      },
+    });
+  }
+
+  /**
+   * Attaches an unarchive or restore observer to the System bus.
+   * @param bus Paired System bus.
+   * @param schema Lifecycle Event payload schema.
+   * @param state Observed state metadata.
+   * @param tenantId Topic tenant.
+   * @param render Target-specific update renderer.
+   * @param onUpdate Receives rendered updates.
+   * @returns Attached Event subscription.
+   */
+  static #observeRestoration(
+    bus: EventBus,
+    schema: MessageSchema,
+    state: StandObservedState,
+    tenantId: TenantId | undefined,
+    render: (update: StandUpdate) => SubscriptionUpdate | undefined,
+    onUpdate: (update: SubscriptionUpdate) => void,
+  ): EventSubscription {
+    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+      /**
+       * Renders the restored state when it matches this target.
+       */
+      onEvent(event) {
+        SubscriptionObservers.#lifecycleState(event, state, tenantId, schema, render, onUpdate);
+      },
+    });
+  }
+
+  /**
+   * Groups System observers behind one target attachment.
+   * @param subscriptions Attached System observers.
+   * @returns One handle that detaches every observer.
+   */
+  static #groupStateSubscriptions(subscriptions: readonly EventSubscription[]): EventSubscription {
     return {
       /**
        * Reports whether this subscription has stopped receiving events.
@@ -316,6 +374,7 @@ export class SubscriptionObservers {
     schema: MessageSchema,
     subscription: Subscription,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
   ): void {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
@@ -333,14 +392,14 @@ export class SubscriptionObservers {
         : AnyPacker.tryUnpack(lifecycle.lastState, state.schema);
     if (
       lastState === undefined ||
-      SubscriptionObservers.#createMatcher(subscription, state).match({
+      SubscriptionObservers.#createMatcher(subscription, state, targetIndex).match({
         typeUrl: TypeUrls.derive(state.schema),
         id,
         state: lastState,
       }) === undefined
     )
       return;
-    onUpdate(SubscriptionObservers.#removalUpdate(id, state, subscription));
+    onUpdate(SubscriptionObservers.#removalUpdate(id, state, subscription, targetIndex));
   }
 
   /**
@@ -387,10 +446,12 @@ export class SubscriptionObservers {
     id: unknown,
     state: StandObservedState,
     subscription: Subscription,
+    targetIndex: number,
   ): SubscriptionUpdate {
     return create(SubscriptionUpdateSchema, {
       subscription: clone(SubscriptionSchema, subscription),
       response: SubscriptionObservers.#okResponse(),
+      targetIndex,
       update: {
         case: "entityUpdates",
         value: create(EntityUpdatesSchema, {
@@ -411,14 +472,16 @@ export class SubscriptionObservers {
   static #createStateRenderer(
     subscription: Subscription,
     state: StandObservedState,
+    targetIndex: number,
   ): (update: StandUpdate) => SubscriptionUpdate | undefined {
-    const matcher = SubscriptionObservers.#createMatcher(subscription, state);
+    const matcher = SubscriptionObservers.#createMatcher(subscription, state, targetIndex);
     return (update) => {
       const match = matcher.match(update);
       if (match === undefined) return undefined;
       return create(SubscriptionUpdateSchema, {
         subscription: clone(SubscriptionSchema, subscription),
         response: SubscriptionObservers.#okResponse(),
+        targetIndex,
         update: {
           case: "entityUpdates",
           value: create(EntityUpdatesSchema, {
@@ -443,10 +506,15 @@ export class SubscriptionObservers {
   /**
    * Wraps a cloned domain Event in a successful event subscription update.
    */
-  static #createEventUpdate(subscription: Subscription, event: Event): SubscriptionUpdate {
+  static #createEventUpdate(
+    subscription: Subscription,
+    event: Event,
+    targetIndex: number,
+  ): SubscriptionUpdate {
     return create(SubscriptionUpdateSchema, {
       subscription: clone(SubscriptionSchema, subscription),
       response: SubscriptionObservers.#okResponse(),
+      targetIndex,
       update: {
         case: "eventUpdates",
         value: create(EventUpdatesSchema, {
@@ -504,8 +572,12 @@ export class SubscriptionObservers {
   /**
    * Builds the state matcher from optional ID and field filters in a subscription target.
    */
-  static #createMatcher(subscription: Subscription, state: StandObservedState): StateMatcher {
-    const target = subscription.topic?.target;
+  static #createMatcher(
+    subscription: Subscription,
+    state: StandObservedState,
+    targetIndex: number,
+  ): StateMatcher {
+    const target = subscription.topic?.target[targetIndex];
     if (target?.criterion.case !== "filters") return { match: () => "state" };
     const filters = target.criterion.value;
     const idField = SubscriptionObservers.#findField(state.schema, state.idField);
@@ -584,12 +656,12 @@ export class SubscriptionObservers {
    */
   static #resolvePath(schema: MessageSchema, names: readonly string[]): ResolvedPath {
     let current: MessageSchema | undefined = schema;
-    let leaf: { readonly localName: string; readonly message?: MessageSchema } | undefined;
-    const local: string[] = [];
+    let leaf: ResolvedPath["leaf"];
+    const local: NonNullable<ResolvedPath["leaf"]>[] = [];
     for (const name of names) {
       leaf = SubscriptionObservers.#findField(current, name);
       if (leaf === undefined) return { local: [], leaf: undefined };
-      local.push(leaf.localName);
+      local.push(leaf);
       current = leaf.message;
     }
     return { local, leaf };
@@ -598,16 +670,14 @@ export class SubscriptionObservers {
   /**
    * Finds a schema field by protobuf name or local property name.
    */
-  static #findField(
-    schema: MessageSchema | undefined,
-    name: string,
-  ): { readonly localName: string; readonly message?: MessageSchema } | undefined {
+  static #findField(schema: MessageSchema | undefined, name: string): ResolvedPath["leaf"] {
     return (
       schema?.fields as
         | readonly {
             readonly name: string;
             readonly localName: string;
             readonly message?: MessageSchema;
+            readonly oneof?: { readonly localName: string };
           }[]
         | undefined
     )?.find((field) => field.name === name || field.localName === name);
@@ -616,11 +686,18 @@ export class SubscriptionObservers {
   /**
    * Reads a nested property path safely, returning undefined when an intermediate value is not an object.
    */
-  static #readPath(value: unknown, path: readonly string[]): unknown {
+  static #readPath(value: unknown, path: ResolvedPath["local"]): unknown {
     let current = value;
     for (const part of path) {
       if (typeof current !== "object" || current === null) return undefined;
-      current = Reflect.get(current, part);
+      if (part.oneof === undefined) {
+        current = Reflect.get(current, part.localName);
+      } else {
+        const selected: unknown = Reflect.get(current, part.oneof.localName);
+        if (typeof selected !== "object" || selected === null) return undefined;
+        if (Reflect.get(selected, "case") !== part.localName) return undefined;
+        current = Reflect.get(selected, "value");
+      }
     }
     return current;
   }
@@ -693,20 +770,77 @@ export class SubscriptionObservers {
    */
   static #packEntityId(state: StandObservedState, id: unknown): Any | undefined {
     if (SubscriptionObservers.#isAny(id)) return clone(AnySchema, id);
-    const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    if (idSchema !== undefined && SubscriptionObservers.#isMessage(id))
-      return AnyPacker.pack(idSchema, id);
-    if (id instanceof Uint8Array)
-      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
-    if (typeof id === "string")
+    const field = state.schema.fields.find(
+      (candidate) => candidate.name === state.idField || candidate.localName === state.idField,
+    );
+    if (field?.fieldKind === "message") {
+      return SubscriptionObservers.#isMessage(id)
+        ? AnyPacker.pack(field.message as MessageSchema, id)
+        : undefined;
+    }
+    if (field?.fieldKind !== "scalar") return undefined;
+    return SubscriptionObservers.#packScalarId(field.scalar, id);
+  }
+
+  /**
+   * Packs an Entity ID with the wrapper prescribed by its declared scalar type.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The ID value to pack.
+   * @returns The packed ID, or nothing when the value does not match the type.
+   */
+  static #packScalarId(scalar: ScalarType, id: unknown): Any | undefined {
+    if (scalar === ScalarType.STRING && typeof id === "string")
       return AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: id }));
-    if (typeof id === "boolean")
+    if (scalar === ScalarType.BOOL && typeof id === "boolean")
       return AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: id }));
-    if (typeof id === "number")
+    if (scalar === ScalarType.BYTES && id instanceof Uint8Array)
+      return AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: id }));
+    if (typeof id === "number") return SubscriptionObservers.#packNumberId(scalar, id);
+    if (typeof id === "bigint") return SubscriptionObservers.#packBigIntId(scalar, id);
+    return undefined;
+  }
+
+  /**
+   * Packs a 32-bit or floating-point Entity ID with its declared scalar wrapper.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The numeric ID value.
+   * @returns The packed ID, or nothing when this is not a numeric scalar type.
+   */
+  static #packNumberId(scalar: ScalarType, id: number): Any | undefined {
+    if (scalar === ScalarType.DOUBLE)
       return AnyPacker.pack(DoubleValueSchema, create(DoubleValueSchema, { value: id }));
-    return typeof id === "bigint"
-      ? AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }))
-      : undefined;
+    if (scalar === ScalarType.FLOAT)
+      return AnyPacker.pack(FloatValueSchema, create(FloatValueSchema, { value: id }));
+    if (scalar === ScalarType.UINT32 || scalar === ScalarType.FIXED32)
+      return AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: id }));
+    if (
+      scalar === ScalarType.INT32 ||
+      scalar === ScalarType.SINT32 ||
+      scalar === ScalarType.SFIXED32
+    )
+      return AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: id }));
+    return undefined;
+  }
+
+  /**
+   * Packs a 64-bit Entity ID with its declared signedness.
+   *
+   * @param scalar The declared ID scalar type.
+   * @param id The 64-bit ID value.
+   * @returns The packed ID, or nothing when this is not a 64-bit scalar type.
+   */
+  static #packBigIntId(scalar: ScalarType, id: bigint): Any | undefined {
+    if (scalar === ScalarType.UINT64 || scalar === ScalarType.FIXED64)
+      return AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: id }));
+    if (
+      scalar === ScalarType.INT64 ||
+      scalar === ScalarType.SINT64 ||
+      scalar === ScalarType.SFIXED64
+    )
+      return AnyPacker.pack(Int64ValueSchema, create(Int64ValueSchema, { value: id }));
+    return undefined;
   }
 
   /**

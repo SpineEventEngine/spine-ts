@@ -554,6 +554,8 @@ const contextIntegrations = new WeakMap<
   BoundedContext,
   { readonly broker: IntegrationBroker; ready?: Promise<void> }
 >();
+const contextStateInterests = new WeakMap<BoundedContext, readonly string[]>();
+const contextDeclaredStateTypes = new WeakMap<BoundedContext, readonly string[]>();
 const systemEventPosters = new WeakMap<BoundedContext, (event: Event) => Promise<void>>();
 
 const builderAssemblies = new WeakMap<
@@ -729,6 +731,20 @@ interface BoundedContextAccess {
   stateTypes(builder: BoundedContextBuilder): readonly string[];
 
   /**
+   * Lists typed Entity state updates requested from other Bounded Contexts.
+   * @param context Assembled receiving Bounded Context.
+   * @returns State type URLs that need an integration source.
+   */
+  externalStateTypes(context: BoundedContext): readonly string[];
+
+  /**
+   * Lists every locally declared typed state subscription, including local-only receptors.
+   * @param context Assembled receiving Bounded Context.
+   * @returns State type URLs that need visibility validation if served locally.
+   */
+  declaredStateTypes(context: BoundedContext): readonly string[];
+
+  /**
    * Subscribes to a public event type on a built context.
    *
    * @param context Built context to observe.
@@ -798,6 +814,14 @@ interface BoundedContextAccess {
    * @returns Configured storage factory.
    */
   storageFactory(context: BoundedContext): StorageFactory;
+
+  /**
+   * Finds a generated Event payload schema registered on a built Bounded Context's domain bus.
+   * @param context Bounded Context exposing the Event.
+   * @param typeUrl Event payload type URL.
+   * @returns Registered payload schema, when available.
+   */
+  eventSchema(context: BoundedContext, typeUrl: string): MessageSchema | undefined;
 
   /**
    * Returns the context's Stand subscription registry.
@@ -2262,6 +2286,20 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
   },
 
   /**
+   * Reads typed state subscriptions after the broker is attached.
+   */
+  externalStateTypes(context: BoundedContext): readonly string[] {
+    return contextStateInterests.get(context) ?? [];
+  },
+
+  /**
+   * Reads all typed state declarations after the broker is attached.
+   */
+  declaredStateTypes(context: BoundedContext): readonly string[] {
+    return contextDeclaredStateTypes.get(context) ?? [];
+  },
+
+  /**
    * Attaches a subscriber to the context domain EventBus for the requested event type.
    */
   subscribeToEvent(
@@ -2341,6 +2379,16 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
     }
 
     return storageFactory;
+  },
+
+  /**
+   * Reads one registered domain Event schema without exposing the EventBus.
+   */
+  eventSchema(context: BoundedContext, typeUrl: string): MessageSchema | undefined {
+    const buses = contextEventBuses.get(context);
+    if (buses === undefined)
+      throw new TypeError("Event schema access requires a built Bounded Context instance.");
+    return eventBusAccess.schema(buses[0], typeUrl);
   },
 
   /**
@@ -3033,7 +3081,7 @@ export class BoundedContextBuilder {
   }
 
   /**
-   * Registers external Event routes after Bounded Context construction.
+   * Registers cross-Bounded-Context Event and state routes after construction.
    *
    * @param context Completed Bounded Context.
    * @param buses Signal buses and System metadata.
@@ -3047,15 +3095,27 @@ export class BoundedContextBuilder {
     dispatchers: ContextBuildDispatchers,
     standaloneEvent: EventDispatcher | undefined,
   ): void {
+    const standaloneState = buses.standaloneRuntime?.stateDispatcher();
     ContextParts.attachIntegration(
       context,
       environment,
       buses.eventBus,
+      buses.systemEventBus,
       buses.systemSpec,
       ContextParts.externalEventSchemas([
         ...dispatchers.domain,
+        ...dispatchers.system,
         ...(standaloneEvent === undefined ? [] : [standaloneEvent]),
+        ...(standaloneState === undefined ? [] : [standaloneState]),
       ]),
+      ContextParts.stateUpdateSchemas([
+        ...dispatchers.system,
+        ...(standaloneState === undefined ? [] : [standaloneState]),
+      ]),
+      [
+        ...ContextParts.localStateUpdateSchemas(dispatchers.system),
+        ...(buses.standaloneRuntime?.stateSubscriptionSchemas() ?? []),
+      ],
     );
   }
 
@@ -3993,7 +4053,7 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Collects external event schemas by type URL.
+   * Collects Event schemas accepted from other Bounded Contexts by type URL.
    *
    * @param dispatchers Dispatchers to inspect.
    * @returns Unique frozen schemas.
@@ -4001,10 +4061,47 @@ const ContextParts = Object.freeze({
   externalEventSchemas(dispatchers: Iterable<EventDispatcher>): readonly MessageSchema[] {
     const schemas = new Map<string, MessageSchema>();
     for (const dispatcher of dispatchers) {
-      for (const schema of dispatcher.externalEventSchemas?.() ?? []) {
+      for (const schema of dispatcher.takesEventsOfOtherContexts?.() === false
+        ? []
+        : (dispatcher.externalEventSchemas?.() ?? dispatcher.messageSchemas())) {
+        if (
+          schema.typeName === "spine.system.server.EntityStateChanged" &&
+          (dispatcher.stateSchemas?.().length ?? 0) > 0
+        )
+          continue;
         schemas.set(TypeUrls.derive(schema), schema);
       }
     }
+    return Object.freeze([...schemas.values()]);
+  },
+
+  /**
+   * Collects Entity state schemas accepted by System Event dispatchers.
+   *
+   * @param dispatchers System Event dispatchers to inspect.
+   * @returns Unique subscribed Entity state schemas.
+   */
+  stateUpdateSchemas(dispatchers: Iterable<EventDispatcher>): readonly MessageSchema[] {
+    const schemas = new Map<string, MessageSchema>();
+    for (const dispatcher of dispatchers) {
+      if (dispatcher.takesEventsOfOtherContexts?.() === false) continue;
+      for (const schema of dispatcher.stateSchemas?.() ?? [])
+        schemas.set(TypeUrls.derive(schema), schema);
+    }
+    return Object.freeze([...schemas.values()]);
+  },
+
+  /**
+   * Lists typed state declarations on System dispatchers regardless of remote intake.
+   *
+   * @param dispatchers System Event dispatchers to inspect.
+   * @returns Unique schemas that need source visibility validation.
+   */
+  localStateUpdateSchemas(dispatchers: Iterable<EventDispatcher>): readonly MessageSchema[] {
+    const schemas = new Map<string, MessageSchema>();
+    for (const dispatcher of dispatchers)
+      for (const schema of dispatcher.stateSchemas?.() ?? [])
+        schemas.set(TypeUrls.derive(schema), schema);
     return Object.freeze([...schemas.values()]);
   },
 
@@ -4014,32 +4111,92 @@ const ContextParts = Object.freeze({
    * @param context Context receiving integration.
    * @param environment Supplies shared transport and schema facilities.
    * @param eventBus Event bus supplied to broker.
+   * @param systemEventBus System Event bus receiving imported state updates.
    * @param systemSpec Paired System specification.
    * @param externalEventSchemas Schemas accepted from outside.
+   * @param stateUpdateSchemas Entity state schemas accepted from outside.
+   * @param localStateSchemas Every declared typed state schema, including local-only subscriptions.
    */
   attachIntegration(
     context: BoundedContext,
     environment: ServerEnvironment,
     eventBus: EventBus,
+    systemEventBus: EventBus,
     systemSpec: ContextSpecSnapshot,
     externalEventSchemas: Iterable<MessageSchema>,
+    stateUpdateSchemas: Iterable<MessageSchema>,
+    localStateSchemas: Iterable<MessageSchema>,
   ): void {
+    const stateSchemas = [...stateUpdateSchemas];
+    contextStateInterests.set(
+      context,
+      Object.freeze(stateSchemas.map((schema) => TypeUrls.derive(schema))),
+    );
+    contextDeclaredStateTypes.set(
+      context,
+      Object.freeze([...new Set([...localStateSchemas].map((schema) => TypeUrls.derive(schema)))]),
+    );
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: context.name.value }),
       pairedContextName: create(BoundedContextNameSchema, { value: systemSpec.name.value }),
       transportFactory: environment.integrationChannelFactory,
       logger: serverEnvironmentAccess.loggerFor(environment),
       eventBus,
+      systemEventBus,
       externalEventSchemas,
-      postImported: async (event) => {
-        const imported = clone(EventSchema, event);
-        if (imported.context === undefined) throw new Error("Imported event requires context.");
-        ContextParts.validateImportedTenant(context, imported);
-        imported.context.external = true;
-        await eventBus.post(imported);
-      },
+      stateUpdateSchemas: stateSchemas,
+      providedStateTypeUrls: ContextParts.publishedStateTypes(context),
+      acceptImported: (event) => ContextParts.acceptImportedTenant(context, event),
+      postImported: (event) => ContextParts.postImportedEvent(context, eventBus, event),
+      postImportedState: (event) => ContextParts.postImportedEvent(context, systemEventBus, event),
     });
     contextIntegrations.set(context, { broker });
+  },
+
+  /**
+   * Lists Entity state types eligible for typed integration publication.
+   *
+   * @param context Source Bounded Context.
+   * @returns State type URLs with subscription visibility.
+   */
+  publishedStateTypes(context: BoundedContext): readonly string[] {
+    return context
+      .registeredRepositories()
+      .filter(
+        (repository) =>
+          repository.metadata.visibility === "subscribe" ||
+          repository.metadata.visibility === "full",
+      )
+      .map((repository) => TypeUrls.derive(repository.stateSchema));
+  },
+
+  /**
+   * Validates and dispatches an external Event through a Bounded Context bus.
+   *
+   * @param context Receiving Bounded Context.
+   * @param bus Domain or System Event bus.
+   * @param event External Event envelope.
+   * @returns Completion after local dispatch.
+   */
+  async postImportedEvent(context: BoundedContext, bus: EventBus, event: Event): Promise<void> {
+    const imported = clone(EventSchema, event);
+    if (imported.context === undefined)
+      throw new Error("External Event requires an Event context.");
+    ContextParts.validateImportedTenant(context, imported);
+    imported.context.external = true;
+    await eventBusAccess.postFollowUp(bus, imported);
+  },
+
+  /**
+   * Checks whether an external Event can match this Bounded Context's tenant mode.
+   *
+   * @param context Receiving Bounded Context.
+   * @param event Decoded external Event.
+   * @returns Whether local admission can validate this Event.
+   */
+  acceptImportedTenant(context: BoundedContext, event: Event): boolean {
+    const tenantId = ContextParts.readCatchUpTenant(event);
+    return context.isMultitenant ? tenantId !== undefined : tenantId === undefined;
   },
 
   /**
@@ -4560,6 +4717,8 @@ const ContextParts = Object.freeze({
     contextPreparations.delete(context);
     applicationPreparations.delete(context);
     contextIntegrations.delete(context);
+    contextStateInterests.delete(context);
+    contextDeclaredStateTypes.delete(context);
     eventSubscribers.delete(context);
     systemEventPosters.delete(context);
   },

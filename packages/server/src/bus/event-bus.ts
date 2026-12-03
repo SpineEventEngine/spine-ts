@@ -13,7 +13,7 @@
  */
 
 import { clone, create, equals } from "@bufbuild/protobuf";
-import { AnyPacker, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes, Validate, type MessageSchema } from "@spine-event-engine/core";
 import { EventContextSchema, EventSchema, type Event } from "@spine-event-engine/proto";
 import * as AgentInteraction from "@spine-event-engine/proto/agent";
 import type { EventStore } from "@spine-event-engine/storage";
@@ -29,6 +29,7 @@ import type { ServerEnvironment } from "../server/server-environment.js";
 import { EventDispatcherRegistry } from "./event-dispatcher-registry.js";
 import type { EventDispatcher } from "./event-dispatcher.js";
 import { emitServerError } from "../server/server-log.js";
+import { DomainEventSchemas } from "../context/domain-event-schema.js";
 
 const storedDispatchers = new WeakMap<EventBus, (event: Event) => Promise<void>>();
 const eventBusRuntimes = new WeakMap<EventBus, SingleProcessServerRuntime>();
@@ -53,6 +54,14 @@ const eventSchemaLists = new WeakMap<EventBus, () => readonly MessageSchema[]>()
 const eventSchemaRegistrars = new WeakMap<EventBus, (schemas: Iterable<MessageSchema>) => void>();
 const dispatcherUnregistrars = new WeakMap<EventBus, (dispatcher: EventDispatcher) => void>();
 const eventSchemaFinders = new WeakMap<EventBus, (typeUrl: string) => MessageSchema | undefined>();
+const registeredEventSchemaFinders = new WeakMap<
+  EventBus,
+  (typeUrl: string) => MessageSchema | undefined
+>();
+const eventSchemaFallbacks = new WeakMap<
+  EventBus,
+  (typeUrl: string) => MessageSchema | undefined
+>();
 const eventBusCloseStarters = new WeakMap<EventBus, () => void>();
 const eventBusDrainers = new WeakMap<EventBus, () => Promise<void>>();
 const eventBusCloseFinishers = new WeakMap<EventBus, () => Promise<void>>();
@@ -210,6 +219,14 @@ interface EventBusAccess {
   schema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined;
 
   /**
+   * Finds an Event payload schema explicitly registered on this bus.
+   * @param eventBus Target bus.
+   * @param typeUrl Event payload type URL.
+   * @returns Registered schema, excluding catalog lookup fallbacks.
+   */
+  registeredSchema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined;
+
+  /**
    * Stops external Event intake before graceful drain.
    * @param eventBus Target bus.
    */
@@ -313,7 +330,11 @@ export class EventBus {
     dispatcherUnregistrars.set(this, (dispatcher) => {
       this.#registry.unregister(dispatcher);
     });
-    eventSchemaFinders.set(this, (typeUrl) => this.#registry.schema(typeUrl));
+    eventSchemaFinders.set(
+      this,
+      (typeUrl) => this.#registry.schema(typeUrl) ?? eventSchemaFallbacks.get(this)?.(typeUrl),
+    );
+    registeredEventSchemaFinders.set(this, (typeUrl) => this.#registry.schema(typeUrl));
     this.#registerCloseHooks();
 
     for (const dispatcher of dispatchers) {
@@ -567,7 +588,7 @@ export class EventBus {
     ) {
       throw new Error("EventBus requires a non-default event.context.");
     }
-    const schema = this.#registry.schema(typeUrl);
+    const schema = eventSchemaFinders.get(this)?.(typeUrl);
 
     if (schema === undefined) {
       throw new Error(`No event schema registered for "${typeUrl}".`);
@@ -876,6 +897,16 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
     if (runtime === undefined)
       throw new TypeError("Framework binding requires an EventBus instance.");
     runtimeAccess.bindFrameworkEnvironment(runtime, environment);
+    if ((eventBusRoles.get(eventBus) ?? "domain") === "domain") {
+      eventSchemaFallbacks.set(eventBus, (typeUrl) => {
+        const schema = KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
+        return schema !== undefined &&
+          DomainEventSchemas.isVisible(schema) &&
+          !isSystemEventSchema(schema)
+          ? schema
+          : undefined;
+      });
+    }
   },
 
   /**
@@ -1042,6 +1073,15 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
    */
   schema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined {
     const schema = eventSchemaFinders.get(eventBus);
+    if (schema === undefined) throw new TypeError("Event schema requires an EventBus.");
+    return schema(typeUrl);
+  },
+
+  /**
+   * Looks up a payload schema explicitly registered on this EventBus.
+   */
+  registeredSchema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined {
+    const schema = registeredEventSchemaFinders.get(eventBus);
     if (schema === undefined) throw new TypeError("Event schema requires an EventBus.");
     return schema(typeUrl);
   },

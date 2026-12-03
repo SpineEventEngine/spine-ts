@@ -29,7 +29,10 @@ const target = create(TargetSchema, {
   criterion: { case: "includeAll", value: true },
 });
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });
-const topic = create(TopicSchema, { id: create(TopicIdSchema, { value: "messages" }), target });
+const topic = create(TopicSchema, {
+  id: create(TopicIdSchema, { value: "messages" }),
+  target: [target],
+});
 
 function TaskUpdates() {
   const observation = useEntitySubscription(topic, () => query, []);

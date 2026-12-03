@@ -32,7 +32,7 @@ import {
   SubscriptionGateway,
 } from "@spine-event-engine/auth";
 import type { RequestCredential, SessionResolver } from "@spine-event-engine/auth";
-import { AnyPacker, spineCoreRegistry, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { AuthenticationService, ResolveContextRequestSchema } from "@spine-event-engine/proto/auth";
@@ -826,7 +826,6 @@ describe("Server", () => {
       {
         storageFactory: new InMemoryStorageFactory(),
         integrationChannelFactory: new InMemoryTransportFactory(),
-        typeRegistry: spineCoreRegistry,
       },
       EnvironmentType.Production,
     );
@@ -873,19 +872,6 @@ describe("Server", () => {
     }
 
     expect(resourceClosed).toBe(false);
-  });
-
-  it("requires a registry before admitting a production standalone gateway", () => {
-    expect(() => {
-      BrowserServer.requireDurableBindings(
-        {
-          ...browserGateway(),
-          backend: { baseUrl: "https://backend.example.test" },
-          bindings: { durable: true, namespace: "gateway" },
-        } as unknown as BrowserServerOptions,
-        true,
-      );
-    }).toThrow("type registry");
   });
 
   it("keeps standalone browser hosting separate from local resource ownership", async () => {
@@ -945,7 +931,7 @@ describe("Server", () => {
         {
           ...browserGateway(),
           backend: { baseUrl: "https://backend.example.test" },
-          registry: new TypeRegistry(),
+
           bindings: { durable: true, namespace: " " },
         } as unknown as BrowserServerOptions,
         true,
@@ -1056,7 +1042,6 @@ describe("Server", () => {
     const options = {
       ...publicBrowserGateway(),
       backend: { baseUrl: "http://127.0.0.1:65534" },
-      registry: spineCoreRegistry,
       host: "127.0.0.1",
       port: 0,
       readMaxBytes: 1_048_576,
@@ -1406,7 +1391,16 @@ describe("Server", () => {
           .catch(() => undefined);
         const subscriptions = createClient(SubscriptionService, transport);
         const subscription = await subscriptions.subscribe(
-          create(TopicSchema, { context: create(ActorContextSchema, { actor }) }),
+          create(TopicSchema, {
+            id: { value: "project-view" },
+            context: { actor },
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: { case: "includeAll", value: true },
+              },
+            ],
+          }),
           { headers },
         );
         // This raw path probe returns an empty backend stream; the protocol ACK is covered below.
@@ -1546,7 +1540,16 @@ describe("Server", () => {
       let stage = "subscribe";
       try {
         const subscription = await client.subscribe(
-          create(TopicSchema, { context: create(ActorContextSchema, { actor }) }),
+          create(TopicSchema, {
+            id: { value: "project-view" },
+            context: { actor },
+            target: [
+              {
+                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                criterion: { case: "includeAll", value: true },
+              },
+            ],
+          }),
           { headers },
         );
         stage = "activate";
@@ -3715,11 +3718,10 @@ describe("Server", () => {
     }
   });
 
-  it("accepts an application type registry for browser request decoding", async () => {
+  it("opens a browser listener with automatic schema lookup", async () => {
     const server = await openCombined(new Server(), {
       port: 0,
       ...browserGateway(),
-      registry: new TypeRegistry([TenantIdSchema]),
     });
     try {
       expect(server.port).toBeGreaterThan(0);
@@ -4250,7 +4252,6 @@ describe("Server", () => {
       ...browserGateway(),
       backend: { baseUrl: "https://backend.example.test" },
       bindings,
-      registry: spineCoreRegistry,
     };
 
     expect(() => {

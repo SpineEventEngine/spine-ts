@@ -15,36 +15,74 @@ syntax = "proto3";
 
 package repository_routing;
 
+import "google/protobuf/any.proto";
 import "repository-routing/project_identifiers.proto";
 
+// Event recording a project created with a textual ID.
 message ProjectCreated {
+  // Identifies the project.
   string id = 1;
+
+  // Names the project.
   string name = 2;
+
+  // Sets the project's priority.
   int32 priority = 3;
 }
 
+// Event recording the registration of a project.
 message ProjectRegistered {
+  // Identifies the registered project.
   string id = 1;
+
+  // Names the registered project.
   string name = 2;
+
+  // Sets the registered project's priority.
   int32 priority = 3;
 }
 
+// Event recording the creation of a project with a numeric ID.
 message NumberedProjectCreated {
+  // Identifies the numbered project.
   int32 id = 1;
+
+  // Names the numbered project.
   string name = 2;
 }
 
+// Event changing a Projection selected by a polymorphic identifier.
+message PolymorphicProjectChanged {
+  // Identifies the project by its packed domain identifier.
+  google.protobuf.Any id = 1;
+
+  // Names the project after the change.
+  string name = 2;
+}
+
+// Event recording a scheduled project workflow.
 message ProjectWorkflowScheduled {
+  // Identifies the workflow.
   int64 id = 1;
+
+  // Names the workflow queue.
   string queue = 2;
 }
 
+// Event recording a sequenced project overview.
 message SequencedProjectOverviewCreated {
+  // Identifies the sequence for the project overview.
   ProjectSequenceId id = 1;
+
+  // Names the project overview.
   string name = 2;
 }
 
+// Event recording a new project milestone.
 message ProjectMilestoneAdded {
+  // Identifies the milestone.
   ProjectMilestoneId id = 1;
+
+  // Names the milestone.
   string name = 2;
 }

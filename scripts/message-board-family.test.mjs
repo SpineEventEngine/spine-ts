@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { handlerOnlyTargets } from "./proto-workflow.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 
@@ -16,7 +17,6 @@ describe("MessageBoard family workspace migration", () => {
     const references = JSON.parse(readFileSync(join(root, "tsconfig.json"), "utf8")).references;
     const vitestConfig = readFileSync(join(root, "vitest.config.ts"), "utf8");
     const eslintConfig = readFileSync(join(root, "eslint.config.mjs"), "utf8");
-    const protoWorkflow = readFileSync(join(root, "scripts/proto-workflow.mjs"), "utf8");
     const eslintTypeScript = readFileSync(join(root, "tsconfig.eslint.json"), "utf8");
     const browserHarness = readFileSync(
       join(root, "examples/message-board/web/test/interop/harness.mjs"),
@@ -41,13 +41,10 @@ describe("MessageBoard family workspace migration", () => {
     expect(eslintTypeScript).toContain('"examples/*/*/src/**/*.ts"');
     expect(eslintTypeScript).toContain('"examples/*/*/test/**/*.ts"');
     expect(eslintConfig).toContain('"examples/*/*/generated/**"');
-    expect(protoWorkflow).toContain('join(root, "examples/message-board/app")');
-    expect(protoWorkflow).toContain(
-      'join(root, "examples/message-board/app/src/model-registry.ts")',
+    expect(handlerOnlyTargets.map((target) => target.packagePath)).toContain(
+      "examples/message-board/app",
     );
-    expect(protoWorkflow).not.toContain(
-      'join(root, "examples/message-board/src/model-registry.ts")',
-    );
+    expect(existsSync(join(root, "examples/message-board/app/src/model-registry.ts"))).toBe(false);
     expect(browserHarness).toContain('from "../../../../../interop/envoy/render.mjs"');
     expect(browserTypeScript).toContain('"extends": "../../../../../tsconfig.base.json"');
     expect(interopBrowserTypeScript).toContain('"extends": "../../../../../../tsconfig.base.json"');

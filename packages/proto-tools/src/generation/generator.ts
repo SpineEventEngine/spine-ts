@@ -44,6 +44,7 @@ import { ManifestFile, type ManifestFileOperations } from "../io/atomic-manifest
 import { generatedSource, normalizeGeneratedTree } from "./generated-source-policy.js";
 import { assertSourceViewCurrent, modelSourceView, writeViewRecord } from "./source-view.js";
 import type { ModelSourceView } from "./source-view.js";
+import { StandaloneModelFreshness } from "./standalone-model-freshness.js";
 
 /**
  * Prepared paths, graph, and operations shared by one model generation run.
@@ -534,8 +535,13 @@ const protoGeneration = Object.freeze({
    *
    * @param packageRoot The root of the model package to generate.
    * @param operations Optional bounded filesystem and process seams for tests.
+   * @param freshness Optional package-internal standalone cache policy.
    */
-  generate(packageRoot: string, operations: GenerationOperations = {}): void {
+  generate(
+    packageRoot: string,
+    operations: GenerationOperations = {},
+    freshness?: StandaloneModelFreshness,
+  ): void {
     const config = ProtoConfig.read(packageRoot);
     if (config.mode !== "model")
       ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
@@ -546,7 +552,10 @@ const protoGeneration = Object.freeze({
     );
     let primaryError: unknown;
     try {
-      protoGeneration.generateUnlocked(packageRoot, config, operations);
+      if (!freshness?.isCurrent()) {
+        protoGeneration.generateUnlocked(packageRoot, config, operations);
+        freshness?.record();
+      }
     } catch (error) {
       primaryError = error;
     }
@@ -689,6 +698,7 @@ const protoGeneration = Object.freeze({
       manifest = ProtoManifest.create(packageRoot, undefined, generationId);
       protoGeneration.writeGenerationMarker(output, generationId);
     }
+    protoGeneration.preserveHandlerOutputs(target, output);
     assertSourceViewCurrent(sourceView);
     if (operations.livePackageRoot !== undefined) writeViewRecord(packageRoot, sourceView);
     protoGeneration.publish(
@@ -699,6 +709,30 @@ const protoGeneration = Object.freeze({
       operations.rename,
       operations.manifestOperations,
     );
+  },
+
+  /**
+   * Copies handler output into the staged model tree before replacing the shared directory.
+   *
+   * @param target Published generated directory.
+   * @param output Staged generated directory.
+   */
+  preserveHandlerOutputs(target: string, output: string): void {
+    const bootstrap = join(target, "spine-bootstrap.ts");
+    if (!existsSync(bootstrap)) return;
+    for (const name of [
+      "spine-bootstrap.ts",
+      "spine-metadata.ts",
+      "spine-dependencies.d.ts",
+      "spine-dependencies.js",
+      "spine-dependencies.json",
+    ]) {
+      const source = join(target, name);
+      if (!existsSync(source)) continue;
+      if (!lstatSync(source).isFile())
+        throw new Error(`spine-proto: unsafe handler output ${source}`);
+      copyFileSync(source, join(output, name));
+    }
   },
 
   /**
@@ -837,17 +871,33 @@ const protoGeneration = Object.freeze({
     const config = ProtoConfig.read(packageRoot);
     if (config.mode !== "application")
       ProtoGenerationErrors.fail(packageRoot, "compose requires application mode");
+    if (config.registryOutput === undefined)
+      ProtoGenerationErrors.fail(packageRoot, "compose requires registryOutput");
     protoGeneration.assertStartupSideEffects(
       packageRoot,
       protoGeneration.runtimeOutput(packageRoot, config.registryOutput),
     );
-    const imports = ModelGraph.resolve(packageRoot, config.modelPackages)
-      .models.filter((model) => config.modelPackages.includes(model.name))
+    const source = protoGeneration.renderComposition(packageRoot, config.modelPackages);
+    const target = join(packageRoot, config.registryOutput);
+    mkdirSync(dirname(target), { recursive: true });
+    ManifestFile.writeAtomically(target, source, operations.registryOperations);
+  },
+
+  /**
+   * Renders an explicit model registry from directly declared model packages.
+   *
+   * @param packageRoot Application package directory.
+   * @param modelPackages Direct model package names.
+   * @returns Generated registry source.
+   */
+  renderComposition(packageRoot: string, modelPackages: readonly string[]): string {
+    const imports = ModelGraph.resolve(packageRoot, modelPackages)
+      .models.filter((model) => modelPackages.includes(model.name))
       .slice()
       .sort((left, right) => left.name.localeCompare(right.name));
     const aliases = imports.map((_, index) => `model${String(index)}`);
     const sources = imports.flatMap((model) => ProtoManifest.read(model.root).protoFiles);
-    const source = generatedSource(
+    return generatedSource(
       [
         'import { TypeRegistry } from "@spine-event-engine/core";',
         ...imports.map(
@@ -863,9 +913,6 @@ const protoGeneration = Object.freeze({
       ].join("\n"),
       sources,
     );
-    const target = join(packageRoot, config.registryOutput);
-    mkdirSync(dirname(target), { recursive: true });
-    ManifestFile.writeAtomically(target, source, operations.registryOperations);
   },
 
   /**
@@ -1326,13 +1373,8 @@ const protoGeneration = Object.freeze({
     generated: readonly { alias: string; path: string }[],
     dependencies: readonly { name: string; moduleExport: string; alias: string }[],
   ): string[] {
-    const inventoryImport =
-      packageName === "@spine-event-engine/proto"
-        ? "../src/codegen/proto-module-inventory.js"
-        : "@spine-event-engine/proto/codegen";
     return [
       'import type { ProtoModule } from "@spine-event-engine/proto";',
-      `import { registerProtoModule } from ${JSON.stringify(inventoryImport)};`,
       'import type { Message } from "@bufbuild/protobuf";',
       'import type { GenMessage } from "@bufbuild/protobuf/codegenv2";',
       ...generated.map(({ alias, path }) => `import * as ${alias} from ${JSON.stringify(path)};`),
@@ -1343,11 +1385,11 @@ const protoGeneration = Object.freeze({
       "",
       ...protoGeneration.schemaDeclaration(generated),
       `/** All Protobuf message schemas owned by \`${packageName}\`. */`,
-      `export const ${exportName}: ProtoModule = registerProtoModule(Object.freeze({`,
+      `export const ${exportName}: ProtoModule = Object.freeze({`,
       `  name: ${JSON.stringify(packageName)},`,
       "  schemas,",
       `  dependencies: Object.freeze([${dependencies.map(({ alias }) => alias).join(", ")}]),`,
-      "}));",
+      "});",
       "",
     ];
   },
@@ -1539,3 +1581,25 @@ export const ProtoGeneration: Readonly<{
     protoGeneration.generate(packageRoot, operations);
   },
 });
+
+/**
+ * Builds a standalone model with package-local freshness checks.
+ */
+export const StandaloneModelGeneration: Readonly<{ generate(packageRoot: string): void }> =
+  Object.freeze({
+    /**
+     * Builds a standalone model only when its generation inputs or output changed.
+     *
+     * @param packageRoot Root of the configured model package.
+     */
+    generate(packageRoot: string): void {
+      const config = ProtoConfig.read(packageRoot);
+      if (config.mode !== "model")
+        ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
+      protoGeneration.assertStartupSideEffects(
+        packageRoot,
+        `dist/${config.exportRoot}/proto-module.js`,
+      );
+      protoGeneration.generate(packageRoot, {}, new StandaloneModelFreshness(packageRoot, config));
+    },
+  });

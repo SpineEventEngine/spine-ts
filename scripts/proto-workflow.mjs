@@ -1703,55 +1703,6 @@ export function cleanupStagedTargets(stagedTargets) {
 }
 
 /**
- * Composes the Message Board model registry in isolation and stages the resulting source file for publication.
- *
- * @param root Repository root containing the Message Board application and Proto Tools.
- * @param options Composition and bootstrap seams; `retainBootstrap` delays bootstrap cleanup.
- * @returns Staged registry paths, undefined when the application lacks composition metadata, or throws after cleanup.
- */
-export function stageMessageBoardRegistry(root, options = {}) {
-  const liveRoot = join(root, "examples/message-board/app");
-  if (!existsSync(join(liveRoot, "spine-proto.json"))) return undefined;
-  const stageRoot = mkdtempSync(join(liveRoot, ".generated-"));
-  let fileStageRoot;
-  try {
-    cpSync(join(liveRoot, "package.json"), join(stageRoot, "package.json"), {
-      dereference: false,
-    });
-    cpSync(join(liveRoot, "spine-proto.json"), join(stageRoot, "spine-proto.json"), {
-      dereference: false,
-    });
-    const run = options.runCompositionCommand ?? runCommandIn;
-    const executable = protoToolsExecutable(
-      root,
-      options.runCompositionCommand,
-      options.runBootstrapCommand,
-    );
-    const status = run(
-      "MessageBoard model registry composition",
-      process.execPath,
-      [executable, "compose"],
-      stageRoot,
-    );
-    if (status !== 0) throw new Error("MessageBoard model registry composition failed");
-    const rendered = join(stageRoot, "src/model-registry.ts");
-    if (!existsSync(rendered)) throw new Error("Chat staged registry is missing");
-    const target = join(liveRoot, "src/model-registry.ts");
-    fileStageRoot = mkdtempSync(join(dirname(target), ".generated-"));
-    const staged = join(fileStageRoot, "model-registry.ts");
-    writeFileSync(staged, withCopyrightHeader(readFileSync(rendered, "utf8")));
-    rmSync(stageRoot, { recursive: true, force: true });
-    return { fileStageRoot, target, staged };
-  } catch (error) {
-    rmSync(stageRoot, { recursive: true, force: true });
-    if (fileStageRoot !== undefined) rmSync(fileStageRoot, { recursive: true, force: true });
-    throw error;
-  } finally {
-    if (options.retainBootstrap !== true) releaseProtoToolsBootstrap(root);
-  }
-}
-
-/**
  * Acquires a workflow lock, then stages, publishes, recovers, and cleans up all Proto outputs.
  *
  * @param options Workflow seams for locking, bootstrap, generation, and publication.
@@ -1773,7 +1724,6 @@ export function generateTargets(options = {}) {
   let status = 1;
   let primaryFailure = false;
   let staged;
-  let messageBoardRegistry;
   try {
     options.prepareBootstrap?.(root, options.runBootstrapCommand);
     recoverPublication(root, { ...defaultPublicationOperations, ...options.publicationOperations });
@@ -1787,10 +1737,6 @@ export function generateTargets(options = {}) {
         primaryFailure = true;
         status = staged.status;
       } else {
-        messageBoardRegistry = stageMessageBoardRegistry(root, {
-          ...options,
-          retainBootstrap: true,
-        });
         const spineTarget = staged.stagedTargets.find(
           (candidate) => candidate.target.displayPath === "packages/proto/generated",
         );
@@ -1823,18 +1769,6 @@ export function generateTargets(options = {}) {
             });
           }
         }
-        if (messageBoardRegistry !== undefined) {
-          publicationFiles.push({
-            target: messageBoardRegistry.target,
-            staged: messageBoardRegistry.staged,
-            backup: join(
-              dirname(messageBoardRegistry.target),
-              `.${basename(messageBoardRegistry.target)}.backup-${randomUUID()}`,
-            ),
-            hadPrevious: existsSync(messageBoardRegistry.target),
-            contents: readFileSync(messageBoardRegistry.staged, "utf8"),
-          });
-        }
         publishGeneratedTargets(staged.stagedTargets, root, {
           beforeJournal: () => revalidateModelSourceViews(staged.stagedTargets, options),
           operations: options.publicationOperations,
@@ -1846,10 +1780,6 @@ export function generateTargets(options = {}) {
     }
   } catch (error) {
     primaryFailure = true;
-    if (messageBoardRegistry !== undefined && !existsSync(publicationJournalPath(root))) {
-      rmSync(messageBoardRegistry.fileStageRoot, { recursive: true, force: true });
-      messageBoardRegistry = undefined;
-    }
     console.error(
       `Failed to publish generated output: ${
         error instanceof Error ? error.message : String(error)
@@ -1862,9 +1792,6 @@ export function generateTargets(options = {}) {
     } catch {
       primaryFailure = true;
       status = 1;
-    }
-    if (messageBoardRegistry !== undefined && !existsSync(publicationJournalPath(root))) {
-      rmSync(messageBoardRegistry.fileStageRoot, { recursive: true, force: true });
     }
     try {
       releaseWorkflowLock(lock);

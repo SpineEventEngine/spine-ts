@@ -23,22 +23,22 @@ it("recognizes only a canonical server manifest across packed and symlinked decl
   const root = mkdtempSync(join(tmpdir(), "spine-package-identity-"));
   try {
     const server = join(root, "server");
-    const packed = join(server, "dist/handler/external.d.ts");
+    const packed = join(server, "dist/handler/handler-decorators.d.ts");
     mkdirSync(join(server, "dist/handler"), { recursive: true });
     writeFileSync(join(server, "package.json"), '{"name":"@spine-event-engine/server"}');
-    writeFileSync(packed, "export type External<T> = T;\n");
+    writeFileSync(packed, "export {};\n");
     expect(PackageIdentity.nameFor(packed)).toBe("@spine-event-engine/server");
     const installed = join(root, "node_modules/@spine-event-engine/server");
     mkdirSync(join(root, "node_modules/@spine-event-engine"), { recursive: true });
     symlinkSync(server, installed, "dir");
-    expect(PackageIdentity.nameFor(join(installed, "dist/handler/external.d.ts"))).toBe(
+    expect(PackageIdentity.nameFor(join(installed, "dist/handler/handler-decorators.d.ts"))).toBe(
       "@spine-event-engine/server",
     );
     const counterfeit = join(root, "counterfeit");
     mkdirSync(join(counterfeit, "dist/handler"), { recursive: true });
     writeFileSync(join(counterfeit, "package.json"), '{"name":42}');
     expect(
-      PackageIdentity.nameFor(join(counterfeit, "dist/handler/external.d.ts")),
+      PackageIdentity.nameFor(join(counterfeit, "dist/handler/handler-decorators.d.ts")),
     ).toBeUndefined();
   } finally {
     rmSync(root, { recursive: true, force: true });

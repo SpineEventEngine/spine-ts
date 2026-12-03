@@ -13,15 +13,9 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { Int32ValueSchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { access } from "node:fs/promises";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import {
   InboxMessageSchema,
   ShardSessionRecordSchema,
@@ -119,7 +113,6 @@ describe("direct durable record provider selection", () => {
       end: vi.fn(() => Promise.resolve()),
     } as never);
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([StringValueSchema, Int32ValueSchema]));
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: "mysql://db.example/direct-records" })
       .setStringifierRegistry(stringifiers)

@@ -14,12 +14,11 @@
 
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import "../test-fixtures/generated/proto-module.js";
 import { ProjectCriteriaSchema } from "../test-fixtures/generated/criteria_types_pb.js";
 import { FindProjectsSchema } from "../test-fixtures/generated/project_types_pb.js";
 import { AnyPacker, Validate } from "../src/index.js";
 
-describe("registered module validation", () => {
+describe("catalog validation", () => {
   it("validates an annotated application Any without a caller-supplied registry", () => {
     const query = create(FindProjectsSchema, {
       criteria: AnyPacker.pack(ProjectCriteriaSchema, create(ProjectCriteriaSchema)),

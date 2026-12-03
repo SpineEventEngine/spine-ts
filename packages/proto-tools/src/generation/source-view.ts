@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
+import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
 
 const maximumSourceViewDepth = 32;
 const maximumSourceViewEntries = 10_000;
@@ -41,6 +42,8 @@ const nonRegularInputDiagnostic = "spine-proto: source view contains non-regular
  */
 export const SourceViewInputs: Readonly<{
   read(path: string): Buffer;
+
+  configFiles(packageRoot: string): readonly string[];
 }> = Object.freeze({
   // prettier-ignore
 
@@ -66,6 +69,16 @@ export const SourceViewInputs: Readonly<{
     } finally {
       if (descriptor !== undefined) closeSync(descriptor);
     }
+  },
+
+  /**
+   * Lists the resolved TypeScript configuration chain used by model source discovery.
+   *
+   * @param packageRoot Model package root.
+   * @returns The package configuration and every inherited configuration file.
+   */
+  configFiles(packageRoot: string): readonly string[] {
+    return projectConfig(packageRoot)?.configFiles ?? [];
   },
 });
 
@@ -224,7 +237,7 @@ interface SourceInventory {
 function sourceInventory(root: string, generated: string): SourceInventory {
   const generatedDirectory = dirname(generated);
   const generatedName = basename(generated);
-  const excluded = [generated, "dist"];
+  const excluded = [generated, "dist", ApplicationGeneratedPaths.root(root)];
   const siblingStage = join(generatedDirectory, `.${generatedName}.stage-`);
   const siblingRootTransaction = join(generatedDirectory, `.${generatedName}-`);
   const siblingBackup = join(generatedDirectory, `.${generatedName}.`);

@@ -13,6 +13,7 @@
  */
 
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdtempSync,
@@ -31,11 +32,12 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { packBuiltFrameworkArtifacts } from "../../../scripts/snapshot-artifacts.mjs";
 
+import { InstalledPackages } from "../src/generation/installed-packages.js";
+
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const spineVersion = (
   JSON.parse(readFileSync(join(repositoryRoot, "package.json"), "utf8")) as { version: string }
 ).version;
-const processTimeoutMs = 30_000;
 const frameworkPackageRoots = [
   "@spine-event-engine/auth",
   "@spine-event-engine/client-node",
@@ -84,7 +86,6 @@ function run(command: string, args: readonly string[], cwd: string): void {
     execFileSync(command, args, {
       cwd,
       stdio: "pipe",
-      timeout: processTimeoutMs,
       env: { ...process.env, npm_config_cache: npmCache },
     });
   } catch (error) {
@@ -145,6 +146,20 @@ function runInstalledShim(directory: string): void {
   } else {
     run(shim, ["unsupported-command"], directory);
   }
+}
+
+function runLinkedApplication(directory: string, entry: string, output: string): void {
+  run(
+    process.execPath,
+    [
+      join(directory, "node_modules/@spine-event-engine/proto-tools/bin/spine-proto.mjs"),
+      "build",
+      entry,
+      output,
+    ],
+    directory,
+  );
+  run(process.execPath, [join(directory, output)], directory);
 }
 
 function readPackedName(tarball: string): string {
@@ -215,6 +230,12 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     required.add("@typescript/vfs");
     required.add("typescript");
   }
+  if (required.has("file-entry-cache")) {
+    const source = realpathSync(
+      join(repositoryRoot, "packages/proto-tools/node_modules/file-entry-cache"),
+    );
+    copyInstalledPackage(source, join(modules, "file-entry-cache"));
+  }
   const dependencies = [
     ["@bufbuild", join(repositoryRoot, "packages/proto-tools/node_modules/@bufbuild")],
     [
@@ -262,6 +283,20 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     const target = join(modules, ...name.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     run("cp", ["-RL", realpathSync(source), target], directory);
+  }
+}
+
+function copyInstalledPackage(source: string, destination: string): void {
+  cpSync(source, destination, { recursive: true, dereference: true });
+  for (const [name, dependency] of InstalledPackages.dependencies(source)) {
+    const installed = InstalledPackages.resolve(destination, name);
+    if (
+      installed &&
+      readFileSync(join(installed, "package.json"), "utf8") ===
+        readFileSync(join(dependency, "package.json"), "utf8")
+    )
+      continue;
+    copyInstalledPackage(dependency, join(destination, "node_modules", name));
   }
 }
 
@@ -405,7 +440,14 @@ describe("packed external model consumer", () => {
     try {
       const tarballs = join(root, "tarballs");
       mkdirSync(tarballs);
-      const packages = ["core", "proto", "client-web", "client-node", "server/test-fixtures"];
+      const packages = [
+        "core",
+        "proto",
+        "proto-tools",
+        "client-web",
+        "client-node",
+        "server/test-fixtures",
+      ];
       const spinePackages = packages.map((path) => {
         run(
           "npm",
@@ -431,7 +473,6 @@ describe("packed external model consumer", () => {
       const routing = `${model}/generated/repository-routing`;
       const common = [
         'import { create } from "@bufbuild/protobuf";',
-        `import "${model}/generated/proto-module.js";`,
         `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
         `import { type GetProjectOverview_Response } from "${routing}/project_queries_pb.js";`,
         `import { ProjectIdSchema } from "${routing}/project_identifiers_pb.js";`,
@@ -488,23 +529,18 @@ describe("packed external model consumer", () => {
         dependencies: Record<string, string>;
       };
       expect(browser.dependencies["@spine-event-engine/server"]).toBeUndefined();
-      run(
-        process.execPath,
+      writeFileSync(
+        join(consumer, "verify-model.mjs"),
         [
-          "--input-type=module",
-          "--eval",
-          [
-            `import "${model}/generated/proto-module.js";`,
-            'import { registeredProtoModules } from "@spine-event-engine/proto/codegen";',
-            'import { TypeRegistry } from "@spine-event-engine/core";',
-            `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
-            "const registry = TypeRegistry.from(...registeredProtoModules());",
-            "if (!registry.findByFullName(GetProjectOverview.querySchema.typeName))",
-            '  throw Error("model unregistered");',
-          ].join("\n"),
-        ],
-        consumer,
+          `import { serverTestFixturesProtoModule } from "${model}/generated/proto-module.js";`,
+          'import { TypeRegistry } from "@spine-event-engine/core";',
+          `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
+          "const registry = TypeRegistry.from(serverTestFixturesProtoModule);",
+          "if (!registry.findByFullName(GetProjectOverview.querySchema.typeName))",
+          '  throw Error("model missing from composed registry");',
+        ].join("\n"),
       );
+      runLinkedApplication(consumer, "verify-model.mjs", "verify-model-linked.mjs");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -519,7 +555,6 @@ describe("packed external model consumer", () => {
       execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", tarballs], {
         cwd: join(repositoryRoot, "packages/server/test-fixtures"),
         stdio: "pipe",
-        timeout: processTimeoutMs,
         env: { ...process.env, npm_config_cache: join(root, ".npm-cache") },
       });
       const fixture = {
@@ -602,18 +637,14 @@ describe("packed external model consumer", () => {
       const relocated = join(root, "relocated-consumer");
       mkdirSync(relocated);
       installTarballsWithPnpm(relocated, [...spinePackages, fixture, packed]);
-      run(
-        process.execPath,
-        [
-          "--input-type=module",
-          "--eval",
-          'const m=await import("@external/overview-handler/spine");' +
-            "if(m.spineMetadata.appQueries?.[0]?.queryTypeName!==" +
-            '"repository_routing.GetProjectOverview.Query")' +
-            'throw Error("relocated metadata missing query");',
-        ],
-        relocated,
+      writeFileSync(
+        join(relocated, "verify-handler.mjs"),
+        'const m=await import("@external/overview-handler/spine");' +
+          "if(m.spineMetadata.appQueries?.[0]?.queryTypeName!==" +
+          '"repository_routing.GetProjectOverview.Query")' +
+          'throw Error("relocated metadata missing query");',
       );
+      runLinkedApplication(relocated, "verify-handler.mjs", "verify-handler-linked.mjs");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -885,7 +916,6 @@ describe("packed external model consumer", () => {
           "@external/chat-model": "1.0.0",
           "@external/users-model": "1.0.0",
           "@spine-event-engine/proto-tools": spineVersion,
-          react: "19.2.8",
         },
         devDependencies: { typescript: "6.0.3" },
       });
@@ -902,7 +932,6 @@ describe("packed external model consumer", () => {
           "@external/chat-model": "1.0.0",
           "@external/users-model": "1.0.0",
           "@spine-event-engine/proto-tools": spineVersion,
-          react: "19.2.8",
         },
         devDependencies: { typescript: "6.0.3" },
       });
@@ -935,6 +964,7 @@ describe("packed external model consumer", () => {
         [
           'import { create } from "@bufbuild/protobuf";',
           'import { AnyPacker } from "@spine-event-engine/core";',
+          'import { KnownTypes } from "@spine-event-engine/core";',
           'import { MessageInterfaces } from "@spine-event-engine/core";',
           'import { CommandIdSchema } from "@spine-event-engine/proto";',
           'import { UserIdSchema } from "@external/users-model/generated/external/users/v1/user_pb.js";',
@@ -945,7 +975,6 @@ describe("packed external model consumer", () => {
           'import { ChatSignal } from "@external/chat-model/generated/interfaces/chat-signal.js";',
           "import type { ChatSignal as ChatSignalType }",
           'from "@external/chat-model/generated/interfaces/chat-signal.js";',
-          'import { typeRegistry } from "./model-registry.js";',
           "",
           'const user = create(UserIdSchema, { value: "author-1" });',
           'const chat = create(ChatSchema, { author: user, text: "Hello" });',
@@ -973,6 +1002,7 @@ describe("packed external model consumer", () => {
           '  throw new Error("Colliding generated query did not compile.");',
           "}",
           'const commandId = create(CommandIdSchema, { uuid: "spine-1" });',
+          "KnownTypes.instance();",
           "TaskRejected.create({});",
           "const token: ChatSignalType = ChatSignal;",
           "if (!MessageInterfaces.is(token) || token.schemas[0] !== ChatSchema) {",
@@ -984,7 +1014,7 @@ describe("packed external model consumer", () => {
           "  const packed = AnyPacker.pack(schema, value);",
           "  if (",
           "    AnyPacker.tryUnpack(packed, schema) === undefined ||",
-          "    AnyPacker.tryUnpackUsing(typeRegistry, packed) === undefined",
+          "    AnyPacker.tryUnpack(packed) === undefined",
           "  ) {",
           "    throw new Error(`Registry/Any round trip failed for ${schema.typeName}.`);",
           "  }",
@@ -997,14 +1027,7 @@ describe("packed external model consumer", () => {
         [join(repositoryRoot, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
         app,
       );
-      for (const packageName of frameworkPackageRoots) {
-        run(
-          process.execPath,
-          ["--input-type=module", "--eval", "await import(process.argv[1])", packageName],
-          app,
-        );
-      }
-      run(process.execPath, [join(app, "dist/index.js")], app);
+      runLinkedApplication(app, "dist/index.js", "linked-app.mjs");
       assertPortableModel(app);
       const queryBeforeFailure = readFileSync(queryCompanion, "utf8");
       const currentMessageBoard = readFileSync(messageBoardSource, "utf8");

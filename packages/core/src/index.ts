@@ -16,6 +16,7 @@ import {
   clone,
   create,
   createRegistry,
+  equals,
   fromBinary,
   fromJsonString,
   getOption,
@@ -26,6 +27,7 @@ import {
 } from "@bufbuild/protobuf";
 import type {
   DescField,
+  DescFile,
   DescMessage,
   Message,
   MessageInitShape,
@@ -36,15 +38,20 @@ import type { GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codeg
 import { base64Decode, base64Encode } from "@bufbuild/protobuf/wire";
 import {
   AnySchema,
+  FileDescriptorProtoSchema,
+  FieldMaskSchema,
   Int32ValueSchema,
   Int64ValueSchema,
+  OptionSchema,
   StringValueSchema,
+  StructSchema,
+  TimestampSchema,
   type Any,
   type FileOptions,
 } from "@bufbuild/protobuf/wkt";
 import { validate as validateWithSpine } from "@spine-event-engine/validation";
 import { RegistryValidation } from "./validation/registry-validation.js";
-import { registeredProtoModules } from "@spine-event-engine/proto/codegen";
+import { files as applicationProtoFiles } from "#spine-application-proto";
 import {
   ActorContextSchema,
   type Command,
@@ -620,14 +627,12 @@ export const Validate = {
    * @typeParam Schema Generated schema of the message being validated.
    * @param schema The message schema.
    * @param message The message to validate.
-   * @param registry Optional type lookup overriding the registered Proto-module inventory.
    * @returns The sanitized validation result.
    * @throws Error if the validator or its configuration fails.
    */
   message<Schema extends MessageSchema>(
     schema: Schema,
     message: MessageShape<Schema>,
-    registry?: TypeRegistryLookup,
   ): MessageValidationResult {
     try {
       return ValidationResults.from(
@@ -636,7 +641,7 @@ export const Validate = {
             schema,
             RegistryValidation.view(schema, message) as MessageShape<Schema>,
           ),
-          ...RegistryValidation.collect(schema, message, registry ?? GeneratedDescriptors.types()),
+          ...RegistryValidation.collect(schema, message, KnownTypes.instance()),
         ].map((violation) => ValidationResults.violation(violation)),
       );
     } catch {
@@ -649,16 +654,14 @@ export const Validate = {
    * @typeParam Schema Generated schema of the message being validated.
    * @param schema The message schema.
    * @param message The message to validate.
-   * @param registry Optional type lookup overriding the registered Proto-module inventory.
    * @returns The validated message.
    * @throws ValidationException for field constraints, or Error for validator failures.
    */
   check<Schema extends MessageSchema>(
     schema: Schema,
     message: MessageShape<Schema>,
-    registry?: TypeRegistryLookup,
   ): MessageShape<Schema> {
-    const result = Validate.message(schema, message, registry);
+    const result = Validate.message(schema, message);
     if (!result.valid) throw new ValidationException(result.error);
     return message;
   },
@@ -1030,13 +1033,34 @@ export class AnyPacker {
   }
 
   /**
+   * Unpacks an `Any` using the catalog entry for its exact type URL.
+   * @param packed The packed message.
+   * @returns The decoded message.
+   */
+  static unpack(packed: Any): Message;
+
+  /**
    * Unpacks an `Any` when its type URL exactly matches the requested schema.
    * @typeParam Schema Generated schema expected in the envelope.
    * @param packed The packed message.
    * @param schema The expected schema.
    * @returns The decoded message.
    */
-  static unpack<Schema extends MessageSchema>(packed: Any, schema: Schema): MessageShape<Schema> {
+  static unpack<Schema extends MessageSchema>(packed: Any, schema: Schema): MessageShape<Schema>;
+
+  /**
+   * Decodes the selected catalog or caller-supplied schema.
+   * @param packed The packed message.
+   * @param schema The optional expected schema.
+   * @returns The decoded message.
+   */
+  static unpack(packed: Any, schema?: MessageSchema): Message {
+    if (schema === undefined) {
+      const metadata = KnownTypes.instance().findByTypeUrl(packed.typeUrl);
+      if (metadata === undefined)
+        throw new TypeError(`Unregistered Any type URL "${packed.typeUrl}".`);
+      return fromBinary(metadata.schema, packed.value);
+    }
     if (packed.typeUrl !== TypeUrls.derive(schema)) {
       throw new TypeError(
         `Expected Any type URL "${TypeUrls.derive(schema)}", got "${packed.typeUrl}".`,
@@ -1046,17 +1070,11 @@ export class AnyPacker {
   }
 
   /**
-   * Unpacks an `Any` when its exact type URL is registered.
-   * @param registry The schema registry.
-   * @param packed The packed message.
-   * @returns The decoded message.
+   * Decodes a catalog-known `Any`, returning `undefined` for unknown URLs or malformed bytes.
+   * @param packed Packed message to decode, or absent message.
+   * @returns Decoded message or `undefined`.
    */
-  static unpackUsing(registry: TypeRegistryLookup, packed: Any): Message {
-    const metadata = registry.findByTypeUrl(packed.typeUrl);
-    if (metadata === undefined)
-      throw new TypeError(`Unregistered Any type URL "${packed.typeUrl}".`);
-    return fromBinary(metadata.schema, packed.value);
-  }
+  static tryUnpack(packed: Any | undefined): Message | undefined;
 
   /**
    * Decodes a matching `Any`, returning `undefined` for mismatch or malformed bytes.
@@ -1068,31 +1086,22 @@ export class AnyPacker {
   static tryUnpack<Schema extends MessageSchema>(
     packed: Any | undefined,
     schema: Schema,
-  ): MessageShape<Schema> | undefined {
-    if (packed === undefined) return undefined;
-    if (packed.typeUrl !== TypeUrls.derive(schema)) return undefined;
-    try {
-      return fromBinary(schema, packed.value);
-    } catch {
-      return undefined;
-    }
-  }
+  ): MessageShape<Schema> | undefined;
 
   /**
-   * Decodes an exactly registered `Any` when available and well formed.
-   * @param registry Generated schema registry.
+   * Decodes the selected catalog or caller-supplied schema when possible.
    * @param packed Packed message to decode, or absent message.
+   * @param schema Optional expected schema.
    * @returns Decoded message or `undefined`.
    */
-  static tryUnpackUsing(
-    registry: TypeRegistryLookup,
-    packed: Any | undefined,
-  ): Message | undefined {
+  static tryUnpack(packed: Any | undefined, schema?: MessageSchema): Message | undefined {
     if (packed === undefined) return undefined;
-    const metadata = registry.findByTypeUrl(packed.typeUrl);
-    if (metadata === undefined) return undefined;
+    if (schema === undefined) {
+      schema = KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
+      if (schema === undefined) return undefined;
+    } else if (packed.typeUrl !== TypeUrls.derive(schema)) return undefined;
     try {
-      return fromBinary(metadata.schema, packed.value);
+      return fromBinary(schema, packed.value);
     } catch {
       return undefined;
     }
@@ -1121,10 +1130,6 @@ export interface Stringifier<T> {
    * @returns The stored string.
    */
   toString(value: T): string;
-}
-
-function isProtobufRegistry(types: TypeRegistryLookup | Registry): types is Registry {
-  return "kind" in types;
 }
 
 const RegistrySources = Object.freeze({
@@ -1683,20 +1688,10 @@ export const Stringifiers = {
    * Creates the default compact Proto JSON stringifier for a message schema.
    * @typeParam Schema Generated schema used for Proto JSON conversion.
    * @param schema The generated message schema.
-   * @param types The optional generated-type registry used to expand `Any` values.
    * @returns A reversible schema-bound stringifier.
    */
-  forMessage<Schema extends MessageSchema>(
-    schema: Schema,
-    types?: TypeRegistryLookup | Registry,
-  ): Stringifier<MessageShape<Schema>> {
-    const registry =
-      types === undefined
-        ? undefined
-        : isProtobufRegistry(types)
-          ? types
-          : createRegistry(...types.list().map((metadata) => metadata.descriptor));
-    return defaultMessageStringifier(schema, registry);
+  forMessage<Schema extends MessageSchema>(schema: Schema): Stringifier<MessageShape<Schema>> {
+    return defaultMessageStringifier(schema, () => KnownTypes.descriptors());
   },
 
   /**
@@ -1707,11 +1702,10 @@ export const Stringifiers = {
    * binary32. Repeated and map fields are rejected.
    *
    * @param field The Protobuf field descriptor.
-   * @param types The optional generated-type registry used by message fields.
    * @returns A stringifier for the field's runtime value.
    */
-  forField(field: DescField, types?: TypeRegistryLookup | Registry): Stringifier<unknown> {
-    return FieldStringifiers.create(field, (schema) => this.forMessage(schema, types));
+  forField(field: DescField): Stringifier<unknown> {
+    return FieldStringifiers.create(field, (schema) => this.forMessage(schema));
   },
 } as const;
 Object.freeze(Stringifiers);
@@ -1724,8 +1718,6 @@ export class StringifierRegistry {
 
   readonly #selected = new Set<string>();
 
-  #types: Registry | undefined;
-
   /**
    * Creates an empty registry or a snapshot of another registry.
    *
@@ -1736,7 +1728,6 @@ export class StringifierRegistry {
       for (const [typeName, stringifier] of source.#registered) {
         this.#registered.set(typeName, stringifier);
       }
-      this.#types = source.#types;
     }
   }
 
@@ -1760,18 +1751,6 @@ export class StringifierRegistry {
   }
 
   /**
-   * Sets the generated-type registry used by default message stringifiers.
-   *
-   * @param types Resolves message types embedded in `Any` values.
-   */
-  setTypeRegistry(types: TypeRegistryLookup): void {
-    if (this === defaultStringifierRegistry)
-      throw new Error("The shared stringifier registry uses generated module descriptors.");
-    const metadata = types.list();
-    this.#types = createRegistry(...metadata.map((item) => item.descriptor));
-  }
-
-  /**
    * Returns the custom stringifier or the default compact Proto JSON mapping.
    * @typeParam Schema Generated schema of the requested stringifier.
    * @param schema The generated message schema.
@@ -1782,7 +1761,7 @@ export class StringifierRegistry {
     if (this === defaultStringifierRegistry) this.#selected.add(schema.typeName);
 
     return registered === undefined
-      ? defaultMessageStringifier(schema, () => this.#types ?? GeneratedDescriptors.current())
+      ? defaultMessageStringifier(schema, () => KnownTypes.descriptors())
       : (registered as Stringifier<MessageShape<Schema>>);
   }
 
@@ -1801,40 +1780,6 @@ export class StringifierRegistry {
     return FieldStringifiers.create(field, (schema) => this.forMessage(schema));
   }
 }
-
-let descriptorSnapshot: readonly ProtoModule[] | undefined;
-let descriptorRegistry: Registry | undefined;
-let descriptorTypes: TypeRegistry | undefined;
-
-/**
- * Reuses descriptor composition until another generated module registers.
- */
-const GeneratedDescriptors = Object.freeze({
-  /**
-   * Resolves descriptors from the current generated-module inventory.
-   *
-   * @returns The composed registry, if available.
-   */
-  current(): Registry | undefined {
-    const current = registeredProtoModules();
-    if (current !== descriptorSnapshot) {
-      const types = TypeRegistry.from(...current);
-      descriptorRegistry = createRegistry(...types.list().map((item) => item.descriptor));
-      descriptorTypes = types;
-      descriptorSnapshot = current;
-    }
-    return descriptorRegistry;
-  },
-
-  /**
-   * Resolves generated types for annotated packed-message validation.
-   * @returns The current module-derived type lookup.
-   */
-  types(): TypeRegistryLookup | undefined {
-    GeneratedDescriptors.current();
-    return descriptorTypes;
-  },
-});
 
 /**
  * Shared converter policy for application storage factories and mappings.
@@ -2392,6 +2337,94 @@ export class TypeRegistry {
     return [...this.#byFullName.values()];
   }
 }
+
+let knownTypeRegistry: TypeRegistryLookup | undefined;
+let knownDescriptorRegistry: Registry | undefined;
+const wellKnownProtoFiles: readonly DescFile[] = Object.freeze([
+  AnySchema.file,
+  FieldMaskSchema.file,
+  Int32ValueSchema.file,
+  OptionSchema.file,
+  StructSchema.file,
+  TimestampSchema.file,
+]);
+
+/**
+ * Resolves application message schemas and their exact Spine type URLs.
+ */
+export const KnownTypes: Readonly<{
+  /**
+   * Returns the shared read-only application type registry.
+   */
+  instance(): TypeRegistryLookup;
+
+  /**
+   * Returns descriptors for Proto JSON `Any` conversion.
+   */
+  descriptors(): Registry;
+
+  /**
+   * Returns generated application descriptor files.
+   */
+  files(): readonly DescFile[];
+}> = Object.freeze({
+  /**
+   * Returns the shared read-only application type registry.
+   * @returns Generated application and framework type metadata.
+   */
+  instance(): TypeRegistryLookup {
+    if (knownTypeRegistry === undefined) {
+      if (applicationProtoFiles === undefined)
+        throw new Error(
+          "Application Proto catalog is unavailable. Build this program with " +
+            "spine-proto build or link #spine-application-proto in the bundler.",
+        );
+      const schemas: MessageSchema[] = [];
+      const knownFiles = new Map<string, DescFile>();
+      const visit = (message: DescMessage): void => {
+        schemas.push(message as MessageSchema);
+        for (const nested of message.nestedMessages) visit(nested);
+      };
+      const visitFile = (file: DescFile): void => {
+        const earlier = knownFiles.get(file.name);
+        if (earlier !== undefined) {
+          if (!equals(FileDescriptorProtoSchema, earlier.proto, file.proto))
+            throw new Error(`Conflicting Protobuf file descriptor for ${file.name}.`);
+          return;
+        }
+        knownFiles.set(file.name, file);
+        for (const dependency of file.dependencies) visitFile(dependency);
+        for (const message of file.messages) visit(message);
+      };
+      for (const file of [...applicationProtoFiles, ...wellKnownProtoFiles]) visitFile(file);
+      knownTypeRegistry = RegistryLookups.lookup(new TypeRegistry(schemas));
+      knownDescriptorRegistry = createRegistry(...knownFiles.values());
+    }
+    return knownTypeRegistry;
+  },
+
+  /**
+   * Returns the descriptor registry for Proto JSON `Any` conversion.
+   * @returns Application and framework descriptors.
+   */
+  descriptors(): Registry {
+    KnownTypes.instance();
+    const descriptors = knownDescriptorRegistry;
+    if (descriptors === undefined) throw new Error("Application descriptors are unavailable.");
+    return descriptors;
+  },
+
+  /**
+   * Returns the generated application descriptor files.
+   * @returns Catalog files in dependency order.
+   */
+  files(): readonly DescFile[] {
+    KnownTypes.instance();
+    const files = applicationProtoFiles;
+    if (files === undefined) throw new Error("Application Proto catalog is unavailable.");
+    return files;
+  },
+});
 
 const RegistryLookups = {
   // prettier-ignore

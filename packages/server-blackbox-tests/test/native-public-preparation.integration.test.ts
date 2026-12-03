@@ -22,7 +22,6 @@ import {
   AnyPacker,
   SignalEnvelopes,
   StringifierRegistry,
-  TypeRegistry,
   TypeUrls,
 } from "@spine-event-engine/core";
 import {
@@ -54,20 +53,10 @@ import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 import { expect, it, onTestFinished } from "vitest";
 
 import {
-  ProjectIdSchema,
   ProjectStateSchema,
   type ProjectId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 import { CreateProjectSchema } from "../generated/spine/server/testing/project_commands_pb.js";
-import {
-  PlanningIdSchema,
-  PlanningStateSchema,
-  PortfolioIdSchema,
-  PortfolioStateSchema,
-  ProjectProjectionStateSchema,
-  StaffingIdSchema,
-  StaffingStateSchema,
-} from "../generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflow, projectWorkflowIds } from "../test-fixtures/project-workflow.js";
 
 const url = process.env.SPINE_TS_POSTGRESQL_URL;
@@ -100,7 +89,6 @@ it.skipIf(url === undefined)(
   async () => {
     if (url === undefined) throw new Error("PostgreSQL task URL is required.");
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([ProjectIdSchema, ProjectStateSchema]));
     const schema = `native_prep_${randomUUID().replaceAll("-", "")}`;
     const cleanup = new Pool({ connectionString: url });
     let created = false;
@@ -175,19 +163,6 @@ it
     const tenantA = create(TenantIdSchema, { kind: { case: "value", value: "native-a" } });
     const tenantB = create(TenantIdSchema, { kind: { case: "value", value: "native-b" } });
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([
-        ProjectIdSchema,
-        ProjectStateSchema,
-        PlanningIdSchema,
-        PlanningStateSchema,
-        StaffingIdSchema,
-        StaffingStateSchema,
-        PortfolioIdSchema,
-        PortfolioStateSchema,
-        ProjectProjectionStateSchema,
-      ]),
-    );
     const schema = `native_sub_${randomUUID().replaceAll("-", "")}`;
     const databases = [url, tenantAUrl, tenantBUrl];
     const pools = databases.map((connectionString) => new Pool({ connectionString }));
@@ -285,10 +260,12 @@ it
       );
       const topic = create(TopicSchema, {
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
-        target: create(TargetSchema, {
-          type: TypeUrls.derive(ProjectStateSchema),
-          criterion: { case: "includeAll", value: true },
-        }),
+        target: [
+          create(TargetSchema, {
+            type: TypeUrls.derive(ProjectStateSchema),
+            criterion: { case: "includeAll", value: true },
+          }),
+        ],
         context: create(ActorContextSchema, {
           tenantId: tenantA,
           actor: create(UserIdSchema, { value: "native-subscriber" }),

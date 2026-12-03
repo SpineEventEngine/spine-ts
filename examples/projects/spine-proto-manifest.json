@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "eece50f3-bce1-4d5d-b21a-a6e65ee15698",
+  "generationId": "60e2c200-91f4-4866-ad8d-e0690b11dd4c",
   "packageName": "@spine-event-engine/example-project-management",
-  "packageVersion": "2.0.0-snapshot.33",
+  "packageVersion": "2.0.0-snapshot.34",
   "protoFiles": [
     "spine/examples/projects/commands.proto",
     "spine/examples/projects/entities.proto",

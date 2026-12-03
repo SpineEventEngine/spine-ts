@@ -39,10 +39,12 @@ describe("SubscriptionUpdateRelay", () => {
       const calls: { method: string; bytes: Uint8Array; headers?: Headers }[] = [];
       const topic = create(TopicSchema, {
         id: { value: "task-created-topic" },
-        target: {
-          type: TypeUrls.derive(TaskCreatedSchema),
-          criterion: { case: "includeAll", value: true },
-        },
+        target: [
+          {
+            type: TypeUrls.derive(TaskCreatedSchema),
+            criterion: { case: "includeAll", value: true },
+          },
+        ],
         context: create(ActorContextSchema, { actor: { value: "reader-1" } }),
       });
       const transport = {

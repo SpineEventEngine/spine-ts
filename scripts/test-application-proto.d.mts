@@ -13,11 +13,17 @@
  */
 
 /**
- * Marks the first parameter of a generated event receptor as accepting an
- * event imported from another bounded context.
+ * Builds the descriptor catalog for a repository test program.
  *
- * This is deliberately a transparent type-only marker. The build-time handler
- * analyzer records it in generated metadata; no runtime value or registration
- * API is introduced.
+ * @param coreFixtures Whether the program uses Core's test schemas.
+ * @returns Path to the generated catalog.
  */
-export type External<Value> = Value;
+export function testApplicationProto(coreFixtures?: boolean): string;
+
+/**
+ * Returns the environment passed to native test subprocesses.
+ *
+ * @param coreFixtures Whether the process uses Core's test schemas.
+ * @returns Environment additions for Node's module resolver.
+ */
+export function testNodeEnvironment(coreFixtures?: boolean): Record<string, string>;

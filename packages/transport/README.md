@@ -59,6 +59,7 @@ try {
       boundedContextName: create(BoundedContextNameSchema, { value: "tasks" }),
     }),
   );
+  await publisher.close();
   if (received[0] !== id.typeUrl) throw new Error("The consumer did not receive the frame.");
 } finally {
   await consumer.close();

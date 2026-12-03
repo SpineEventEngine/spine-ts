@@ -7,7 +7,7 @@ Start with the [authentication overview](README.md) when choosing a gateway shap
 
 The package supplies provider-neutral gateway building blocks. An application places its gateway in front of a Spine TS or Spine JVM backend, then supplies the listener, credential extraction, identity provider, session storage, authorization rules, actor/tenant resolution, and forwarding implementation. The framework does not enforce a particular proxy, route topology, identity provider, tenant policy, or deployment configuration.
 
-`TransportFacts.from()` exposes only allowlisted request facts. Credentials are passed only to `Authenticator` or `SessionResolver`; they are not included in `IncomingRequest`. `IncomingRequest` is a discriminated union for command, entity query, application query, subscription creation, activation, and cancellation. Command facts can include a decoded message when a `TypeRegistryLookup` knows its packed type; unknown and malformed `Any` values remain type-URL-only facts.
+`TransportFacts.from()` exposes only allowlisted request facts. Credentials are passed only to `Authenticator` or `SessionResolver`; they are not included in `IncomingRequest`. `IncomingRequest` is a discriminated union for command, entity query, application query, subscription creation, activation, and cancellation. Command facts can include a decoded message when `KnownTypes` contains its exact type URL. For unknown or malformed `Any` values the policy receives the type URL alone.
 
 `AuthorizationPolicy.authorize()` is evaluated separately for each incoming request. `ContextResolver.resolve()` returns the trusted actor, optional tenant, timestamp, zone, and language. The caller-provided `ActorContext` must match that resolved actor and tenant, otherwise `UnaryGateway` rejects the request as `context-stale`. Backends may rely on these identity checks only when the deployment routes traffic through an application-selected gateway.
 
@@ -18,6 +18,17 @@ the Event's complete `past_message` Origin equal to the originating Command's
 Origin, as in Spine JVM. Authorization and context resolution receive isolated
 request views; changes to those views cannot change the forwarded Command.
 Read and subscription Topic requests still receive the resolver's context.
+
+## Authorization of a grouped Topic
+
+A client can observe an Event and a Projection through one subscription.
+For example, a request to watch `MessagePosted` and a private board must pass
+both visibility checks. The gateway calls the policy for each target, with
+a separate view of the Topic containing that target. The target is available
+as `request.targets[0]` when `request.kind === "subscribe"`. If the policy
+denies the board, the gateway rejects the entire request before opening a
+backend subscription. Once authorized, the targets travel together in their
+original order. Updates carry the matching zero-based `targetIndex`.
 
 ## Dynamic subscription membership
 

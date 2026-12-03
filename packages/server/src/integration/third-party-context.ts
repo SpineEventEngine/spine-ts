@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes, Time } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   BoundedContextNameSchema,
@@ -34,6 +34,7 @@ import {
 } from "../context/bounded-context.js";
 import { ServerEnvironment } from "../server/server-environment.js";
 import { InMemorySubscriptionRegistry } from "../stand/subscription-registry.js";
+import { DomainEventSchemas } from "../context/domain-event-schema.js";
 
 const declarations = new WeakMap<
   ThirdPartyContext,
@@ -53,8 +54,6 @@ const declarations = new WeakMap<
 export class ThirdPartyContext {
   #context: BoundedContext | undefined;
 
-  #environment: ServerEnvironment | undefined;
-
   readonly #multitenant: boolean;
 
   #closed = false;
@@ -68,10 +67,9 @@ export class ThirdPartyContext {
     this.#multitenant = multitenant;
     declarations.set(this, {
       builder,
-      attach: (context, environment) => {
+      attach: (context) => {
         if (this.#context !== undefined) throw new Error("ThirdPartyContext is already attached.");
         this.#context = context;
-        this.#environment = environment;
       },
       isAttached: () => this.#context !== undefined,
     });
@@ -205,9 +203,16 @@ export class ThirdPartyContext {
     return actor;
   }
 
+  /**
+   * Finds a generated domain Event schema admitted by this import boundary.
+   * @param typeName Full Protobuf message name.
+   * @returns Visible Event schema.
+   */
   #schema(typeName: string) {
-    const metadata = this.#environment?.typeRegistry.findByFullName(typeName);
+    const metadata = KnownTypes.instance().findByFullName(typeName);
     if (metadata === undefined) throw new TypeError(`ThirdPartyContext does not know ${typeName}.`);
+    if (!DomainEventSchemas.isVisible(metadata.schema))
+      throw new TypeError(`ThirdPartyContext cannot emit ${typeName} as an Event.`);
     return metadata.schema;
   }
 }

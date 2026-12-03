@@ -353,7 +353,6 @@ function startupMocks() {
       resolveContext() {}
     },
   }));
-  vi.doMock("../src/model-registry.js", () => ({ typeRegistry: {} }));
   /* eslint-enable @typescript-eslint/no-empty-function */
 
   return {

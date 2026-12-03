@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { AiModelKind, ModelPreferenceSchema } from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -48,7 +48,6 @@ describe.skipIf(url === undefined)("PostgreSQL live Agent conditional persistenc
   it("reads every current-state and attributes presence combination", async () => {
     if (url === undefined) throw new Error("Task PostgreSQL URL is required.");
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)
@@ -66,7 +65,6 @@ describe.skipIf(url === undefined)("PostgreSQL live Agent conditional persistenc
   it("drains an admitted Agent commit when close starts in the ID callback", async () => {
     if (url === undefined) throw new Error("Task PostgreSQL URL is required.");
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(registry)
@@ -102,9 +100,6 @@ describe.skipIf(url === undefined)("PostgreSQL live Agent conditional persistenc
   it("reopens complete preferences, current state, and final audit without an execution head", async () => {
     if (url === undefined) throw new Error("Task PostgreSQL URL is required.");
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([SupportReplyAgentIdSchema, SupportReplyAgentStateSchema]),
-    );
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)

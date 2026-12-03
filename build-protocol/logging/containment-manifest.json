@@ -1,6 +1,20 @@
 {
   "boundaries": [
     {
+      "id": "server.integration_transition_recovery",
+      "source": "../../packages/server/src/integration/integration-broker.ts",
+      "operation": "integration.transition_recovery",
+      "disposition": "no-log",
+      "test": "packages/server/test/integration/integration-broker-module.test.ts"
+    },
+    {
+      "id": "server.external_state_source_unresolved",
+      "source": "../../packages/server/src/server/application.ts",
+      "operation": "integration.state_source",
+      "disposition": "warn",
+      "test": "packages/server/test/integration/third-party-context.test.ts"
+    },
+    {
       "id": "server.repository_history_prefetch",
       "source": "../../packages/server/src/repository/repository.ts",
       "operation": "repository.history",
@@ -44,6 +58,13 @@
     },
     {
       "id": "server.subscription_cleanup_failure",
+      "source": "../../packages/server/src/services/spine-services.ts",
+      "operation": "service.subscription_cleanup",
+      "disposition": "warn",
+      "test": "packages/server/test/services/spine-services.test.ts"
+    },
+    {
+      "id": "server.invalidated_subscription_cleanup",
       "source": "../../packages/server/src/services/spine-services.ts",
       "operation": "service.subscription_cleanup",
       "disposition": "warn",

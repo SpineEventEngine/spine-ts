@@ -17,6 +17,11 @@ import { ProtoManifest, type ProtoManifest as Manifest } from "../index.js";
 type ManifestReader = (packageRoot: string, manifestPath: string) => Manifest;
 
 /**
- * Internal exact-manifest reader; it is intentionally not re-exported by the package root.
+ * Reads an exact manifest after the package root finishes initialization.
+ *
+ * @param packageRoot Directory containing the model package.
+ * @param manifestPath Exact manifest file path.
+ * @returns Validated model manifest.
  */
-export const readManifestAt: ManifestReader = ProtoManifest.read;
+export const readManifestAt: ManifestReader = (packageRoot, manifestPath) =>
+  ProtoManifest.read(packageRoot, manifestPath);

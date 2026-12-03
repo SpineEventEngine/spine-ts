@@ -15,8 +15,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
-import { TenantIdSchema, TenantSchema } from "@spine-event-engine/proto";
+import { StringifierRegistry } from "@spine-event-engine/core";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
@@ -224,6 +223,5 @@ function uniqueGroup(): StorageGroup {
  */
 function stringifiers(): StringifierRegistry {
   const registry = new StringifierRegistry();
-  registry.setTypeRegistry(new TypeRegistry([TenantIdSchema, TenantSchema]));
   return registry;
 }

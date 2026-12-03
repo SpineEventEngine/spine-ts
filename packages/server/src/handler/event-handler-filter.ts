@@ -19,6 +19,8 @@ import type { WhereOptions } from "./handler-metadata.js";
 
 /**
  * Internal handler candidate consumed by Event field filter compilation.
+ *
+ * @typeParam Value Registered handler value.
  */
 export interface EventHandlerFilterCandidate<Value> {
   // prettier-ignore
@@ -37,10 +39,17 @@ export interface EventHandlerFilterCandidate<Value> {
    * Optional generated Event field filter.
    */
   readonly where?: WhereOptions;
+
+  /**
+   * Method name used to report indistinguishable registrations.
+   */
+  readonly methodName?: string;
 }
 
 /**
  * Immutable, construction-time validated selector for one Event receptor category.
+ *
+ * @typeParam Value Selected handler value.
  */
 export interface EventHandlerFilterPlan<Value> {
   // prettier-ignore
@@ -59,12 +68,26 @@ interface ResolvedPath {
   readonly stringifier: Stringifier<unknown>;
 }
 
+/**
+ * Holds one canonical Event field value and its handler.
+ *
+ * @typeParam Value Registered handler value.
+ */
 interface FilteredCandidate<Value> {
   readonly value: Value;
   readonly canonical: string;
+  readonly methodName?: string;
 }
 
 interface EventHandlerFilterCompiler {
+  /**
+   * Builds one selector from Event filter candidates.
+   *
+   * @typeParam Value Registered handler value.
+   * @param candidates Handlers sharing an Event type and receptor role.
+   * @param stringifiers Field value conversion registry.
+   * @returns Immutable filter selector.
+   */
   compile<Value>(
     candidates: readonly EventHandlerFilterCandidate<Value>[],
     stringifiers?: StringifierRegistry,
@@ -77,6 +100,14 @@ interface EventHandlerFilterCompiler {
  * @internal
  */
 export const EventHandlerFilters: Readonly<EventHandlerFilterCompiler> = Object.freeze({
+  /**
+   * Builds one selector from Event filter candidates.
+   *
+   * @typeParam Value Registered handler value.
+   * @param candidates Handlers sharing an Event type and receptor role.
+   * @param stringifiers Field value conversion registry.
+   * @returns Immutable filter selector.
+   */
   compile<Value>(
     candidates: readonly EventHandlerFilterCandidate<Value>[],
     stringifiers: StringifierRegistry = new StringifierRegistry(),
@@ -98,7 +129,8 @@ export const EventHandlerFilters: Readonly<EventHandlerFilterCompiler> = Object.
       });
     }
     if (fallbacks.length > 1) {
-      throw new Error("Event handler filtering has more than one unfiltered fallback.");
+      const methods = fallbacks.map(({ methodName }) => methodName ?? "unknown").join(" and ");
+      throw new Error(`Event handler filtering has more than one unfiltered fallback: ${methods}.`);
     }
     const path = firstFiltered.where.eventField;
     if (filtered.some(({ where }) => where.eventField !== path)) {
@@ -108,19 +140,72 @@ export const EventHandlerFilters: Readonly<EventHandlerFilterCompiler> = Object.
       throw new Error("Event handler filtering candidates must consume the same Event type.");
     }
     const resolved = FilterPaths.resolve(schema, path, new StringifierRegistry(stringifiers));
+    const values = FilterPaths.values(filtered, resolved);
+    return FilterPaths.plan(resolved, values, fallbacks[0]?.value);
+  },
+});
+
+const EmptyFilterPlan: EventHandlerFilterPlan<never> = Object.freeze({
+  select: () => Object.freeze([]),
+});
+
+const FilterPaths = Object.freeze({
+  /**
+   * Maps filtered candidates to canonical values using configured stringifiers.
+   *
+   * @typeParam Value Registered handler value.
+   * @param filtered Candidates with Event field predicates.
+   * @param resolved Resolved Event field path and stringifier.
+   * @returns Candidate by canonical field value.
+   */
+  values<Value>(
+    filtered: readonly (EventHandlerFilterCandidate<Value> & { readonly where: WhereOptions })[],
+    resolved: ResolvedPath,
+  ): ReadonlyMap<string, FilteredCandidate<Value>> {
     const values = new Map<string, FilteredCandidate<Value>>();
     for (const candidate of filtered) {
       const parsed = resolved.stringifier.fromString(candidate.where.equals);
       const canonical = resolved.stringifier.toString(parsed);
-      if (values.has(canonical)) {
+      const previous = values.get(canonical);
+      if (previous !== undefined) {
+        const methods = `${previous.methodName ?? "unknown"} and ${candidate.methodName ?? "unknown"}`;
         throw new Error(
-          `Event handler filtering has duplicate canonical value ${JSON.stringify(canonical)}.`,
+          `Event handler filtering has duplicate canonical value ${JSON.stringify(canonical)} for methods ${methods}.`,
         );
       }
-      values.set(canonical, Object.freeze({ value: candidate.value, canonical }));
+      values.set(
+        canonical,
+        Object.freeze({
+          value: candidate.value,
+          canonical,
+          ...(candidate.methodName === undefined ? {} : { methodName: candidate.methodName }),
+        }),
+      );
     }
-    const fallback = fallbacks[0]?.value;
+    return values;
+  },
+
+  /**
+   * Creates the runtime selector for canonical Event field values.
+   *
+   * @typeParam Value Registered handler value.
+   * @param resolved Resolved Event field path and stringifier.
+   * @param values Candidates by canonical field value.
+   * @param fallback Unfiltered method, when supplied.
+   * @returns Immutable Event handler selector.
+   */
+  plan<Value>(
+    resolved: ResolvedPath,
+    values: ReadonlyMap<string, FilteredCandidate<Value>>,
+    fallback?: Value,
+  ): EventHandlerFilterPlan<Value> {
     return Object.freeze({
+      /**
+       * Returns the filtered handler or fallback for one Event.
+       *
+       * @param message Unpacked Event message.
+       * @returns Matching handler values.
+       */
       select(message: unknown): readonly Value[] {
         const actual = FilterPaths.read(message, resolved.fields);
         if (actual.present) {
@@ -132,13 +217,15 @@ export const EventHandlerFilters: Readonly<EventHandlerFilterCompiler> = Object.
       },
     });
   },
-});
 
-const EmptyFilterPlan: EventHandlerFilterPlan<never> = Object.freeze({
-  select: () => Object.freeze([]),
-});
-
-const FilterPaths = Object.freeze({
+  /**
+   * Resolves a declared Event field path to descriptors and a stringifier.
+   *
+   * @param schema Event payload schema.
+   * @param path Declared field path.
+   * @param stringifiers Registered field conversions.
+   * @returns Resolved descriptor path.
+   */
   resolve(schema: DescMessage, path: string, stringifiers: StringifierRegistry): ResolvedPath {
     const names = path.split(".");
     if (names.some((name) => name.length === 0)) {
@@ -178,6 +265,13 @@ const FilterPaths = Object.freeze({
     });
   },
 
+  /**
+   * Reads a resolved field path from an Event payload.
+   *
+   * @param message Unpacked Event payload.
+   * @param fields Resolved field descriptors.
+   * @returns Presence and value at the path.
+   */
   read(
     message: unknown,
     fields: readonly DescField[],
@@ -196,6 +290,14 @@ const FilterPaths = Object.freeze({
     return { present: true, value: current };
   },
 
+  /**
+   * Reads one selected field from a Protobuf oneof value.
+   *
+   * @param record Unpacked message object.
+   * @param oneofName Oneof property name.
+   * @param fieldName Selected field name.
+   * @returns Field value when selected.
+   */
   oneofValue(record: Record<string, unknown>, oneofName: string, fieldName: string): unknown {
     const oneof = record[oneofName];
     if (typeof oneof !== "object" || oneof === null) return undefined;

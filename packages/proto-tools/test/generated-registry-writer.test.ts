@@ -189,7 +189,6 @@ describe("generated registry writer", () => {
                 methodName: "replace",
                 input: {
                   schema: schema("../generated/commands_pb.js", "CreateTaskSchema"),
-                  origin: "domestic",
                 },
                 outcomes: {
                   returned: [schema("../generated/commands_pb.js", "RenameTaskSchema")],
@@ -309,7 +308,6 @@ describe("generated registry writer", () => {
         '          methodName: "createTask",',
         "          input: {",
         "            schema: CreateTaskSchema,",
-        '            origin: "domestic",',
         "          },",
         "          outcomes: {",
         "            returned: [TaskCreatedSchema],",
@@ -322,7 +320,6 @@ describe("generated registry writer", () => {
         '          methodName: "renameTask",',
         "          input: {",
         "            schema: TaskCreatedSchema,",
-        '            origin: "domestic",',
         "          },",
         "          outcomes: {",
         "            returned: [RenameTaskSchema],",
@@ -342,7 +339,6 @@ describe("generated registry writer", () => {
         '          methodName: "onTaskCreated",',
         "          input: {",
         "            schema: TaskCreatedSchema,",
-        '            origin: "domestic",',
         "          },",
         "          outcomes: {",
         "            returned: [],",
@@ -355,7 +351,6 @@ describe("generated registry writer", () => {
         '          methodName: "onTaskRenamed",',
         "          input: {",
         "            schema: TaskRenamedSchema,",
-        '            origin: "domestic",',
         "          },",
         "          outcomes: {",
         "            returned: [TaskCompletedSchema, TaskCreatedSchema],",
@@ -389,14 +384,14 @@ describe("generated registry writer", () => {
               {
                 kind: "event-subscription",
                 methodName: "observe",
-                input: { schema: rejectionSchema, origin: "domestic" },
+                input: { schema: rejectionSchema },
                 outcomes: { returned: [], thrown: [] },
                 parameterCount: 2,
               },
               {
                 kind: "event-reaction",
                 methodName: "react",
-                input: { schema: rejectionSchema, origin: "domestic" },
+                input: { schema: rejectionSchema },
                 outcomes: {
                   returned: [schema("../generated/task_events_pb.js", "TaskCreatedSchema")],
                   thrown: [],
@@ -406,7 +401,7 @@ describe("generated registry writer", () => {
               {
                 kind: "command-reaction",
                 methodName: "compensate",
-                input: { schema: rejectionSchema, origin: "domestic" },
+                input: { schema: rejectionSchema },
                 outcomes: {
                   returned: [schema("../generated/task_commands_pb.js", "RenameTaskSchema")],
                   thrown: [],
@@ -444,7 +439,6 @@ describe("generated registry writer", () => {
                 methodName: "onTaskCreated",
                 input: {
                   schema: schema("../generated/event_pb.js", "TaskCreatedSchema"),
-                  origin: "domestic",
                   where: { eventField: "board", equals: '{"value":"announcements"}' },
                 },
                 outcomes: { returned: [], thrown: [] },
@@ -485,7 +479,6 @@ describe("generated registry writer", () => {
                 methodName: 'create\u2028"task"\nnext',
                 input: {
                   schema: schema("../generated/command_pb.js", "CreateTaskSchema"),
-                  origin: "domestic",
                 },
                 outcomes: {
                   returned: [schema("../generated/event_pb.js", "TaskCreatedSchema")],
@@ -567,7 +560,6 @@ describe("generated registry writer", () => {
                 methodName: "createAlpha",
                 input: {
                   schema: schema("../../generated/alpha_commands_pb.js", "CreateTaskSchema"),
-                  origin: "domestic",
                 },
                 outcomes: {
                   returned: [schema("../../generated/alpha_events_pb.js", "TaskCreatedSchema")],
@@ -588,7 +580,6 @@ describe("generated registry writer", () => {
                 methodName: "createBeta",
                 input: {
                   schema: schema("../../generated/beta_commands_pb.js", "CreateTaskSchema"),
-                  origin: "domestic",
                 },
                 outcomes: {
                   returned: [schema("../../generated/beta_events_pb.js", "TaskCreatedSchema")],
@@ -629,7 +620,6 @@ describe("generated registry writer", () => {
           methodName: "createTask",
           input: {
             schema: schema("../generated/command_pb.js", "CreateTaskSchema"),
-            origin: "domestic" as const,
           },
           outcomes: {
             returned: [schema("../generated/event_pb.js", "TaskCreatedSchema")],
@@ -1081,7 +1071,6 @@ describe("generated registry writer", () => {
                 methodName: "createTask",
                 input: {
                   schema: schema("@acme/generated/command_pb.js", "CreateTaskSchema"),
-                  origin: "domestic",
                 },
                 outcomes: {
                   returned: [schema("@acme/generated/event_pb.js", "TaskCreatedSchema")],
@@ -1125,7 +1114,6 @@ function analysis(repoRoot: string): BuildHandlerAnalysis {
                 "../generated/spine/examples/todo/task_commands_pb.js",
                 "CreateTaskSchema",
               ),
-              origin: "domestic",
             },
             outcomes: {
               returned: [
@@ -1143,7 +1131,6 @@ function analysis(repoRoot: string): BuildHandlerAnalysis {
                 "../generated/spine/examples/todo/task_events_pb.js",
                 "TaskCreatedSchema",
               ),
-              origin: "domestic",
             },
             outcomes: {
               returned: [
@@ -1169,7 +1156,6 @@ function analysis(repoRoot: string): BuildHandlerAnalysis {
                 "../generated/spine/examples/todo/task_events_pb.js",
                 "TaskCreatedSchema",
               ),
-              origin: "domestic",
             },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
@@ -1182,7 +1168,6 @@ function analysis(repoRoot: string): BuildHandlerAnalysis {
                 "../generated/spine/examples/todo/task_events_pb.js",
                 "TaskRenamedSchema",
               ),
-              origin: "domestic",
             },
             outcomes: {
               returned: [
@@ -1211,7 +1196,6 @@ function entity(className: string, sourceFile: string) {
         methodName: "createTask",
         input: {
           schema: schema("../generated/command_pb.js", "CreateTaskSchema"),
-          origin: "domestic" as const,
         },
         outcomes: { returned: [], thrown: [] },
         parameterCount: 1 as const,
@@ -1275,7 +1259,7 @@ function createCompileFixture(): string {
       "    readonly handlers: readonly {",
       "      readonly kind: GeneratedHandlerKind;",
       "      readonly methodName: string;",
-      '      readonly input: { readonly schema: object; readonly origin: "domestic" | "external" };',
+      "      readonly input: { readonly schema: object };",
       "      readonly outcomes: { readonly returned: readonly object[]; readonly thrown: readonly object[] };",
       "      readonly parameterCount: 1 | 2;",
       "    }[];",

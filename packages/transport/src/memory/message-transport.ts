@@ -62,7 +62,7 @@ export class InMemoryTransportFactory implements TransportFactory {
   }
 
   /**
-   * Closes this factory idempotently and drains accepted publication work.
+   * Closes this factory idempotently and waits for accepted messages.
    *
    * @returns The shared close completion for all racing callers.
    */
@@ -78,6 +78,12 @@ class MemoryTransportState {
   readonly #subscribers = new Map<string, Set<MemorySubscriber>>();
 
   readonly #publishers = new Set<MemoryPublisher>();
+
+  readonly #tails = new Map<string, Promise<void>>();
+
+  readonly #pendingMessages = new Set<Promise<void>>();
+
+  readonly #failures: unknown[] = [];
 
   #closed = false;
 
@@ -131,8 +137,8 @@ class MemoryTransportState {
   }
 
   /**
-   * Closes the factory after accepted publications and handles settle.
-   * @returns Completion after all accepted publications and handles settle.
+   * Closes the factory after accepted messages and handles settle.
+   * @returns Completion after all accepted messages and handles settle.
    */
   close(): Promise<void> {
     if (this.#close) return this.#close;
@@ -148,33 +154,65 @@ class MemoryTransportState {
   async #closeAll(): Promise<void> {
     const publishers = [...this.#publishers];
     const subscribers = [...this.#subscribers.values()].flatMap((group) => [...group]);
-    const publisherResults = await Promise.allSettled(
-      publishers.map((publisher) => publisher.close()),
-    );
-    const subscriberResults = await Promise.allSettled(
-      subscribers.map((subscriber) => subscriber.close()),
-    );
+    await Promise.allSettled([
+      ...publishers.map((publisher) => publisher.close()),
+      ...subscribers.map((subscriber) => subscriber.close()),
+    ]);
+    await this.pendingMessages();
     this.#publishers.clear();
     this.#subscribers.clear();
-    const failures = [...publisherResults, ...subscriberResults]
-      .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map((result) => result.reason as unknown);
-    if (failures.length > 0)
-      throw new AggregateError(failures, "Failed to close in-memory message transport.");
+    if (this.#failures.length > 0)
+      throw new AggregateError(this.#failures, "Failed to close in-memory message transport.");
   }
 
   /**
-   * Delivers one copied frame to current subscribers.
+   * Accepts one copied frame for ordered receiver processing.
    * @param targetType Selects the channel subscribers.
    * @param id Identifies the external message.
    * @param message Contains the external message.
-   * @returns Completion after all subscriber callbacks settle.
+   * @param publisher Publisher accepting the frame.
    */
-  async dispatch(targetType: string, id: Any, message: ExternalMessage): Promise<void> {
+  enqueue(publisher: MemoryPublisher, targetType: string, id: Any, message: ExternalMessage): void {
     validateFrame(id, message);
     const snapshot = clone(ExternalMessageSchema, message);
-    for (const subscriber of [...(this.#subscribers.get(targetType) ?? [])])
-      await subscriber.receive(snapshot);
+    const subscribers = [...(this.#subscribers.get(targetType) ?? [])];
+    const receivers = subscribers.flatMap((subscriber) => subscriber.receivers());
+    const previous = this.#tails.get(targetType) ?? Promise.resolve();
+    const processing = previous.then(async () => {
+      const failures: unknown[] = [];
+      for (const receive of receivers) {
+        try {
+          await receive(clone(ExternalMessageSchema, snapshot));
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0)
+        throw new AggregateError(failures, "Accepted message processing failed.");
+    });
+    publisher.track(processing);
+    for (const subscriber of subscribers) subscriber.track(processing);
+    const settled = processing.then(
+      () => undefined,
+      (error: unknown) => {
+        if (error instanceof AggregateError) this.#failures.push(...(error.errors as unknown[]));
+        else this.#failures.push(error);
+      },
+    );
+    this.#tails.set(targetType, settled);
+    this.#pendingMessages.add(settled);
+    void settled.then(() => {
+      this.#pendingMessages.delete(settled);
+      if (this.#tails.get(targetType) === settled) this.#tails.delete(targetType);
+    });
+  }
+
+  /**
+   * Waits for the currently accepted message queue.
+   * @returns Completion after queued receiver work settles.
+   */
+  async pendingMessages(): Promise<void> {
+    while (this.#pendingMessages.size > 0) await Promise.all([...this.#pendingMessages]);
   }
 
   /**
@@ -210,9 +248,7 @@ class MemoryTransportState {
 class MemoryPublisher implements Publisher {
   #closing = false;
 
-  #tail: Promise<void> = Promise.resolve();
-
-  readonly #failures: unknown[] = [];
+  readonly #pendingMessages = new Set<Promise<void>>();
 
   #close: Promise<void> | undefined;
 
@@ -255,27 +291,43 @@ class MemoryPublisher implements Publisher {
   }
 
   /**
-   * Publishes a copied external frame in channel order.
+   * Publishes a copied external frame into the channel queue.
    * @param id Identifies the external message.
    * @param message Contains the external message.
-   * @returns Completion after subscriber delivery.
+   * @returns Completion after queue acceptance.
    */
-  async publish(id: Any, message: ExternalMessage): Promise<void> {
-    if (this.#closing) throw new Error("Message publisher is closed.");
-    const copiedId = create(AnySchema, { typeUrl: id.typeUrl, value: new Uint8Array(id.value) });
-    const copiedMessage = clone(ExternalMessageSchema, message);
-    const accepted = this.#tail.then(() =>
-      this.#factory.dispatch(this.#targetType, copiedId, copiedMessage),
-    );
-    this.#tail = accepted.catch((error: unknown) => {
-      this.#failures.push(error);
-    });
-    return accepted;
+  publish(id: Any, message: ExternalMessage): Promise<void> {
+    try {
+      if (this.#closing) throw new Error("Message publisher is closed.");
+      const copiedId = create(AnySchema, { typeUrl: id.typeUrl, value: new Uint8Array(id.value) });
+      const copiedMessage = clone(ExternalMessageSchema, message);
+      this.#factory.enqueue(this, this.#targetType, copiedId, copiedMessage);
+      return Promise.resolve();
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error("Message publication failed.", { cause: error }),
+      );
+    }
   }
 
   /**
-   * Closes this publisher after admitted publications settle.
-   * @returns Completion after admitted publications settle.
+   * Records processing accepted through this publisher.
+   * @param processing Receiver processing for one message.
+   */
+  track(processing: Promise<void>): void {
+    const settled = processing.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pendingMessages.add(settled);
+    void settled.then(() => {
+      this.#pendingMessages.delete(settled);
+    });
+  }
+
+  /**
+   * Closes this publisher after its accepted messages finish processing.
+   * @returns Completion after accepted receiver work settles.
    */
   close(): Promise<void> {
     if (this.#close) return this.#close;
@@ -285,14 +337,12 @@ class MemoryPublisher implements Publisher {
   }
 
   /**
-   * Waits for the publication tail and reports retained errors.
-   * @returns Completion after the publication tail and retained errors settle.
+   * Waits for accepted messages while factory close reports receiver failures.
+   * @returns Completion after accepted messages settle.
    */
   async #closeAfterDrain(): Promise<void> {
     try {
-      await this.#tail;
-      if (this.#failures.length > 0)
-        throw new AggregateError(this.#failures, "Accepted message publication failed.");
+      await Promise.all([...this.#pendingMessages]);
     } finally {
       this.#factory.removePublisher(this);
     }
@@ -304,6 +354,10 @@ class MemoryPublisher implements Publisher {
  */
 class MemorySubscriber implements Subscriber {
   readonly #consumers = new Set<ExternalMessageConsumer>();
+
+  readonly #pendingMessages = new Set<Promise<void>>();
+
+  #close: Promise<void> | undefined;
 
   #closed = false;
 
@@ -367,26 +421,38 @@ class MemorySubscriber implements Subscriber {
   }
 
   /**
-   * Sends a copied frame to each current consumer.
-   * @param message Contains the external message.
-   * @returns Completion after consumer callbacks settle.
+   * Captures current consumers for an accepted frame.
+   * @returns Receiver callbacks for the accepted frame.
    */
-  async receive(message: ExternalMessage): Promise<void> {
-    if (this.#closed) return;
-    for (const consumer of [...this.#consumers])
-      await consumer(clone(ExternalMessageSchema, message));
+  receivers(): readonly ExternalMessageConsumer[] {
+    return this.#closed ? [] : [...this.#consumers];
   }
 
   /**
-   * Closes this subscriber and removes its consumers.
-   * @returns Completion after the subscriber stops receiving messages.
+   * Records a message accepted for this subscriber.
+   * @param processing Receiver processing for one message.
+   */
+  track(processing: Promise<void>): void {
+    const settled = processing.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pendingMessages.add(settled);
+    void settled.then(() => {
+      this.#pendingMessages.delete(settled);
+    });
+  }
+
+  /**
+   * Closes this subscriber after accepted receiver work settles.
+   * @returns Completion after accepted receiver work settles.
    */
   close(): Promise<void> {
-    if (this.#closed) return Promise.resolve();
+    if (this.#closed) return this.#close ?? Promise.resolve();
     this.#closed = true;
     this.#consumers.clear();
     this.#factory.removeSubscriber(this);
-    return Promise.resolve();
+    return (this.#close = Promise.all([...this.#pendingMessages]).then(() => undefined));
   }
 }
 

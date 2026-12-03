@@ -204,7 +204,9 @@ describe("@spine-event-engine/example-todo", () => {
     expect(source).not.toContain("new Repository");
   });
 
-  it("reports bounded diagnostics when remote query acceptance expires", async () => {
+  it("reports bounded diagnostics when remote query acceptance expires", async ({
+    onTestFinished,
+  }) => {
     const response = create(QueryResponseSchema, {
       message: [
         create(EntityStateWithVersionSchema, {
@@ -217,9 +219,13 @@ describe("@spine-event-engine/example-todo", () => {
         }),
       ],
     });
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     let reads = 0;
 
-    const failure = await readRemoteEventually(
+    const result = readRemoteEventually(
       {
         read: () => {
           reads += 1;
@@ -232,6 +238,8 @@ describe("@spine-event-engine/example-todo", () => {
       1,
     ).catch((error: unknown) => error);
 
+    await vi.advanceTimersByTimeAsync(20);
+    const failure = await result;
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toContain("query-task-list");
     expect((failure as Error).message).toContain("after 20ms");
@@ -2153,20 +2161,22 @@ function createOpenTaskCountQuery(openTaskCount: number) {
 function createTaskListTopic(id?: string) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: "topic-task-list" }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(TaskListSchema),
-      criterion:
-        id === undefined
-          ? { case: "includeAll", value: true }
-          : {
-              case: "filters",
-              value: create(TargetFiltersSchema, {
-                idFilter: {
-                  id: [AnyPacker.pack(TaskListIdSchema, create(TaskListIdSchema, { value: id }))],
-                },
-              }),
-            },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(TaskListSchema),
+        criterion:
+          id === undefined
+            ? { case: "includeAll", value: true }
+            : {
+                case: "filters",
+                value: create(TargetFiltersSchema, {
+                  idFilter: {
+                    id: [AnyPacker.pack(TaskListIdSchema, create(TaskListIdSchema, { value: id }))],
+                  },
+                }),
+              },
+      }),
+    ],
     context: createActorContext(),
   });
 }
@@ -2174,8 +2184,7 @@ function createTaskListTopic(id?: string) {
 function taskListSubscriptionOptions(id?: string) {
   return {
     kind: "entity" as const,
-    authoritativeQuery: () =>
-      id === undefined ? createTaskListQuery() : createTaskListIdQuery(id),
+    queryOnReconnect: () => (id === undefined ? createTaskListQuery() : createTaskListIdQuery(id)),
   };
 }
 
@@ -2189,10 +2198,12 @@ function createTaskRejectionTopic(
 ) {
   return create(TopicSchema, {
     id: create(TopicIdSchema, { value: `topic-${TypeUrls.derive(schema)}` }),
-    target: create(TargetSchema, {
-      type: TypeUrls.derive(schema),
-      criterion: { case: "includeAll", value: true },
-    }),
+    target: [
+      create(TargetSchema, {
+        type: TypeUrls.derive(schema),
+        criterion: { case: "includeAll", value: true },
+      }),
+    ],
     context: createActorContext(),
   });
 }

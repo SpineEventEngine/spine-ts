@@ -241,7 +241,6 @@ export type RegistryIngestionErrorCode =
   | "INVALID_PARAMETER_COUNT"
   | "INVALID_SCHEMA"
   | "INVALID_SIGNAL_ORIGIN"
-  | "EXTERNAL_COMMAND_RECEIVER"
   | "MISSING_EMITTED_SCHEMAS"
   | "UNEXPECTED_EMITTED_SCHEMAS";
 
@@ -425,7 +424,7 @@ export interface GeneratedHandlerRecordInput {
    */
   readonly input: {
     readonly schema: DescriptorMessageSchema;
-    readonly origin: HandlerOrigin;
+    readonly origin?: HandlerOrigin;
     readonly where?: WhereOptions;
   };
 
@@ -511,6 +510,20 @@ interface GeneratedRegistryOperations {
   validateReceiver(receiver: unknown): asserts receiver is GeneratedReceiver;
 
   /**
+   * Checks handler declarations on one validated receiver.
+   *
+   * @param receiver Validated receiver group.
+   */
+  validateReceiverHandlers(receiver: GeneratedReceiver): void;
+
+  /**
+   * Rejects two indistinguishable Event methods on one receiver.
+   *
+   * @param receiver Validated generated receiver group.
+   */
+  validateDuplicateEventHandlers(receiver: GeneratedReceiver): void;
+
+  /**
    * Checks entity support for generated Command handlers.
    *
    * @param entity Generated entity handler group.
@@ -547,14 +560,6 @@ interface GeneratedRegistryOperations {
    * @param role Nominal standalone receiver role.
    */
   validateStandaloneOutput(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void;
-
-  /**
-   * Checks standalone input origin for the receiver role.
-   *
-   * @param handler Generated handler declaration.
-   * @param role Nominal standalone receiver role.
-   */
-  validateStandaloneOrigin(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void;
 
   /**
    * Checks the structural shape of a generated handler record.
@@ -704,12 +709,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
         "Generated receiver must declare a constructor.",
       );
     }
-    if (!Array.isArray(value.handlers)) {
-      throw new HandlerRegistryIngestionError(
-        "INVALID_SCHEMA",
-        "Generated receiver must declare a handlers array.",
-      );
-    }
     if (
       value.receiverKind === "entity" &&
       (value.stateSchema === undefined || value.stateSchema === null)
@@ -719,9 +718,57 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
         "Generated Entity receiver must declare a state schema.",
       );
     }
-    value.handlers.forEach((handler) => {
-      GeneratedRegistry.validateHandler(handler as GeneratedHandlerRecordInput);
-    });
+    GeneratedRegistry.validateReceiverHandlers(value as unknown as GeneratedReceiver);
+  },
+
+  /**
+   * Checks each handler and compares Event declarations on one receiver.
+   *
+   * @param receiver Validated receiver shape.
+   */
+  validateReceiverHandlers(receiver: GeneratedReceiver): void {
+    if (!Array.isArray(receiver.handlers)) {
+      throw new HandlerRegistryIngestionError(
+        "INVALID_SCHEMA",
+        "Generated receiver must declare a handlers array.",
+      );
+    }
+    for (const handler of receiver.handlers as readonly GeneratedHandlerRecordInput[]) {
+      GeneratedRegistry.validateHandler(handler);
+    }
+    GeneratedRegistry.validateDuplicateEventHandlers(receiver);
+  },
+
+  /**
+   * Checks for a legacy origin distinction between otherwise identical Event methods.
+   *
+   * @param receiver Generated receiver group.
+   */
+  validateDuplicateEventHandlers(receiver: GeneratedReceiver): void {
+    const handlers = receiver.handlers.filter(
+      ({ kind }) =>
+        kind === "command-reaction" || kind === "event-reaction" || kind === "event-subscription",
+    );
+    const groups = Map.groupBy(handlers, ({ kind, input }) => `${kind}:${input.schema.typeName}`);
+    for (const group of groups.values()) {
+      const seen = new Map<string, GeneratedHandlerRecordInput>();
+      for (const handler of group) {
+        const where = handler.input.where;
+        const predicate = where === undefined ? "" : `${where.eventField}\u0000${where.equals}`;
+        const prior = seen.get(predicate);
+        if (
+          prior !== undefined &&
+          (prior.input.origin === "external") !== (handler.input.origin === "external")
+        )
+          throw new HandlerRegistryIngestionError(
+            "INVALID_SCHEMA",
+            `Generated receiver has conflicting legacy origin methods ` +
+              `${prior.methodName} and ${handler.methodName} for the same Event.`,
+          );
+        if (prior === undefined || handler.input.origin === "external")
+          seen.set(predicate, handler);
+      }
+    }
   },
 
   /**
@@ -768,7 +815,7 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
           thrown: Object.freeze([...handler.outcomes.thrown]),
         }),
         parameterCount: handler.parameterCount,
-        origin: handler.input.origin,
+        origin: handler.input.origin ?? "domestic",
         ...(handler.input.where === undefined
           ? {}
           : { where: Object.freeze({ ...handler.input.where }) }),
@@ -865,7 +912,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
       );
     }
     GeneratedRegistry.validateStandaloneOutput(handler, role);
-    GeneratedRegistry.validateStandaloneOrigin(handler, role);
   },
 
   /**
@@ -883,25 +929,6 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
       throw new HandlerRegistryIngestionError(
         "INVALID_SCHEMA",
         `Standalone ${role} "${handler.methodName}" must produce Events.`,
-      );
-    }
-  },
-
-  /**
-   * Checks standalone input origin for the receiver role.
-   *
-   * @param handler Generated handler declaration.
-   * @param role Nominal standalone receiver role.
-   */
-  validateStandaloneOrigin(handler: GeneratedHandlerRecordInput, role: StandaloneRole): void {
-    if (
-      role === "subscriber" &&
-      handler.input.origin === "external" &&
-      handler.kind === "state-subscription"
-    ) {
-      throw new HandlerRegistryIngestionError(
-        "INVALID_SIGNAL_ORIGIN",
-        `Standalone state subscriber "${handler.methodName}" cannot accept External state.`,
       );
     }
   },
@@ -1001,19 +1028,10 @@ const GeneratedRegistry: GeneratedRegistryOperations = Object.freeze({
    */
   validateOrigin(handler: GeneratedHandlerRecordInput): void {
     const origin: unknown = handler.input.origin;
-    if (origin !== "domestic" && origin !== "external") {
+    if (origin !== undefined && origin !== "domestic" && origin !== "external") {
       throw new HandlerRegistryIngestionError(
         "INVALID_SIGNAL_ORIGIN",
         `Generated handler "${handler.methodName}" declares an invalid signal origin.`,
-      );
-    }
-    if (
-      handler.input.origin === "external" &&
-      (handler.kind === "command-assignment" || handler.kind === "command-substitution")
-    ) {
-      throw new HandlerRegistryIngestionError(
-        "EXTERNAL_COMMAND_RECEIVER",
-        `Generated command receiver "${handler.methodName}" cannot accept external commands.`,
       );
     }
   },

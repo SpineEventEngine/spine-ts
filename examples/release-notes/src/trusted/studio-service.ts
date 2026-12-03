@@ -720,17 +720,11 @@ export class ReleaseStudio {
    * @returns Completion once the subscription can receive authoritative Events.
    */
   private async startSourceObservation(): Promise<void> {
-    const topic = create(TopicSchema, {
-      id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ReleaseGenerationRequestedSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
-      context: new SignalMetadata().actorContext({
-        actor: create(UserIdSchema, { value: "guest" }),
-      }),
-    });
-    const subscription = await this.client.asGuest().createSubscription(topic, { kind: "event" });
+    const subscription = await this.client
+      .asGuest()
+      .createSubscription([ReleaseGenerationRequestedSchema], {
+        kind: "event",
+      });
     this.sourceSubscription = subscription;
     await subscription.activate();
     void this.observeSources(subscription.updates);
@@ -772,17 +766,11 @@ export class ReleaseStudio {
    * @returns Completion once the subscription can receive rejection Events.
    */
   private async startRejectionObservation(): Promise<void> {
-    const topic = create(TopicSchema, {
-      id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(GenerationInputsConflictSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
-      context: new SignalMetadata().actorContext({
-        actor: create(UserIdSchema, { value: "guest" }),
-      }),
-    });
-    const subscription = await this.client.asGuest().createSubscription(topic, { kind: "event" });
+    const subscription = await this.client
+      .asGuest()
+      .createSubscription([GenerationInputsConflictSchema], {
+        kind: "event",
+      });
     this.rejectionSubscription = subscription;
     await subscription.activate();
     void this.observeRejections(subscription.updates);
@@ -1146,17 +1134,9 @@ export class ReleaseStudio {
   ): Promise<Uint8Array> {
     if (!this.drafts.has(id)) throw new Error("Release draft is unavailable.");
     await this.assertCurrentVersion(id, version);
-    const topic = create(TopicSchema, {
-      id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, {
-        type: TypeUrls.derive(ExportPreparedSchema),
-        criterion: { case: "includeAll", value: true },
-      }),
-      context: new SignalMetadata().actorContext({
-        actor: create(UserIdSchema, { value: "guest" }),
-      }),
+    const subscription = await this.client.asGuest().createSubscription([ExportPreparedSchema], {
+      kind: "event",
     });
-    const subscription = await this.client.asGuest().createSubscription(topic, { kind: "event" });
     try {
       await subscription.activate();
       const iterator = subscription.updates[Symbol.asyncIterator]();
@@ -1391,7 +1371,7 @@ export class ReleaseStudio {
   private async cancellationSubscription(type: string) {
     const topic = create(TopicSchema, {
       id: create(TopicIdSchema, { value: randomUUID() }),
-      target: create(TargetSchema, { type, criterion: { case: "includeAll", value: true } }),
+      target: [create(TargetSchema, { type, criterion: { case: "includeAll", value: true } })],
       context: new SignalMetadata().actorContext({
         actor: create(UserIdSchema, { value: "guest" }),
       }),

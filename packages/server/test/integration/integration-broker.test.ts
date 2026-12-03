@@ -22,6 +22,7 @@ import {
   EventContextSchema,
   EventIdSchema,
   EventSchema,
+  MessageIdSchema,
   type Event,
   type EventContext,
   BoundedContextNameSchema,
@@ -33,12 +34,14 @@ import {
 } from "@spine-event-engine/proto";
 import {
   AbstractEventSubscriber,
+  Aggregate,
   Application,
   BoundedContext,
   type BoundedContextBuilder,
   EnvironmentType,
   EventRouting,
   Projection,
+  ProcessManager,
   ServerEnvironment,
   SINGLE_TENANT,
 } from "@spine-event-engine/server";
@@ -48,6 +51,17 @@ import {
 } from "@spine-event-engine/server/spi/handler-registry";
 import { spineMetadataTestAccess } from "../../dist/handler/spine-metadata-inventory.js";
 import { serverEnvironmentAccess } from "../../dist/server/server-environment.js";
+import { boundedContextAccess } from "../../dist/context/bounded-context.js";
+import { EntityCreatedSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
+import { EntityOption_Kind } from "@spine-event-engine/proto/generated/spine/options_pb.js";
+import {
+  type ProjectState,
+  ProjectStateSchema,
+} from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import {
+  type ProcessManagerState,
+  ProcessManagerStateSchema,
+} from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
 import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 
 import {
@@ -72,6 +86,19 @@ class ReviewTaskAssignedOriginProjection extends Projection<
 
   static reset(): void {
     this.externalContexts = [];
+  }
+
+  onStateSource(event: ReviewTaskAssigned): void {
+    this.update((draft) =>
+      Object.assign(
+        draft,
+        create(Wave13OriginStateSchema, {
+          id: event.id,
+          name: event.name,
+          priority: 1,
+        }),
+      ),
+    );
   }
 
   onExternal(event: ReviewTaskAssigned, context: EventContext): void {
@@ -230,6 +257,466 @@ describe("Wave 13 IntegrationBroker", () => {
   beforeEach(() => {
     spineMetadataTestAccess.clear();
   });
+  it("completes simultaneous local and cross-Bounded-Context emissions", async () => {
+    const seenA: Event[] = [];
+    const seenB: Event[] = [];
+    const [a, b] = await buildContexts([
+      BoundedContext.singleTenant("ConcurrentA").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], seenA),
+      ),
+      BoundedContext.singleTenant("ConcurrentB").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], seenB),
+      ),
+    ]);
+    if (a === undefined || b === undefined) throw new Error("Expected contexts.");
+    await Promise.all([
+      a.eventBus().post(event(ReviewTaskAssignedSchema, "a-emitted")),
+      b.eventBus().post(event(ReviewTaskAssignedSchema, "b-emitted")),
+    ]);
+    await close(a, b);
+    expect(seenA.map((received) => received.id?.value).sort()).toEqual(["a-emitted", "b-emitted"]);
+    expect(seenB.map((received) => received.id?.value).sort()).toEqual(["a-emitted", "b-emitted"]);
+  });
+  it("routes reciprocal Orders and Returns Events before shutdown", async () => {
+    const ordersSeen: Event[] = [];
+    const returnsSeen: Event[] = [];
+    const [orders, returns] = await buildContexts([
+      BoundedContext.singleTenant("Orders")
+        .addEventDispatcher(domestic([ReviewTaskAssignedSchema]))
+        .addEventDispatcher(external([ReviewStartedSchema], ordersSeen)),
+      BoundedContext.singleTenant("Returns")
+        .addEventDispatcher(domestic([ReviewStartedSchema]))
+        .addEventDispatcher(external([ReviewTaskAssignedSchema], returnsSeen)),
+    ]);
+    if (orders === undefined || returns === undefined) throw new Error("Expected contexts.");
+    await Promise.all([
+      orders.eventBus().post(event(ReviewTaskAssignedSchema, "order-emitted")),
+      returns.eventBus().post(event(ReviewStartedSchema, "return-emitted")),
+    ]);
+    await close(orders, returns);
+    expect(ordersSeen.map((received) => received.id?.value)).toEqual(["return-emitted"]);
+    expect(returnsSeen.map((received) => received.id?.value)).toEqual(["order-emitted"]);
+  });
+  it("joins an accepted imported Event before receiver shutdown", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const received: string[] = [];
+    const [orders, returns] = await buildContexts([
+      BoundedContext.singleTenant("OrdersShutdown").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema]),
+      ),
+      BoundedContext.singleTenant("ReturnsShutdown").addEventDispatcher({
+        messageSchemas: () => [ReviewTaskAssignedSchema],
+        externalEventSchemas: () => [ReviewTaskAssignedSchema],
+        dispatch: async (accepted: Event) => {
+          started.resolve(undefined);
+          await release.promise;
+          received.push(accepted.id?.value ?? "");
+        },
+      }),
+    ]);
+    if (orders === undefined || returns === undefined) throw new Error("Expected contexts.");
+    await orders.eventBus().post(event(ReviewTaskAssignedSchema, "accepted-before-close"));
+    await started.promise;
+    let closed = false;
+    const closing = returns.close().then(() => {
+      closed = true;
+    });
+    await Promise.resolve();
+    expect(closed).toBe(false);
+    release.resolve(undefined);
+    await closing;
+    await orders.close();
+    expect(received).toEqual(["accepted-before-close"]);
+  });
+  it("skips tenant-ineligible imports while local Stand and eligible Bounded Contexts advance", async () => {
+    createEntityGeneratedRegistryRoot([
+      {
+        entityType: ReviewTaskAssignedOriginProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const singleSeen: Event[] = [];
+    const multiSeen: Event[] = [];
+    const [singleSource, singleReceiver, multiSource, multiReceiver] = await buildContexts([
+      BoundedContext.singleTenant("SingleStateSource").add(ReviewTaskAssignedOriginProjection, {
+        eventRouting: taskEventOriginRouting,
+      }),
+      BoundedContext.singleTenant("SingleEligibleReceiver").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], singleSeen),
+      ),
+      BoundedContext.multiTenant("MultiSource").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema]),
+      ),
+      BoundedContext.multiTenant("MultiEligibleReceiver").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], multiSeen),
+      ),
+    ]);
+    if (!singleSource || !singleReceiver || !multiSource || !multiReceiver)
+      throw new Error("Expected contexts.");
+    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
+    try {
+      const index = multiSource.tenantIndex;
+      if (index === SINGLE_TENANT) throw new Error("Expected multitenant directory.");
+      await index.keep(tenantId);
+      await singleSource.eventBus().post(event(ReviewTaskAssignedSchema, "single-local"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(singleSource));
+      await expect.poll(() => singleSeen.length).toBe(1);
+      await expect(
+        singleSource.stand().read(Wave13OriginStateSchema, "single-local"),
+      ).resolves.toMatchObject({ name: "single-local" });
+      expect(multiSeen).toEqual([]);
+      await multiSource.eventBus().post(event(ReviewTaskAssignedSchema, "multi-local", "tenant-a"));
+      await expect.poll(() => multiSeen.length).toBe(1);
+      expect(singleSeen.map((received) => received.id?.value)).toEqual(["single-local"]);
+      await expect(
+        singleReceiver.eventBus().post(event(ReviewTaskAssignedSchema, "wrong-single", "tenant-a")),
+      ).rejects.toThrow(/Single-tenant/u);
+      await expect(
+        multiSource.eventBus().post(event(ReviewTaskAssignedSchema, "wrong-multi")),
+      ).rejects.toThrow(/Multitenant/u);
+    } finally {
+      await close(singleSource, singleReceiver, multiSource, multiReceiver);
+    }
+  });
+  it("rejects a local-only standalone typed state subscriber to a QUERY source", async () => {
+    class QueryState extends Aggregate<string, typeof ProjectStateSchema> {}
+    class LocalOnlySubscriber extends AbstractEventSubscriber {
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      onState(state: ProjectState): void {
+        void state;
+      }
+    }
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "entity",
+        receiverType: QueryState,
+        stateSchema: ProjectStateSchema,
+        handlers: [],
+      },
+      {
+        receiverKind: "standalone",
+        receiverType: LocalOnlySubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: ProjectStateSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    await expect(
+      buildContexts([
+        BoundedContext.singleTenant("LocalQueryState")
+          .add(QueryState)
+          .addEventDispatcher(new LocalOnlySubscriber()),
+      ]),
+    ).rejects.toThrow(/LocalQueryState.*ProjectState.*SUBSCRIBE or FULL/u);
+  });
+  it("allows a local-only typed declaration without a co-located source", async () => {
+    class LocalOnlySubscriber extends AbstractEventSubscriber {
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      onState(state: ProjectState): void {
+        void state;
+      }
+    }
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "standalone",
+        receiverType: LocalOnlySubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: ProjectStateSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const [context] = await buildContexts([
+      BoundedContext.singleTenant("AbsentLocalState").addEventDispatcher(new LocalOnlySubscriber()),
+    ]);
+    if (context === undefined) throw new Error("Expected context.");
+    await context.close();
+  });
+
+  it("delivers FULL state locally to a local-only standalone subscriber", async () => {
+    class LocalOnlySubscriber extends AbstractEventSubscriber {
+      readonly states: string[] = [];
+
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      onState(state: { id: string }): void {
+        this.states.push(state.id);
+      }
+    }
+    const subscriber = new LocalOnlySubscriber();
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "entity",
+        receiverType: ReviewTaskAssignedOriginProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+      {
+        receiverKind: "standalone",
+        receiverType: LocalOnlySubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: Wave13OriginStateSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const [context] = await buildContexts([
+      BoundedContext.singleTenant("LocalFullState")
+        .add(ReviewTaskAssignedOriginProjection, { eventRouting: taskEventOriginRouting })
+        .addEventDispatcher(subscriber),
+    ]);
+    if (context === undefined) throw new Error("Expected context.");
+    try {
+      await context.eventBus().post(event(ReviewTaskAssignedSchema, "local-state"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(context));
+      expect(subscriber.states).toEqual(["local-state"]);
+    } finally {
+      await context.close();
+    }
+  });
+  it("admits a local-only standalone typed state subscriber to a SUBSCRIBE source", async () => {
+    class SubscriptionSource extends ProcessManager<string, typeof ProcessManagerStateSchema> {}
+    class LocalOnlySubscriber extends AbstractEventSubscriber {
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      onState(state: ProcessManagerState): void {
+        void state;
+      }
+    }
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "entity",
+        receiverType: SubscriptionSource,
+        stateSchema: ProcessManagerStateSchema,
+        handlers: [],
+      },
+      {
+        receiverKind: "standalone",
+        receiverType: LocalOnlySubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: ProcessManagerStateSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const [context] = await buildContexts([
+      BoundedContext.singleTenant("LocalSubscribeState")
+        .add(SubscriptionSource)
+        .addEventDispatcher(new LocalOnlySubscriber()),
+    ]);
+    if (context === undefined) throw new Error("Expected context.");
+    await context.close();
+  });
+  it("routes a non-state System Event to the receiving System Event Bus", async () => {
+    const seen: Event[] = [];
+    const systemDispatcher = (received?: Event[]) => ({
+      messageSchemas: () => [EntityCreatedSchema],
+      dispatch: (value: Event) => {
+        received?.push(value);
+        return Promise.resolve();
+      },
+    });
+    const [consumer, producer] = await buildContexts([
+      BoundedContext.singleTenant("SystemReceiver").addEventDispatcher(systemDispatcher(seen)),
+      BoundedContext.singleTenant("SystemProducer").addEventDispatcher(systemDispatcher()),
+    ]);
+    if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
+    try {
+      const emitted = create(EventSchema, {
+        id: create(EventIdSchema, { value: "system-created" }),
+        context: eventContext(),
+        message: AnyPacker.pack(
+          EntityCreatedSchema,
+          create(EntityCreatedSchema, {
+            entity: create(MessageIdSchema, {
+              id: AnyPacker.pack(
+                StringValueSchema,
+                create(StringValueSchema, { value: "entity-1" }),
+              ),
+              typeUrl: TypeUrls.derive(Wave13OriginStateSchema),
+            }),
+            kind: EntityOption_Kind.PROJECTION,
+          }),
+        ),
+      });
+      await boundedContextAccess.postSystemEvent(producer, emitted);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.context?.external).toBe(true);
+    } finally {
+      await close(producer, consumer);
+    }
+  });
+  it("delivers an ordinary Event dispatcher from another Bounded Context", async () => {
+    const seen: Event[] = [];
+    const [consumer, producer] = await buildContexts([
+      BoundedContext.singleTenant("OrdinaryConsumer").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema], seen),
+      ),
+      BoundedContext.singleTenant("OrdinaryProducer").addEventDispatcher(
+        domestic([ReviewTaskAssignedSchema]),
+      ),
+    ]);
+    if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
+    try {
+      await producer.eventBus().post(event(ReviewTaskAssignedSchema, "ordinary-remote"));
+      await expect.poll(() => seen.length).toBe(1);
+      expect(seen.map((received) => received.id?.value)).toEqual(["ordinary-remote"]);
+    } finally {
+      await close(producer, consumer);
+    }
+  });
+  it("delivers a Projection state update to a subscriber in another Bounded Context", async () => {
+    class StateSubscriber extends AbstractEventSubscriber {
+      readonly states: string[] = [];
+
+      onState(state: { id: string }): void {
+        this.states.push(state.id);
+      }
+    }
+    const subscriber = new StateSubscriber();
+    createStandaloneGeneratedRegistryRoot([
+      {
+        receiverKind: "entity",
+        receiverType: ReviewTaskAssignedOriginProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema, origin: "domestic" },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+      {
+        receiverKind: "standalone",
+        receiverType: StateSubscriber,
+        handlers: [
+          {
+            kind: "state-subscription",
+            methodName: "onState",
+            input: { schema: Wave13OriginStateSchema, origin: "domestic" },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const [consumer, producer] = await buildContexts([
+      BoundedContext.singleTenant("StateUpdateConsumer").addEventDispatcher(subscriber),
+      BoundedContext.singleTenant("StateUpdateProducer").add(ReviewTaskAssignedOriginProjection, {
+        eventRouting: taskEventOriginRouting,
+      }),
+    ]);
+    if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
+    try {
+      await producer.eventBus().post(event(ReviewTaskAssignedSchema, "state-across"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(producer));
+      expect(subscriber.states).toEqual(["state-across"]);
+    } finally {
+      await close(producer, consumer);
+    }
+  });
+  it("keeps an Entity instance local-only while another dispatcher takes imported Events", async () => {
+    class LocalProjection extends ReviewTaskAssignedOriginProjection {
+      static calls: string[] = [];
+
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+
+      override onStateSource(event: ReviewTaskAssigned): void {
+        LocalProjection.calls.push(event.id);
+        super.onStateSource(event);
+      }
+    }
+    createEntityGeneratedRegistryRoot([
+      {
+        entityType: LocalProjection,
+        stateSchema: Wave13OriginStateSchema,
+        handlers: [
+          {
+            kind: "event-subscription",
+            methodName: "onStateSource",
+            input: { schema: ReviewTaskAssignedSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
+      },
+    ]);
+    const seen: Event[] = [];
+    const context = await buildContext(
+      BoundedContext.singleTenant("LocalProjectionWithRemoteDispatcher")
+        .add(LocalProjection, { eventRouting: taskEventOriginRouting })
+        .addEventDispatcher(domestic([ReviewTaskAssignedSchema], seen)),
+    );
+    try {
+      const imported = event(ReviewTaskAssignedSchema, "remote-for-local");
+      if (imported.context === undefined) throw new Error("Expected Event context.");
+      imported.context.external = true;
+      await context.eventBus().post(imported);
+      await context.eventBus().post(event(ReviewTaskAssignedSchema, "local-for-local"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(context));
+      expect(LocalProjection.calls).toEqual(["local-for-local"]);
+      expect(seen.map((received) => received.id?.value)).toEqual([
+        "remote-for-local",
+        "local-for-local",
+      ]);
+    } finally {
+      await context.close();
+    }
+  });
   it("RED-01 delivers one requested domestic event once between two same-process contexts", async () => {
     await broker("one producer / one consumer delivery");
     const seen: unknown[] = [];
@@ -246,6 +733,7 @@ describe("Wave 13 IntegrationBroker", () => {
     try {
       const original = event();
       await producer.eventBus().post(original);
+      await expect.poll(() => seen.length).toBe(1);
       expect(seen).toEqual([expect.objectContaining({ id: original.id })]);
     } finally {
       await close(producer, consumer);
@@ -288,6 +776,7 @@ describe("Wave 13 IntegrationBroker", () => {
     );
     try {
       await producer.eventBus().post(event(ReviewTaskAssignedSchema, "standalone-external"));
+      await expect.poll(() => subscriber.calls).toBe(1);
       expect(subscriber.calls).toBe(1);
       const wanted = await decodeWantedFrames(factory, "StandaloneExternalConsumer");
       expect(wanted.flatMap(({ message }) => wantedTypeUrls(message))).toContain(
@@ -316,6 +805,7 @@ describe("Wave 13 IntegrationBroker", () => {
       throw new Error("Expected all fan-out contexts.");
     try {
       await producer.eventBus().post(event());
+      await expect.poll(() => first.length + second.length).toBe(2);
       expect(first).toHaveLength(1);
       expect(second).toHaveLength(1);
     } finally {
@@ -338,6 +828,7 @@ describe("Wave 13 IntegrationBroker", () => {
     try {
       await producer.eventBus().post(event(ReviewStartedSchema, "unwanted"));
       await producer.eventBus().post(event(ReviewTaskAssignedSchema, "wanted"));
+      await expect.poll(() => seen.length).toBe(1);
       expect(seen).toHaveLength(1);
       expect(seen[0]).toMatchObject({ id: { value: "wanted" } });
     } finally {
@@ -364,6 +855,7 @@ describe("Wave 13 IntegrationBroker", () => {
     try {
       await left.eventBus().post(event(ReviewTaskAssignedSchema, "a"));
       await right.eventBus().post(event(ReviewStartedSchema, "b"));
+      await expect.poll(() => a.length + b.length).toBe(2);
       expect(a).toHaveLength(1);
       expect(a[0]).toMatchObject({ id: { value: "b" } });
       expect(b).toHaveLength(1);
@@ -462,7 +954,7 @@ describe("Wave 13 IntegrationBroker", () => {
     await assertWantedLifecycle({
       requesters: 1,
       peerOnline: true,
-      expectedPublishers: 1,
+      expectedPublishers: 2,
       expectedWantedFrames: 2,
     });
   });
@@ -471,7 +963,7 @@ describe("Wave 13 IntegrationBroker", () => {
     await assertWantedLifecycle({
       requesters: 1,
       closeFirst: true,
-      expectedPublishers: 1,
+      expectedPublishers: 2,
       expectedWantedFrames: 2,
       assertCloseOrder: true,
     });
@@ -493,6 +985,7 @@ describe("Wave 13 IntegrationBroker", () => {
         two = event(ReviewTaskAssignedSchema, "two");
       await p.eventBus().post(one);
       await p.eventBus().post(two);
+      await expect.poll(() => seen.length).toBe(2);
       expect(seen).toEqual([
         expect.objectContaining({ id: one.id }),
         expect.objectContaining({ id: two.id }),
@@ -551,6 +1044,7 @@ describe("Wave 13 IntegrationBroker", () => {
       await p.eventBus().post(event(ReviewTaskAssignedSchema, "a", "tenant-a"));
       await p.eventBus().post(event(ReviewTaskAssignedSchema, "b", "tenant-b"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(c));
+      await expect.poll(() => ReviewTaskAssignedOriginProjection.externalContexts.length).toBe(2);
       expect(ReviewTaskAssignedOriginProjection.externalContexts.map(tenantValue)).toEqual([
         "tenant-a",
         "tenant-b",
@@ -623,12 +1117,14 @@ describe("Wave 13 IntegrationBroker", () => {
         ),
       });
       await p.eventBus().post(original);
+      await expect.poll(() => seen.length).toBe(1);
       expect(seen).toEqual([
         expect.objectContaining({
           id: original.id,
           context: { ...original.context, external: true },
         }),
       ]);
+      await p.close();
       const beforeIgnored = seen.length;
       await publishExternalEvent(factory, original, "Red16C");
       await publishExternalEvent(factory, original, "Red16C_System");

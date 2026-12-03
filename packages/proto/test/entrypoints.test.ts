@@ -45,7 +45,6 @@ describe("@spine-event-engine/proto package entrypoints", () => {
         "./auth",
         "./agent",
         "./client",
-        "./codegen",
         "./delivery",
         "./delivery-server",
         "./deployment",
@@ -62,7 +61,6 @@ describe("@spine-event-engine/proto package entrypoints", () => {
       "@spine-event-engine/proto/auth",
       "@spine-event-engine/proto/agent",
       "@spine-event-engine/proto/client",
-      "@spine-event-engine/proto/codegen",
       "@spine-event-engine/proto/delivery",
       "@spine-event-engine/proto/delivery-server",
       "@spine-event-engine/proto/deployment",
@@ -71,7 +69,10 @@ describe("@spine-event-engine/proto package entrypoints", () => {
       expect(resolveEntrypoint(supported).status, supported).toBe(0);
     }
 
-    for (const privatePath of ["@spine-event-engine/proto/runtime"]) {
+    for (const privatePath of [
+      "@spine-event-engine/proto/runtime",
+      "@spine-event-engine/proto/codegen",
+    ]) {
       const result = resolveEntrypoint(privatePath);
       expect(result.status, privatePath).toBe(1);
       expect(result.stderr).toContain("ERR_PACKAGE_PATH_NOT_EXPORTED");

@@ -1297,16 +1297,42 @@ export class SubscriptionGateway {
       request.wire.bytes,
       request.transport,
     );
-    if (
-      authorization === undefined ||
-      !(await this.#options.authorize(verified.principal, authorization))
-    )
+    if (authorization === undefined || !(await this.#authorized(verified.principal, authorization)))
       return SubscriptionGatewayValues.rejected("forbidden");
     // Authorization can suspend while either signal changes.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (signal.aborted || verified.invalidated?.aborted)
       return SubscriptionGatewayValues.rejected("denied");
     return this.#resolveTrusted(kind, request, source, verified);
+  }
+
+  /**
+   * Checks each target before admitting a topic. Every policy call receives a detached
+   * single-target view so a policy cannot change the targets considered by later calls.
+   *
+   * @param principal The authenticated reader.
+   * @param request The decoded subscription operation.
+   * @returns Whether every requested target or the lifecycle operation is permitted.
+   */
+  async #authorized(
+    principal: GatewaySession["principal"],
+    request: Extract<IncomingRequest, { readonly kind: SubscriptionOperation }>,
+  ): Promise<boolean> {
+    if (request.kind !== "subscribe") return this.#options.authorize(principal, request);
+    if (request.targets.length === 0) return false;
+    const { target: targets, ...envelope } = request.topic;
+    for (const target of targets) {
+      const topic = clone(TopicSchema, create(TopicSchema, { ...envelope, target: [target] }));
+      const allowed = await this.#options.authorize(principal, {
+        ...request,
+        topic,
+        targets: topic.target,
+        transport: { ...request.transport },
+        requestedContext: clone(ActorContextSchema, request.requestedContext),
+      });
+      if (!allowed) return false;
+    }
+    return true;
   }
 
   /**

@@ -34,13 +34,13 @@ const target = create(TargetSchema, {
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });
 const topic = create(TopicSchema, {
   id: create(TopicIdSchema, { value: "messages" }),
-  target,
+  target: [target],
   context: create(ActorContextSchema, { actor: { value: "alice" } }),
 });
 const response = await request.send(query);
 const subscription = await request.createSubscription(topic, {
   kind: "entity",
-  authoritativeQuery: () => query,
+  queryOnReconnect: () => query,
 });
 await subscription.activate();
 await subscription.cancel();

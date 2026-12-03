@@ -56,8 +56,9 @@ immutable actor scope; actor text is validated by the client contract.
 `BlackBoxScope` includes the Node client request operations and adds
 `postEvent(schema, message)` for a direct event post in a test.
 `postExternalEvent(schema, message)` preserves the scope actor, tenant, zone,
-timestamp, and external marker, reaches only external handlers, and is not
-captured as produced output. `assertCommands()` and `assertEvents()` return
+and timestamp and sets `EventContext.external` to `true`. Ordinary subscribers
+receive matching Events unless the receiver opts into local-only observation.
+The BlackBox excludes this input Event from captured output. `assertCommands()` and `assertEvents()` return
 independently cloned snapshots of admitted produced signals in admission order.
 They exclude test inputs, external inputs, system events, stored-event replay,
 and output from unsuccessful handlers. Use `eventually()` when detached handling has not yet
@@ -85,13 +86,18 @@ operations, cancels tracked subscriptions, closes the client, then closes the
 local Server, and finally its Application. Storage remains available if endpoint
 cleanup fails. Operations begun after close starts throw `BlackBoxClosedError`.
 
-Subscriptions returned by `createSubscription` are inactive until `activate()`
-and must be ended with `cancel()`. The same method accepts several Event schemas,
-and activation accepts the optional `activationTimeoutMs`.
-`postAndSubscribe` activates its selected subscriptions before posting, so an
-accepted result contains an already active handle. It uses the same optional
-first-update notification and continuing updates as the Node client. The box
-tracks these handles for cleanup if a test fails before canceling them.
+A BlackBox actor scope uses the Node client subscription forms. A test can
+pass `event(ProjectCreatedSchema).observe(recordCreation)` alongside
+`state(ProjectOverviewSchema).byId(id).observe(recordOverview)`.
+`createSubscription` returns one inactive handle for both callbacks.
+`postAndSubscribe` activates both before it posts the Command. A refusal
+contains the posting acknowledgement. An accepted result contains the active
+handle. A callback receives the decoded Event or state. Code that needs the raw
+wire updates can use the Topic or Event-schema-list overload instead.
+
+The box tracks the handle passed to the first-update timeout callback and the
+handle returned by the call as one subscription. Cancel it when the test is
+finished. If an assertion fails first, `BlackBox.close()` performs cleanup.
 
 ## Limits
 

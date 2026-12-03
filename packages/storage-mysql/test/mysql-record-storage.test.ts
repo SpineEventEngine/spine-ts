@@ -13,7 +13,7 @@
  */
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
 import {
   InboxLabel,
@@ -1754,7 +1754,6 @@ describe("MysqlRecordStorage", () => {
       select: () => [{ bytes: toBinary(EventSchema, emitted) }],
     });
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema]));
     const history = new MysqlRecordStorage(
       { name: "Tasks", multitenant: false },
       spec,

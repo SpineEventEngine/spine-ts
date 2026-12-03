@@ -143,6 +143,12 @@ const expectedIntegrationProtoExports = [
 ];
 const expectedProtoToolsExports = [
   "manifestFormatVersion",
+  "ApplicationCatalog",
+  "ApplicationCatalogOptions",
+  "applicationProtoAlias",
+  "applicationProtoEsbuildPlugin",
+  "applicationProtoPath",
+  "applicationProtoVitePlugin",
   "ModelConfig",
   "ApplicationConfig",
   "SpineProtoConfig",
@@ -277,6 +283,10 @@ const expectedCoreExports = [
   "TypeRegistry",
   "TypeRegistryLookup",
   "TypeRegistry.spineCore",
+  "KnownTypes",
+  "KnownTypes.instance",
+  "KnownTypes.descriptors",
+  "KnownTypes.files",
   "TypeUrls.derive",
   "TypeUrls.prefix",
   "spineCoreRegistry",
@@ -306,9 +316,7 @@ const expectedCoreExports = [
   "PackEventInput",
   "AnyPacker.pack",
   "AnyPacker.unpack",
-  "AnyPacker.unpackUsing",
   "AnyPacker.tryUnpack",
-  "AnyPacker.tryUnpackUsing",
   "SignalEnvelopes.command",
   "SignalEnvelopes.event",
 ];
@@ -321,7 +329,23 @@ const expectedCoreCodegenExports = [
   "GeneratedEntityQueries",
   "GeneratedQueryBuilder",
 ];
+const expectedObservationExports = [
+  "EqualityCondition",
+  "EventReceptor",
+  "ObservationErrorOptions",
+  "ObservationHandle",
+  "ObservationOptions",
+  "PostAndObserveOptions",
+  "PostAndObserveResult",
+  "Receptor",
+  "StateId",
+  "StateReceptor",
+  "eq",
+  "event",
+  "state",
+];
 const expectedClientExports = [
+  ...expectedObservationExports,
   "AppQueryClientResponse",
   "Client",
   "ClientKernel",
@@ -363,6 +387,7 @@ const expectedClientCodegenExports = [
   "GeneratedEntityColumns",
 ];
 const expectedClientWebExports = [
+  ...expectedObservationExports,
   "AppQueryClientResponse",
   "BearerBrowserSessionOptions",
   "BrowserClientOptions",
@@ -655,6 +680,7 @@ const expectedServerExports = [
   "AbstractCommander",
   "AbstractEventReactor",
   "AbstractEventSubscriber",
+  "AbstractSubscriber",
   "Assign",
   "BaseHandlerMetadata",
   "BoundedContext",
@@ -878,7 +904,6 @@ const expectedServerExports = [
   "EventRegistrationSubscriberMetadata",
   "EventReactionHandlerMetadata",
   "EventSubscriptionHandlerMetadata",
-  "External",
   "StateSubscriptionHandlerMetadata",
   "HandlerKind",
   "HandlerMetadata",

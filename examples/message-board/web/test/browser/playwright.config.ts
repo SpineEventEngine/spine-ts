@@ -37,13 +37,17 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `node --input-type=module --eval 'import { MessageBoardApplication } from "../app/dist/src/index.js"; await new MessageBoardApplication().run({ port: ${String(gatewayPort)}, webOrigin: "${webUrl}" });'`,
+      command: "node ../app/dist/linked/local-application-server.js",
       cwd: "../..",
       port: gatewayPort,
+      env: {
+        MESSAGE_BOARD_LOCAL_PORT: String(gatewayPort),
+        MESSAGE_BOARD_WEB_PORT: String(webPort),
+      },
       reuseExistingServer,
     },
     {
-      command: `pnpm exec vite --host 127.0.0.1 --port ${String(webPort)}`,
+      command: `node ../../../packages/proto-tools/bin/spine-proto.mjs vite dev --host 127.0.0.1 --port ${String(webPort)}`,
       cwd: "../..",
       env: {
         VITE_MESSAGE_BOARD_GATEWAY_URL: webUrl,
@@ -53,6 +57,7 @@ export default defineConfig({
       },
       url: webUrl,
       ignoreHTTPSErrors: true,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 0 },
       reuseExistingServer,
     },
   ],

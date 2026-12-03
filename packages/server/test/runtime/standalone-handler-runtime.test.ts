@@ -15,7 +15,12 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnyPacker, RejectionThrowable, TypeUrls } from "@spine-event-engine/core";
-import { CommandSchema, EventSchema, type Event } from "@spine-event-engine/proto";
+import {
+  CommandSchema,
+  EventContextSchema,
+  EventSchema,
+  type Event,
+} from "@spine-event-engine/proto";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -25,6 +30,7 @@ import {
   AbstractCommander,
   AbstractEventReactor,
   AbstractEventSubscriber,
+  AbstractSubscriber,
 } from "../../src/handler/standalone.js";
 import type { GeneratedStandaloneHandlerGroup } from "../../src/handler/generated-handler-registry.js";
 import { StandaloneHandlerRuntime } from "../../src/runtime/standalone-handler-runtime.js";
@@ -49,7 +55,7 @@ import {
 } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import { ReviewRejectedSchema } from "../../test-fixtures/generated/handler-registry/rejections_pb.js";
 
-class FilteredSubscriber extends AbstractEventSubscriber {
+class FilteredSubscriber extends AbstractSubscriber {
   readonly calls: string[] = [];
 
   selected(): void {
@@ -729,25 +735,31 @@ describe("StandaloneHandlerRuntime", () => {
     await expect(dispatcher.dispatch(reviewAssignmentCommand("source"))).rejects.toThrow();
     expect(published).toEqual([]);
   });
-  it("routes same-schema domestic and external handlers only on their matching origin", async () => {
-    const domestic = new FilteredSubscriber();
-    const external = new FilteredSubscriber();
-    const group = (origin: "domestic" | "external") => ({
+  it("keeps a local-only subscriber out of imported delivery beside another receiver", async () => {
+    class LocalSubscriber extends FilteredSubscriber {
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+    }
+    class RemoteSubscriber extends FilteredSubscriber {}
+    const domestic = new LocalSubscriber();
+    const external = new RemoteSubscriber();
+    const group = (receiverType: typeof FilteredSubscriber) => ({
       receiverKind: "standalone" as const,
-      receiverType: FilteredSubscriber,
+      receiverType,
       handlers: [
         {
           kind: "event-subscription" as const,
           methodName: "selected",
-          input: { schema: ReviewTaskAssignedSchema, origin },
+          input: { schema: ReviewTaskAssignedSchema },
           outcomes: { returned: [], thrown: [] },
           parameterCount: 1 as const,
         },
       ],
     });
     const dispatcher = new StandaloneHandlerRuntime([
-      { group: group("domestic"), instance: domestic, publisher: {} as never },
-      { group: group("external"), instance: external, publisher: {} as never },
+      { group: group(LocalSubscriber), instance: domestic, publisher: {} as never },
+      { group: group(RemoteSubscriber), instance: external, publisher: {} as never },
     ]).eventDispatcher();
     if (dispatcher === undefined) throw new Error("Expected standalone Event dispatcher.");
     const registry = new EventDispatcherRegistry();
@@ -772,7 +784,7 @@ describe("StandaloneHandlerRuntime", () => {
     }
 
     expect(domestic.calls).toEqual(["selected"]);
-    expect(external.calls).toEqual(["selected"]);
+    expect(external.calls).toEqual(["selected", "selected"]);
   });
   it("routes rejection envelopes to commander, reactor, and subscriber handlers", async () => {
     const commander = new RejectionCommander();
@@ -1054,6 +1066,44 @@ describe("StandaloneHandlerRuntime", () => {
 
     expect(receiver.states).toEqual(["matching"]);
     expect(dispatcher.messageSchemas()).toEqual([EntityLog.EntityStateChangedSchema]);
+  });
+
+  it("keeps a local-only state subscriber out of imported updates beside another subscriber", async () => {
+    class LocalStateSubscriber extends StateSubscriber {
+      override takesEventsOfOtherContexts(): boolean {
+        return false;
+      }
+    }
+    class RemoteStateSubscriber extends StateSubscriber {}
+    const local = new LocalStateSubscriber();
+    const remote = new RemoteStateSubscriber();
+    const group = (receiverType: typeof StateSubscriber): GeneratedStandaloneHandlerGroup => ({
+      receiverKind: "standalone",
+      receiverType,
+      handlers: [
+        {
+          kind: "state-subscription",
+          methodName: "subscribe",
+          input: { schema: ProjectStateSchema },
+          outcomes: { returned: [], thrown: [] },
+          parameterCount: 1,
+        },
+      ],
+    });
+    const dispatcher = new StandaloneHandlerRuntime([
+      { group: group(LocalStateSubscriber), instance: local, publisher: {} as never },
+      { group: group(RemoteStateSubscriber), instance: remote, publisher: {} as never },
+    ]).stateDispatcher();
+    if (dispatcher === undefined) throw new Error("Expected state dispatcher.");
+    const imported = stateChanged(ProjectStateSchema, create(ProjectStateSchema, { id: "remote" }));
+    imported.context = create(EventContextSchema, { external: true });
+    await dispatcher.dispatch(imported);
+    await dispatcher.dispatch(
+      stateChanged(ProjectStateSchema, create(ProjectStateSchema, { id: "local" })),
+    );
+    expect(dispatcher.stateSchemas?.()).toEqual([ProjectStateSchema]);
+    expect(local.states).toEqual(["local"]);
+    expect(remote.states).toEqual(["remote", "local"]);
   });
 
   it("rejects an undeclared produced signal before it reaches the publisher", async () => {

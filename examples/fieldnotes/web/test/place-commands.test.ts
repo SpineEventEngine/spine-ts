@@ -508,6 +508,6 @@ it("passes one UI cancellation signal through all five native command attempts",
       index,
       expect.anything(),
       expect.anything(),
-      expect.objectContaining({ signal }),
+      expect.objectContaining({ abortOn: signal }),
     );
 });

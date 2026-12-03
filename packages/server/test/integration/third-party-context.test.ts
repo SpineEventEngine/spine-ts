@@ -18,11 +18,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
   ActorContextSchema,
   BoundedContextNameSchema,
+  ChannelIdSchema,
+  CommandContextSchema,
+  CommandIdSchema,
+  CommandSchema,
   ExternalEventsWantedSchema,
   type Event,
   EventContextSchema,
@@ -35,10 +40,12 @@ import {
   BoundedContext,
   EnvironmentType,
   HandlerRegistryIngestor,
+  Aggregate,
   Projection,
 } from "@spine-event-engine/server";
 import { registerSpineMetadata } from "@spine-event-engine/server/spi/handler-registry";
-import { describe, expect, it } from "vitest";
+import { InMemoryTransportFactory } from "@spine-event-engine/transport";
+import { describe, expect, it, vi } from "vitest";
 
 import { ThirdPartyContext as DirectSourceThirdPartyContext } from "../../src/integration/third-party-context.js";
 import { Application as DirectSourceApplication } from "../../src/server/application.js";
@@ -52,10 +59,7 @@ import {
   ProjectOverviewStateSchema,
   type ProjectState,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
-import type {
-  GeneratedHandlerRecordInput,
-  GeneratedHandlerRegistry,
-} from "../../src/handler/generated-handler-registry.js";
+import type { GeneratedHandlerRegistry } from "../../src/handler/generated-handler-registry.js";
 
 const StateSchema = ProjectOverviewStateSchema;
 const SubscribedStateSchema = ProjectStateSchema;
@@ -64,7 +68,30 @@ class ExternalStateProjection extends Projection<string, typeof StateSchema> {
     void state;
   }
 }
-function generatedStateRegistryRoot(): {
+class MissingStateProjection extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+class RemoteStateProjection extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+class QueryStateAggregate extends Aggregate<string, typeof SubscribedStateSchema> {}
+class QueryStateSubscriber extends Projection<string, typeof StateSchema> {
+  onExternalState(state: ProjectState): void {
+    void state;
+  }
+}
+function generatedStateRegistryRoot(
+  receiverType:
+    | typeof ExternalStateProjection
+    | typeof MissingStateProjection
+    | typeof RemoteStateProjection
+    | typeof QueryStateSubscriber = ExternalStateProjection,
+  sourceType?: typeof QueryStateAggregate,
+): {
   readonly clear: () => void;
   readonly registry: GeneratedHandlerRegistry;
   readonly root: URL;
@@ -77,18 +104,28 @@ function generatedStateRegistryRoot(): {
     receivers: [
       {
         receiverKind: "entity",
-        receiverType: ExternalStateProjection,
+        receiverType,
         stateSchema: StateSchema,
         handlers: [
           {
             kind: "state-subscription",
             methodName: "onExternalState",
-            input: { schema: SubscribedStateSchema, origin: "external" },
+            input: { schema: SubscribedStateSchema },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
         ],
       },
+      ...(sourceType === undefined
+        ? []
+        : [
+            {
+              receiverKind: "entity" as const,
+              receiverType: sourceType,
+              stateSchema: SubscribedStateSchema,
+              handlers: [],
+            },
+          ]),
     ],
   } satisfies GeneratedHandlerRegistry;
   registerSpineMetadata(registry, slot);
@@ -108,18 +145,92 @@ function generatedStateRegistryRoot(): {
 }
 
 describe("Wave 13 ThirdPartyContext", () => {
+  it("rejects a typed state subscription to a query-only Entity", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(QueryStateSubscriber, QueryStateAggregate);
+    const environment = server.ServerEnvironment.newBuilder().build();
+    try {
+      await expect(
+        server.Application.newBuilder()
+          .setServerEnvironment(environment)
+          .add(server.BoundedContext.singleTenant("QueryStateSource").add(QueryStateAggregate))
+          .add(server.BoundedContext.singleTenant("QueryStateReceiver").add(QueryStateSubscriber))
+          .build(),
+      ).rejects.toThrow(/QueryStateReceiver.*ProjectState.*SUBSCRIBE or FULL/u);
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+  it("rejects a typed state subscription without a source in a private Application", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(MissingStateProjection);
+    const environment = server.ServerEnvironment.newBuilder().build();
+    try {
+      await expect(
+        server.Application.newBuilder()
+          .setServerEnvironment(environment)
+          .add(
+            server.BoundedContext.singleTenant("MissingStateReceiver").add(MissingStateProjection),
+          )
+          .build(),
+      ).rejects.toThrow(/MissingStateReceiver.*ProjectState/u);
+      await expect(environment.close()).resolves.toBeUndefined();
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+
+  it("reports an unresolved local state source while listening on configured transport", async () => {
+    const server = await import("@spine-event-engine/server");
+    const stateRegistry = generatedStateRegistryRoot(RemoteStateProjection);
+    const transport = new RecordingTransportFactory();
+    const warn = vi.fn();
+    const withMetadata = vi.fn(() => ({ warn }));
+    try {
+      const application = await server.Application.newBuilder()
+        .setServerEnvironment(
+          server.ServerEnvironment.newBuilder()
+            .under(EnvironmentType.Local, (setting) => {
+              setting.use({
+                integrationChannelFactory: transport,
+                logger: { child: () => ({ withMetadata }) } as never,
+              });
+            })
+            .build(),
+        )
+        .add(server.BoundedContext.singleTenant("RemoteStateReceiver").add(RemoteStateProjection))
+        .build();
+      try {
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("RemoteStateReceiver subscribes to Entity state"),
+        );
+        expect(withMetadata).toHaveBeenCalledWith(
+          expect.objectContaining({
+            contextName: "RemoteStateReceiver",
+            entityType: TypeUrls.derive(SubscribedStateSchema),
+            reasonCode: "external_source_unresolved",
+          }),
+        );
+        expect(
+          transport.created.some(
+            ({ channel }) =>
+              (channel as { targetType?: string }).targetType ===
+              TypeUrls.derive(SubscribedStateSchema),
+          ),
+        ).toBe(true);
+      } finally {
+        await application.close();
+      }
+      expect(transport.operations).toContain("factory:close");
+    } finally {
+      stateRegistry.clear();
+    }
+  });
+
   it("publishes generated events through its direct-source broker and closes idempotently", async () => {
     const context = DirectSourceThirdPartyContext.singleTenant("DirectSourceThirdParty");
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .add(context)
       .build();
     const event = reviewEvent("direct-source");
@@ -138,6 +249,143 @@ describe("Wave 13 ThirdPartyContext", () => {
     await expect(context.emittedEvent(event, user)).rejects.toThrow("ThirdPartyContext is closed.");
   });
 
+  it("acknowledges an imported Event before a receptor finishes and drains it on close", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const receiver = DirectSourceBoundedContext.singleTenant(
+      "GatedImportReceiver",
+    ).addEventDispatcher({
+      messageSchemas: () => [ReviewTaskAssignedSchema],
+      externalEventSchemas: () => [ReviewTaskAssignedSchema],
+      dispatch: async () => {
+        started.resolve(undefined);
+        await release.promise;
+      },
+    });
+    const source = DirectSourceThirdPartyContext.singleTenant("GatedImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
+      .add(receiver)
+      .add(source)
+      .build();
+    try {
+      const emission = source.emittedEvent(
+        reviewEvent("gated"),
+        create(UserIdSchema, { value: "actor" }),
+      );
+      await started.promise;
+      await expect(emission).resolves.toBeUndefined();
+      const closing = application.close();
+      let closed = false;
+      void closing.then(() => {
+        closed = true;
+      });
+      await Promise.resolve();
+      expect(closed).toBe(false);
+      release.resolve(undefined);
+      await closing;
+    } finally {
+      release.resolve(undefined);
+      await application.close();
+    }
+  });
+
+  it("fences public Commands when close starts while an accepted import drains", async () => {
+    const started = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<undefined>();
+    const commands: string[] = [];
+    let imported = 0;
+    const factory = new InMemoryTransportFactory();
+    const preceding = await factory.createSubscriber(
+      create(ChannelIdSchema, { targetType: TypeUrls.derive(ReviewTaskAssignedSchema) }),
+    );
+    await preceding.addConsumer(async () => {
+      started.resolve(undefined);
+      await release.promise;
+    });
+    const receiver = DirectSourceBoundedContext.singleTenant("ClosingImportReceiver")
+      .addCommandDispatcher({
+        messageSchemas: () => [AssignReviewTaskSchema],
+        dispatch: (command) => {
+          commands.push(command.id?.uuid ?? "");
+          return Promise.resolve();
+        },
+      })
+      .addEventDispatcher({
+        messageSchemas: () => [ReviewTaskAssignedSchema],
+        externalEventSchemas: () => [ReviewTaskAssignedSchema],
+        dispatch: () => {
+          imported += 1;
+          return Promise.resolve();
+        },
+      });
+    const source = DirectSourceThirdPartyContext.singleTenant("ClosingImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(
+        DirectSourceServerEnvironment.newBuilder()
+          .under(EnvironmentType.Local, (setting) => {
+            setting.use({ integrationChannelFactory: factory });
+          })
+          .build(),
+      )
+      .add(receiver)
+      .add(source)
+      .build();
+    const receiving = application
+      .contexts()
+      .find((context) => context.name.value === "ClosingImportReceiver");
+    if (receiving === undefined) throw new Error("Receiving Bounded Context is missing.");
+    try {
+      await receiving.commandBus().post(reviewCommand("before-close"));
+      const emission = source.emittedEvent(
+        reviewEvent("accepted"),
+        create(UserIdSchema, { value: "actor" }),
+      );
+      await started.promise;
+      await emission;
+      const closing = receiving.close();
+      await expect(receiving.commandBus().post(reviewCommand("after-close"))).rejects.toMatchObject(
+        {
+          state: "closing",
+        },
+      );
+      await expect(receiving.eventBus().post(reviewEnvelope("after-close"))).rejects.toThrow(
+        "server runtime is closed",
+      );
+      expect(commands).toEqual(["before-close"]);
+      release.resolve(undefined);
+      await closing;
+      expect(imported).toBe(1);
+    } finally {
+      release.resolve(undefined);
+      await application.close();
+    }
+  });
+
+  it("reports a failed third-party receptor during Application close", async () => {
+    const failure = new Error("imported Event receptor failed");
+    const receiver = DirectSourceBoundedContext.singleTenant(
+      "FailedImportReceiver",
+    ).addEventDispatcher({
+      messageSchemas: () => [ReviewTaskAssignedSchema],
+      externalEventSchemas: () => [ReviewTaskAssignedSchema],
+      dispatch: () => Promise.reject(failure),
+    });
+    const source = DirectSourceThirdPartyContext.singleTenant("FailedImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
+      .add(receiver)
+      .add(source)
+      .build();
+    await expect(
+      source.emittedEvent(reviewEvent("failed"), create(UserIdSchema, { value: "actor" })),
+    ).resolves.toBeUndefined();
+    await expect(source.close()).resolves.toBeUndefined();
+    await expect(source.close()).resolves.toBeUndefined();
+    const error = await application.close().catch((reason: unknown) => reason);
+    expect(containsError(error, failure)).toBe(true);
+  });
+
   it("copies a current UserId actor timestamp into the imported event context", async () => {
     const received: Event[] = [];
     const receiver = DirectSourceBoundedContext.singleTenant(
@@ -152,15 +400,7 @@ describe("Wave 13 ThirdPartyContext", () => {
     });
     const context = DirectSourceThirdPartyContext.singleTenant("DirectSourceTimestampSource");
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .add(receiver)
       .add(context)
       .build();
@@ -213,18 +453,11 @@ describe("Wave 13 ThirdPartyContext", () => {
       "DirectSourceSingleReceiver",
     ).addEventDispatcher({
       messageSchemas: () => [ReviewTaskAssignedSchema],
+      takesEventsOfOtherContexts: () => false,
       dispatch: () => Promise.resolve(),
     });
     const application = await DirectSourceApplication.newBuilder()
-      .setServerEnvironment(
-        DirectSourceServerEnvironment.newBuilder()
-          .under(EnvironmentType.Local, (setting) => {
-            setting.use({
-              typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
-            });
-          })
-          .build(),
-      )
+      .setServerEnvironment(DirectSourceServerEnvironment.newBuilder().build())
       .setTenantIndex(index)
       .add(receiverBuilder)
       .add(single)
@@ -279,7 +512,7 @@ describe("Wave 13 ThirdPartyContext", () => {
         "ThirdPartyContext requires a generated event message.",
       );
       await expect(single.emittedEvent(create(ActorContextSchema), user)).rejects.toThrow(
-        "ThirdPartyContext does not know spine.core.ActorContext.",
+        "ThirdPartyContext cannot emit spine.core.ActorContext as an Event.",
       );
       await receiver.close();
       await expect(receiver.eventBus().post(tenantEvent)).rejects.toThrow(
@@ -319,30 +552,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         })),
       }),
     ).toThrow(/origin/u);
-    expect(() =>
-      ingestor.ingest({
-        ...stateRegistry.registry,
-        receivers: stateRegistry.registry.receivers.map((receiver) => ({
-          ...receiver,
-          handlers: receiver.handlers.map((handler) => withoutOrigin(handler)),
-        })),
-      }),
-    ).toThrow(/invalid signal origin/u);
-    expect(() =>
-      ingestor.ingest({
-        ...stateRegistry.registry,
-        receivers: stateRegistry.registry.receivers.map((receiver) => ({
-          ...receiver,
-          handlers: receiver.handlers.map((handler) => ({
-            ...handler,
-            kind: "command-assignment",
-            input: { ...handler.input, origin: "external" },
-          })),
-        })),
-      }),
-    ).toThrow(/external.*command|command.*external|origin/iu);
-    expect(ingestor.ingest(stateRegistry.registry)[0]?.stateSubscriptions[0]?.origin).toBe(
-      "external",
+    expect(ingestor.ingest(stateRegistry.registry)[0]?.stateSubscriptions[0]?.schema).toBe(
+      SubscribedStateSchema,
     );
     const stateBuilder = BoundedContext.singleTenant("Wave13ExternalState")
       .add(ExternalStateProjection);
@@ -371,7 +582,6 @@ describe("Wave 13 ThirdPartyContext", () => {
       .setServerEnvironment(server.ServerEnvironment.newBuilder()
         .under(EnvironmentType.Local, (setting) => { setting.use({
           integrationChannelFactory: factory,
-          typeRegistry: new TypeRegistry([ReviewTaskAssignedSchema]),
         }); })
         .build())
       .setTenantIndex(index)
@@ -389,9 +599,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         multi.emittedEvent(imported, create(UserIdSchema, { value: "actor" })),
       ).rejects.toThrow();
       await index.keep(multiTenantId);
-      await expect(multi.emittedEvent(imported, multiActor)).rejects.toThrow(
-        /Single-tenant context.*does not accept tenantId/,
-      );
+      await expect(multi.emittedEvent(imported, multiActor)).resolves.toBeUndefined();
+      await expect.poll(() => received.length).toBe(2);
       expect(received).toHaveLength(2);
       expect(received.every((event) => event.context?.external === true)).toBe(true);
       expect(
@@ -417,8 +626,8 @@ describe("Wave 13 ThirdPartyContext", () => {
         return [AnyPacker.unpack(create(AnySchema, original), ExternalEventsWantedSchema)];
       });
       const wantedTypes = wanted.flatMap((document) => document.type);
-      expect(wantedTypes).not.toContainEqual(
-        expect.objectContaining({ typeUrl: `type.spine.io/${StateSchema.typeName}` }),
+      expect(wantedTypes).toContainEqual(
+        expect.objectContaining({ typeUrl: TypeUrls.derive(SubscribedStateSchema) }),
       );
     } finally {
       await application.close();
@@ -429,16 +638,18 @@ describe("Wave 13 ThirdPartyContext", () => {
   });
 });
 
-function withoutOrigin(handler: GeneratedHandlerRecordInput): unknown {
-  const { origin, ...withoutOrigin } = handler.input;
-  void origin;
-  return { ...handler, input: withoutOrigin };
-}
-
 function requiredProducerId(event: Event): Any {
   const value = event.context?.producerId;
   if (value === undefined) throw new Error("Imported event is missing producer identity.");
   return value;
+}
+
+function containsError(reason: unknown, expected: Error): boolean {
+  if (reason === expected) return true;
+  return (
+    reason instanceof AggregateError &&
+    reason.errors.some((error) => containsError(error, expected))
+  );
 }
 
 const thirdPartyPublicContract = `
@@ -470,4 +681,32 @@ const thirdPartyPublicContract = `
 
 function reviewEvent(id: string) {
   return create(ReviewTaskAssignedSchema, { id, name: id });
+}
+
+function reviewCommand(id: string) {
+  return create(CommandSchema, {
+    id: create(CommandIdSchema, { uuid: id }),
+    context: create(CommandContextSchema, {
+      actorContext: create(ActorContextSchema, {
+        actor: create(UserIdSchema, { value: "actor" }),
+      }),
+    }),
+    message: AnyPacker.pack(
+      AssignReviewTaskSchema,
+      create(AssignReviewTaskSchema, { id, name: id }),
+    ),
+  });
+}
+
+function reviewEnvelope(id: string) {
+  return create(EventSchema, {
+    id: create(EventIdSchema, { value: id }),
+    context: create(EventContextSchema, {
+      producerId: AnyPacker.pack(
+        BoundedContextNameSchema,
+        create(BoundedContextNameSchema, { value: "ClosingImportReceiver" }),
+      ),
+    }),
+    message: AnyPacker.pack(ReviewTaskAssignedSchema, reviewEvent(id)),
+  });
 }

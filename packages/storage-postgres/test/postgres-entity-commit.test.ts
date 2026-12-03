@@ -14,12 +14,7 @@
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import {
-  AnyPacker,
-  Identifiers,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
@@ -218,7 +213,6 @@ import { PostgresStorageFactory } from "../src/index.js";
 describe("PostgreSQL Entity commit", () => {
   it("reads current state and attributes with one PostgreSQL data statement after preparation", async () => {
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
       .setStringifierRegistry(stringifiers)
@@ -243,7 +237,6 @@ describe("PostgreSQL Entity commit", () => {
 
   it("rolls back a final Agent audit and preference group when transaction commit fails", async () => {
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
       .setStringifierRegistry(stringifiers)
@@ -972,7 +965,6 @@ function task(title: string, id = "task") {
 
 function postgresFactory() {
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([TaskIdSchema, TaskSchema]));
   return PostgresStorageFactory.newBuilder()
     .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
     .setStringifierRegistry(stringifiers)

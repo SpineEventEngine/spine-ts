@@ -14,19 +14,22 @@
 
 import { resolve } from "node:path";
 import { defineConfig, type UserConfig } from "vite";
+import { applicationProtoVitePlugin } from "@spine-event-engine/proto-tools";
 
 const directory = import.meta.dirname;
+const applicationProto = applicationProtoVitePlugin(directory);
 
 export default defineConfig(({ mode, command }) => {
   if (mode === "main") return mainConfig();
   if (mode === "renderer") return rendererConfig(command);
-  if (mode === "test") return { root: directory };
+  if (mode === "test") return { root: directory, plugins: [applicationProto] };
   throw new Error(`Unsupported Vite mode: ${mode}`);
 });
 
 function mainConfig(): UserConfig {
   return {
     root: directory,
+    plugins: [applicationProto],
     build: {
       target: "node24",
       outDir: resolve(directory, "out/main"),
@@ -50,8 +53,9 @@ function mainConfig(): UserConfig {
 function rendererConfig(command: "build" | "serve"): UserConfig {
   return {
     root: resolve(directory, "src/renderer"),
-    plugins:
-      command === "serve"
+    plugins: [
+      applicationProto,
+      ...(command === "serve"
         ? [
             {
               name: "studio-local-development-csp",
@@ -63,7 +67,8 @@ function rendererConfig(command: "build" | "serve"): UserConfig {
               },
             },
           ]
-        : [],
+        : []),
+    ],
     build: {
       outDir: resolve(directory, "out/renderer"),
       emptyOutDir: true,

@@ -21,18 +21,16 @@ function policy() {
   );
 }
 
-const trackedGeneratedTypeScript = new Set(["examples/message-board/app/src/model-registry.ts"]);
-
 /* Classifies repository-owned generated TypeScript for copyright enforcement. */
 
 /**
- * Checks whether generated TypeScript or the tracked composed registry needs provenance enforcement.
+ * Checks whether generated TypeScript needs provenance enforcement.
  *
  * @param path Repository-relative TypeScript path to classify.
  * @returns Whether generated-source copyright and provenance policy applies.
  */
 export function isGeneratedTypeScriptPath(path) {
-  return /(?:^|\/)generated\/.+\.tsx?$/u.test(path) || trackedGeneratedTypeScript.has(path);
+  return /(?:^|\/)(?:generated|application-generated)\/.+\.tsx?$/u.test(path);
 }
 
 /* Delegates generated content policy to the publishable proto-tools implementation. */

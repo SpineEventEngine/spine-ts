@@ -115,5 +115,32 @@
     "name": "useSubscriptionLifecycle",
     "disposition": "necessity",
     "reason": "React framework boundary: useSubscriptionLifecycle must remain an exported hook so React can derive lifecycle state."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/client-web/src/client/receptors.ts",
+    "kind": "function-declaration",
+    "identity": "event()#1",
+    "name": "event",
+    "disposition": "necessity",
+    "reason": "The TypeScript event() public factory groups generated Event schemas with their callback before a request is made. Neither the actor nor a connection is needed to describe this target."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/client-web/src/client/receptors.ts",
+    "kind": "function-declaration",
+    "identity": "state()#1",
+    "name": "state",
+    "disposition": "necessity",
+    "reason": "The TypeScript state() public factory selects one generated Entity state schema for filtering and observation. Applications compose these targets before submitting a subscription."
+  },
+  {
+    "rule": "standalone-function",
+    "file": "packages/client-web/src/client/receptors.ts",
+    "kind": "function-declaration",
+    "identity": "eq()#1",
+    "name": "eq",
+    "disposition": "necessity",
+    "reason": "The TypeScript eq() public predicate pairs a generated field descriptor with its expected value inside event().where() and state().where(). It carries no instance state."
   }
 ]

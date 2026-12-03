@@ -12,14 +12,14 @@
  * the License.
  */
 
-import { rename, writeFile } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import { clearInterval, setInterval } from "node:timers";
 import process from "node:process";
 
 import { create } from "@bufbuild/protobuf";
 import { RemoteDelivery } from "@spine-event-engine/delivery-client";
-import { TypeRegistry } from "@spine-event-engine/core";
+
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import {
   Application,
@@ -96,7 +96,6 @@ const managed = await ManagedServerApplication.run({
           delivery,
           deliveryStrategy: strategy,
           storageFactory: new InMemoryStorageFactory(),
-          typeRegistry: new TypeRegistry([ProjectCreatedSchema]),
         }),
       )
       .build();
@@ -138,7 +137,6 @@ const managed = await ManagedServerApplication.run({
         }),
         create(UserIdSchema, { value: "t0210-third-party" }),
       );
-      await writeFile(join(thirdPartyDirectory, "third-party-complete"), "");
     };
     timer = setInterval(() => {
       void importThirdParty();

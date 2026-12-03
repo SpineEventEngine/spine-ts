@@ -15,7 +15,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
@@ -44,7 +44,6 @@ describe.each(providers)("$name Inbox status lists", ({ name, url }) => {
     "selects scalar statuses with stable pages and a deleted cursor",
     async () => {
       const stringifiers = new StringifierRegistry();
-      stringifiers.setTypeRegistry(new TypeRegistry([TaskListIdSchema]));
       const factory: StorageFactory =
         name === "memory"
           ? new InMemoryStorageFactory()

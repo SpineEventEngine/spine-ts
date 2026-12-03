@@ -17,8 +17,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
-import { TokenRevocationSchema, type TokenRevocation } from "@spine-event-engine/proto/auth";
+import { StringifierRegistry } from "@spine-event-engine/core";
+import { type TokenRevocation } from "@spine-event-engine/proto/auth";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
@@ -65,7 +65,6 @@ function sqlFactory(
 ): Promise<StorageFactory> {
   if (url === undefined) throw new Error("Provider URL is required.");
   const registry = new StringifierRegistry();
-  registry.setTypeRegistry(new TypeRegistry([TokenRevocationSchema]));
   return dialect === "postgres"
     ? PostgresStorageFactory.newBuilder()
         .setOptions({ url })

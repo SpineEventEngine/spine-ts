@@ -17,7 +17,6 @@
  */
 
 import { Datastore } from "@google-cloud/datastore";
-import { TypeRegistry } from "@spine-event-engine/core";
 import { DeliveryBuilder } from "@spine-event-engine/delivery-client";
 import {
   Application,
@@ -30,7 +29,6 @@ import {
 } from "@spine-event-engine/server";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 
-import { todoProtoModule } from "../generated/proto-module.js";
 import { createTodoContext } from "./todo-app.js";
 import type { TodoMultiProcessSettings } from "./multi-process-settings.js";
 
@@ -64,7 +62,6 @@ export async function createTodoReplica(
   settings: TodoMultiProcessSettings,
   endpoint: { readonly host: string; readonly port: number },
 ): Promise<TodoReplica> {
-  const typeRegistry = TypeRegistry.from(todoProtoModule);
   const storageFactory = DatastoreStorageFactory.newBuilder()
     .setClient(new Datastore({ projectId: settings.projectId }))
     .build();
@@ -74,7 +71,6 @@ export async function createTodoReplica(
     .under(EnvironmentType.Production, (setting) => {
       setting.use({
         storageFactory,
-        typeRegistry,
         delivery,
         deliveryStrategy,
       });

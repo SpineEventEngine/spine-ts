@@ -14,11 +14,10 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import {
   AgentHistoryEntrySchema,
   AiModelKind,
-  GenerationRequestSchema,
   ModelPreferenceSchema,
 } from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
@@ -97,7 +96,6 @@ describe("Datastore Agent preparation without an emulator", () => {
 describe.skipIf(url === undefined)("Datastore live Agent conditional persistence", () => {
   it("reads every current-state and attributes presence combination", async () => {
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(new Datastore({ projectId: `spine-agent-matrix-${String(Date.now())}` }))
       .setStringifierRegistry(registry)
@@ -111,7 +109,6 @@ describe.skipIf(url === undefined)("Datastore live Agent conditional persistence
 
   it("drains an admitted Agent commit when close starts in the ID callback", async () => {
     const registry = new StringifierRegistry();
-    registry.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(new Datastore({ projectId: "spine-env-lifecycle-datastore" }))
       .setStringifierRegistry(registry)
@@ -146,13 +143,6 @@ describe.skipIf(url === undefined)("Datastore live Agent conditional persistence
 
   it("reopens complete preferences, current state, and final audit without an execution head", async () => {
     const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(
-      new TypeRegistry([
-        SupportReplyAgentIdSchema,
-        SupportReplyAgentStateSchema,
-        GenerationRequestSchema,
-      ]),
-    );
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(new Datastore({ projectId: "spine-env-lifecycle-datastore" }))
       .setStringifierRegistry(stringifiers)

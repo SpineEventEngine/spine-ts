@@ -18,13 +18,7 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import {
-  AnyPacker,
-  QUERY_SERVICE_MAX_RESULTS,
-  StringifierRegistry,
-  TypeRegistry,
-} from "@spine-event-engine/core";
-import { fieldnotesProtoModule } from "@spine-event-engine/example-fieldnotes-model";
+import { AnyPacker, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -110,17 +104,15 @@ async function withFieldnotesTestSchema(
  * Builds the paging fixture factory with the same PostgreSQL options in both tests.
  *
  * @param schema Isolated test schema.
- * @param stringifiers Fieldnotes type registry.
  * @param builder PostgreSQL factory builder, injectable for failure testing.
  * @returns Connected storage factory.
  */
 function buildPagingStorageFactory(
   schema: string,
-  stringifiers: StringifierRegistry,
   builder = PostgresStorageFactory.newBuilder(),
 ): Promise<PostgresStorageFactory> {
   if (url === undefined) throw new Error("FIELDNOTES_DATABASE_URL is required.");
-  return builder.setOptions({ url, schema }).setStringifierRegistry(stringifiers).build();
+  return builder.setOptions({ url, schema }).build();
 }
 
 it("releases the admin pool when unique schema creation fails", async () => {
@@ -159,14 +151,13 @@ it("releases the admin pool when paging factory construction fails inside its sc
   const primary = new Error("factory build failed");
   const builder = PostgresStorageFactory.newBuilder();
   const build = vi.spyOn(builder, "build").mockRejectedValue(primary);
-  const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
+
   await expect(
     withFieldnotesTestSchema(
       { query, end },
       "fieldnotes_factory_failure",
       async () => {
-        await buildPagingStorageFactory("fieldnotes_factory_failure", stringifiers, builder);
+        await buildPagingStorageFactory("fieldnotes_factory_failure", builder);
       },
       [],
     ),
@@ -193,11 +184,9 @@ it("retains one private Place and its opaque app session across a PostgreSQL hos
     authRouteMaxBytes: 65_536,
   };
   const factory = () => {
-    const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
     return PostgresStorageFactory.newBuilder()
       .setOptions({ url, schema })
-      .setStringifierRegistry(stringifiers)
+
       .build();
   };
   const id = create(PlaceIdSchema, { value: `place-${randomUUID()}` });
@@ -259,17 +248,18 @@ it("retains one private Place and its opaque app session across a PostgreSQL hos
           httpVersion: "1.1",
         }),
       );
+      const target = PlaceViewQuery.create()
+        .author()
+        .is(create(UserIdSchema, { value: "persistent-author" }))
+        .build()
+        .build().target;
       retained = await firstSubscriptions.subscribe(
         create(TopicSchema, {
           id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
           context: create(ActorContextSchema, {
             actor: create(UserIdSchema, { value: "persistent-author" }),
           }),
-          target: PlaceViewQuery.create()
-            .author()
-            .is(create(UserIdSchema, { value: "persistent-author" }))
-            .build()
-            .build().target,
+          target: target ? [target] : [],
         }),
         rawHeaders(first, credential),
       );
@@ -370,10 +360,8 @@ it("retains a direct OIDC transaction and one-use grant across fresh PostgreSQL 
     },
   };
   const options = async () => {
-    const stringifiers = new StringifierRegistry();
-    stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
     return {
-      storageFactory: await buildPagingStorageFactory(schema, stringifiers),
+      storageFactory: await buildPagingStorageFactory(schema),
       authentication: { mode: "google" as const, clientId: "client-id", clientSecret: "secret" },
       googleProvider: provider,
     };
@@ -462,15 +450,14 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
     authRouteTimeoutMs: 10_000,
     authRouteMaxBytes: 65_536,
   };
-  const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(TypeRegistry.from(fieldnotesProtoModule));
+
   let factory: PostgresStorageFactory | undefined;
   let host: FieldnotesHost | undefined;
   await withFieldnotesTestSchema(
     admin,
     schema,
     async () => {
-      factory = await buildPagingStorageFactory(schema, stringifiers);
+      factory = await buildPagingStorageFactory(schema);
       host = await FieldnotesHost.open(settings, { storageFactory: factory });
       const issued = await host.sessions.issue({ id: "paging-author" });
       if (issued.kind !== "created") throw new Error("Paging session issuance failed.");

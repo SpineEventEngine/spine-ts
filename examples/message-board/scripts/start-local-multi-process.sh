@@ -97,7 +97,7 @@ pnpm -C "$root" typecheck:build
 env NODE_ENV=production DELIVERY_SERVER_URL="http://127.0.0.1:$delivery_port" \
   HOST=127.0.0.1 PORT="$coordinator_port" DATASTORE_PROJECT_ID="$name" \
   DATASTORE_EMULATOR_HOST="127.0.0.1:$datastore_port" PROCESS_COUNT="$process_count" \
-  DELIVERY_SHARD_COUNT="$shard_count" node "$root/examples/message-board/app/dist/src/multi-process-app.js" \
+  DELIVERY_SHARD_COUNT="$shard_count" node "$root/examples/message-board/app/dist/linked/multi-process-app.js" \
   >"$coordinator_log" 2>&1 & app_pid=$!
 for attempt in $(seq 1 30); do
   grep -q 'MessageBoard managed coordinator ready' "$coordinator_log" && break
@@ -111,7 +111,7 @@ grep -q 'MessageBoard managed coordinator ready' "$coordinator_log" || {
 
 HOST=127.0.0.1 PORT="$gateway_port" BROWSER_ORIGIN="https://127.0.0.1:$web_port" BACKEND_URLS="http://127.0.0.1:$coordinator_port" \
   DATASTORE_PROJECT_ID="$name" \
-  DATASTORE_EMULATOR_HOST="127.0.0.1:$datastore_port" node "$root/examples/message-board/app/dist/src/gateway-server.js" \
+  DATASTORE_EMULATOR_HOST="127.0.0.1:$datastore_port" node "$root/examples/message-board/app/dist/linked/gateway-server.js" \
   >"$gateway_log" 2>&1 & gateway_pid=$!
 for attempt in $(seq 1 30); do
   grep -q 'MessageBoard gateway ready' "$gateway_log" && break
@@ -124,7 +124,7 @@ VITE_MESSAGE_BOARD_GATEWAY_URL="https://127.0.0.1:$web_port" \
   VITE_MESSAGE_BOARD_AUTH_MODE="${MESSAGE_BOARD_AUTH_MODE:-public}" \
   MESSAGE_BOARD_INTERNAL_GATEWAY_URL="http://127.0.0.1:$gateway_port" \
   MESSAGE_BOARD_TLS_KEY_FILE="$tls_key" MESSAGE_BOARD_TLS_CERT_FILE="$tls_cert" \
-  node "$root/examples/message-board/web/node_modules/vite/bin/vite.js" "$root/examples/message-board/web" --host 127.0.0.1 --port "$web_port" --strictPort >"$ui_log" 2>&1 & ui_pid=$!
+  node "$root/packages/proto-tools/bin/spine-proto.mjs" vite dev --package-root "$root/examples/message-board/web" --host 127.0.0.1 --port "$web_port" --strictPort >"$ui_log" 2>&1 & ui_pid=$!
 for attempt in $(seq 1 30); do
   curl --insecure --fail --silent "https://127.0.0.1:$web_port" >/dev/null 2>&1 && break
   kill -0 "$ui_pid" 2>/dev/null || { cat "$ui_log" >&2; exit 1; }

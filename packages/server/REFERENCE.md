@@ -42,7 +42,7 @@ versioned registries are rejected and must be regenerated.
 ## Standalone handlers
 
 Generated standalone handlers extend `AbstractAssignee`, `AbstractCommander`,
-`AbstractEventReactor`, or `AbstractEventSubscriber`. Register instances with
+`AbstractEventReactor`, or `AbstractSubscriber`. Register instances with
 `addAssignee()`, `addCommandDispatcher()`, or `addEventDispatcher()` as their
 role requires, then use `build()` to load generated receiver metadata and
 match the exact constructor. Assignees consume Commands and produce Events;
@@ -178,8 +178,9 @@ Each `BoundedContext` creates and closes exactly one private integration broker.
 The broker has distinct status, configuration, and event exchanges. Event
 export is requested-only: a context installs a domestic publisher only for
 event types requested by another context, and withdrawal removes only that
-requester's interest. Each event type should have one producing domain and may
-have many consumers; the broker does not enforce that producer restriction.
+requester's interest. Several application Bounded Contexts may emit the same
+Event type. For example, Orders and Returns can each emit `RefundIssued`.
+Reporting can receive both through its integration transport.
 
 The status exchange announces `BoundedContextOnline`; observing a foreign
 announcement resends the local complete wanted-event document. The
@@ -190,17 +191,37 @@ withdrawal. The event exchange uses one logical channel per event message type
 and retains the original Event ID and complete Event. Self-origin and paired
 domain/System Context messages are ignored.
 
-`External<T>` is exported as a transparent type alias (`type External<T> = T`)
-and has no runtime value or brand. The build-time handler analyzer recognizes
-the canonical server declaration only when it is the direct first receptor
-parameter. Missing markers mean `domestic`; a valid marker means `external`.
-External commands are rejected, while external event/rejection handlers and
-the supported state-subscription path are filtered by `EventContext.external`.
-Repository selection applies the filter per handler, including mixed-origin
-repositories. This is also the loop rule: domestic publication and origin
-filtering prevent self-origin and paired-context traffic; no hop count, origin
-ledger, Inbox, retry, replay, deduplication, cursor, fencing, or election is
-added.
+The generated handler registry records an input schema without an origin field.
+Ordinary Event receptors take matching Events from every Bounded Context.
+`AbstractSubscriber`, Entity instances, and custom `EventDispatcher` values can
+return `false` from `takesEventsOfOtherContexts()` for local-only intake. The
+broker suppresses publication of Events received over the transport and ignores self-origin and
+paired System Context frames. It adds no hop count, origin ledger, Inbox,
+retry, replay, deduplication, cursor, fencing, or election.
+In-memory transport publication completes after the Event frame enters its
+channel queue. A local `EventBus.post()` can therefore complete while another
+Bounded Context still processes the imported Event. Publisher and subscriber
+close wait for their accepted frames. A receiver failure surfaces through the
+transport close result, and Bounded Context shutdown drains those frames before
+closing its Event Bus.
+
+An Entity state subscription advertises its state type. State updates travel as
+`EntityStateChanged` Events on state-type channels and enter the consumer's
+System Event Bus. A broad `EntityStateChanged` dispatcher uses the Event channel
+instead. Typed state subscribers filter incoming updates by their state type.
+Other external System Events also enter the System Event Bus when a System
+dispatcher asks for them. A local-only typed subscriber still checks the
+visibility of an assembled local source, but it does not request a remote
+source when no local Entity serves that state type.
+During `Application.build()`, the server resolves each typed state subscription
+against assembled Entity targets. If the default private integration transport
+has no source for a state type, build fails and names the receiving Bounded
+Context and state type. A configured transport can receive from another
+deployment, so the server logs the unresolved local source with those details
+and continues listening. A source Entity must declare `SUBSCRIBE` or `FULL`
+visibility for typed state delivery. Build rejects a typed subscription to an
+assembled `NONE` or `QUERY` source, and the broker publishes typed updates only
+from eligible sources.
 
 Incoming broker frames must contain a valid `ExternalMessage` wrapper and a
 complete `Event`. The server unpacks and validates the event, obtains the
@@ -210,6 +231,9 @@ domain `EventBus`, whose admitted schemas are the destination's authority for
 incoming payload decoding. Unknown or malformed received payloads are logged safely,
 dropped, and do not stop the broker loop. Zero-byte control messages are valid
 where the Proto contract permits an empty payload.
+An external Event with no tenant is skipped by a multitenant receiver, and an
+Event with a tenant is skipped by a single-tenant receiver. The receiving Bounded Context validates eligible Events before dispatch. Direct local emissions
+use the same tenant checks as before.
 
 Malformed, unknown-schema, or undecodable received events emit the fixed ERROR
 message `Dropped corrupt external event.` with safe `contextName`, `eventType`,
@@ -218,11 +242,12 @@ message `Dropped corrupt external event.` with safe `contextName`, `eventType`,
 dropped, and later valid events continue. Application intake failures after a
 valid decode remain observable.
 
-Context readiness includes broker open. Close gates new EventBus intake before
-awaiting transport work, broadcasts an empty wanted document, detaches domestic
+Context readiness includes broker open. Close immediately gates new public Command
+and Event posts, then broadcasts an empty wanted document, detaches domestic
 publishers and external subscribers, drains accepted work, and closes acquired
-channels. Failed cleanup remains retryable and concurrent close callers share
-one attempt.
+channels. Imported Events already accepted by transport can still enter the
+receiver during this drain. Failed provider cleanup remains retryable and
+concurrent close callers share one attempt.
 
 `ThirdPartyContext` is the sole public third-party import API. Its
 `singleTenant()` form forbids an actor tenant; `multiTenant()` requires one.
@@ -236,8 +261,13 @@ declaration does nothing.
 `emittedEvent(event, actor)` accepts a registered generated Protobuf message used as an event
 payload and `ActorContext` (or a
 `UserId` in the single-tenant form), preserves actor identity and timestamp,
-and publishes through its hidden context. An unknown local schema throws; a
-valid event with no interested external receptor is simply not delivered.
+and publishes through its hidden Bounded Context. The call resolves after the
+private transport accepts the Event. A receptor may still be processing it;
+Application close waits for that work and reports receptor failures through the
+transport factory. Closing the third-party source can succeed after a receptor
+failure because its publisher has been released. An unknown
+local schema throws; a valid Event with no interested external receptor is
+simply not delivered. Imported Events do not enter client Event subscriptions.
 
 ## Server environment facilities
 
@@ -253,15 +283,13 @@ import {
   EnvironmentType,
   ServerEnvironment,
 } from "@spine-event-engine/server";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
 import type { StorageFactory } from "@spine-event-engine/storage";
 
 declare const storageFactory: StorageFactory;
-declare const typeRegistry: TypeRegistryLookup;
 
 const environment = ServerEnvironment.newBuilder()
   .under(EnvironmentType.Production, (configuration) => {
-    configuration.use({ storageFactory, typeRegistry });
+    configuration.use({ storageFactory });
   })
   .build();
 const application = await Application.newBuilder()
@@ -271,9 +299,7 @@ const application = await Application.newBuilder()
 await application.close();
 ```
 
-Separate `use()` calls preserve earlier settings for that profile. For example,
-`configuration.use({ storageFactory })` followed by
-`configuration.use({ typeRegistry })` keeps both settings. Repeating a setting
+Separate `use()` calls preserve earlier settings for that profile. Repeating a setting
 replaces its earlier value. The builder captures each supplied settings object;
 changing that object later does not reconfigure the environment. Configuration
 after `build()` is rejected, including through a saved configurator. Configuration
@@ -289,8 +315,8 @@ There is no separate public setup call.
 
 `storageFactory` supplies domain storage and the default tenant index.
 `integrationChannelFactory` supplies private integration channels. Both default to
-memory implementations, including in Production. Production still requires a
-complete generated `typeRegistry`; Local can fall back to the core registry.
+memory implementations, including in Production. `KnownTypes` resolves application
+schemas from the generated build catalog in every environment profile.
 Other settings configure Delivery ports and strategy, logging, subscription queue
 capacity, and a default AI registry. There is no placeholder tracing setting.
 
@@ -716,7 +742,7 @@ const registry: GeneratedHandlerRegistry = {
         {
           kind: "command-substitution",
           methodName: "approve",
-          input: { schema: ApproveProjectSchema, origin: "domestic" },
+          input: { schema: ApproveProjectSchema },
           outcomes: { returned: [ScheduleProjectSchema], thrown: [] },
           parameterCount: 2,
         },
@@ -759,6 +785,12 @@ One `@Where({ eventField, equals })` equality filter may narrow an event- or
 rejection-consuming `@Subscribe`, `@React`, or `@Command` handler after type
 routing. `eventField` and `equals` are typed string literals; invalid or
 repeated declarations fail closed. It is not an alternative routing mechanism.
+
+One receiver may declare several unfiltered subscribers for `MessagePosted`.
+If all of them are unfiltered, each receives the Event. With `@Where`, the
+receiver can select a different method for each board. Two methods for the
+same board produce a duplicate-filter error that names both methods. Separate
+receiver instances may each subscribe to `MessagePosted`.
 
 Configure logging through `ServerEnvironment` when assembling the server. The
 server installs that logger into its runtime components, where warnings and
@@ -1608,8 +1640,8 @@ wildcard origin.
 Supplying `browser.backend.baseUrl` selects standalone mode. It is one canonical
 HTTP(S) origin for a Spine TS or JVM backend; the gateway never closes
 that backend. Every standalone mode, including local development and tests,
-requires explicit subscription bindings; production additionally requires an
-application type registry and named durable bindings. `ResolveContext` stays in the gateway;
+requires explicit subscription bindings; production additionally requires
+named durable bindings. `ResolveContext` stays in the gateway;
 Post, Read, Subscribe, Activate, and Cancel use the same authenticated policy,
 context-replacement, and native descriptors before reaching the backend.
 

@@ -14,8 +14,7 @@
 
 import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { type MessageSchema, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
-import { registeredProtoModules } from "@spine-event-engine/proto/codegen";
+import { type MessageSchema, KnownTypes, TypeUrls } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventSchema,
@@ -1766,6 +1765,7 @@ interface StandAccess {
    * @param subscription Subscription definition.
    * @param state Registered state metadata.
    * @param systemEventBus Bus receiving observer output.
+   * @param targetIndex Index of the observed Topic target.
    * @param onUpdate Callback for subscription updates.
    * @returns The subscription handle, if installed.
    */
@@ -1775,6 +1775,7 @@ interface StandAccess {
     state: StandObservedState,
     systemEventBus: EventBus,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
   ): EventSubscription | undefined;
 
   /**
@@ -1943,10 +1944,7 @@ export const standAccess: StandAccess = Object.freeze({
     if (!(stand instanceof Stand)) throw new TypeError("Read filters require a Stand instance.");
     if (standReadFilters.has(stand))
       throw new TypeError("Stand read filters are already installed.");
-    standReadFilters.set(
-      stand,
-      new ReadSideFilterEngine(filters, TypeRegistry.from(...registeredProtoModules())),
-    );
+    standReadFilters.set(stand, new ReadSideFilterEngine(filters, KnownTypes.instance()));
   },
 
   /**
@@ -1994,6 +1992,7 @@ export const standAccess: StandAccess = Object.freeze({
    * @param subscription Subscription definition.
    * @param state Registered state metadata.
    * @param systemEventBus Event bus for notifications.
+   * @param targetIndex Index of the observed Topic target.
    * @param onUpdate Callback for delivered updates.
    * @returns Subscription handle, if installed.
    */
@@ -2003,10 +2002,17 @@ export const standAccess: StandAccess = Object.freeze({
     state: StandObservedState,
     systemEventBus: EventBus,
     onUpdate: (update: SubscriptionUpdate) => void,
+    targetIndex: number,
   ): EventSubscription | undefined {
     if (!(stand instanceof Stand))
       throw new TypeError("State observation requires a Stand instance.");
-    return SubscriptionObservers.observeState(subscription, state, systemEventBus, onUpdate);
+    return SubscriptionObservers.observeState(
+      subscription,
+      state,
+      systemEventBus,
+      onUpdate,
+      targetIndex,
+    );
   },
 
   /**

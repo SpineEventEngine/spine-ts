@@ -44,4 +44,20 @@ export abstract class AbstractEventReactor {
  */
 export abstract class AbstractEventSubscriber {
   private readonly eventSubscriberBrand!: never;
+
+  /**
+   * Returns whether this subscriber takes matching Events and state updates from
+   * other Bounded Contexts. Override and return `false` for local-only intake.
+   *
+   * @returns `true` by default.
+   */
+  takesEventsOfOtherContexts(): boolean {
+    return true;
+  }
 }
+
+/**
+ * Base class for a standalone subscriber of Events and Entity state updates.
+ * A subscriber receives matching Events from every Bounded Context by default.
+ */
+export abstract class AbstractSubscriber extends AbstractEventSubscriber {}

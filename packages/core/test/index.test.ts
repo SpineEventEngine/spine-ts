@@ -51,6 +51,7 @@ import {
   type MessageValidationResult,
   type TypeMetadata,
   TypeRegistry,
+  KnownTypes,
   ValidationException,
   RejectionThrowable,
   spineCoreRegistry,
@@ -534,6 +535,13 @@ describe("RejectionThrowable", () => {
 });
 
 describe("@spine-event-engine/core type registry", () => {
+  it("reuses generated schema identities from the application catalog", () => {
+    const known = KnownTypes.instance();
+    expect(known.getBySchema(UserIdSchema).schema).toBe(UserIdSchema);
+    expect(known.getByTypeUrl(TypeUrls.derive(UserIdSchema)).schema).toBe(UserIdSchema);
+    expect(KnownTypes.files()).toContain(UserIdSchema.file);
+  });
+
   it("accepts equivalent graphs when only one graph reuses a dependency object", () => {
     const shared = module("example.shared", [FieldPathSchema]);
     const left = module("example.application", [], [shared, shared]);
@@ -575,15 +583,10 @@ describe("@spine-event-engine/core type registry", () => {
     );
   });
 
-  it("dynamically unpacks types owned by dependencies", () => {
-    const registry = TypeRegistry.from(
-      module("example.application", [], [module("example.dependency", [UserIdSchema])]),
-    );
+  it("dynamically unpacks a catalog type", () => {
     const packed = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "dependency-user" }));
 
-    expect(AnyPacker.unpackUsing(registry, packed)).toEqual(
-      create(UserIdSchema, { value: "dependency-user" }),
-    );
+    expect(AnyPacker.unpack(packed)).toEqual(create(UserIdSchema, { value: "dependency-user" }));
   });
 
   it("names the nested module that has conflicting content", () => {
@@ -635,8 +638,7 @@ describe("@spine-event-engine/core type registry", () => {
     );
   });
 
-  it("dynamically unpacks only exact registered type URLs", () => {
-    const registry = TypeRegistry.from(module("example.application", [UserIdSchema]));
+  it("dynamically unpacks only exact catalog type URLs", () => {
     const message = create(UserIdSchema, { value: "user-1" });
     const packed = AnyPacker.pack(UserIdSchema, message);
     const unknown = create(AnySchema, {
@@ -648,9 +650,9 @@ describe("@spine-event-engine/core type registry", () => {
       value: new Uint8Array([0xff]),
     });
 
-    expect(AnyPacker.unpackUsing(registry, packed)).toEqual(message);
-    expect(AnyPacker.tryUnpackUsing(registry, unknown)).toBeUndefined();
-    expect(AnyPacker.tryUnpackUsing(registry, malformed)).toBeUndefined();
+    expect(AnyPacker.unpack(packed)).toEqual(message);
+    expect(AnyPacker.tryUnpack(unknown)).toBeUndefined();
+    expect(AnyPacker.tryUnpack(malformed)).toBeUndefined();
   });
 
   it("derives type URLs from Spine file type_url_prefix options", () => {

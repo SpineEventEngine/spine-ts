@@ -19,11 +19,17 @@ import {
 } from "@spine-event-engine/proto/client";
 import type { ReadSideContext } from "./read-side-filter.js";
 import type { ReadSideFilterEngine } from "./read-side-filter-engine.js";
+import type { BoundedContext } from "../context/bounded-context.js";
 
 /**
  * Carries original matched data and its lazy BC filtering capability to native admission.
  */
 export interface SubscriptionReadWork {
+  /**
+   * Bounded Context that produced this matched update.
+   */
+  readonly producingContext?: BoundedContext;
+
   /**
    * Stores the matched update before either read-policy scope changes its domain data.
    */

@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { it } from "vitest";
 import { typescriptVitestPlugin } from "./vitest-typescript.mjs";
+import { testApplicationProto } from "./test-application-proto.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const runtime = [
@@ -38,6 +39,7 @@ function coverageFor(mode, directory) {
   const plugin = pathToFileURL(path.join(root, "scripts/vitest-typescript.mjs")).href;
   const configText = `import { typescriptVitestPlugin } from ${JSON.stringify(plugin)};
 export default { root: ${JSON.stringify(root)}, oxc: false, esbuild: false,
+  resolve: { alias: { "#spine-application-proto": ${JSON.stringify(testApplicationProto())} } },
   plugins: [typescriptVitestPlugin()], test: {
     include: ["packages/testing/test/agent-ai-blackbox.test.ts",
       "packages/server/test/agent/agent-live-ai-runtime.test.ts"], pool: "threads", maxWorkers: 1,

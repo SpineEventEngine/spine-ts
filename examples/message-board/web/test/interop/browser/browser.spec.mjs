@@ -34,7 +34,10 @@ test("runs the public demo command, query, and subscription through Envoy", asyn
     await expect
       .poll(() => page.evaluate(async () => (await window.read()).message.length))
       .toBeGreaterThan(0);
-    await expect(page.evaluate(() => window.subscribe())).resolves.toMatchObject({ done: false });
+    await expect(page.evaluate(() => window.subscribe())).resolves.toEqual({
+      eventText: "browser",
+      stateText: "browser",
+    });
   } catch (error) {
     throw new Error(`${String(error)} browser=${JSON.stringify(failures)}`);
   }

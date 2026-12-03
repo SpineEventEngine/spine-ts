@@ -18,51 +18,109 @@ package repository_routing;
 import "repository-routing/project_identifiers.proto";
 import "spine/options.proto";
 
+// Projection state with a textual project identifier.
 message ProjectOverviewState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the project overview.
   string id = 1 [(set_once) = true];
+
+  // Names the project overview.
   string name = 2 [(column) = true];
+
+  // Sets the project overview priority.
   int32 priority = 3 [(column) = true];
 }
 
+// Query-visible Aggregate state used by repository tests.
 message ProjectState {
   option (entity).kind = AGGREGATE;
   option (entity).visibility = QUERY;
+
+  // Identifies the project.
   string id = 1 [(set_once) = true];
+
+  // Names the project.
   string name = 2 [(column) = true];
+
+  // Records whether the project is archived.
   bool archived = 3;
 }
 
+// Aggregate state published to Projection state subscribers in routing tests.
+message SubscribedProjectState {
+  option (entity).kind = AGGREGATE;
+  option (entity).visibility = FULL;
+
+  // Identifies the project.
+  string id = 1 [(set_once) = true];
+
+  // Names the project.
+  string name = 2 [(column) = true];
+
+  // Records whether the project is archived.
+  bool archived = 3;
+}
+
+// Aggregate state with a message-valued project identifier.
 message RegisteredProjectState {
   option (entity).kind = AGGREGATE;
+
+  // Identifies the registered project.
   ProjectId id = 1 [(set_once) = true];
+
+  // Names the registered project.
   string name = 2 [(column) = true];
+
+  // Sets the registered project priority.
   int32 priority = 3 [(column) = true];
 }
 
+// Projection state representing a project backlog.
 message ProjectBacklogState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the backlog.
   string id = 1 [(set_once) = true];
+
+  // Names the backlog.
   string name = 2 [(column) = true];
+
+  // Sets the backlog priority.
   int32 priority = 3 [(column) = true];
 }
 
+// Aggregate state with a numeric project identifier.
 message NumberedProjectState {
   option (entity).kind = AGGREGATE;
+
+  // Identifies the numbered project.
   int32 id = 1 [(set_once) = true];
+
+  // Names the numbered project.
   string name = 2;
 }
 
+// Process Manager state with a 64-bit workflow identifier.
 message ProjectWorkflowState {
   option (entity).kind = PROCESS_MANAGER;
+
+  // Identifies the workflow.
   int64 id = 1 [(set_once) = true];
+
+  // Names the workflow queue.
   string queue = 2;
 }
 
+// Subscription-visible Process Manager state.
 message ProjectQueueState {
   option (entity).kind = PROCESS_MANAGER;
   option (entity).visibility = SUBSCRIBE;
+
+  // Identifies the queue.
   string id = 1;
+
+  // Names the queue.
   string queue = 2 [(column) = true];
 }
 
@@ -70,42 +128,76 @@ message ProjectQueueState {
 message ProjectReviewState {
   option (entity).kind = PROCESS_MANAGER;
   option (entity).visibility = QUERY;
+
+  // Identifies the review workflow.
   string id = 1 [(set_once) = true];
+
+  // Names the review queue.
   string queue = 2 [(column) = true];
 }
 
+// Projection overview selected by a sequence identifier.
 message SequencedProjectOverviewState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the project sequence.
   ProjectSequenceId id = 1 [(set_once) = true];
+
+  // Names the overview.
   string name = 2 [(column) = true];
 }
 
+// Projection source selected by a sequence identifier.
 message SequencedProjectSourceState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the project sequence.
   ProjectSequenceId id = 1 [(set_once) = true];
+
+  // Names the source project.
   string name = 2 [(column) = true];
 }
 
+// Projection overview selected by a milestone identifier.
 message ProjectMilestoneOverviewState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the milestone.
   ProjectMilestoneId id = 1 [(set_once) = true];
+
+  // Names the milestone overview.
   string name = 2 [(column) = true];
 }
 
+// Aggregate state selected by a milestone identifier.
 message ProjectMilestoneState {
   option (entity).kind = AGGREGATE;
+
+  // Identifies the milestone.
   ProjectMilestoneId id = 1 [(set_once) = true];
+
+  // Names the milestone.
   string name = 2 [(column) = true];
 }
 
+// Process Manager state selected by a milestone identifier.
 message ProjectMilestoneWorkflowState {
   option (entity).kind = PROCESS_MANAGER;
+
+  // Identifies the milestone workflow.
   ProjectMilestoneId id = 1 [(set_once) = true];
+
+  // Names the workflow queue.
   string queue = 2;
 }
 
+// Projection source selected by a milestone identifier.
 message ProjectMilestoneSourceState {
   option (entity).kind = PROJECTION;
+
+  // Identifies the source milestone.
   ProjectMilestoneId id = 1 [(set_once) = true];
+
+  // Names the source milestone.
   string name = 2 [(column) = true];
 }

@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { Datastore } from "@google-cloud/datastore";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, StringifierRegistry, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { CallModelSchema, GenerationResponseSchema } from "@spine-event-engine/proto/agent";
 import {
   Application,
@@ -178,7 +178,6 @@ async function run() {
       .forModel(recoveryReplyModel)
       .respondWith(create(SupportReplyProposalSchema, { replyText: "A reviewer can help." }));
   const stringifiers = new StringifierRegistry();
-  stringifiers.setTypeRegistry(new TypeRegistry([SupportReplyAgentIdSchema]));
   const native = await nativeFactory(stringifiers);
   const storage = new CutStorageFactory(native);
   const environment = ServerEnvironment.newBuilder()
