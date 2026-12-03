@@ -13,6 +13,7 @@
  */
 
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdtempSync,
@@ -30,6 +31,8 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { packBuiltFrameworkArtifacts } from "../../../scripts/snapshot-artifacts.mjs";
+
+import { InstalledPackages } from "../src/generation/installed-packages.js";
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const spineVersion = (
@@ -227,6 +230,12 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     required.add("@typescript/vfs");
     required.add("typescript");
   }
+  if (required.has("file-entry-cache")) {
+    const source = realpathSync(
+      join(repositoryRoot, "packages/proto-tools/node_modules/file-entry-cache"),
+    );
+    copyInstalledPackage(source, join(modules, "file-entry-cache"));
+  }
   const dependencies = [
     ["@bufbuild", join(repositoryRoot, "packages/proto-tools/node_modules/@bufbuild")],
     [
@@ -274,6 +283,20 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     const target = join(modules, ...name.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     run("cp", ["-RL", realpathSync(source), target], directory);
+  }
+}
+
+function copyInstalledPackage(source: string, destination: string): void {
+  cpSync(source, destination, { recursive: true, dereference: true });
+  for (const [name, dependency] of InstalledPackages.dependencies(source)) {
+    const installed = InstalledPackages.resolve(destination, name);
+    if (
+      installed &&
+      readFileSync(join(installed, "package.json"), "utf8") ===
+        readFileSync(join(dependency, "package.json"), "utf8")
+    )
+      continue;
+    copyInstalledPackage(dependency, join(destination, "node_modules", name));
   }
 }
 

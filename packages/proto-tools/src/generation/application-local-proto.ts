@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { ProtoGeneration } from "./generator.js";
+import { generateStandaloneModel } from "./generator.js";
 import { ProtoManifest } from "../index.js";
 import { mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
@@ -62,7 +62,8 @@ export const ApplicationLocalProto: Readonly<{
   ): void {
     const root = realpathSync(resolve(packageRoot));
     const config = localProtoFiles.readConfig(root);
-    if (config?.mode === "model") LocalProtoGeneration.generateModel(root, config);
+    if (config?.mode === "model" && !snapshot.modelPrepared)
+      LocalProtoGeneration.generateModel(root, config);
     const raw = snapshot.raw;
     const rawGeneratedRoot = join(root, ApplicationGeneratedPaths.raw(root));
     ApplicationPaths.assertContained(root, rawGeneratedRoot);
@@ -170,7 +171,7 @@ const LocalProtoGeneration = Object.freeze({
     const outputRoot = join(root, config.generatedRoot ?? "generated");
     ApplicationPaths.assertContained(root, sourceRoot);
     ApplicationPaths.assertContained(root, outputRoot);
-    ProtoGeneration.generate(root);
+    generateStandaloneModel(root);
   },
 
   /**

@@ -36,8 +36,12 @@ export class ApplicationBuildSnapshot {
    * Creates one installed package and raw schema selection for an application build.
    *
    * @param packageRoot Application package directory.
+   * @param modelPrepared Whether the enclosing build already generated this package’s model.
    */
-  constructor(packageRoot: string) {
+  constructor(
+    packageRoot: string,
+    readonly modelPrepared = false,
+  ) {
     const root = realpathSync(resolve(packageRoot));
     this.packages = InstalledPackages.roots(root);
     this.raw = RawDependencySchemas.sources(root, this.packages);

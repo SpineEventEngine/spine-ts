@@ -47,6 +47,7 @@
     "@bufbuild/protobuf": "2.12.1",
     "@bufbuild/protoplugin": "2.12.1",
     "esbuild": "0.28.2",
+    "file-entry-cache": "11.1.5",
     "semver": "7.8.5",
     "typescript": "6.0.3"
   },

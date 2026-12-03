@@ -39,6 +39,7 @@ import {
 } from "../src/generation/application-catalog.js";
 import { ApplicationLocalProto } from "../src/generation/application-local-proto.js";
 import { ApplicationCatalogEmitter } from "../src/generation/application-catalog-emitter.js";
+import { ApplicationBuildSnapshot } from "../src/generation/application-build-snapshot.js";
 import { ApplicationNodeBuild } from "../src/generation/application-node-build.js";
 
 const roots: string[] = [];
@@ -453,7 +454,10 @@ describe("application descriptor catalog", () => {
       ].join("\n"),
     );
 
-    ApplicationCatalog.generate(root);
+    const schema = join(root, "generated/example/mixed/event_pb.ts");
+    const preparedSchema = readFileSync(schema, "utf8");
+    ApplicationCatalog.generate(root, {}, new ApplicationBuildSnapshot(root, true));
+    expect(readFileSync(schema, "utf8")).toBe(preparedSchema);
     const catalog = readFileSync(join(root, "application-generated/application-proto.ts"), "utf8");
     expect(catalog).toContain('from "../generated/example/mixed/event_pb.js"');
     expect(catalog).toContain("dependency-proto/example/indirect_pb.js");
@@ -464,6 +468,9 @@ describe("application descriptor catalog", () => {
     expect(applicationProtoAlias(root)["#spine-application-proto"]).toBe(
       applicationProtoPath(root),
     );
+
+    ApplicationCatalog.generate(root);
+    expect(readFileSync(schema, "utf8")).not.toBe(preparedSchema);
   });
 
   it("refreshes model schemas when source content changes without a newer timestamp", () => {

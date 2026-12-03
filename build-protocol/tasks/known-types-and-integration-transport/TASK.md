@@ -22,3 +22,11 @@ Both independent review rounds are complete. `pnpm verify:release` passed on
 2026-12-02 with 90.01% branch coverage. The packed Node application passed
 after relocation, Chromium resolved a transitive model on first use, and all
 11 local image checks passed.
+
+## Model generation during application builds
+
+The workspace linker consumes models already produced by `proto:generate`.
+Standalone catalog, Node and Vite builds check the model inputs and published
+files using `file-entry-cache`. Raw Proto dependencies still contribute to the
+application catalog on both paths. The generated-source drift check continues
+to generate into a separate directory and compare the results.

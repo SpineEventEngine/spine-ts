@@ -44,6 +44,7 @@ import { ManifestFile, type ManifestFileOperations } from "../io/atomic-manifest
 import { generatedSource, normalizeGeneratedTree } from "./generated-source-policy.js";
 import { assertSourceViewCurrent, modelSourceView, writeViewRecord } from "./source-view.js";
 import type { ModelSourceView } from "./source-view.js";
+import { StandaloneModelFreshness } from "./standalone-model-freshness.js";
 
 /**
  * Prepared paths, graph, and operations shared by one model generation run.
@@ -534,8 +535,13 @@ const protoGeneration = Object.freeze({
    *
    * @param packageRoot The root of the model package to generate.
    * @param operations Optional bounded filesystem and process seams for tests.
+   * @param freshness Optional package-internal standalone cache policy.
    */
-  generate(packageRoot: string, operations: GenerationOperations = {}): void {
+  generate(
+    packageRoot: string,
+    operations: GenerationOperations = {},
+    freshness?: StandaloneModelFreshness,
+  ): void {
     const config = ProtoConfig.read(packageRoot);
     if (config.mode !== "model")
       ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
@@ -546,7 +552,10 @@ const protoGeneration = Object.freeze({
     );
     let primaryError: unknown;
     try {
-      protoGeneration.generateUnlocked(packageRoot, config, operations);
+      if (!freshness?.isCurrent()) {
+        protoGeneration.generateUnlocked(packageRoot, config, operations);
+        freshness?.record();
+      }
     } catch (error) {
       primaryError = error;
     }
@@ -1572,3 +1581,19 @@ export const ProtoGeneration: Readonly<{
     protoGeneration.generate(packageRoot, operations);
   },
 });
+
+/**
+ * Builds a standalone model only when its source, tools, dependencies, or output changed.
+ *
+ * @param packageRoot Root of the configured model package.
+ */
+export function generateStandaloneModel(packageRoot: string): void {
+  const config = ProtoConfig.read(packageRoot);
+  if (config.mode !== "model")
+    ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
+  protoGeneration.assertStartupSideEffects(
+    packageRoot,
+    `dist/${config.exportRoot}/proto-module.js`,
+  );
+  protoGeneration.generate(packageRoot, {}, new StandaloneModelFreshness(packageRoot, config));
+}

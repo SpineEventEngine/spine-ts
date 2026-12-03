@@ -37,18 +37,26 @@ export interface ApplicationNodeEntry {
  * Prepares one catalog and links one or more Node entry points against it.
  */
 export const ApplicationNodeBuild: Readonly<{
-  build(packageRoot: string, entries: readonly ApplicationNodeEntry[]): Promise<void>;
+  build(
+    packageRoot: string,
+    entries: readonly ApplicationNodeEntry[],
+    snapshot?: ApplicationBuildSnapshot,
+  ): Promise<void>;
 }> = Object.freeze({
   /**
    * Builds a shared catalog once, then links each executable with a fresh resolver.
    *
    * @param packageRoot Application package directory.
    * @param entries Node entry points and linked output paths.
+   * @param snapshot Package selections and model preparation from the enclosing build.
    * @returns Completion after every entry is linked.
    */
-  async build(packageRoot: string, entries: readonly ApplicationNodeEntry[]): Promise<void> {
+  async build(
+    packageRoot: string,
+    entries: readonly ApplicationNodeEntry[],
+    snapshot = new ApplicationBuildSnapshot(packageRoot),
+  ): Promise<void> {
     const root = resolve(packageRoot);
-    const snapshot = new ApplicationBuildSnapshot(root);
     ApplicationCatalog.generate(root, {}, snapshot);
     await new ApplicationCatalogEmitter(root, snapshot).compile();
     const { build } = await import("esbuild");

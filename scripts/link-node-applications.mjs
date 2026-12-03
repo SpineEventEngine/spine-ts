@@ -15,6 +15,8 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
+import { modelAtomicTargets } from "./proto-workflow.mjs";
+
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -50,9 +52,12 @@ export const nodeApplications = Object.freeze([
  * Builds the maintained Node entry points with their generated application catalogs.
  *
  * @param packagePath Optional package path to link alone.
+ * @param preparedModels Package paths generated earlier by the workspace Proto workflow.
  * @returns Completion after selected application packages are linked.
  */
-export async function linkNodeApplications(packagePath) {
+export async function linkNodeApplications(packagePath, preparedModels = []) {
+  const { ApplicationBuildSnapshot } =
+    await import("../packages/proto-tools/dist/src/generation/application-build-snapshot.js");
   const { ApplicationNodeBuild } =
     await import("../packages/proto-tools/dist/src/generation/application-node-build.js");
   const selected =
@@ -66,9 +71,16 @@ export async function linkNodeApplications(packagePath) {
       const basename = entry.slice(entry.lastIndexOf("/") + 1).replace(/\.(?:mts|ts|mjs)$/u, "");
       return { entry, outfile: `dist/linked/${basename}.js` };
     });
-    await ApplicationNodeBuild.build(root, entries);
+    const snapshot = new ApplicationBuildSnapshot(root, preparedModels.includes(app.packagePath));
+    await ApplicationNodeBuild.build(root, entries, snapshot);
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  await linkNodeApplications(process.argv[2]);
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === "--prepared-models")
+    await linkNodeApplications(
+      undefined,
+      modelAtomicTargets.map((target) => target.packagePath),
+    );
+  else await linkNodeApplications(process.argv[2]);
+}

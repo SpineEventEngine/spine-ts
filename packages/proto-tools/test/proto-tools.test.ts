@@ -693,6 +693,7 @@ function linkThirdParty(app: string): void {
     ["typescript", join(process.cwd(), "node_modules/typescript")],
     ["esbuild", join(process.cwd(), "packages/proto-tools/node_modules/esbuild")],
     ["semver", join(process.cwd(), "packages/proto-tools/node_modules/semver")],
+    ["file-entry-cache", join(process.cwd(), "packages/proto-tools/node_modules/file-entry-cache")],
     ["loglayer", join(process.cwd(), "packages/server/node_modules/loglayer")],
     [
       "@spine-event-engine/validation",

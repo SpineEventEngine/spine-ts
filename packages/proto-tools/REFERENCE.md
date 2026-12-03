@@ -68,6 +68,13 @@ marker. Readers reject missing, malformed, or mismatched IDs rather than using
 a version-one fallback. Generator, filesystem, parser, and handler-discovery
 implementation modules are not public APIs.
 
+In a package that defines a model and also builds an application, a second
+`spine-proto catalog`, `build`, or `vite` invocation can reuse the local model.
+The build checks the inputs and generated files before running the model
+generator. Editing a Proto file triggers generation even if the file kept its
+previous modification time. The application catalog still includes raw Proto
+sources supplied by installed dependencies.
+
 Application configuration may set `protoRoot`, `generatedRoot`, and
 `catalogOutput` for local schemas. The default local roots are `proto` and
 `generated`. The catalog defaults to `application-generated/application-proto.ts`
