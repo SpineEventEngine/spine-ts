@@ -56,8 +56,9 @@ immutable actor scope; actor text is validated by the client contract.
 `BlackBoxScope` includes the Node client request operations and adds
 `postEvent(schema, message)` for a direct event post in a test.
 `postExternalEvent(schema, message)` preserves the scope actor, tenant, zone,
-timestamp, and external marker, reaches only external handlers, and is not
-captured as produced output. `assertCommands()` and `assertEvents()` return
+and timestamp and sets `EventContext.external` to `true`. Ordinary subscribers
+receive matching Events unless the receiver opts into local-only observation.
+The BlackBox excludes this input Event from captured output. `assertCommands()` and `assertEvents()` return
 independently cloned snapshots of admitted produced signals in admission order.
 They exclude test inputs, external inputs, system events, stored-event replay,
 and output from unsuccessful handlers. Use `eventually()` when detached handling has not yet

@@ -12,19 +12,11 @@
  * the License.
  */
 
-import { Buffer } from "node:buffer";
-
-import { create, toBinary } from "@bufbuild/protobuf";
-import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
+import { create } from "@bufbuild/protobuf";
 import { EventContextSchema, EventIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import { AnyPacker, Identifiers } from "@spine-event-engine/core";
-import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import {
-  BuildHandlerAnalyzer,
-  GeneratedRegistryWriter,
-} from "@spine-event-engine/proto-tools/testing";
 import { Application, BoundedContext, ServerEnvironment } from "@spine-event-engine/server";
 import { expectWave13ContractToCompile } from "../integration/wave13-compile-contract.js";
 import {
@@ -79,55 +71,8 @@ describe("receptors from every Bounded Context", () => {
     expect(Wave13OriginProjection.domesticContexts).toHaveLength(1);
     expect(Wave13OriginProjection.externalContexts).toEqual([]);
   });
-  it("accepts External<Command> as a transparent legacy type alias", async () => {
+  it("exposes the dispatcher contract without an External type export", () => {
     expectWave13ContractToCompile(publicOriginContract);
-    const server = await import("../../src/index.js");
-    expect(server).not.toHaveProperty("External");
-    const result = BuildHandlerAnalyzer.analyze(programWithSource(externalCommandSource));
-    const records = result.receivers[0]?.handlers;
-
-    expect(result.diagnostics.map(({ code }) => code)).not.toContain("EXTERNAL_COMMAND_RECEIVER");
-    expect(records?.map((record) => record.methodName)).toEqual(["assign", "onEvent"]);
-    expect(records?.every((record) => !("origin" in record.input))).toBe(true);
-  });
-  it("omits origin metadata from legacy External<T> and rejects untrusted shapes", () => {
-    const result = BuildHandlerAnalyzer.analyze(programWithSource(externalOriginSource));
-    const records = result.receivers[0]?.handlers;
-
-    expect(records?.map((record) => record.methodName)).toEqual(
-      expect.arrayContaining([
-        "externalEvent",
-        "domesticEvent",
-        "externalReaction",
-        "externalRejection",
-      ]),
-    );
-    expect(records?.every((record) => !("origin" in record.input))).toBe(true);
-    expect(result.diagnostics.map(({ code, methodName }) => [code, methodName])).toEqual([
-      ["INVALID_EXTERNAL_ORIGIN", "nested"],
-      ["INVALID_EXTERNAL_ORIGIN", "second"],
-      ["INVALID_EXTERNAL_ORIGIN", "indirect"],
-      ["INVALID_EXTERNAL_ORIGIN", "local"],
-    ]);
-    expect(result.diagnostics.at(-1)?.message).toContain("Methods externalEvent and local");
-    const generated = new GeneratedRegistryWriter().render(result, {
-      outputFile: "/tmp/wave13/generated/handler/generated-handler-registry.ts",
-    });
-    expect(generated).toContain("SpineMetadata");
-    expect(generated).toContain("receivers: [");
-    expect(generated).not.toContain('origin: "external"');
-    expect(generated).not.toContain('origin: "domestic"');
-    void EventIdSchema;
-  });
-
-  it("rejects a same-spelled External from a resolved counterfeit module", () => {
-    const result = BuildHandlerAnalyzer.analyze(programWithSource(externalOriginSource, true));
-    expect(result.diagnostics.map(({ code }) => code)).toContain("INVALID_SIGNAL_TYPE");
-    expect(
-      result.receivers
-        .flatMap((receiver) => receiver.handlers)
-        .some((record) => "origin" in record.input),
-    ).toBe(false);
   });
 });
 
@@ -148,102 +93,10 @@ function event(externalOrigin: boolean) {
   } as never;
 }
 
-function programWithSource(source: string, counterfeit = false): ts.Program {
-  const sources: Record<string, string> = {
-    "src/external.ts": source,
-    "generated/task_pb.ts": generatedModule("spine/wave13/task.proto", "Task"),
-    "generated/task_commands_pb.ts": generatedModule(
-      "spine/wave13/task_commands.proto",
-      "CreateTask",
-      "RenameTask",
-    ),
-    "generated/task_events_pb.ts": generatedModule(
-      "spine/wave13/task_events.proto",
-      "TaskCreated",
-      "TaskRenamed",
-    ),
-    "generated/task_rejections_pb.ts": generatedModule(
-      "spine/wave13/task_rejections.proto",
-      "TaskAlreadyDone",
-    ),
-    "counterfeit/handler/external.ts": "export type External<T> = T;",
-  };
-  const options: ts.CompilerOptions = {
-    baseUrl: process.cwd(),
-    experimentalDecorators: true,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    noEmit: true,
-    paths: {
-      "@spine-event-engine/server": [
-        counterfeit ? "counterfeit/handler/external.ts" : "packages/server/src/index.ts",
-      ],
-    },
-    target: ts.ScriptTarget.ES2024,
-  };
-  const host = ts.createCompilerHost(options);
-  const readFile = host.readFile.bind(host);
-  const fileExists = host.fileExists.bind(host);
-  host.readFile = (requested) => sources[requested] ?? readFile(requested);
-  host.fileExists = (requested) => sources[requested] !== undefined || fileExists(requested);
-  return ts.createProgram(Object.keys(sources), options, host);
-}
-
-function generatedModule(protoSource: string, ...names: string[]): string {
-  const descriptor = create(FileDescriptorProtoSchema, {
-    name: protoSource,
-    messageType: names.map((name) => ({ name })),
-  });
-  const encoded = Buffer.from(toBinary(FileDescriptorProtoSchema, descriptor)).toString("base64");
-  return [
-    "declare function fileDesc(source: string): unknown;",
-    "declare function messageDesc(file: unknown, index: number): unknown;",
-    `export const file_wave13 = fileDesc("${encoded}");`,
-    ...names.flatMap((name, index) => [
-      `export interface ${name} {}`,
-      `export const ${name}Schema = messageDesc(file_wave13, ${String(index)});`,
-    ]),
-  ].join("\n");
-}
-
-const externalCommandSource = `
-  import { Assign, Command, ProcessManager, type External } from "@spine-event-engine/server";
-  import { TaskSchema } from "../generated/task_pb.js";
-  import { type CreateTask, type RenameTask } from "../generated/task_commands_pb.js";
-  import { type TaskCreated } from "../generated/task_events_pb.js";
-
-  export class TaskProcessManager extends ProcessManager<string, typeof TaskSchema> {
-    @Assign assign(command: External<CreateTask>): TaskCreated { throw new Error(String(command)); }
-    @Command onEvent(event: External<TaskCreated>): RenameTask { throw new Error(String(event)); }
-  }
-`;
-
-const externalOriginSource = `
-  import { Command, ProcessManager, React, Subscribe, type External } from "@spine-event-engine/server";
-  import { TaskSchema } from "../generated/task_pb.js";
-  import { type RenameTask } from "../generated/task_commands_pb.js";
-  import { type TaskCreated, type TaskRenamed } from "../generated/task_events_pb.js";
-  import { type TaskAlreadyDone } from "../generated/task_rejections_pb.js";
-
-  type IndirectExternal<T> = External<T>;
-  type LocalEvent = TaskCreated;
-  export class TaskProcessManager extends ProcessManager<string, typeof TaskSchema> {
-    @Subscribe externalEvent(event: External<TaskCreated>): void { void event; }
-    @Subscribe domesticEvent(event: TaskRenamed): void { void event; }
-    @React externalReaction(event: External<TaskCreated>): TaskRenamed { throw new Error(String(event)); }
-    @Command externalRejection(rejection: External<TaskAlreadyDone>): RenameTask { throw new Error(String(rejection)); }
-    @Subscribe nested(event: Array<External<TaskCreated>>): void { void event; }
-    @Subscribe second(event: TaskCreated, context: External<unknown>): void { void event; void context; }
-    @Subscribe indirect(event: IndirectExternal<TaskCreated>): void { void event; }
-    @Subscribe local(event: LocalEvent): void { void event; }
-  }
-`;
-
 const publicOriginContract = `
-  import type { Message } from "@bufbuild/protobuf";
   import type { MessageSchema } from "@spine-event-engine/core";
   import type { Event } from "@spine-event-engine/proto";
-  import type { BaseHandlerMetadata, EventDispatcher, External } from "@spine-event-engine/server";
+  import type { BaseHandlerMetadata, EventDispatcher } from "@spine-event-engine/server";
   import type {
     GeneratedHandlerRecordInput,
     GeneratedHandlerRegistry,
@@ -270,10 +123,9 @@ const publicOriginContract = `
   type CanonicalOriginIsRequired = Assert<
     Equal<IsRequired<BaseHandlerMetadata, "origin">, true>
   >;
-  declare const message: Message;
-  declare const external: External<Message>;
-  const transparentForward: External<Message> = message;
-  const transparentBackward: Message = external;
+  // @ts-expect-error The server has no External type export.
+  type RemovedMarker = import("@spine-event-engine/server").External<unknown>;
+  void (undefined as unknown as RemovedMarker);
   const dispatcher: EventDispatcher = {
     messageSchemas: (): readonly MessageSchema[] => [],
     externalEventSchemas: (): readonly MessageSchema[] => [],
@@ -281,8 +133,6 @@ const publicOriginContract = `
   };
   const generatedOrigin: GeneratedHandlerRecordInput["input"]["origin"] = undefined;
   const canonicalOrigin: BaseHandlerMetadata["origin"] = "domestic";
-  void transparentForward;
-  void transparentBackward;
   void dispatcher.externalEventSchemas?.();
   void generatedOrigin;
   void canonicalOrigin;

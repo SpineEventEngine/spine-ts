@@ -621,8 +621,7 @@ Events through the configured transport. A typed Entity-state subscriber
 declares the state it observes. Its broker requests the channel for that type;
 a server subscriber does not call the end-user subscription service.
 
-`External<T>` is a transparent type marker. Adding it to a handler parameter
-does not select a different Event source. The generated registry records the
+Event handlers declare their generated message type directly. The generated registry records the
 input schema and the handler's filter. A dispatcher can opt out of foreign
 Events with `takesEventsOfOtherContexts()`. The framework's integration
 publishers use this rule to keep incoming Events from circulating back to the

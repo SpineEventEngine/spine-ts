@@ -183,8 +183,7 @@ Initial decorator set:
 - `@Subscribe` for event subscribers/projection updaters. These handlers must
   declare explicit `void` or `Promise<void>` return types.
 - `@React` for reactors that return generated domain Events or `undefined`.
-- `External<T>` as a type-only first-parameter marker for an external event or
-  rejection receptor. Event receptors are domestic when the marker is absent.
+- The generated Event, rejection or Entity state type as the first parameter of a subscriber.
 - Field-filter options equivalent to Spine handler filtering.
 
 Decorators define model metadata. They must not perform runtime registration by
@@ -221,7 +220,7 @@ observeTaskCompleted(event: TaskCompleted): void;
 onTaskRenamed(event: TaskRenamed, context: EventContext): void;
 
 @Subscribe
-onTaskCreatedElsewhere(event: External<TaskCreated>, context: EventContext): void;
+onTaskCreated(event: TaskCreated, context: EventContext): void;
 ```
 
 The generated registry must reject unsupported signatures, missing explicit
@@ -230,14 +229,10 @@ return types on emitting handlers, `@Subscribe` handlers without explicit
 It must also reject missing first-parameter type annotations because signal
 schema inference depends on that explicit type.
 
-Generated registry output records `origin: "domestic" | "external"` for every
-handler. The analyzer accepts only the canonical exported `External<T>`
-marker (including namespace and marker-containing aliases), rejects counterfeit
-or unresolved markers, and rejects external command receivers. Event dispatch
-selects domestic receptors for ordinary events and external receptors for
-events whose `EventContext.external` flag is set. A method that produces a
-command may consume an external event or rejection; the integration broker does
-not carry external commands or state updates.
+The generated registry records the input message schema. A subscriber receives
+matching Events emitted locally or received through the integration transport.
+A receiver can return `false` from `takesEventsOfOtherContexts()` for local-only
+observation. Received Events retain `EventContext.external` metadata.
 
 ## Command Target Routing
 

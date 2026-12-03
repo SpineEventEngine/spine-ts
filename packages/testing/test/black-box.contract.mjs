@@ -709,7 +709,7 @@ export function registerBlackBoxContract(test, testing) {
     }
   });
 
-  test("posts an external event only to external handlers without capturing it as output", async () => {
+  test("preserves the external Event context and excludes the input from captured output", async () => {
     const contexts = [];
     const blackBox = await BlackBox.from(await externalCapturingContext("External", contexts), {
       tenant: "tenant-a",

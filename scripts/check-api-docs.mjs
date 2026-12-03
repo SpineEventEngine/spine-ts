@@ -904,7 +904,6 @@ const expectedServerExports = [
   "EventRegistrationSubscriberMetadata",
   "EventReactionHandlerMetadata",
   "EventSubscriptionHandlerMetadata",
-  "External",
   "StateSubscriptionHandlerMetadata",
   "HandlerKind",
   "HandlerMetadata",

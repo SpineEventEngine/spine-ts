@@ -3098,7 +3098,7 @@ describe("check-cleanup-rules", () => {
     writeExampleSource(
       repoRoot,
       [
-        'import { Assign, Command, React, Subscribe, type External as ForeignSignal } from "@spine-event-engine/server";',
+        'import { Assign, Command, React, Subscribe } from "@spine-event-engine/server";',
         'import type { CreateTask, NotifyOwner, TaskCreated, TaskRenamed } from "../generated/example_pb.js";',
         "",
         "type CreatedPair = readonly [TaskCreated, (TaskRenamed | TaskCreated)?];",
@@ -3147,7 +3147,7 @@ describe("check-cleanup-rules", () => {
         "  @Command",
         "  asyncCommandNoOutput(event: TaskCreated): Promise<Identity<undefined>> { return Promise.resolve(undefined); }",
         "  @Command",
-        "  externalCommandNoOutput(event: ForeignSignal<TaskCreated>): Identity<undefined> { void event; return undefined; }",
+        "  commandAliasNoOutput(event: TaskCreated): Identity<undefined> { void event; return undefined; }",
         "  @Subscribe",
         "  async observe(event: TaskCreated): Promise<void> { void event; }",
         "  @Subscribe",

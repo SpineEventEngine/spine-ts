@@ -112,10 +112,10 @@ handle. Chromium exercises the Message Board callback examples through the
 Gateway and checks board visibility for signed readers. Two parsed sequence
 diagrams accompany the explanation in chat.
 
-Handlers distinguished only by the old `External<T>` marker are diagnosed during
-source analysis before origin information is discarded. The diagnostic names
-both methods. Ordinary unfiltered handlers on one receiver still execute as a
-group, including transactional Agent commit and rollback. The generated registry
+The server no longer exports `External<T>`. Handlers declare the generated
+message type directly. The analyzer and cleanup checker no longer interpret
+a special parameter marker. Ordinary unfiltered handlers on one receiver still
+execute as a group, including transactional Agent commit and rollback. The generated registry
 also diagnoses mixed explicit external and ordinary registrations.
 
 The full `pnpm verify:release` profile passed on implementation commit

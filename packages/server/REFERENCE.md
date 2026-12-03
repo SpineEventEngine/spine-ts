@@ -191,7 +191,6 @@ withdrawal. The event exchange uses one logical channel per event message type
 and retains the original Event ID and complete Event. Self-origin and paired
 domain/System Context messages are ignored.
 
-`External<T>` is a deprecated transparent type alias with no dispatch effect.
 The generated handler registry records an input schema without an origin field.
 Ordinary Event receptors take matching Events from every Bounded Context.
 `AbstractSubscriber`, Entity instances, and custom `EventDispatcher` values can
@@ -787,43 +786,11 @@ rejection-consuming `@Subscribe`, `@React`, or `@Command` handler after type
 routing. `eventField` and `equals` are typed string literals; invalid or
 repeated declarations fail closed. It is not an alternative routing mechanism.
 
-One receiver may declare multiple ordinary methods for the same Event type.
-If the only distinction is a legacy `External<T>` marker, analysis rejects
-the declaration and names both methods. This example conflicts because both
-methods subscribe to `MessagePosted` with the same predicate:
-
-<!-- docs-snippet-path: examples/message-board/view-handlers/src/index.ts -->
-
-```ts
-import { AbstractSubscriber, Subscribe, type External } from "@spine-event-engine/server";
-import type { MessagePosted } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
-
-export class DuplicatePosts extends AbstractSubscriber {
-  /**
-   * Observes a posted message.
-   *
-   * @param event The posted message.
-   */
-  @Subscribe
-  onFirstPost(event: MessagePosted): void {
-    void event;
-  }
-
-  /**
-   * Observes the same posted message.
-   *
-   * @param event The posted message.
-   */
-  @Subscribe
-  onSecondPost(event: External<MessagePosted>): void {
-    void event;
-  }
-}
-```
-
-Separate receiver instances may each subscribe to `MessagePosted`. Distinct
-`@Where` values on one receiver also select distinct Events. For ordinary
-methods without the legacy marker, both methods receive a matching Event.
+One receiver may declare several unfiltered subscribers for `MessagePosted`.
+If all of them are unfiltered, each receives the Event. With `@Where`, the
+receiver can select a different method for each board. Two methods for the
+same board produce a duplicate-filter error that names both methods. Separate
+receiver instances may each subscribe to `MessagePosted`.
 
 Configure logging through `ServerEnvironment` when assembling the server. The
 server installs that logger into its runtime components, where warnings and

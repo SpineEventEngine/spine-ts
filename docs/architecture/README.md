@@ -177,9 +177,7 @@ Generated receptor metadata records the input schema without an origin field.
 An ordinary Event receptor takes matching Events from every Bounded Context.
 `EventDispatcher.takesEventsOfOtherContexts()` defaults to `true`; a dispatcher
 can return `false` for local-only intake. `AbstractSubscriber` and Entity
-instances expose the same method. `External<T>` remains a deprecated transparent
-type alias and has no dispatch effect. The analyzer accepts `External<Command>`
-when the underlying Command type is valid.
+instances expose the same method.
 
 State subscribers advertise the Entity state types they take. A state update is
 an `EntityStateChanged` Event sent on the channel named after its state type.

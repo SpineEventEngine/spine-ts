@@ -39,48 +39,45 @@ function entityReceivers(analysis: ReturnType<typeof BuildHandlerAnalyzer.analyz
 }
 
 describe("build-time handler analyzer", () => {
-  it("rejects only a legacy External Event collision across Entity families", () => {
+  it("retains ordinary Event receptors with the same input across Entity families", () => {
     for (const entityBase of ["Aggregate", "ProcessManager", "Projection"]) {
       const stateSchema = entityBase === "Aggregate" ? "TaskSchema" : "TaskListSchema";
-      const analyze = (secondType: string) =>
-        analyzeBuildHandlers(
-          programWithSources(
-            "src/legacy-origin.ts",
-            {
-              "src/legacy-origin.ts": handlerFixtureSource(
-                entityBase,
-                stateSchema,
-                `
+      const result = analyzeBuildHandlers(
+        programWithSources(
+          "src/receptors.ts",
+          {
+            "src/receptors.ts": handlerFixtureSource(
+              entityBase,
+              stateSchema,
+              `
                 @Subscribe
                 first(event: TaskCreated): void { void event; }
                 @Subscribe
-                second(event: ${secondType}): void { void event; }
+                second(event: TaskCreated): void { void event; }
               `,
-                `
-                import { External } from "@spine-event-engine/server";
-                import { type TaskCreated } from "../generated/events_pb.js";
-              `,
-              ),
-              [`generated/${stateSchema === "TaskSchema" ? "task" : "task_list"}_pb.ts`]:
-                generatedModuleWithDescriptorMessages("spine/examples/todo/state.proto", [
-                  {
-                    exportName: stateSchema.replace(/Schema$/u, ""),
-                    descriptorName: stateSchema.replace(/Schema$/u, ""),
-                    entityState: true,
-                  },
-                ]),
-              "generated/events_pb.ts": generatedModule(
-                "spine/examples/todo/events.proto",
-                "TaskCreated",
-              ),
-            },
-            true,
-          ),
-        );
-      expect(analyze("TaskCreated").diagnostics).toEqual([]);
-      const diagnostics = analyze("External<TaskCreated>").diagnostics;
-      expect(diagnostics.map(({ code }) => code)).toEqual(["INVALID_EXTERNAL_ORIGIN"]);
-      expect(diagnostics[0]?.message).toMatch(/first.*second/u);
+              'import { type TaskCreated } from "../generated/events_pb.js";',
+            ),
+            [`generated/${stateSchema === "TaskSchema" ? "task" : "task_list"}_pb.ts`]:
+              generatedModuleWithDescriptorMessages("spine/examples/todo/state.proto", [
+                {
+                  exportName: stateSchema.replace(/Schema$/u, ""),
+                  descriptorName: stateSchema.replace(/Schema$/u, ""),
+                  entityState: true,
+                },
+              ]),
+            "generated/events_pb.ts": generatedModule(
+              "spine/examples/todo/events.proto",
+              "TaskCreated",
+            ),
+          },
+          true,
+        ),
+      );
+      expect(result.diagnostics).toEqual([]);
+      expect(result.receivers[0]?.handlers.map(({ methodName }) => methodName)).toEqual([
+        "first",
+        "second",
+      ]);
     }
   });
   it("associates grouped and imported generated App Query types with a concrete handler", () => {
@@ -1402,7 +1399,7 @@ describe("build-time handler analyzer", () => {
         `
       import {
         AbstractAssignee, AbstractCommander, AbstractEventReactor, AbstractEventSubscriber,
-        Assign, Command, External, React, Subscribe, Where,
+        Assign, Command, React, Subscribe, Where,
       } from "@spine-event-engine/server";
       import { type CreateTask, type RenameTask } from "../generated/commands_pb.js";
       import { type TaskCreated } from "../generated/events_pb.js";
@@ -1432,10 +1429,6 @@ describe("build-time handler analyzer", () => {
           throw new Error(String(event));
         }
         @Subscribe
-        observeExternalState(state: External<Task>): void {
-          void state;
-        }
-        @Subscribe
         @Where({ eventField: "id", equals: "task-1" })
         observeFilteredState(state: Task): void {
           void state;
@@ -1451,7 +1444,6 @@ describe("build-time handler analyzer", () => {
       "INVALID_SIGNAL_TYPE",
       "INVALID_EMITTED_SCHEMA",
       "INVALID_SUBSCRIBE_RETURN",
-      "INVALID_SIGNAL_TYPE",
       "INVALID_WHERE",
     ]);
   });

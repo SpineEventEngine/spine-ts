@@ -584,7 +584,7 @@ when a subscriber filters an Event field.
 A standalone `AbstractSubscriber` or Entity can override
 `takesEventsOfOtherContexts()` and return `false` to receive only local Events
 and Entity state updates. A custom `EventDispatcher` can return `false` from
-the same method. The deprecated `External<T>` type alias has no dispatch effect.
+the same method.
 
 The broker advertises the Event types accepted by the Bounded Context. An
 Entity state subscriber instead advertises the state type. State updates travel
