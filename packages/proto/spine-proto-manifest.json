@@ -1,7 +1,7 @@
 {
   "formatVersion": 2,
   "packageName": "@spine-event-engine/proto",
-  "packageVersion": "2.0.0-snapshot.34",
+  "packageVersion": "2.0.0-snapshot.35",
   "protoFiles": [
     "grpc/health/v1/health.proto",
     "spine/agent/agent_id.proto",
@@ -142,5 +142,5 @@
   },
   "dependencies": [],
   "moduleExport": "spineProtoModule",
-  "generationId": "d74abc5f-88e7-4608-832e-0e168c486c2b"
+  "generationId": "a0ac89c6ceaaf632cc27cbd7cf5fddb915c1b4e0a8736758a3d88df3b199a09c"
 }

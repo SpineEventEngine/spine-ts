@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "6f79eead-b87a-48a0-88bf-02b2508fd08b",
+  "generationId": "bf040f0298fc2221b19dcc4ddbc054be1bd19de532ea085ee0793a97a5164103",
   "packageName": "@spine-event-engine/example-todo",
-  "packageVersion": "2.0.0-snapshot.34",
+  "packageVersion": "2.0.0-snapshot.35",
   "protoFiles": [
     "spine/examples/todo/task_assignee.proto",
     "spine/examples/todo/task_commands.proto",
