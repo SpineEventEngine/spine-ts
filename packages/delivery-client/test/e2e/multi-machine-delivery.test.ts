@@ -137,11 +137,18 @@ describe("TS-to-TS multi-machine delivery", () => {
           true,
         );
       });
+      // Hold the picked shard with one queued message until the Admin stream reports it.
+      await command(alpha, { command: "write", signalId: "alpha" });
+      await expect(command(owner, { command: "pickUp" })).resolves.toBe(true);
+      await eventually(() => {
+        rejectStream(streamFailure);
+        expect(updates.filter(update).some((frame) => summary(frame) === "PICKED/1")).toBe(true);
+      });
+      await expect(command(owner, { command: "release" })).resolves.toBe(true);
       await Promise.all([
         command(alpha, { command: "start" }),
         command(beta, { command: "start" }),
       ]);
-      await command(alpha, { command: "write", signalId: "alpha" });
       await eventually(() => {
         expect(dispatched.filter((frame) => frame.signalId === "alpha")).toHaveLength(1);
       });
@@ -190,10 +197,6 @@ describe("TS-to-TS multi-machine delivery", () => {
       const takeoverElapsed = takeover.at - stalled.at;
       expect(takeoverElapsed).toBeGreaterThanOrEqual(STALE_MS - STALE_TOLERANCE_MS);
       expect(takeoverElapsed).toBeLessThan(TAKEOVER_DEADLINE_MS);
-      await eventually(() => {
-        rejectStream(streamFailure);
-        expect(updates.filter(update).some((frame) => summary(frame) === "PICKED/1")).toBe(true);
-      });
       await command(survivor, { command: "replace" });
       await command(survivor, { command: "write", signalId: "final" });
       await eventually(() => {
