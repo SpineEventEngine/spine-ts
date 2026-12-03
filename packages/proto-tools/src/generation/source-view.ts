@@ -42,6 +42,8 @@ const nonRegularInputDiagnostic = "spine-proto: source view contains non-regular
  */
 export const SourceViewInputs: Readonly<{
   read(path: string): Buffer;
+
+  configFiles(packageRoot: string): readonly string[];
 }> = Object.freeze({
   // prettier-ignore
 
@@ -67,6 +69,16 @@ export const SourceViewInputs: Readonly<{
     } finally {
       if (descriptor !== undefined) closeSync(descriptor);
     }
+  },
+
+  /**
+   * Lists the resolved TypeScript configuration chain used by model source discovery.
+   *
+   * @param packageRoot Model package root.
+   * @returns The package configuration and every inherited configuration file.
+   */
+  configFiles(packageRoot: string): readonly string[] {
+    return projectConfig(packageRoot)?.configFiles ?? [];
   },
 });
 
@@ -199,16 +211,6 @@ function projectConfig(root: string): ProjectConfigView | undefined {
     allowJs: parsed.options.allowJs === true,
     configFiles: Object.freeze(files),
   });
-}
-
-/**
- * Lists the resolved TypeScript configuration chain used by model source discovery.
- *
- * @param packageRoot Model package root.
- * @returns The package configuration and every inherited configuration file.
- */
-export function modelConfigFiles(packageRoot: string): readonly string[] {
-  return projectConfig(packageRoot)?.configFiles ?? [];
 }
 
 function hashFile(hash: ReturnType<typeof createHash>, category: string, file: string): void {

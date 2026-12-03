@@ -24,7 +24,7 @@ import { readManifestAt } from "../io/manifest-reader.js";
 import { ModelGraph } from "../model/model-graph.js";
 import { ApplicationPaths } from "./application-paths.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
-import { modelConfigFiles } from "./source-view.js";
+import { SourceViewInputs } from "./source-view.js";
 
 const cacheName = "spine-proto-standalone";
 const cacheFormat = 1;
@@ -36,10 +36,6 @@ const handlerOutputNames = new Set([
   "spine-dependencies.js",
   "spine-dependencies.json",
 ]);
-
-function generatedModelFile(path: string): boolean {
-  return !handlerOutputNames.has(basename(path));
-}
 
 interface FreshnessRecord {
   /**
@@ -56,38 +52,6 @@ interface FreshnessRecord {
    * Checksum of the published model generation output.
    */
   readonly outputs: string;
-}
-
-function filesUnder(
-  root: string,
-  excluded: readonly string[],
-  selected: (path: string) => boolean,
-): string[] {
-  const found: string[] = [];
-  const pending = [root];
-  for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
-    for (const name of readdirSync(directory)) {
-      const path = join(directory, name);
-      if (excluded.includes(path)) continue;
-      const stat = lstatSync(path);
-      if (stat.isDirectory()) pending.push(path);
-      else if (stat.isFile()) {
-        if (selected(path)) found.push(path);
-      } else throw new Error(`spine-proto: non-regular cache input ${path}`);
-    }
-  }
-  return found.sort();
-}
-
-function digest(files: readonly string[], cache: ReturnType<typeof createFromFile>): string {
-  const hash = createHash("sha256");
-  for (const path of files) {
-    const descriptor = cache.getFileDescriptor(path);
-    if (descriptor.err !== undefined || descriptor.meta.hash === undefined)
-      throw new Error(`spine-proto: cannot check cache input ${path}`);
-    hash.update(path).update("\0").update(descriptor.meta.hash).update("\n");
-  }
-  return hash.digest("hex");
 }
 
 /**
@@ -120,14 +84,14 @@ export class StandaloneModelFreshness {
   isCurrent(): boolean {
     try {
       const cache = this.cache();
-      const inputs = digest(this.inputs(), cache);
+      const inputs = this.digest(this.inputs(), cache);
       this.before = inputs;
       const record: { data?: FreshnessRecord } | undefined = cache.cache.getKey(
         join(this.root, "package.json"),
       );
       const previous = record?.data;
       if (previous?.format !== cacheFormat || previous.inputs !== inputs) return false;
-      return previous.outputs === digest(this.outputs(), cache);
+      return previous.outputs === this.digest(this.outputs(), cache);
     } catch {
       return false;
     }
@@ -139,9 +103,9 @@ export class StandaloneModelFreshness {
   record(): void {
     try {
       const cache = this.cache();
-      const inputs = digest(this.inputs(), cache);
+      const inputs = this.digest(this.inputs(), cache);
       if (this.before === undefined || this.before !== inputs) return;
-      const outputs = digest(this.outputs(), cache);
+      const outputs = this.digest(this.outputs(), cache);
       const key = join(this.root, "package.json");
       const descriptor = cache.getFileDescriptor(key);
       descriptor.meta.data = { format: cacheFormat, inputs, outputs } satisfies FreshnessRecord;
@@ -180,11 +144,79 @@ export class StandaloneModelFreshness {
   }
 
   /**
+   * Lists regular files below a directory while leaving selected trees out.
+   *
+   * @param root Directory to scan.
+   * @param excluded Directory paths omitted from the scan.
+   * @param selected File selection predicate.
+   * @returns Selected regular paths in sorted order.
+   */
+  private filesUnder(
+    root: string,
+    excluded: readonly string[],
+    selected: (path: string) => boolean,
+  ): string[] {
+    const found: string[] = [];
+    const pending = [root];
+    for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
+      for (const name of readdirSync(directory)) {
+        const path = join(directory, name);
+        if (excluded.includes(path)) continue;
+        const stat = lstatSync(path);
+        if (stat.isDirectory()) pending.push(path);
+        else if (stat.isFile()) {
+          if (selected(path)) found.push(path);
+        } else throw new Error(`spine-proto: non-regular cache input ${path}`);
+      }
+    }
+    return found.sort();
+  }
+
+  /**
+   * Calculates a checksum for the selected file paths and their content.
+   *
+   * @param files File paths in deterministic order.
+   * @param cache Checksum cache for reading file descriptors.
+   * @returns The inventory checksum.
+   */
+  private digest(files: readonly string[], cache: ReturnType<typeof createFromFile>): string {
+    const hash = createHash("sha256");
+    for (const path of files) {
+      const descriptor = cache.getFileDescriptor(path);
+      if (descriptor.err !== undefined || descriptor.meta.hash === undefined)
+        throw new Error(`spine-proto: cannot check cache input ${path}`);
+      hash.update(path).update("\0").update(descriptor.meta.hash).update("\n");
+    }
+    return hash.digest("hex");
+  }
+
+  /**
+   * Checks whether a file is in the model publication tree.
+   *
+   * @param path Published file path.
+   * @returns Whether this is a model generation output.
+   */
+  private generatedModelFile(path: string): boolean {
+    return !handlerOutputNames.has(basename(path));
+  }
+
+  /**
    * Lists authored Proto, compiler inputs, selected dependencies, and generator tools.
    *
    * @returns Paths that affect model generation.
    */
   private inputs(): string[] {
+    return [
+      ...new Set([...this.localInputs(), ...this.dependencyInputs(), ...this.toolInputs()]),
+    ].sort();
+  }
+
+  /**
+   * Lists this package's model Proto and compiler inputs.
+   *
+   * @returns Local authored source and configuration paths.
+   */
+  private localInputs(): string[] {
     const generated = resolve(this.root, this.config.generatedRoot);
     const excluded = [
       join(this.root, "node_modules"),
@@ -194,18 +226,25 @@ export class StandaloneModelFreshness {
       join(this.root, ApplicationGeneratedPaths.root(this.root)),
       generated,
     ];
-    const authored = filesUnder(this.root, excluded, (path) =>
+    const authored = this.filesUnder(this.root, excluded, (path) =>
       /\.(?:[cm]?[jt]s|tsx|jsx|proto)$/u.test(path),
     );
-    const own = [
+    return [
       join(this.root, "package.json"),
       join(this.root, "spine-proto.json"),
-      ...modelConfigFiles(this.root),
+      ...SourceViewInputs.configFiles(this.root),
       ...authored,
     ];
+  }
+
+  /**
+   * Resolves the installed model files through their package exports.
+   *
+   * @returns Selected dependency manifests, Proto sources, and schemas.
+   */
+  private dependencyInputs(): string[] {
     const graph = ModelGraph.resolve(this.root, this.config.dependencies);
-    const request = createRequire(import.meta.url);
-    const dependencyFiles = graph.models.flatMap((model) => {
+    return graph.models.flatMap((model) => {
       const manifestPath = ModelGraph.resolveManifest(model.root, model.name);
       const manifest = readManifestAt(model.root, manifestPath);
       const packageRequest = createRequire(join(model.root, "package.json"));
@@ -222,6 +261,15 @@ export class StandaloneModelFreshness {
       });
       return [join(model.root, "package.json"), manifestPath, ...sources, ...schemas];
     });
+  }
+
+  /**
+   * Lists the selected generator, compiler, and plugin files.
+   *
+   * @returns Tool executable, package metadata, and source paths.
+   */
+  private toolInputs(): string[] {
+    const request = createRequire(import.meta.url);
     const protocGenEsPackage = dirname(request.resolve("@bufbuild/protoc-gen-es/package.json"));
     const tools = [
       request.resolve("@bufbuild/buf/bin/buf"),
@@ -237,8 +285,8 @@ export class StandaloneModelFreshness {
       request.resolve("typescript/package.json"),
     ];
     const codeRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const code = filesUnder(codeRoot, [], (path) => /\.(?:[cm]?js|[cm]?ts|tsx)$/u.test(path));
-    return [...new Set([...own, ...dependencyFiles, ...tools, ...code])].sort();
+    const code = this.filesUnder(codeRoot, [], (path) => /\.(?:[cm]?js|[cm]?ts|tsx)$/u.test(path));
+    return [...tools, ...code];
   }
 
   /**
@@ -250,6 +298,9 @@ export class StandaloneModelFreshness {
     const generated = resolve(this.root, this.config.generatedRoot);
     const manifest = join(this.root, "spine-proto-manifest.json");
     if (!existsSync(generated) || !existsSync(manifest)) return [];
-    return [manifest, ...filesUnder(generated, [], generatedModelFile)].sort();
+    return [
+      manifest,
+      ...this.filesUnder(generated, [], (path) => this.generatedModelFile(path)),
+    ].sort();
   }
 }

@@ -1583,17 +1583,23 @@ export const ProtoGeneration: Readonly<{
 });
 
 /**
- * Builds a standalone model only when its source, tools, dependencies, or output changed.
- *
- * @param packageRoot Root of the configured model package.
+ * Builds a standalone model with package-local freshness checks.
  */
-export function generateStandaloneModel(packageRoot: string): void {
-  const config = ProtoConfig.read(packageRoot);
-  if (config.mode !== "model")
-    ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
-  protoGeneration.assertStartupSideEffects(
-    packageRoot,
-    `dist/${config.exportRoot}/proto-module.js`,
-  );
-  protoGeneration.generate(packageRoot, {}, new StandaloneModelFreshness(packageRoot, config));
-}
+export const StandaloneModelGeneration: Readonly<{ generate(packageRoot: string): void }> =
+  Object.freeze({
+    /**
+     * Builds a standalone model only when its generation inputs or output changed.
+     *
+     * @param packageRoot Root of the configured model package.
+     */
+    generate(packageRoot: string): void {
+      const config = ProtoConfig.read(packageRoot);
+      if (config.mode !== "model")
+        ProtoGenerationErrors.fail(packageRoot, "generate requires model mode");
+      protoGeneration.assertStartupSideEffects(
+        packageRoot,
+        `dist/${config.exportRoot}/proto-module.js`,
+      );
+      protoGeneration.generate(packageRoot, {}, new StandaloneModelFreshness(packageRoot, config));
+    },
+  });

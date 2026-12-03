@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-import { generateStandaloneModel } from "./generator.js";
+import { StandaloneModelGeneration } from "./generator.js";
 import { ProtoManifest } from "../index.js";
 import { mixedPackageSchema, protoSourcesUnder } from "./raw-dependencies.js";
 import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
@@ -171,7 +171,7 @@ const LocalProtoGeneration = Object.freeze({
     const outputRoot = join(root, config.generatedRoot ?? "generated");
     ApplicationPaths.assertContained(root, sourceRoot);
     ApplicationPaths.assertContained(root, outputRoot);
-    generateStandaloneModel(root);
+    StandaloneModelGeneration.generate(root);
   },
 
   /**
