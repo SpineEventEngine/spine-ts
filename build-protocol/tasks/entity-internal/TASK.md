@@ -1,0 +1,19 @@
+# Internal Entity state
+
+The approved change replaces Entity visibility levels with the existing Proto options. The message's explicit `(internal_type)` setting takes precedence over the file's `(internal_all)` default. All Entity families are public by default. A build warning identifies every explicit legacy visibility setting in authored models, including `DEFAULT`, and explains the current option. Runtime ignores the legacy setting.
+
+## Reads and updates
+
+A handler's protected query and a typed subscriber can access an internal state in its serving Bounded Context. The public Stand, public read services, foreign handlers, and server-level App Query child reads cannot. Public Stand calls use their public entry point regardless of the caller. The protected query uses the Stand bound during handler invocation. Foreign typed state subscriptions fail at Application assembly. Public services use the existing unsupported-target statuses. Activation of a saved subscription with a newly internal target fails before acknowledgment. An authorized reader may cancel it.
+
+Keep System Events identifying an internal Entity local, including dispatch reports and nested state updates. Outward Agent history withholds such records before paging. Public domain Events keep their independent access rules.
+
+## Handler declarations
+
+A source build must reject unsupported handler decorators and signal inputs, even with cached generated metadata. Aggregates accept assignments and Event reactions. Process Managers and Agents additionally accept commanders. Projections accept subscriptions. Each standalone receiver accepts its declared role. Only subscriptions accept state arguments. Require exactly one primary decorator, diagnose unsupported declaration locations, and identify the class and method in errors.
+
+Correct the one Orders and nine Projects Process Manager Event subscribers to reactions and verify real delivery. Mark only Orders Sku and Projects Person internal across the maintained examples. Update affected fixtures and user-facing references.
+
+## Delivery
+
+High-risk task from official master `5fe41d61f`. The current scope includes focused behavior tests, independent review, release verification, versioning and immediate pushes of each feature-branch commit. Implementation proceeds through handler/model build checks, runtime read and delivery rules, and example/documentation verification. [JVM runtime change](https://github.com/SpineEventEngine/core-jvm/pull/1769) · [JVM compiler warning](https://github.com/SpineEventEngine/core-jvm-compiler/pull/142)

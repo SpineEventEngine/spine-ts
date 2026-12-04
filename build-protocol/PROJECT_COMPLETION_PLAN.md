@@ -1,5 +1,7 @@
 # Spine TS Project Completion Plan
 
+Current approved work: [Internal Entity state](tasks/entity-internal/TASK.md) on the entity-internal branch.
+
 The [shard delivery changes](tasks/shard-delivery-correctness-and-performance/TASK.md) are implemented on the dedicated feature branch. Integration into official master requires a pull request.
 
 Previous implementation: [Agent model Commands and asynchronous handlers](tasks/agent-model-commands/TASK.md)
