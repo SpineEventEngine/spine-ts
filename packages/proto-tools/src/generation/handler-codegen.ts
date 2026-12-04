@@ -140,21 +140,20 @@ export function generateHandlerRegistry(
   HandlerFiles.writePair(appRoot, files, operations);
 }
 
-/**
- * Validates current handler declarations without replacing generated metadata.
- *
- * @param applicationRoot Application package with a TypeScript project.
- * @returns Nothing after validation succeeds.
- */
-export function validateHandlerDeclarations(applicationRoot: string): void {
-  const appRoot = HandlerFiles.directory(resolve(applicationRoot), "Application root");
-  const project = HandlerFiles.file(appRoot, join(appRoot, "tsconfig.json"), "Project");
-  const { program, sources } = HandlerFiles.program(appRoot, project);
-  const diagnostics = BuildHandlerAnalyzer.analyze(program, sources).diagnostics;
-  if (diagnostics.length > 0) throw new Error(HandlerFiles.diagnostics(diagnostics));
-}
-
 const HandlerFiles = Object.freeze({
+  /**
+   * Validates current handler declarations without replacing generated metadata.
+   *
+   * @param applicationRoot Application package with a TypeScript project.
+   */
+  validateHandlerDeclarations(applicationRoot: string): void {
+    const appRoot = HandlerFiles.directory(resolve(applicationRoot), "Application root");
+    const project = HandlerFiles.file(appRoot, join(appRoot, "tsconfig.json"), "Project");
+    const { program, sources } = HandlerFiles.program(appRoot, project);
+    const diagnostics = BuildHandlerAnalyzer.analyze(program, sources).diagnostics;
+    if (diagnostics.length > 0) throw new Error(HandlerFiles.diagnostics(diagnostics));
+  },
+
   /**
    * Renders passive imports against the application's direct package edges.
    *
@@ -567,3 +566,9 @@ const HandlerFiles = Object.freeze({
     );
   },
 });
+
+/**
+ * Validates current handler declarations without replacing generated metadata.
+ */
+export const validateHandlerDeclarations: (applicationRoot: string) => void =
+  HandlerFiles.validateHandlerDeclarations;

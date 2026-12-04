@@ -87,8 +87,15 @@ describe("build-time handler analyzer", () => {
   );
 
   it.each([
-    "function create() { class Local extends ProcessManager<string, typeof TaskSchema> { @Subscribe onCreated(event: TaskCreated): void { void event; } } return Local; }",
-    "const Local = class extends ProcessManager<string, typeof TaskSchema> { @Subscribe onCreated(event: TaskCreated): void { void event; } };",
+    `function create() {
+      class Local extends ProcessManager<string, typeof TaskSchema> {
+        @Subscribe onCreated(event: TaskCreated): void { void event; }
+      }
+      return Local;
+    }`,
+    `const Local = class extends ProcessManager<string, typeof TaskSchema> {
+      @Subscribe onCreated(event: TaskCreated): void { void event; }
+    };`,
   ])("reports decorated receiver in unsupported placement", (declaration) => {
     const result = analyzeBuildHandlers(
       standaloneContractProgram(

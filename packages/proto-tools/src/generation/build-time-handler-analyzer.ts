@@ -640,6 +640,17 @@ const HandlerSources = Object.freeze({
       }
     }
 
+    HandlerSources.reportLocalClasses(scope);
+
+    return receivers;
+  },
+
+  /**
+   * Records decorated class forms that generated imports cannot address.
+   *
+   * @param scope Source and diagnostic collection for the class traversal.
+   */
+  reportLocalClasses(scope: AnalyzerScope): void {
     const visit = (node: ts.Node): void => {
       if (
         (ts.isClassDeclaration(node) || ts.isClassExpression(node)) &&
@@ -657,8 +668,6 @@ const HandlerSources = Object.freeze({
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(scope.source, visit);
-
-    return receivers;
   },
 
   /**
@@ -787,17 +796,8 @@ const HandlerSources = Object.freeze({
     const whereUses = decorators.filter((decorator) => decorator.name === "Where");
     const throwsUses = decorators.filter((decorator) => decorator.name === "Throws");
     const method = HandlerTypes.methodName(node);
-    if (handlers.length > 1) {
-      HandlerTypes.pushDiagnostic(
-        scope,
-        "MULTIPLE_HANDLER_DECORATORS",
-        handlers[1]?.node ?? node,
-        "A method must declare exactly one primary handler decorator.",
-        className,
-        method,
-      );
+    if (HandlerSources.reportMultipleHandlers(handlers, node, scope, className, method))
       return undefined;
-    }
     const use = {
       node,
       handler,
@@ -812,6 +812,35 @@ const HandlerSources = Object.freeze({
     };
     if (!HandlerSources.validMethodUse(use)) return undefined;
     return HandlerSources.analyzeValidMethod(use);
+  },
+
+  /**
+   * Rejects methods with more than one primary handler decorator.
+   *
+   * @param handlers Primary decorators found on the method.
+   * @param node Method containing the decorators.
+   * @param scope Current source and diagnostic collection.
+   * @param className Class used in the diagnostic.
+   * @param method Method name used in the diagnostic.
+   * @returns Whether multiple primary decorators were found.
+   */
+  reportMultipleHandlers(
+    handlers: readonly HandlerDecoratorUse[],
+    node: ts.MethodDeclaration,
+    scope: AnalyzerScope,
+    className: string,
+    method: string | undefined,
+  ): boolean {
+    if (handlers.length <= 1) return false;
+    HandlerTypes.pushDiagnostic(
+      scope,
+      "MULTIPLE_HANDLER_DECORATORS",
+      handlers[1]?.node ?? node,
+      "A method must declare exactly one primary handler decorator.",
+      className,
+      method,
+    );
+    return true;
   },
 
   /**
@@ -1238,39 +1267,50 @@ const HandlerSources = Object.freeze({
     readonly className: string;
     readonly method: string | undefined;
   }): boolean {
-    const { entityBase, handler } = input;
-    if (
-      (entityBase === "Agent" || entityBase === "Aggregate" || entityBase === "ProcessManager") &&
-      handler.name === "Subscribe"
-    )
-      return HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_SUBSCRIBE_HANDLER",
-        entityBase === "ProcessManager"
-          ? "Process Manager does not support @Subscribe. Use @React for an Event; a state-only reaction declares and returns undefined."
-          : `${entityBase} does not support @Subscribe.`,
-      );
-    if (entityBase === "Projection" && handler.name === "React")
-      return HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_REACT_HANDLER",
-        "Projection does not support @React.",
-      );
-    if (entityBase === "Projection" && handler.name === "Assign")
-      return HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_ASSIGN_HANDLER",
-        "Projection does not support @Assign.",
-      );
+    const issue = HandlerSources.entityDecoratorIssue(input.entityBase, input.handler.name);
     return (
-      (entityBase !== "Aggregate" && entityBase !== "Projection") ||
-      handler.name !== "Command" ||
-      HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_COMMAND_HANDLER",
-        `${entityBase} does not support @Command.`,
-      )
+      issue === undefined || HandlerSources.unsupportedEntity(input, issue.code, issue.message)
     );
+  },
+
+  /**
+   * Describes a handler decorator that the Entity family cannot receive.
+   *
+   * @param entityBase Framework Entity family.
+   * @param decorator Primary handler decorator.
+   * @returns Diagnostic code and message, or undefined for a supported pairing.
+   */
+  entityDecoratorIssue(
+    entityBase: string | undefined,
+    decorator: HandlerDecoratorUse["name"],
+  ): { code: BuildHandlerDiagnosticCode; message: string } | undefined {
+    if (
+      decorator === "Subscribe" &&
+      (entityBase === "Agent" || entityBase === "Aggregate" || entityBase === "ProcessManager")
+    )
+      return {
+        code: "UNSUPPORTED_SUBSCRIBE_HANDLER",
+        message:
+          entityBase === "ProcessManager"
+            ? [
+                "Process Manager does not support @Subscribe.",
+                "Use @React for an Event; a state-only reaction declares and returns undefined.",
+              ].join(" ")
+            : `${entityBase} does not support @Subscribe.`,
+      };
+    if (entityBase === "Projection" && decorator === "React")
+      return { code: "UNSUPPORTED_REACT_HANDLER", message: "Projection does not support @React." };
+    if (entityBase === "Projection" && decorator === "Assign")
+      return {
+        code: "UNSUPPORTED_ASSIGN_HANDLER",
+        message: "Projection does not support @Assign.",
+      };
+    if ((entityBase === "Aggregate" || entityBase === "Projection") && decorator === "Command")
+      return {
+        code: "UNSUPPORTED_COMMAND_HANDLER",
+        message: `${entityBase} does not support @Command.`,
+      };
+    return undefined;
   },
 
   /**
