@@ -21,6 +21,7 @@ import { Time } from "@spine-event-engine/core/time";
 // prettier-ignore
 import {
   CommandDispatchedToHandlerSchema,
+  EntityStateChangedSchema,
 } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import { EntityTypeNameSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_type_pb.js";
 import {
@@ -34,6 +35,8 @@ import {
   ConversationRecordIdSchema,
   ConversationRecordSchema,
   GenerationRequestSchema,
+  ModelCallAbandonedRecordSchema,
+  ModelRequestRecordSchema,
 } from "@spine-event-engine/proto/agent";
 import {
   ActorContextSchema,
@@ -62,6 +65,7 @@ import type { TenantIndex } from "../../src/context/tenant-index.js";
 import { TestTenantIndex, requireTenantDirectory } from "../tenant-index-fixture.js";
 import { Repository } from "../../src/repository/repository.js";
 import { repositoryAccess } from "../../src/repository/repository.js";
+import { readAgentHistoryPage } from "../../src/testing/index.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 void serverTestFixturesProtoModule;
@@ -86,6 +90,8 @@ import {
   SupportReplyDraftedSchema,
   type SupportReplyDrafted,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
+import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
+import { modelRequest } from "../../../storage/test/entity/agent-history-fixtures.js";
 
 class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
   static latest: WaitingSupportAgent | undefined;
@@ -849,6 +855,113 @@ describe("Agent registration readiness", () => {
           conversation: create(ConversationIdSchema),
         }),
       ).rejects.toThrow("requires a ConversationId");
+    } finally {
+      storage.close();
+      await context.close();
+    }
+  });
+
+  it("withholds internal Entity System Events before outward Agent history paging", async () => {
+    const factory = new InMemoryStorageFactory();
+    const environment = configureStorage(factory);
+    const repository = waitingRepository();
+    const context = await buildContext(
+      BoundedContext.singleTenant("InternalAgentHistory")
+        .withAi(ai())
+        .persistSystemEvents()
+        .add(repository),
+      environment,
+    );
+    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
+    const storage = AgentHistoryStorageFactories.create(factory, {
+      context: { name: "InternalAgentHistory", multitenant: false },
+      agent: (value: SupportReplyAgentId) =>
+        create(AgentIdSchema, {
+          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
+        }),
+    });
+    const occurred = (seconds: number) => create(TimestampSchema, { seconds: BigInt(seconds) });
+    const internalEvent = create(EventSchema, {
+      id: create(EventIdSchema, { value: "internal-update" }),
+      context: create(EventContextSchema, { timestamp: occurred(6) }),
+      message: AnyPacker.pack(
+        EntityStateChangedSchema,
+        create(EntityStateChangedSchema, {
+          entity: create(MessageIdSchema, {
+            typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+          }),
+          newState: AnyPacker.pack(
+            InternalProjectQueueSchema,
+            create(InternalProjectQueueSchema, { id: "queue-1", queue: "ready" }),
+          ),
+        }),
+      ),
+    });
+    const publicEvent = create(EventSchema, {
+      id: create(EventIdSchema, { value: "public-domain" }),
+      context: create(EventContextSchema, { timestamp: occurred(2) }),
+      message: AnyPacker.pack(
+        SupportReplyDraftedSchema,
+        create(SupportReplyDraftedSchema, { agent: id, reply: "Ready" }),
+      ),
+    });
+    try {
+      for (const [seconds, item] of [
+        [6, { case: "systemEvent", value: internalEvent }],
+        [
+          5,
+          {
+            case: "modelRequest",
+            value: (() => {
+              const request = modelRequest("internal-source", occurred(5));
+              if (request.item.case !== "modelRequest") throw new Error("Expected model request.");
+              return create(ModelRequestRecordSchema, {
+                ...request.item.value,
+                source: { case: "event", value: internalEvent },
+              });
+            })(),
+          },
+        ],
+        [
+          4,
+          {
+            case: "abandonment",
+            value: create(ModelCallAbandonedRecordSchema, {
+              id: "abandoned-internal",
+              call: create(AiOperationIdSchema, { value: "internal-source" }),
+              conversation: create(ConversationIdSchema, { value: "internal-source" }),
+              whenAbandoned: occurred(4),
+              source: { case: "event", value: internalEvent },
+            }),
+          },
+        ],
+        [2, { case: "domainEvent", value: publicEvent }],
+      ] as const) {
+        await storage.append(
+          id,
+          create(AgentHistoryEntrySchema, {
+            whenOccurred: occurred(seconds),
+            item,
+          }),
+        );
+      }
+      const reader = repository.agentHistory(id, {});
+      const first = await reader.fullHistory({ pageSize: 2 });
+      expect(first.items).toEqual([]);
+      expect(first.nextCursor).toBeDefined();
+      if (first.nextCursor === undefined) throw new Error("Expected hidden-page continuation.");
+      const second = await reader.fullHistory({ pageSize: 2, cursor: first.nextCursor });
+      expect(second.items.map((entry) => entry.item.case)).toEqual(["domainEvent"]);
+      expect(second.nextCursor).toBeUndefined();
+      expect((await reader.systemEventHistory({ pageSize: 2 })).items).toEqual([]);
+      const local = await readAgentHistoryPage(context, repository, id, { pageSize: 4 });
+      expect(local.items.map((entry) => entry.item.case)).toEqual([
+        "systemEvent",
+        "modelRequest",
+        "abandonment",
+        "domainEvent",
+      ]);
     } finally {
       storage.close();
       await context.close();

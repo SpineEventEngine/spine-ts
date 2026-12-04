@@ -67,7 +67,6 @@ message BoardMessage {
 // A message displayed on a board.
 message BoardMessageView {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   // The identifier assigned to this message.
   MessageId id = 1 [
@@ -105,7 +104,6 @@ message BoardMessageView {
 // Cumulative activity for one message board.
 message BoardStatisticsView {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   // The board whose accepted posts are counted.
   BoardId id = 1 [
@@ -147,7 +145,6 @@ message BoardStatistics {
 // The most recent message posted to the announcements board.
 message AnnouncementBoardView {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   // The board whose latest announcement is displayed.
   BoardId id = 1 [

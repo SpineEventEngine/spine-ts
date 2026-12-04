@@ -12,6 +12,8 @@
  * the License.
  */
 
+import { TypeUrls } from "@spine-event-engine/core";
+import { MessageAccess } from "../entity/entity-metadata.js";
 import type { TenantId } from "@spine-event-engine/proto";
 import { StorageGroup, type StorageFactory } from "@spine-event-engine/storage";
 import { TenantBoundary, type StoragePreparationMode } from "@spine-event-engine/storage/provider";
@@ -705,17 +707,18 @@ export class ApplicationBuilder {
     if (targets === undefined) throw new Error("Application routes were not installed.");
     for (const receiver of this.#partial) {
       const remoteTypes = new Set(boundedContextAccess.externalStateTypes(receiver));
-      for (const stateType of boundedContextAccess.declaredStateTypes(receiver)) {
+      for (const schema of boundedContextAccess.declaredStateSchemas(receiver)) {
+        const stateType = TypeUrls.derive(schema);
         const source = targets.find(stateType);
-        if (source !== undefined) {
-          const visibility = source.repository.metadata.visibility;
-          if (visibility !== "subscribe" && visibility !== "full")
-            throw new Error(
-              `Bounded Context ${receiver.name.value} subscribes to Entity state ${stateType}, ` +
-                `but source ${source.context.name.value} requires SUBSCRIBE or FULL visibility.`,
-            );
-          continue;
-        }
+        if (source?.context === receiver) continue;
+        if (source?.repository.metadata.internal || MessageAccess.isInternal(schema))
+          throw new Error(
+            `Bounded Context ${receiver.name.value} cannot subscribe to internal Entity state ${stateType}.` +
+              (source === undefined
+                ? ""
+                : ` Its serving Bounded Context is ${source.context.name.value}.`),
+          );
+        if (source !== undefined) continue;
         if (!remoteTypes.has(stateType)) continue;
         const detail =
           `Bounded Context ${receiver.name.value} subscribes to Entity state ${stateType}, ` +

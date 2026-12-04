@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { InternalEntityEvents } from "../integration/internal-entity-events.js";
 import {
   clone,
   create,
@@ -1245,12 +1246,37 @@ const RepositoryAgentReads = {
     );
     return this.visibleHistory(
       captured.runtime.stand,
-      page,
+      {
+        ...page,
+        items: page.items.filter((entry) => this.publicEntry(entry, captured.runtime.stand)),
+      },
       captured.id,
       view,
       request,
       captured.context.tenantId,
       captured.readSide,
+    );
+  },
+
+  /**
+   * Checks System Events returned directly or enclosed in an outward Agent history record.
+   *
+   * @param entry One retained history record.
+   * @param stand The Stand of the Agent's Bounded Context.
+   * @returns Whether the record can be exposed to the outward reader.
+   */
+  publicEntry(entry: AgentHistoryEntry, stand: Stand): boolean {
+    const item = entry.item;
+    let event: Event | undefined;
+    if (item.case === "systemEvent") event = item.value;
+    if (
+      (item.case === "modelRequest" || item.case === "abandonment") &&
+      item.value.source.case === "event"
+    )
+      event = item.value.source.value;
+    return (
+      event === undefined ||
+      !InternalEntityEvents.contains(event, (url) => stand.observedState(url)?.schema)
     );
   },
 
@@ -4529,11 +4555,10 @@ const ProcessManagerQueries = Object.freeze({
     const target = routes?.find(typeUrl);
     if (routes !== undefined && target === undefined)
       throw new Error(`No bounded context registered query target "${typeUrl}".`);
-    if (target !== undefined && target.context.stand() !== runtime.stand) {
-      const visibility = target.repository.metadata.visibility;
-      if (visibility !== "query" && visibility !== "full")
-        throw new Error(`Query target "${typeUrl}" does not have query visibility.`);
-    }
+    if (target?.repository.metadata.internal && target.context.stand() !== runtime.stand)
+      throw new Error(
+        `Cannot query "${typeUrl}" because it is internal to ${target.context.name.value}.`,
+      );
     const registeredSchema = target?.repository.stateSchema ?? schema;
     if (target !== undefined) routes?.validate(target, plan);
     const destination = EffectiveTenants.destination(
@@ -7861,9 +7886,7 @@ const RepositoryIdentity = {
       fileDescriptor: metadata.fileDescriptor,
       fileName: metadata.fileName,
       kind: metadata.kind,
-      declaredVisibility: metadata.declaredVisibility,
-      visibility: metadata.visibility,
-      visibilitySource: metadata.visibilitySource,
+      internal: metadata.internal,
       idField,
       firstFieldRoutingHint,
       columns: Object.freeze(

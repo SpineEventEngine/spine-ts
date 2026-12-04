@@ -45,6 +45,7 @@ import { generatedSource, normalizeGeneratedTree } from "./generated-source-poli
 import { assertSourceViewCurrent, modelSourceView, writeViewRecord } from "./source-view.js";
 import type { ModelSourceView } from "./source-view.js";
 import { StandaloneModelFreshness } from "./standalone-model-freshness.js";
+import { LegacyVisibilityWarning } from "./legacy-visibility-warning.js";
 
 /**
  * Prepared paths, graph, and operations shared by one model generation run.
@@ -553,8 +554,9 @@ const protoGeneration = Object.freeze({
     let primaryError: unknown;
     try {
       if (!freshness?.isCurrent()) {
-        protoGeneration.generateUnlocked(packageRoot, config, operations);
-        freshness?.record();
+        const warnings = protoGeneration.generateUnlocked(packageRoot, config, operations);
+        freshness?.record(warnings);
+        for (const warning of warnings) console.warn(warning);
       }
     } catch (error) {
       primaryError = error;
@@ -578,12 +580,13 @@ const protoGeneration = Object.freeze({
    * @param packageRoot Package being generated.
    * @param config Model generation configuration.
    * @param operations Generation process seams.
+   * @returns Warnings from authored Proto source locations.
    */
   generateUnlocked(
     packageRoot: string,
     config: ModelConfig,
     operations: GenerationOperations,
-  ): void {
+  ): string[] {
     const generationId = crypto.randomUUID();
     const manifest = ProtoManifest.create(packageRoot, undefined, generationId);
     const graph = ModelGraph.resolve(packageRoot, config.dependencies);
@@ -606,8 +609,9 @@ const protoGeneration = Object.freeze({
           output,
         ),
       };
-      protoGeneration.emitModel(stage, manifest);
+      const warnings = protoGeneration.emitModel(stage, manifest);
       protoGeneration.publishModel(stage, manifest, generationId, target);
+      return warnings;
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -618,8 +622,9 @@ const protoGeneration = Object.freeze({
    *
    * @param stage Staged generation state.
    * @param manifest Package manifest.
+   * @returns Warnings from authored Proto source locations.
    */
-  emitModel(stage: ModelGenerationStage, manifest: ProtoManifest): void {
+  emitModel(stage: ModelGenerationStage, manifest: ProtoManifest): string[] {
     const { packageRoot, config, operations, graph, moduleRoot, output } = stage;
     protoGeneration.copyOwnedSources(
       packageRoot,
@@ -635,6 +640,7 @@ const protoGeneration = Object.freeze({
       config.packageName,
       operations.runProcess,
     );
+    const warnings = protoGeneration.modelWarnings(stage, manifest);
     protoGeneration.emitCompanions(stage, manifest);
     protoGeneration.assertRejectionRuntimeDependency(packageRoot, config.packageName, output);
     (operations.rewriteImports ?? protoGeneration.rewriteDependencyImports)(
@@ -649,6 +655,24 @@ const protoGeneration = Object.freeze({
       config.moduleExport,
       config.packageName,
       graph.models.filter((model) => config.dependencies.includes(model.name)),
+    );
+    return warnings;
+  },
+
+  /**
+   * Reads authored Entity visibility warnings from the staged Buf descriptor.
+   *
+   * @param stage Staged generation state.
+   * @param manifest Package manifest.
+   * @returns Warnings, or none when a test process seam omitted the descriptor.
+   */
+  modelWarnings(stage: ModelGenerationStage, manifest: ProtoManifest): string[] {
+    const descriptorPath = join(stage.moduleRoot, "descriptor.bin");
+    if (!existsSync(descriptorPath)) return [];
+    return LegacyVisibilityWarning.read(
+      readFileSync(descriptorPath),
+      join(stage.sourceView.packageRoot, stage.config.protoRoot),
+      manifest.protoFiles,
     );
   },
 

@@ -306,11 +306,14 @@ export type BuildHandlerDiagnosticCode =
   | "MISSING_ENTITY_STATE_SCHEMA"
   | "MISSING_RETURN_TYPE"
   | "MISSING_SIGNAL_TYPE"
+  | "MULTIPLE_HANDLER_DECORATORS"
   | "NON_EXPORTED_RECEIVER_CLASS"
   | "SCHEMA_BEARING_DECORATOR"
   | "TYPESCRIPT_SYNTAX_ERROR"
   | "UNSUPPORTED_ASSIGN_HANDLER"
   | "UNSUPPORTED_COMMAND_HANDLER"
+  | "UNSUPPORTED_REACT_HANDLER"
+  | "UNSUPPORTED_RECEIVER_PLACEMENT"
   | "UNSUPPORTED_SUBSCRIBE_HANDLER"
   | "UNSUPPORTED_RETURN_TYPE";
 
@@ -449,6 +452,11 @@ type ReceiverLineage =
  * Read-only symbol bindings discovered from source imports.
  */
 interface ImportState {
+  /**
+   * Resolves application aliases to the actual Server exports in this compilation.
+   */
+  readonly program: ts.Program;
+
   readonly generatedNamespaces: ReadonlyMap<string, GeneratedNamespace>;
   readonly generatedSymbols: ReadonlyMap<string, GeneratedSymbol>;
   readonly rejectionNamespaces: ReadonlyMap<string, RejectionNamespace>;
@@ -465,6 +473,11 @@ interface ImportState {
  * Symbol bindings accumulated while scanning source imports.
  */
 interface MutableImportState {
+  /**
+   * Compiler program supplying symbol identities.
+   */
+  readonly program: ts.Program;
+
   readonly generatedNamespaces: Map<string, GeneratedNamespace>;
   readonly generatedSymbols: Map<string, GeneratedSymbol>;
   readonly rejectionNamespaces: Map<string, RejectionNamespace>;
@@ -580,6 +593,126 @@ interface DecoratorUse {
 }
 
 /**
+ * Server exports indexed by their declarations, shared by every file in one compiler program.
+ */
+const serverExportNames = new WeakMap<ts.Program, ReadonlyMap<ts.Symbol, string>>();
+
+/**
+ * Resolves receiver bases and decorators through direct imports and local re-exports.
+ */
+const ServerExports = Object.freeze({
+  /**
+   * Finds the Server export referenced by an expression in application code.
+   *
+   * @param expression A decorator or the base class of a receiver.
+   * @param imports Imports indexed for this source file.
+   * @returns The original Server export name, if the expression refers to one.
+   */
+  name(expression: ts.Expression, imports: ImportState): string | undefined {
+    const checker = imports.program.getTypeChecker();
+    const seen = new Set<ts.Symbol>();
+    let reference = expression;
+    while (ts.isIdentifier(reference) || ts.isPropertyAccessExpression(reference)) {
+      const binding = ts.isIdentifier(reference) ? reference : reference.name;
+      const symbol = checker.getSymbolAtLocation(binding);
+      const direct = ServerExports.directName(reference, checker);
+      if (direct !== undefined) return direct;
+      if (symbol === undefined) return undefined;
+      const target = ServerExports.target(checker, symbol);
+      const exported = ServerExports.index(imports.program).get(target);
+      if (exported !== undefined) return exported;
+      if (seen.has(target)) return undefined;
+      seen.add(target);
+      const variable = target.valueDeclaration;
+      if (
+        !variable ||
+        !ts.isVariableDeclaration(variable) ||
+        !ts.isVariableDeclarationList(variable.parent)
+      )
+        return undefined;
+      if (!(variable.parent.flags & ts.NodeFlags.Const) || !variable.initializer) return undefined;
+      reference = variable.initializer;
+    }
+    return undefined;
+  },
+
+  /**
+   * Finds the Server import at the use site, including namespace members.
+   *
+   * @param expression An identifier or property access used by the receiver.
+   * @param checker Type checker for its application.
+   * @returns The imported Server name, if the binding comes directly from Server.
+   */
+  directName(
+    expression: ts.Identifier | ts.PropertyAccessExpression,
+    checker: ts.TypeChecker,
+  ): string | undefined {
+    const local = ts.isIdentifier(expression) ? expression : expression.expression;
+    const declaration = checker.getSymbolAtLocation(local)?.declarations?.[0];
+    if (!declaration || (!ts.isImportSpecifier(declaration) && !ts.isNamespaceImport(declaration)))
+      return undefined;
+    const statement = ts.findAncestor(declaration, ts.isImportDeclaration);
+    if (
+      !statement ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      statement.moduleSpecifier.text !== "@spine-event-engine/server"
+    )
+      return undefined;
+    if (ts.isImportSpecifier(declaration) && ts.isIdentifier(expression))
+      return (declaration.propertyName ?? declaration.name).text;
+    if (ts.isNamespaceImport(declaration) && ts.isPropertyAccessExpression(expression))
+      return expression.name.text;
+    return undefined;
+  },
+
+  /**
+   * Collects Server symbols once so a local export can rename or forward them.
+   *
+   * @param program Compilation containing the imported Server package.
+   * @returns Export names keyed by the original TypeScript declarations.
+   */
+  index(program: ts.Program): ReadonlyMap<ts.Symbol, string> {
+    const cached = serverExportNames.get(program);
+    if (cached !== undefined) return cached;
+    const checker = program.getTypeChecker();
+    const names = new Map<ts.Symbol, string>();
+    const modules = new Set<ts.Symbol>();
+    for (const source of program.getSourceFiles()) {
+      for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+        const specifier = statement.moduleSpecifier;
+        if (
+          !specifier ||
+          !ts.isStringLiteral(specifier) ||
+          specifier.text !== "@spine-event-engine/server"
+        )
+          continue;
+        const module = checker.getSymbolAtLocation(specifier);
+        if (!module || modules.has(module)) continue;
+        modules.add(module);
+        for (const exported of checker.getExportsOfModule(module)) {
+          const declaration = ServerExports.target(checker, exported);
+          if (declaration.declarations?.length) names.set(declaration, exported.name);
+        }
+      }
+    }
+    serverExportNames.set(program, names);
+    return names;
+  },
+
+  /**
+   * Resolves an alias through any intermediate TypeScript modules.
+   *
+   * @param checker Type checker for the source program.
+   * @param symbol A local import, re-export, or original declaration.
+   * @returns The original declaration symbol.
+   */
+  target(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Symbol {
+    return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  },
+});
+
+/**
  * Handler-specific decorator accepted on a receiver method.
  */
 interface HandlerDecoratorUse extends DecoratorUse {
@@ -614,7 +747,7 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Collects supported receiver classes declared in one source file.
+   * Collects module-level receivers and reports decorated local class forms.
    *
    * @param scope The current source, imports, program, and diagnostic collection.
    * @returns The receiver records found in the source file.
@@ -637,7 +770,37 @@ const HandlerSources = Object.freeze({
       }
     }
 
+    HandlerSources.reportLocalClasses(scope);
+
     return receivers;
+  },
+
+  /**
+   * Records decorated class forms that generated imports cannot address.
+   *
+   * @param scope Source and diagnostic collection for the class traversal.
+   */
+  reportLocalClasses(scope: AnalyzerScope): void {
+    const visit = (node: ts.Node, parent: ts.Node): void => {
+      if (ts.isClassExpression(node) || (ts.isClassDeclaration(node) && parent !== scope.source)) {
+        const binding = ts.isVariableDeclaration(parent)
+          ? parent.name.getText(scope.source)
+          : undefined;
+        HandlerSources.reportPlacement(
+          node,
+          node.name?.text ?? binding ?? "LocalReceiver",
+          scope,
+          "UNSUPPORTED_RECEIVER_PLACEMENT",
+          "Declare this receiver at module level and export it.",
+        );
+      }
+      ts.forEachChild(node, (child) => {
+        visit(child, node);
+      });
+    };
+    ts.forEachChild(scope.source, (child) => {
+      visit(child, scope.source);
+    });
   },
 
   /**
@@ -650,14 +813,8 @@ const HandlerSources = Object.freeze({
   analyzeClass(node: ts.ClassDeclaration, scope: AnalyzerScope): BuildReceiverHandlers | undefined {
     const className = node.name?.text ?? "DefaultReceiver";
     const exportIssue = HandlerSources.receiverExportIssue(node, scope.source);
-    if (HandlerSources.hasDecoratedMethod(node, scope.imports) && exportIssue !== undefined) {
-      HandlerTypes.pushDiagnostic(
-        scope,
-        exportIssue.code,
-        node.name ?? node,
-        exportIssue.message,
-        className,
-      );
+    if (exportIssue !== undefined) {
+      HandlerSources.reportPlacement(node, className, scope, exportIssue.code, exportIssue.message);
       return undefined;
     }
     const lineage = HandlerSources.receiverLineage(node, scope);
@@ -685,7 +842,19 @@ const HandlerSources = Object.freeze({
   ): readonly BuildHandlerRecord[] {
     const handlers: BuildHandlerRecord[] = [];
     for (const member of node.members) {
-      if (!ts.isMethodDeclaration(member)) continue;
+      if (!ts.isMethodDeclaration(member)) {
+        if (HandlerSources.memberDecorators(member, scope.imports).length > 0) {
+          HandlerTypes.pushDiagnostic(
+            scope,
+            "UNSUPPORTED_RECEIVER_PLACEMENT",
+            member.name ?? member,
+            "Spine handler decorators require a method. Fields and accessors cannot declare handlers.",
+            className,
+            member.name?.getText(scope.source),
+          );
+        }
+        continue;
+      }
       const handler = HandlerSources.analyzeMethod(
         member,
         className,
@@ -760,11 +929,14 @@ const HandlerSources = Object.freeze({
     receiverKind: "entity" | "standalone" | undefined,
     scope: AnalyzerScope,
   ): BuildHandlerRecord | undefined {
-    const decorators = HandlerSources.methodDecorators(node, scope.imports);
-    const handler = decorators.find(HandlerSources.isHandlerUse);
+    const decorators = HandlerSources.memberDecorators(node, scope.imports);
+    const handlers = decorators.filter(HandlerSources.isHandlerUse);
+    const handler = handlers[0];
     const whereUses = decorators.filter((decorator) => decorator.name === "Where");
     const throwsUses = decorators.filter((decorator) => decorator.name === "Throws");
     const method = HandlerTypes.methodName(node);
+    if (HandlerSources.reportMultipleHandlers(handlers, node, scope, className, method))
+      return undefined;
     const use = {
       node,
       handler,
@@ -779,6 +951,35 @@ const HandlerSources = Object.freeze({
     };
     if (!HandlerSources.validMethodUse(use)) return undefined;
     return HandlerSources.analyzeValidMethod(use);
+  },
+
+  /**
+   * Rejects methods with more than one primary handler decorator.
+   *
+   * @param handlers Primary decorators found on the method.
+   * @param node Method containing the decorators.
+   * @param scope Current source and diagnostic collection.
+   * @param className Class used in the diagnostic.
+   * @param method Method name used in the diagnostic.
+   * @returns Whether multiple primary decorators were found.
+   */
+  reportMultipleHandlers(
+    handlers: readonly HandlerDecoratorUse[],
+    node: ts.MethodDeclaration,
+    scope: AnalyzerScope,
+    className: string,
+    method: string | undefined,
+  ): boolean {
+    if (handlers.length <= 1) return false;
+    HandlerTypes.pushDiagnostic(
+      scope,
+      "MULTIPLE_HANDLER_DECORATORS",
+      handlers[1]?.node ?? node,
+      "A method must declare exactly one primary handler decorator.",
+      className,
+      method,
+    );
+    return true;
   },
 
   /**
@@ -1177,6 +1378,15 @@ const HandlerSources = Object.freeze({
     readonly className: string;
     readonly method: string | undefined;
   }): boolean {
+    if (input.receiverKind === undefined)
+      return HandlerSources.unsupported(
+        input.scope,
+        "UNSUPPORTED_RECEIVER_PLACEMENT",
+        input.handler.node,
+        `Class does not support @${input.handler.name}.`,
+        input.className,
+        input.method,
+      );
     return (
       HandlerSources.validEntityHandlerKind(input) &&
       HandlerSources.validStandaloneHandlerKind(input)
@@ -1196,28 +1406,50 @@ const HandlerSources = Object.freeze({
     readonly className: string;
     readonly method: string | undefined;
   }): boolean {
-    const { entityBase, handler } = input;
-    if (entityBase === "Agent" && handler.name === "Subscribe")
-      return HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_SUBSCRIBE_HANDLER",
-        "Agent handlers cannot use @Subscribe.",
-      );
-    if (entityBase === "Projection" && handler.name === "Assign")
-      return HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_ASSIGN_HANDLER",
-        "Projection handlers cannot use @Assign.",
-      );
+    const issue = HandlerSources.entityDecoratorIssue(input.entityBase, input.handler.name);
     return (
-      (entityBase !== "Aggregate" && entityBase !== "Projection") ||
-      handler.name !== "Command" ||
-      HandlerSources.unsupportedEntity(
-        input,
-        "UNSUPPORTED_COMMAND_HANDLER",
-        "Only Process Managers support @Command handlers.",
-      )
+      issue === undefined || HandlerSources.unsupportedEntity(input, issue.code, issue.message)
     );
+  },
+
+  /**
+   * Describes a handler decorator that the Entity family cannot receive.
+   *
+   * @param entityBase Framework Entity family.
+   * @param decorator Primary handler decorator.
+   * @returns Diagnostic code and message, or undefined for a supported pairing.
+   */
+  entityDecoratorIssue(
+    entityBase: string | undefined,
+    decorator: HandlerDecoratorUse["name"],
+  ): { code: BuildHandlerDiagnosticCode; message: string } | undefined {
+    if (
+      decorator === "Subscribe" &&
+      (entityBase === "Agent" || entityBase === "Aggregate" || entityBase === "ProcessManager")
+    )
+      return {
+        code: "UNSUPPORTED_SUBSCRIBE_HANDLER",
+        message:
+          entityBase === "ProcessManager"
+            ? [
+                "Process Manager does not support @Subscribe.",
+                "Use @React for an Event. A reaction that only updates state declares and returns undefined.",
+              ].join(" ")
+            : `${entityBase} does not support @Subscribe.`,
+      };
+    if (entityBase === "Projection" && decorator === "React")
+      return { code: "UNSUPPORTED_REACT_HANDLER", message: "Projection does not support @React." };
+    if (entityBase === "Projection" && decorator === "Assign")
+      return {
+        code: "UNSUPPORTED_ASSIGN_HANDLER",
+        message: "Projection does not support @Assign.",
+      };
+    if ((entityBase === "Aggregate" || entityBase === "Projection") && decorator === "Command")
+      return {
+        code: "UNSUPPORTED_COMMAND_HANDLER",
+        message: `${entityBase} does not support @Command.`,
+      };
+    return undefined;
   },
 
   /**
@@ -1480,18 +1712,32 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Checks whether a class has a recognized method decorator.
+   * Records each decorated member that generated registry imports cannot reach.
    *
-   * @param imports The imports indexed for the current source.
-   * @param node The syntax node being inspected.
-   * @returns Whether the class has a recognized decorated method.
+   * @param node Receiver in an unsupported position or with an unsuitable export.
+   * @param className Name of the receiver or its variable.
+   * @param scope Source, compiler program and diagnostic collection.
+   * @param code Reason the receiver cannot be used.
+   * @param message Explanation for the application developer.
    */
-  hasDecoratedMethod(node: ts.ClassDeclaration, imports: ImportState): boolean {
-    return node.members.some(
-      (member) =>
-        ts.isMethodDeclaration(member) &&
-        HandlerSources.methodDecorators(member, imports).length > 0,
-    );
+  reportPlacement(
+    node: ts.ClassLikeDeclaration,
+    className: string,
+    scope: AnalyzerScope,
+    code: BuildHandlerDiagnosticCode,
+    message: string,
+  ): void {
+    for (const member of node.members) {
+      if (HandlerSources.memberDecorators(member, scope.imports).length === 0) continue;
+      HandlerTypes.pushDiagnostic(
+        scope,
+        code,
+        member.name ?? member,
+        message,
+        className,
+        member.name?.getText(scope.source),
+      );
+    }
   },
 
   /**
@@ -2064,13 +2310,14 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Collects recognized Spine decorators attached to a method.
+   * Collects recognized Spine decorators attached to a class member.
    *
    * @param imports The imports indexed for the current source.
    * @param node The syntax node being inspected.
-   * @returns The recognized decorators attached to the method.
+   * @returns The recognized decorators attached to the member.
    */
-  methodDecorators(node: ts.MethodDeclaration, imports: ImportState): readonly DecoratorUse[] {
+  memberDecorators(node: ts.ClassElement, imports: ImportState): readonly DecoratorUse[] {
+    if (!ts.canHaveDecorators(node)) return [];
     return (ts.getDecorators(node) ?? []).flatMap((decorator) => {
       const expression = ts.isCallExpression(decorator.expression)
         ? decorator.expression.expression
@@ -2094,17 +2341,7 @@ const HandlerSources = Object.freeze({
     expression: ts.Expression,
     imports: ImportState,
   ): ServerDecorator | undefined {
-    if (ts.isIdentifier(expression)) {
-      return HandlerTypes.serverDecorator(imports.serverSymbols.get(expression.text));
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      if (namespace !== undefined && imports.serverNamespaces.has(namespace)) {
-        return HandlerTypes.serverDecorator(expression.name.text);
-      }
-    }
-
-    return undefined;
+    return HandlerTypes.serverDecorator(ServerExports.name(expression, imports));
   },
 
   /**
@@ -2256,19 +2493,8 @@ const HandlerSources = Object.freeze({
    * @returns The entity base name, or undefined when absent.
    */
   directEntityBaseName(expression: ts.Expression, imports: ImportState): string | undefined {
-    if (ts.isIdentifier(expression)) {
-      const base = imports.serverSymbols.get(expression.text);
-      return base !== undefined && entityBaseNames.has(base) ? base : undefined;
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      return namespace !== undefined &&
-        imports.serverNamespaces.has(namespace) &&
-        entityBaseNames.has(expression.name.text)
-        ? expression.name.text
-        : undefined;
-    }
-    return undefined;
+    const name = ServerExports.name(expression, imports);
+    return name !== undefined && entityBaseNames.has(name) ? name : undefined;
   },
 
   /**
@@ -2279,19 +2505,8 @@ const HandlerSources = Object.freeze({
    * @returns The standalone base name, or undefined when absent.
    */
   directStandaloneBaseName(expression: ts.Expression, imports: ImportState): string | undefined {
-    if (ts.isIdentifier(expression)) {
-      const base = imports.serverSymbols.get(expression.text);
-      return base !== undefined && standaloneBaseNames.has(base) ? base : undefined;
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      return namespace !== undefined &&
-        imports.serverNamespaces.has(namespace) &&
-        standaloneBaseNames.has(expression.name.text)
-        ? expression.name.text
-        : undefined;
-    }
-    return undefined;
+    const name = ServerExports.name(expression, imports);
+    return name !== undefined && standaloneBaseNames.has(name) ? name : undefined;
   },
 
   /**
@@ -3306,6 +3521,7 @@ const HandlerSources = Object.freeze({
    */
   buildImportState(source: ts.SourceFile, program: ts.Program): ImportState {
     const state: MutableImportState = {
+      program,
       generatedNamespaces: new Map(),
       generatedSymbols: new Map(),
       rejectionNamespaces: new Map(),

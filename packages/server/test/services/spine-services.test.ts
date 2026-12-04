@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { Code, ConnectError, createClient, type HandlerContext } from "@connectrpc/connect";
 import { compressionGzip, createGrpcTransport } from "@connectrpc/connect-node";
 import { clone, create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
@@ -96,6 +97,7 @@ import {
   SubscriptionSchema,
   TopicIdSchema,
   TopicSchema,
+  TopicValidationError,
 } from "@spine-event-engine/proto/client";
 import type { Ack } from "@spine-event-engine/proto";
 import type { Response } from "@spine-event-engine/proto";
@@ -657,26 +659,27 @@ describe("SpineServices", () => {
   });
 
   it("rejects a mixed Topic when an Entity target is private to subscriptions", async () => {
+    class InternalQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
     const context = await buildTestContext(
       BoundedContext.singleTenant("MixedVisibility")
         .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
-        .add(new Repository({ entityType: RoutedProjectAggregate, schema: ProjectStateSchema })),
+        .add(new Repository({ entityType: InternalQueue, schema: InternalProjectQueueSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context);
     const topic = createTopic();
     topic.target.push(
       create(TargetSchema, {
-        type: TypeUrls.derive(ProjectStateSchema),
+        type: TypeUrls.derive(InternalProjectQueueSchema),
         criterion: { case: "includeAll", value: true },
       }),
     );
 
     expect(() => handlers.subscribe(topic)).toThrow("Unsupported subscription target.");
     expect(await boundedContextAccess.subscriptionRegistry(context).snapshot()).toEqual([]);
-    const query = await registeredQueryHandlers(context).read(
-      createIncludeAllQuery(undefined, ProjectStateSchema),
+    const query = registeredQueryHandlers(context).read(
+      createIncludeAllQuery(undefined, InternalProjectQueueSchema),
     );
-    expect(query.response?.status?.status.case).toBe("ok");
+    await expect(query).rejects.toMatchObject({ code: Code.InvalidArgument });
     const server = await startServices(context);
     try {
       const client = createClient(
@@ -690,9 +693,9 @@ describe("SpineServices", () => {
     }
   });
 
-  it("keeps default Aggregate and Process Manager states private to subscriptions", async () => {
+  it("allows subscriptions to unmarked Aggregates and Process Managers", async () => {
     const context = await buildTestContext(
-      BoundedContext.singleTenant("DefaultPrivateStates")
+      BoundedContext.singleTenant("DefaultPublicStates")
         .add(
           new Repository({ entityType: ValidatingTaskAggregate, schema: ReviewProjectStateSchema }),
         )
@@ -711,9 +714,8 @@ describe("SpineServices", () => {
     );
     const handlers = registeredSubscriptionHandlers(context);
     for (const schema of [ReviewProjectStateSchema, ProjectWorkflowStateSchema]) {
-      expect(() => handlers.subscribe(createIncludeAllTopic(schema))).toThrow(
-        "Unsupported subscription target.",
-      );
+      const subscription = await handlers.subscribe(createIncludeAllTopic(schema));
+      await handlers.cancel(subscription);
     }
     const allowed = await handlers.subscribe(createIncludeAllTopic(ProcessManagerStateSchema));
     await handlers.cancel(allowed);
@@ -780,6 +782,33 @@ describe("SpineServices", () => {
       update?.update.case === "eventUpdates" ? update.update.value.event[0]?.id?.value : undefined,
     ).toBe("retained-event");
     await iterator.return?.();
+  });
+
+  it("rejects activation of a saved internal target before acknowledgment and permits cancellation", async () => {
+    class InternalQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
+    const registry = new InMemorySubscriptionRegistry();
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("RetainedQueue")
+        .withSubscriptionRegistry(registry)
+        .add(new Repository({ entityType: InternalQueue, schema: InternalProjectQueueSchema })),
+    );
+    const id = create(SubscriptionIdSchema, { value: "saved-queue" });
+    const subscription = create(SubscriptionSchema, {
+      id,
+      topic: createIncludeAllTopic(InternalProjectQueueSchema),
+    });
+    await registry.create(subscription, { kind: "anonymous" });
+    const handlers = registeredSubscriptionHandlers(context);
+    const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
+    const failure: unknown = await iterator.next().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ConnectError);
+    expect((failure as ConnectError).code).toBe(Code.InvalidArgument);
+    expect((failure as ConnectError).findDetails(ErrorSchema)[0]?.code).toBe(
+      TopicValidationError.UNSUPPORTED_TOPIC_TARGET,
+    );
+    expect(await registry.get(id)).toBeDefined();
+    await handlers.cancel(subscription);
+    expect(await registry.get(id)).toBeUndefined();
   });
 
   it("rejects recovery of a persisted Entity target with incompatible tenancy", async () => {

@@ -96,11 +96,11 @@ import {
   ProjectOverviewStateQuery,
   ProjectPortfolioStateQuery,
 } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
+import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
 import {
   type ProjectReviewState,
   ProjectReviewStateSchema,
-  ProjectQueueStateSchema,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 import {
   type ProjectCreated as ProjectionEvent,
@@ -198,9 +198,9 @@ const aggregateColumns = EntityColumn.register(
   }),
 );
 const queueColumns = EntityColumn.register(
-  ProjectQueueStateSchema,
-  GeneratedEntityColumns.define(ProjectQueueStateSchema, {
-    queue: { field: ProjectQueueStateSchema.field.queue, comparison: "ordering" },
+  InternalProjectQueueSchema,
+  GeneratedEntityColumns.define(InternalProjectQueueSchema, {
+    queue: { field: InternalProjectQueueSchema.field.queue, comparison: "ordering" },
   }),
 );
 const reviewColumns = EntityColumn.register(
@@ -210,7 +210,7 @@ const reviewColumns = EntityColumn.register(
   }),
 );
 
-class ProjectQueue extends ProcessManager<string, typeof ProjectQueueStateSchema> {}
+class ProjectQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
 
 class ProjectReview extends ProcessManager<string, typeof ProjectReviewStateSchema> {}
 
@@ -271,7 +271,7 @@ class HiddenLookup extends ProcessManager<string, typeof ProcessManagerStateSche
 
   async assign(command: CreateReviewProject): Promise<ProjectionEvent> {
     try {
-      await this.select(ProjectQueueStateSchema, queueColumns).all();
+      await this.select(InternalProjectQueueSchema, queueColumns).all();
     } catch (error) {
       HiddenLookup.failure = error;
     } finally {
@@ -1760,40 +1760,50 @@ describe("Process Manager querying", () => {
     }
   });
 
-  it("rejects a foreign Entity without query visibility before reading", async () => {
-    HiddenLookup.failure = undefined;
-    HiddenLookup.completed = false;
-    const application = await buildApplication([
-      BoundedContext.singleTenant("HiddenProjects").add(
-        new Repository({
-          entityType: ProjectQueue,
-          schema: ProjectQueueStateSchema,
-          handlers: EntityHandlers.define(ProjectQueue, ProjectQueueStateSchema, () => []),
-        }),
-      ),
-      BoundedContext.singleTenant("VisibleWorkflows").add(hiddenLookupRepository()),
-    ]);
-    const workflows = requireContext(application, 1);
-
-    const running = await Server.atPort(0).setApplication(application).start();
-    let reads = 0;
-    const observation = QueryReader.observe(() => {
-      reads += 1;
-    });
-
-    try {
-      await workflows.commandBus().post(queryCommand("project-1", "ready"));
-      await vi.waitFor(() => {
-        expect(HiddenLookup.completed).toBe(true);
+  it.each([true, false])(
+    "checks the Bounded Context of an internal query (local=%s)",
+    async (local) => {
+      HiddenLookup.failure = undefined;
+      HiddenLookup.completed = false;
+      const source = new Repository({
+        entityType: ProjectQueue,
+        schema: InternalProjectQueueSchema,
+        handlers: EntityHandlers.define(ProjectQueue, InternalProjectQueueSchema, () => []),
       });
-      expect(HiddenLookup.failure).toBeInstanceOf(Error);
-      expect((HiddenLookup.failure as Error).message).toMatch(/visibility|query/i);
-      expect(reads).toBe(0);
-    } finally {
-      observation.close();
-      await running.close();
-    }
-  });
+      const receiver =
+        BoundedContext.singleTenant("VisibleWorkflows").add(hiddenLookupRepository());
+      const application = await buildApplication(
+        local
+          ? [receiver.add(source)]
+          : [receiver, BoundedContext.singleTenant("HiddenProjects").add(source)],
+      );
+      const workflows = requireContext(application, 0);
+
+      const running = await Server.atPort(0).setApplication(application).start();
+      let reads = 0;
+      const observation = QueryReader.observe(() => {
+        reads += 1;
+      });
+
+      try {
+        await workflows.commandBus().post(queryCommand("project-1", "ready"));
+        await vi.waitFor(() => {
+          expect(HiddenLookup.completed).toBe(true);
+        });
+        if (local) {
+          expect(HiddenLookup.failure).toBeUndefined();
+          expect(reads).toBe(1);
+        } else {
+          expect(HiddenLookup.failure).toBeInstanceOf(Error);
+          expect((HiddenLookup.failure as Error).message).toMatch(/internal to HiddenProjects/);
+          expect(reads).toBe(0);
+        }
+      } finally {
+        observation.close();
+        await running.close();
+      }
+    },
+  );
 
   it("rejects a named tenant before reading a single-tenant target", async () => {
     ProjectLookup.reset();

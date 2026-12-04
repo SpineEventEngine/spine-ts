@@ -311,7 +311,7 @@ export class SkuSalesManager extends ProcessManager<string, typeof SkuSalesManag
    *
    * @param event The SKU-registered event that triggers the update.
    */
-  @Subscribe onSkuRegistered(event: SkuRegistered): void {
+  @React onSkuRegistered(event: SkuRegistered): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -319,6 +319,7 @@ export class SkuSalesManager extends ProcessManager<string, typeof SkuSalesManag
       ),
     );
     void event;
+    return undefined;
   }
 }
 

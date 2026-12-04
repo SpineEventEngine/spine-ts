@@ -553,12 +553,57 @@ eventually consistent Entity state, so an Aggregate must never use that data
 for an invariant. Order a bounded query before applying `limit()`; Process
 Manager reads have a maximum of 1,000 results.
 
-For example, an order process can read a product registered in a catalogue
-Bounded Context. Register both Bounded Contexts with the same `Server`; the queried Entity type
-identifies the destination, without adding a Bounded Context name to `select()`. The
-destination Entity must have `query` or `full` visibility for a read across Bounded Contexts. Registering the same Entity type in two Bounded Contexts is an error, rather than
-a choice determined by registration order. Separately running servers are not
-searched. A Bounded Context used without a Server continues to query its local state.
+In the Orders example, Catalog keeps the `Sku` Aggregate internal by declaring
+`option (internal_type) = true;` on its state message. Ordering's Process
+Manager reads the public `SkuCatalog` Projection when it handles `OrderCreated`.
+This shortened handler shows how it gets the product name for its review.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { ProcessManager, React } from "@spine-event-engine/server";
+import { OrderReviewSchema } from "../generated/spine/examples/orders/entities_pb.js";
+import {
+  type OrderCreated,
+  type OrderReviewed,
+  OrderReviewedSchema,
+} from "../generated/spine/examples/orders/events_pb.js";
+import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
+
+/**
+ * Reviews an order using the product name visible when this handler processes OrderCreated.
+ */
+export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
+  /**
+   * Records the product name from the public catalog in the review Event.
+   *
+   * @param event The newly placed order.
+   * @returns The Event emitted for that order.
+   */
+  @React async onOrderCreated(event: OrderCreated): Promise<OrderReviewed> {
+    const query = SkuCatalogQuery.create().byId(event.skuId).build();
+    const catalog = await this.select(query).read();
+    return create(OrderReviewedSchema, {
+      id: event.id,
+      skuId: event.skuId,
+      skuName: catalog[0]?.value ?? "",
+    });
+  }
+}
+```
+
+If the catalog Projection has yet to save a row for that SKU, the query returns
+an empty list. The handler then emits `OrderReviewed` with an empty `skuName`.
+
+Asking for `Sku` in that handler rejects the read. A Process Manager registered
+in Catalog may use the same protected query API to read its local `Sku`.
+A direct `stand.read(SkuSchema, id, { tenantId })` always uses public access.
+Public domain Events such as `SkuRegistered` keep their normal delivery rules.
+
+Use `option (internal_all) = true;` at file scope to set the default for its
+messages. An explicit `option (internal_type) = false;` on a message makes
+that message public. An unmarked Entity in an unmarked file is public.
 
 See the [Orders example](../examples/orders/README.md#cross-context-order-review)
 for the two Bounded Context builders, the handler, and a test of the complete workflow.

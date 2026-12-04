@@ -14,10 +14,15 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
-import { QueryIdSchema } from "@spine-event-engine/proto/client";
+import {
+  QueryIdSchema,
+  TargetSchema,
+  TopicIdSchema,
+  TopicSchema,
+} from "@spine-event-engine/proto/client";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { AiTestBackend, BlackBox, type BlackBoxScope } from "@spine-event-engine/testing";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -106,32 +111,43 @@ describe("warehouse support draft through BlackBox", () => {
       questions: ["What error appears when either station prints?"],
     });
     backend.forModel(draftSupportReply).respondWith(reply);
-    const { box, scope } = await started(backend);
+    const { box, scope } = await opened(backend);
     try {
-      const suggested = await box.eventually(
-        () =>
-          box
-            .assertEvents()
-            .flatMap((event) =>
-              event.message === undefined
-                ? []
-                : [AnyPacker.tryUnpack(event.message, SupportReplySuggestedSchema)],
-            )
-            .filter((event) => event !== undefined),
-        (events) => events.length === 1,
+      const reviewUpdates = await scope.createSubscription(
+        create(TopicSchema, {
+          id: create(TopicIdSchema, { value: "support-review-updates" }),
+          target: [
+            create(TargetSchema, {
+              type: TypeUrls.derive(SupportReviewStateSchema),
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
+        }),
+        { kind: "entity", queryOnReconnect: reviewQuery },
       );
+      await reviewUpdates.activate();
+      await postDraft(scope);
+      const update = await reviewUpdates.updates[Symbol.asyncIterator]().next();
+      expect(update).toMatchObject({ done: false, value: { kind: "update" } });
+      const suggested = box
+        .assertEvents()
+        .flatMap((event) =>
+          event.message === undefined
+            ? []
+            : [AnyPacker.tryUnpack(event.message, SupportReplySuggestedSchema)],
+        )
+        .filter((event) => event !== undefined);
+      expect(suggested).toHaveLength(1);
       expect(suggested[0]?.request).toEqual(request);
       expect(suggested[0]?.conversation).toEqual(conversation);
       expect(suggested[0]?.reply).toEqual(reply);
-      const review = await box.eventually(
-        async () =>
-          (await scope.send(reviewQuery())).message
-            .flatMap(({ state }) =>
-              state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
-            )
-            .filter((row) => row !== undefined),
-        (rows) => rows.length === 1 && rows[0]?.hasDraft === true,
-      );
+      const review = (await scope.send(reviewQuery())).message
+        .flatMap(({ state }) =>
+          state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
+        )
+        .filter((row) => row !== undefined);
+      expect(review).toHaveLength(1);
+      expect(review[0]?.hasDraft).toBe(true);
       expect(review[0]?.reply).toEqual(reply);
       const audit = await box.readAgentHistory(SupportDraftAgent, ticketId, { pageSize: 10 });
       expect(audit.items.length).toBeGreaterThan(0);

@@ -15,8 +15,8 @@ syntax = "proto3";
 
 package spine.examples.todo;
 
-import "spine/examples/todo/tasks.proto";
 import "spine/examples/todo/task_id.proto";
+import "spine/examples/todo/tasks.proto";
 import "spine/options.proto";
 
 option (type_url_prefix) = "type.spine.examples.todo";
@@ -24,7 +24,6 @@ option (type_url_prefix) = "type.spine.examples.todo";
 // A list of tasks with its count of open tasks.
 message TaskList {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   reserved 1;
 

@@ -13,7 +13,7 @@
  */
 
 import { getOption, hasOption } from "@bufbuild/protobuf";
-import type { DescField, DescFile, Message } from "@bufbuild/protobuf";
+import type { DescField, DescFile, DescMessage, Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Entity } from "./entity.js";
 import {
@@ -21,7 +21,8 @@ import {
   entity,
   type EntityOption,
   EntityOption_Kind,
-  EntityOption_Visibility,
+  internal_all,
+  internal_type,
   set_once,
 } from "@spine-event-engine/proto";
 
@@ -89,22 +90,11 @@ export function entitySchemaOf(entityType: EntityConstructor): DescriptorMessage
 export type EntityKind = "aggregate" | "projection" | "process-manager" | "entity";
 
 /**
- * Normalized Spine entity visibility after default application.
- */
-export type EntityVisibility = "none" | "subscribe" | "query" | "full";
-
-/**
- * Visibility declared directly in `(entity).visibility`, before defaulting.
- */
-export type DeclaredEntityVisibility = EntityVisibility | "default";
-
-/**
  * Machine-readable codes for descriptor metadata extraction failures.
  */
 export type DescriptorMetadataErrorCode =
   | "NOT_ENTITY_SCHEMA"
   | "UNSUPPORTED_ENTITY_KIND"
-  | "UNSUPPORTED_ENTITY_VISIBILITY"
   | "MISSING_ENTITY_ID_FIELD"
   | "INVALID_COLUMN_FIELD";
 
@@ -200,19 +190,9 @@ export interface EntityMetadata<Schema extends DescriptorMessageSchema = Descrip
   readonly kind: EntityKind;
 
   /**
-   * Visibility directly declared in `(entity).visibility`.
+   * Whether this state is accessible only inside the serving Bounded Context.
    */
-  readonly declaredVisibility: DeclaredEntityVisibility;
-
-  /**
-   * Effective visibility after Spine defaults are applied.
-   */
-  readonly visibility: EntityVisibility;
-
-  /**
-   * Whether visibility came from an explicit option or a kind default.
-   */
-  readonly visibilitySource: "default" | "explicit";
+  readonly internal: boolean;
 
   /**
    * Canonical entity ID field, taken from the first declared field.
@@ -263,6 +243,36 @@ export class DescriptorMetadataError extends Error {
 }
 
 /**
+ * Resolves the access options of Entity states and domain Events.
+ */
+interface MessageAccessPolicy {
+  /**
+   * Resolves the message setting, including a public exception in an internal file.
+   *
+   * @param schema The generated message descriptor.
+   * @returns Whether the message is internal to its Bounded Context.
+   */
+  isInternal(schema: DescMessage): boolean;
+}
+
+/**
+ * Resolves the access options of Entity states and domain Events.
+ */
+export const MessageAccess: Readonly<MessageAccessPolicy> = Object.freeze({
+  /**
+   * Resolves the message setting, including a public exception in an internal file.
+   *
+   * @param schema The generated message descriptor.
+   * @returns Whether the message is internal to its Bounded Context.
+   */
+  isInternal(schema: DescMessage): boolean {
+    return hasOption(schema, internal_type)
+      ? getOption(schema, internal_type)
+      : getOption(schema.file, internal_all);
+  },
+});
+
+/**
  * Determines whether a schema declares Spine `(entity)` metadata.
  *
  * @param schema Generated schema to inspect.
@@ -289,53 +299,47 @@ export function describeEntityMetadata<Schema extends DescriptorMessageSchema>(
     );
   }
 
-  const entityOption = getOption(schema, entity);
-  const kind = EntityDescriptors.kind(schema, entityOption.kind);
-  const declaredVisibility = EntityDescriptors.visibility(schema, entityOption.visibility);
-  const visibility = EntityDescriptors.resolvedVisibility(kind, declaredVisibility);
-  const idFieldDescriptor = schema.fields[0];
-
-  if (idFieldDescriptor === undefined) {
-    throw new DescriptorMetadataError(
-      "MISSING_ENTITY_ID_FIELD",
-      `Entity schema "${schema.typeName}" must declare at least one field for its ID and routing metadata.`,
-    );
-  }
-
-  const idField = EntityDescriptors.field(idFieldDescriptor);
-  const firstFieldRoutingHint: FirstFieldRoutingHint = Object.freeze({
-    strategy: "first-field",
-    field: idField,
-  });
-  const columns = EntityDescriptors.columns(schema, kind);
-  const setOnceFields = Object.freeze(
-    schema.fields
-      .filter((field) => hasOption(field, set_once) && getOption(field, set_once))
-      .map(EntityDescriptors.field),
-  );
-  const metadata: EntityMetadata<Schema> = {
+  const kind = EntityDescriptors.kind(schema, getOption(schema, entity).kind);
+  const idField = EntityDescriptors.id(schema);
+  return Object.freeze({
     schema,
     descriptor: schema,
     fullTypeName: schema.typeName,
     fileDescriptor: schema.file,
     fileName: `${schema.file.name}.proto`,
     kind,
-    declaredVisibility,
-    visibility,
-    visibilitySource: declaredVisibility === "default" ? "default" : "explicit",
+    internal: MessageAccess.isInternal(schema),
     idField,
-    firstFieldRoutingHint,
-    columns,
-    setOnceFields,
-  };
-
-  return Object.freeze(metadata);
+    firstFieldRoutingHint: Object.freeze({ strategy: "first-field" as const, field: idField }),
+    columns: EntityDescriptors.columns(schema, kind),
+    setOnceFields: Object.freeze(
+      schema.fields
+        .filter((field) => hasOption(field, set_once) && getOption(field, set_once))
+        .map(EntityDescriptors.field),
+    ),
+  });
 }
 
 /**
  * Normalizes private descriptors used to build entity metadata.
  */
 const EntityDescriptors = Object.freeze({
+  /**
+   * Describes the first field used as the Entity identifier.
+   *
+   * @param schema The Entity state descriptor.
+   * @returns Metadata for its identifier field.
+   */
+  id(schema: DescriptorMessageSchema): DescriptorFieldMetadata {
+    const field = schema.fields[0];
+    if (field === undefined)
+      throw new DescriptorMetadataError(
+        "MISSING_ENTITY_ID_FIELD",
+        `Entity schema "${schema.typeName}" must declare at least one field for its ID and routing metadata.`,
+      );
+    return EntityDescriptors.field(field);
+  },
+
   /**
    * Captures descriptor identity and generated names for one Protobuf field.
    *
@@ -377,47 +381,6 @@ const EntityDescriptors = Object.freeze({
             `"${EntityOption_Kind[value] || String(value)}".`,
         );
     }
-  },
-
-  /**
-   * Resolves the declared visibility option without applying family defaults.
-   *
-   * @param schema Entity schema used to identify an unsupported declaration.
-   * @param value Visibility declared in its Protobuf option.
-   * @returns Declared visibility, including the default marker.
-   */
-  visibility(
-    schema: DescriptorMessageSchema,
-    value: EntityOption["visibility"],
-  ): DeclaredEntityVisibility {
-    switch (value) {
-      case EntityOption_Visibility.DEFAULT:
-        return "default";
-      case EntityOption_Visibility.NONE:
-        return "none";
-      case EntityOption_Visibility.SUBSCRIBE:
-        return "subscribe";
-      case EntityOption_Visibility.QUERY:
-        return "query";
-      case EntityOption_Visibility.FULL:
-        return "full";
-      default:
-        throw new DescriptorMetadataError(
-          "UNSUPPORTED_ENTITY_VISIBILITY",
-          `Schema "${schema.typeName}" declares unsupported entity visibility "${String(value)}".`,
-        );
-    }
-  },
-
-  /**
-   * Applies the entity-family default when visibility was not explicit.
-   *
-   * @param kind Entity family selected by the schema.
-   * @param declared Visibility declared in the schema option.
-   * @returns Effective visibility used for registration.
-   */
-  resolvedVisibility(kind: EntityKind, declared: DeclaredEntityVisibility): EntityVisibility {
-    return declared === "default" ? (kind === "projection" ? "full" : "none") : declared;
   },
 
   /**

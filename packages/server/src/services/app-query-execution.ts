@@ -428,8 +428,7 @@ export class AppQueryExecution {
       throw this.#readStatus(
         ReadRequestStatus.invalid("query", true, "Entity query target is unsupported."),
       );
-    const visibility = target.repository.metadata.visibility;
-    if (visibility !== "query" && visibility !== "full")
+    if (target.repository.metadata.internal)
       throw this.#readStatus(
         new ConnectError("Entity query target is not visible.", Code.PermissionDenied),
       );

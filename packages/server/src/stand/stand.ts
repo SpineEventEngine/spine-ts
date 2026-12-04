@@ -42,7 +42,7 @@ import {
   EntityRecords,
   standEntityStorageDescriptor,
 } from "../entity/entity-storage-descriptor.js";
-import type { EntityMetadata } from "../entity/entity-metadata.js";
+import { MessageAccess, type EntityMetadata } from "../entity/entity-metadata.js";
 import { SubscriptionObservers, type StandObservedState } from "./subscription-observer.js";
 import type { EventBus, EventSubscription } from "../bus/event-bus.js";
 import type { Subscription, SubscriptionUpdate } from "@spine-event-engine/proto/client";
@@ -401,6 +401,7 @@ export class Stand {
    * @param id The entity ID to read.
    * @param options The tenant slice to read.
    * @returns The latest state, or undefined when no live record exists.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   async read<Schema extends MessageSchema>(
     schema: Schema,
@@ -420,6 +421,7 @@ export class Stand {
    * @param id The entity ID to read.
    * @param options The tenant slice to read.
    * @returns The current state and version, or undefined when no live record exists.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   async readVersioned<Schema extends MessageSchema>(
     schema: Schema,
@@ -430,7 +432,7 @@ export class Stand {
     try {
       const captured = Stand.#snapshotRead(options);
       const copiedId = ReadSideMessages.copy(id);
-      const registration = this.#registration(schema, "read");
+      const registration = this.#registration(schema, "read", true);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
       const result = await this.#readStored(registration, copiedId, tenantId);
       return await this.#filteredResult(
@@ -482,6 +484,7 @@ export class Stand {
    * @param schema The registered entity state schema.
    * @param options The tenant slice to read.
    * @returns The current states and versions in query order.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   async readAllVersioned<Schema extends MessageSchema>(
     schema: Schema,
@@ -498,6 +501,7 @@ export class Stand {
    * @param query The legacy record query to apply.
    * @param options The tenant slice to read.
    * @returns The matching current states and versions.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   async queryVersioned<Schema extends MessageSchema>(
     schema: Schema,
@@ -508,7 +512,7 @@ export class Stand {
     try {
       const captured = Stand.#snapshotRead(options);
       const copiedQuery = ReadSideMessages.copy(query);
-      const registration = this.#registration(schema, "read");
+      const registration = this.#registration(schema, "read", true);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
       const storage = this.#leaseCurrent(registration, tenantId);
       let results: StandReadResult<Schema>[];
@@ -542,6 +546,7 @@ export class Stand {
    * @param plan The normalized storage query plan to apply.
    * @param options The tenant slice to read.
    * @returns The matching current states and versions.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   async queryPlanVersioned<Schema extends MessageSchema>(
     schema: Schema,
@@ -570,7 +575,7 @@ export class Stand {
     try {
       const captured = Stand.#snapshotRead(options, readSide);
       const copiedPlan = ReadSideMessages.copy(plan);
-      const registration = this.#registration(schema, "read");
+      const registration = this.#registration(schema, "read", readSide === undefined);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
       const storage = this.#leaseCurrent(registration, tenantId);
       let results: StandReadResult<Schema>[];
@@ -1025,6 +1030,7 @@ export class Stand {
    * @param observer Receives serial visible updates and one terminal local fault.
    * @param options Tenant, trusted facts, and cancellation.
    * @returns A handle that invalidates pending and active delivery.
+   * @throws If the registered Entity state is internal to its Bounded Context.
    */
   subscribe<Schema extends MessageSchema>(
     schema: Schema,
@@ -1033,7 +1039,7 @@ export class Stand {
   ): StandSubscription {
     this.#requireOpen();
     Stand.#requireObserver(observer);
-    const registration = this.#registration(schema, "subscribe");
+    const registration = this.#registration(schema, "subscribe", true);
     const tenantKey = this.#tenantKey(options.tenantId);
     const delivery = this.#subscribeDelivery(schema, observer, options, registration, tenantKey);
 
@@ -1164,11 +1170,13 @@ export class Stand {
    * @typeParam Schema The requested state schema.
    * @param schema State schema to resolve.
    * @param operation Operation named in an unknown-type error.
+   * @param publicAccess Whether the caller is using a public Stand operation.
    * @returns The matching registration.
    */
   #registration<Schema extends MessageSchema>(
     schema: Schema,
     operation: string,
+    publicAccess = false,
   ): Registration<Schema> {
     this.#requireOpen();
     const typeUrl = TypeUrls.derive(schema);
@@ -1177,6 +1185,10 @@ export class Stand {
       throw new StandStateTypeError(typeUrl, operation);
     }
 
+    if (publicAccess && MessageAccess.isInternal(registration.schema))
+      throw new Error(
+        `Stand cannot ${operation} internal Entity state "${registration.schema.typeName}" in "${this.#context.name}".`,
+      );
     return registration as Registration<Schema>;
   }
 

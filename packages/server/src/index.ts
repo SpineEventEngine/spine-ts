@@ -185,7 +185,6 @@ export type { AgentModelCommands, ModelCallHistory } from "./agent/model-command
 export type { AgentSource } from "./agent/agent-live-inputs.js";
 
 export {
-  type DeclaredEntityVisibility,
   type DescriptorFieldMetadata,
   DescriptorMetadataError,
   type DescriptorMetadataErrorCode,
@@ -193,7 +192,6 @@ export {
   describeEntityMetadata,
   type EntityKind,
   type EntityMetadata,
-  type EntityVisibility,
   type FirstFieldRoutingHint,
   isEntitySchema,
 } from "./entity/entity-metadata.js";

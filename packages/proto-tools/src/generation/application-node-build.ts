@@ -17,6 +17,7 @@ import { resolve } from "node:path";
 import { ApplicationCatalog, applicationProtoEsbuildPlugin } from "./application-catalog.js";
 import { ApplicationCatalogEmitter } from "./application-catalog-emitter.js";
 import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
+import { validateHandlerDeclarations } from "./handler-codegen.js";
 
 /**
  * One Node entry point and the linked output file built from it.
@@ -58,6 +59,10 @@ export const ApplicationNodeBuild: Readonly<{
   ): Promise<void> {
     const root = resolve(packageRoot);
     ApplicationCatalog.generate(root, {}, snapshot);
+    validateHandlerDeclarations(
+      root,
+      entries.map(({ entry }) => entry),
+    );
     await new ApplicationCatalogEmitter(root, snapshot).compile();
     const { build } = await import("esbuild");
     for (const { entry, outfile } of entries)

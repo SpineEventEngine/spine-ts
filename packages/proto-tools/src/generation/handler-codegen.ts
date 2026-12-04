@@ -18,6 +18,7 @@ import {
   mkdirSync,
   opendirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -142,6 +143,82 @@ export function generateHandlerRegistry(
 
 const HandlerFiles = Object.freeze({
   /**
+   * Validates configured and imported handler sources without replacing generated metadata.
+   *
+   * @param applicationRoot Application package containing the Node entries.
+   * @param entries Node entry paths to inspect in addition to configured sources.
+   */
+  validateHandlerDeclarations(applicationRoot: string, entries: readonly string[] = []): void {
+    const root = resolve(applicationRoot);
+    const appRoot = existsSync(join(root, "tsconfig.json"))
+      ? HandlerFiles.directory(root, "Application root")
+      : realpathSync(root);
+    const project = join(appRoot, "tsconfig.json");
+    const configured = existsSync(project)
+      ? HandlerFiles.readProject(
+          appRoot,
+          HandlerFiles.file(appRoot, project, "Project"),
+          "node",
+          entries.length > 0,
+        )
+      : undefined;
+    const program = HandlerFiles.buildProgram(appRoot, entries, configured);
+    const sources = program
+      .getSourceFiles()
+      .filter((source) => HandlerFiles.localBuildSource(appRoot, source));
+    const diagnostics = BuildHandlerAnalyzer.analyze(program, sources).diagnostics;
+    if (diagnostics.length > 0) throw new Error(HandlerFiles.diagnostics(diagnostics));
+  },
+
+  /**
+   * Builds a compiler graph containing configured sources and Node entry imports.
+   *
+   * @param appRoot Application package directory.
+   * @param entries Node entry paths relative to the application package.
+   * @param configured Parsed project, when a tsconfig exists.
+   * @returns Program for current application source analysis.
+   */
+  buildProgram(
+    appRoot: string,
+    entries: readonly string[],
+    configured?: ts.ParsedCommandLine,
+  ): ts.Program {
+    const roots = [
+      ...(configured?.fileNames.filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file)) ?? []),
+      ...entries.map((entry) => resolve(appRoot, entry)),
+    ];
+    return ts.createProgram({
+      rootNames: roots,
+      options: {
+        ...configured?.options,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        allowJs: true,
+        noEmit: true,
+      },
+    });
+  },
+
+  /**
+   * Checks whether a compiler source is local application code.
+   *
+   * @param appRoot Application package directory.
+   * @param source Source file loaded by the compiler.
+   * @returns Whether the source is local application code.
+   */
+  localBuildSource(appRoot: string, source: ts.SourceFile): boolean {
+    if (source.isDeclarationFile) return false;
+    const path = relative(appRoot, source.fileName);
+    return (
+      path !== "" &&
+      !path.startsWith(`..${sep}`) &&
+      path !== ".." &&
+      !isAbsolute(path) &&
+      !path.split(sep).includes("node_modules")
+    );
+  },
+
+  /**
    * Renders passive imports against the application's direct package edges.
    *
    * @param appRoot Application package directory.
@@ -194,35 +271,81 @@ const HandlerFiles = Object.freeze({
    * @returns Program and confined source files.
    */
   program(appRoot: string, project: string): { program: ts.Program; sources: ts.SourceFile[] } {
-    const config = ts.readConfigFile(project, (path) => ts.sys.readFile(path));
-    if (config.error !== undefined) throw new Error(HandlerFiles.configDiagnostics([config.error]));
-    HandlerFiles.assertIncludes(HandlerFiles.value(config.config, "include"), appRoot);
-    const parsed = ts.parseJsonConfigFileContent(
-      config.config,
-      HandlerFiles.configHost(appRoot, dirname(project)),
-      dirname(project),
-      undefined,
-      project,
-    );
-    if (parsed.errors.length > 0) throw new Error(HandlerFiles.configDiagnostics(parsed.errors));
+    const parsed = HandlerFiles.readProject(appRoot, project);
     if ((parsed.projectReferences?.length ?? 0) > 0)
       throw new Error("Project references are not supported for handler generation.");
     if (parsed.fileNames.length > maxCompilerRoots)
       throw new Error(`Handler source count exceeds ${String(maxCompilerRoots)}.`);
     const roots = parsed.fileNames
-      .filter((file) => file !== join(appRoot, "generated/spine-dependencies.d.ts"))
+      .filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file))
       .map((file) => HandlerFiles.typeScriptFile(appRoot, file));
-    const program = ts.createProgram({
-      rootNames: roots,
-      options: parsed.options,
-      ...(parsed.projectReferences === undefined
-        ? {}
-        : { projectReferences: parsed.projectReferences }),
-    });
-    const sources = roots
-      .map((root) => program.getSourceFile(root))
-      .filter(HandlerFiles.sourceFile);
+    if (roots.length === 0) throw new Error("Handler source must be a TypeScript file.");
+    const program = ts.createProgram({ rootNames: roots, options: parsed.options });
+    const sources = program
+      .getSourceFiles()
+      .filter((source) => HandlerFiles.localBuildSource(appRoot, source));
     return { program, sources };
+  },
+
+  /**
+   * Parses a confined application TypeScript project without creating a compiler program.
+   *
+   * @param appRoot Application root used for confinement.
+   * @param project Application TypeScript project path.
+   * @param mode Registry generation or Node build discovery.
+   * @param hasEntries Whether Node build entries can supply missing project inputs.
+   * @returns Parsed compiler roots and options.
+   */
+  readProject(
+    appRoot: string,
+    project: string,
+    mode: "registry" | "node" = "registry",
+    hasEntries = false,
+  ): ts.ParsedCommandLine {
+    const config = ts.readConfigFile(project, (path) => ts.sys.readFile(path));
+    if (config.error !== undefined) throw new Error(HandlerFiles.configDiagnostics([config.error]));
+    HandlerFiles.assertIncludes(HandlerFiles.value(config.config, "include"), appRoot);
+    const parsed = ts.parseJsonConfigFileContent(
+      config.config,
+      mode === "registry"
+        ? HandlerFiles.configHost(appRoot, dirname(project))
+        : HandlerFiles.nodeConfigHost(appRoot),
+      dirname(project),
+      undefined,
+      project,
+    );
+    const errors =
+      mode === "node" && hasEntries
+        ? parsed.errors.filter(({ code }) => code !== 18002 && code !== 18003)
+        : parsed.errors;
+    if (errors.length > 0) throw new Error(HandlerFiles.configDiagnostics(errors));
+    if (mode === "node")
+      for (const file of parsed.fileNames)
+        HandlerFiles.containedPath(appRoot, file, "Node project source");
+    return parsed;
+  },
+
+  /**
+   * Creates ordinary TypeScript discovery with confined Node project sources.
+   *
+   * @param appRoot Application package directory.
+   * @returns A TypeScript configuration host for Node builds.
+   */
+  nodeConfigHost(appRoot: string): ts.ParseConfigHost {
+    return {
+      useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+      readDirectory: (path, extensions, excludes, includes, depth) => {
+        HandlerFiles.containedPath(appRoot, path, "Node project directory");
+        const files = ts.sys.readDirectory(path, extensions, excludes, includes, depth);
+        for (const file of files) HandlerFiles.containedPath(appRoot, file, "Node project source");
+        return files;
+      },
+      fileExists: (path) => ts.sys.fileExists(path),
+      readFile: (path) => ts.sys.readFile(path),
+      trace: () => undefined,
+      directoryExists: (path) => ts.sys.directoryExists(path),
+      realpath: (path) => ts.sys.realpath?.(path) ?? path,
+    };
   },
 
   /**
@@ -324,16 +447,6 @@ const HandlerFiles = Object.freeze({
   },
 
   /**
-   * Checks a resolved TypeScript source file.
-   *
-   * @param value Value being read or validated.
-   * @returns Whether a source file was resolved.
-   */
-  sourceFile(value: ts.SourceFile | undefined): value is ts.SourceFile {
-    return value !== undefined;
-  },
-
-  /**
    * Formats handler-analysis findings with source locations.
    *
    * @param diagnostics Compiler or analyzer findings to format.
@@ -346,13 +459,19 @@ const HandlerFiles = Object.freeze({
       readonly column: number;
       readonly code: string;
       readonly message: string;
+      readonly className?: string;
+      readonly methodName?: string;
     }[],
   ): string {
     return diagnostics
       .map((diagnostic) => {
         const location =
           `${diagnostic.sourceFile}:${String(diagnostic.line)}:` + String(diagnostic.column);
-        return `${location} ${diagnostic.code} ${diagnostic.message}`;
+        const declaration =
+          diagnostic.className === undefined
+            ? ""
+            : ` ${diagnostic.className}${diagnostic.methodName === undefined ? "" : `.${diagnostic.methodName}`}`;
+        return `${location}${declaration} ${diagnostic.code} ${diagnostic.message}`;
       })
       .join("\n");
   },
@@ -393,7 +512,7 @@ const HandlerFiles = Object.freeze({
    * @returns Validated TypeScript source path.
    */
   typeScriptFile(root: string, value: string): string {
-    if (!value.endsWith(".ts") || value.endsWith(".d.ts"))
+    if (!/\.(?:ts|tsx|mts|cts)$/u.test(value) || /\.d\.(?:ts|mts|cts)$/u.test(value))
       throw new Error(`Handler source must be a TypeScript file: ${value}`);
     return HandlerFiles.file(root, value, "Handler source");
   },
@@ -546,3 +665,11 @@ const HandlerFiles = Object.freeze({
     );
   },
 });
+
+/**
+ * Validates configured and imported handler sources without replacing generated metadata.
+ */
+export const validateHandlerDeclarations: (
+  applicationRoot: string,
+  entries?: readonly string[],
+) => void = HandlerFiles.validateHandlerDeclarations;

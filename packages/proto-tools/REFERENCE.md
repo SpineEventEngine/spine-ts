@@ -112,6 +112,24 @@ and `spine-proto.json`; import the other model's canonical package path. The
 tool keeps package boundaries explicit and does not duplicate the dependency's source or
 generated output.
 
+### Entity visibility warnings
+
+Model generation and application-local Proto builds warn about each explicit
+`(entity).visibility` in authored source, including `DEFAULT`. For example, a
+message named `Sku` with `option (entity).visibility = NONE;` can produce
+this warning (the path and position depend on the source).
+
+```text
+/model/proto/catalog.proto:12:3: Sku: (entity).visibility is unsupported and ignored. Use (internal_type) = true or false on this message, or (internal_all) for the file.
+```
+
+The build can succeed with this warning. Without another access option, `Sku`
+is public. Set `option (internal_type) = true;` on the message to keep its
+state inside Catalog. To apply that default to a file, use
+`option (internal_all) = true;` at file scope. An explicit
+`option (internal_type) = false;` makes an individual message public.
+An unchanged standalone model build repeats its saved warnings.
+
 ## App Query files
 
 Normal model generation recognizes files ending in `_queries.proto`. Each
@@ -149,6 +167,10 @@ command. To run `compose`, specify its output path in `registryOutput`.
 
 `handlers` must run after a decorated handler or its generated command, event,
 or state types change. Compile the generated registry with the application.
+Run `spine-proto handlers` before compiling a package that declares handlers;
+this rejects unsupported receiver and decorator combinations at the source
+declaration, even when an older generated registry exists. The `spine-proto
+build <entry> <outfile>` command validates current TypeScript handler declarations before linking.
 It also inspects declared runtime dependencies transitively. A participating
 package publishes its passive generated metadata through a `./spine` export
 with JavaScript and declaration targets; build dependency packages before

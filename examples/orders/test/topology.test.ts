@@ -36,6 +36,7 @@ import {
   RegisterSkuSchema,
 } from "../generated/spine/examples/orders/commands_pb.js";
 import { OrderSummarySchema } from "../generated/spine/examples/orders/read_models_pb.js";
+import { SkuSalesManagerSchema } from "../generated/spine/examples/orders/read_models_pb.js";
 
 const metadata = new SignalMetadata();
 
@@ -199,7 +200,54 @@ describe("datastore orders test app", () => {
     }
   }, 15_000);
 
-  it("updates both sales managers from their subscribed domain events", async () => {
+  it("routes a posted SKU registration to the saved sales counter", async () => {
+    const { configureOrdersEnvironment, ordersTenants, startOrdersServer } =
+      await import("../dist/src/index.js");
+    const setup = await configureOrdersEnvironment({
+      storageFactory: new InMemoryStorageFactory(),
+      tenants: [ordersTenants.northwind, ordersTenants.contoso],
+    });
+    const server = await startOrdersServer(setup, { host: "127.0.0.1", port: 0 });
+    const session = new Http2SessionManager(server.baseUrl);
+    const transport = createGrpcTransport({ baseUrl: server.baseUrl, sessionManager: session });
+    const commands = createClient(CommandService, transport);
+    const queries = createClient(QueryService, transport);
+    const id = "sku-routed-manager";
+    const actorContext = create(ActorContextSchema, {
+      ...metadata.actorContext({
+        actor: create(UserIdSchema, { value: "orders-user" }),
+        tenantId: ordersTenants.northwind,
+      }),
+      timestamp: metadata.timestamp(),
+    });
+    try {
+      const acknowledgement = await commands.post(
+        create(CommandSchema, {
+          id: metadata.commandId(),
+          context: metadata.commandContext({ actorContext }),
+          message: AnyPacker.pack(
+            RegisterSkuSchema,
+            create(RegisterSkuSchema, { id, displayName: "Routed SKU" }),
+          ),
+        }),
+      );
+      expect(acknowledgement.status?.status.case).toBe("ok");
+      const response = await readEventually(queries, id, actorContext, SkuSalesManagerSchema);
+      expect(
+        response.message.some(
+          (row) =>
+            row.state !== undefined &&
+            AnyPacker.tryUnpack(row.state, SkuSalesManagerSchema)?.updates === 1,
+        ),
+      ).toBe(true);
+    } finally {
+      session.abort();
+      await server.close();
+      await setup.close();
+    }
+  });
+
+  it("updates both sales managers from their reacted domain events", async () => {
     const { OrderSalesManager, SkuSalesManager } = await import("../dist/src/index.js");
     const order = manager(OrderSalesManager, "order-sales");
     const sku = manager(SkuSalesManager, "sku-sales");
@@ -266,13 +314,14 @@ async function readEventually(
   queries: ReturnType<typeof createClient<typeof QueryService>>,
   id: string,
   actorContext: ReturnType<typeof metadata.actorContext>,
+  schema: typeof OrderSummarySchema | typeof SkuSalesManagerSchema = OrderSummarySchema,
 ) {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
     const response = await queries.read(
       create(QuerySchema, {
         id: create(QueryIdSchema, { value: `query-${id}-${String(Date.now())}` }),
-        target: target(id),
+        target: target(id, schema),
         context: actorContext,
       }),
     );
@@ -280,7 +329,7 @@ async function readEventually(
       return response;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`OrderSummary ${id} was not visible within 5000ms.`);
+  throw new Error(`${schema.typeName} ${id} was not visible within 5000ms.`);
 }
 
 function topic(id: string, actorContext: ReturnType<typeof metadata.actorContext>) {
@@ -291,9 +340,12 @@ function topic(id: string, actorContext: ReturnType<typeof metadata.actorContext
   });
 }
 
-function target(id: string) {
+function target(
+  id: string,
+  schema: typeof OrderSummarySchema | typeof SkuSalesManagerSchema = OrderSummarySchema,
+) {
   return create(TargetSchema, {
-    type: TypeUrls.derive(OrderSummarySchema),
+    type: TypeUrls.derive(schema),
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {
