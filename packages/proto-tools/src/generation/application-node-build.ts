@@ -58,11 +58,11 @@ export const ApplicationNodeBuild: Readonly<{
     snapshot = new ApplicationBuildSnapshot(packageRoot),
   ): Promise<void> {
     const root = resolve(packageRoot);
+    ApplicationCatalog.generate(root, {}, snapshot);
     validateHandlerDeclarations(
       root,
       entries.map(({ entry }) => entry),
     );
-    ApplicationCatalog.generate(root, {}, snapshot);
     await new ApplicationCatalogEmitter(root, snapshot).compile();
     const { build } = await import("esbuild");
     for (const { entry, outfile } of entries)

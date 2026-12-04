@@ -26,11 +26,56 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { create, toBinary } from "@bufbuild/protobuf";
+import { FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 
 import { generateHandlerRegistry } from "../src/generation/handler-codegen.js";
 
 describe("handler codegen", () => {
+  it("includes imported local handlers and rejects a later invalid declaration", () => {
+    const app = application({ files: ["src/app.ts"], include: undefined });
+    mkdirSync(join(app, "generated"), { recursive: true });
+    const descriptor = create(FileDescriptorProtoSchema, {
+      name: "example/task_events.proto",
+      messageType: [{ name: "TaskCreated" }],
+    });
+    const bytes = Buffer.from(toBinary(FileDescriptorProtoSchema, descriptor)).toString("base64");
+    writeFileSync(
+      join(app, "generated/events_pb.ts"),
+      `declare function fileDesc(source: string): unknown;
+       declare function messageDesc(file: unknown, index: number): unknown;
+       export const file_example_task_events = fileDesc("${bytes}");
+       export interface TaskCreated {}
+       export const TaskCreatedSchema = messageDesc(file_example_task_events, 0);`,
+    );
+    writeFileSync(join(app, "src/app.ts"), 'import "./manager.js";\n');
+    const manager = join(app, "src/manager.ts");
+    writeFileSync(
+      manager,
+      `import { AbstractEventReactor, React } from "@spine-event-engine/server";
+       import type { TaskCreated } from "../generated/events_pb.js";
+       export class TaskReactor extends AbstractEventReactor {
+         @React handle(event: TaskCreated): undefined { void event; return undefined; }
+       }`,
+    );
+
+    generateHandlerRegistry({ appRoot: app });
+    const metadata = join(app, "generated/spine-metadata.ts");
+    expect(readFileSync(metadata, "utf8")).toContain("TaskReactor");
+
+    writeFileSync(
+      manager,
+      `import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+       export class InvalidManager extends ProcessManager<string, unknown> {
+         @Subscribe onCreated(event: unknown): void { void event; }
+       }`,
+    );
+    expect(() => {
+      generateHandlerRegistry({ appRoot: app });
+    }).toThrow(/InvalidManager\.onCreated/u);
+    expect(readFileSync(metadata, "utf8")).toContain("TaskReactor");
+  });
   it("diagnoses a hidden transitive participant and imports a public metadata bridge", () => {
     const app = application({
       compilerOptions: {

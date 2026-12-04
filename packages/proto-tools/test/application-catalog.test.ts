@@ -825,6 +825,104 @@ describe("application descriptor catalog", () => {
     expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("javascript");
   });
 
+  it("keeps a configured JavaScript Node entry buildable", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-configured-js-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    writeFileSync(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { allowJs: true },
+        include: ["main.js"],
+      }),
+    );
+    writeFileSync(join(root, "main.js"), 'export const applicationName = "javascript";\n');
+
+    await ApplicationNodeBuild.build(root, [{ entry: "main.js", outfile: "dist/server.js" }]);
+
+    expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("javascript");
+  });
+
+  it("builds an explicit Node entry when the root project uses references", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-project-refs-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    mkdirSync(join(root, "app"), { recursive: true });
+    writeFileSync(
+      join(root, "tsconfig.json"),
+      JSON.stringify({ files: [], references: [{ path: "./app" }] }),
+    );
+    writeFileSync(join(root, "app/tsconfig.json"), JSON.stringify({ files: ["main.ts"] }));
+    writeFileSync(join(root, "app/main.ts"), 'export const applicationName = "references";\n');
+
+    await ApplicationNodeBuild.build(root, [{ entry: "app/main.ts", outfile: "dist/server.js" }]);
+
+    expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("references");
+  });
+
+  it.each([false, true])(
+    "rejects an extensionless ESM import of an invalid handler with tsconfig=%s",
+    async (withConfig) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-extensionless-")));
+      roots.push(root);
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify({ name: "@example/app", type: "module" }),
+      );
+      mkdirSync(join(root, "src"), { recursive: true });
+      if (withConfig) {
+        writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/valid.ts"] }));
+        writeFileSync(join(root, "src/valid.ts"), "export const valid = true;\n");
+      }
+      writeFileSync(
+        join(root, "src/manager.ts"),
+        `import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+         export class InvalidManager extends ProcessManager<string, unknown> {
+           @Subscribe onCreated(event: unknown): void { void event; }
+         }`,
+      );
+      writeFileSync(join(root, "main.ts"), 'import "./src/manager";\nexport {};\n');
+
+      await expect(
+        ApplicationNodeBuild.build(root, [{ entry: "main.ts", outfile: "dist/server.js" }]),
+      ).rejects.toThrow(/InvalidManager\.onCreated/u);
+      expect(existsSync(join(root, "dist/server.js"))).toBe(false);
+    },
+  );
+
+  it("generates current local Proto before analyzing a subscriber", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-current-proto-")));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@bufbuild/protobuf": "2.12.1" });
+    installProtobuf(root);
+    mkdirSync(join(root, "proto/example"), { recursive: true });
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(
+      join(root, "proto/example/events.proto"),
+      'syntax = "proto3";\npackage example;\nmessage ItemCreated { string id = 1; }\n',
+    );
+    writeFileSync(
+      join(root, "proto/example/state.proto"),
+      'syntax = "proto3";\npackage example;\nmessage ItemView { string id = 1; }\n',
+    );
+    writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/**/*.ts"] }));
+    writeFileSync(
+      join(root, "src/projection.ts"),
+      `import { Projection, Subscribe } from "@spine-event-engine/server";
+       import { ItemViewSchema } from "../generated/example/state_pb.js";
+       import type { ItemCreated } from "../generated/example/events_pb.js";
+       export class ItemProjection extends Projection<string, typeof ItemViewSchema> {
+         @Subscribe onCreated(event: ItemCreated): void { void event; }
+       }`,
+    );
+    writeFileSync(join(root, "main.ts"), 'export const applicationName = "current";\n');
+
+    await ApplicationNodeBuild.build(root, [{ entry: "main.ts", outfile: "dist/server.js" }]);
+
+    expect(existsSync(join(root, "generated/example/events_pb.ts"))).toBe(true);
+    expect(existsSync(join(root, "dist/server.js"))).toBe(true);
+  });
+
   it("rejects a linked nested local schema destination", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-local-link-"));
     roots.push(root);

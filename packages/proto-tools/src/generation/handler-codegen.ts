@@ -155,9 +155,9 @@ const HandlerFiles = Object.freeze({
       : realpathSync(root);
     const project = join(appRoot, "tsconfig.json");
     const configured = existsSync(project)
-      ? HandlerFiles.program(appRoot, HandlerFiles.file(appRoot, project, "Project"))
+      ? HandlerFiles.readProject(appRoot, HandlerFiles.file(appRoot, project, "Project"))
       : undefined;
-    const program = HandlerFiles.buildProgram(appRoot, entries, configured?.program);
+    const program = HandlerFiles.buildProgram(appRoot, entries, configured);
     const sources = program
       .getSourceFiles()
       .filter((source) => HandlerFiles.localBuildSource(appRoot, source));
@@ -170,21 +170,27 @@ const HandlerFiles = Object.freeze({
    *
    * @param appRoot Application package directory.
    * @param entries Node entry paths relative to the application package.
-   * @param configured Existing configured program, when a tsconfig exists.
+   * @param configured Parsed project, when a tsconfig exists.
    * @returns Program for current application source analysis.
    */
-  buildProgram(appRoot: string, entries: readonly string[], configured?: ts.Program): ts.Program {
+  buildProgram(
+    appRoot: string,
+    entries: readonly string[],
+    configured?: ts.ParsedCommandLine,
+  ): ts.Program {
     const roots = [
-      ...(configured?.getRootFileNames() ?? []),
+      ...(configured?.fileNames.filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file)) ?? []),
       ...entries.map((entry) => resolve(appRoot, entry)),
     ];
-    const options = configured?.getCompilerOptions() ?? {
-      module: ts.ModuleKind.NodeNext,
-      moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    };
     return ts.createProgram({
       rootNames: roots,
-      options: { ...options, allowJs: true, noEmit: true },
+      options: {
+        ...configured?.options,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        allowJs: true,
+        noEmit: true,
+      },
     });
   },
 
@@ -260,6 +266,30 @@ const HandlerFiles = Object.freeze({
    * @returns Program and confined source files.
    */
   program(appRoot: string, project: string): { program: ts.Program; sources: ts.SourceFile[] } {
+    const parsed = HandlerFiles.readProject(appRoot, project);
+    if ((parsed.projectReferences?.length ?? 0) > 0)
+      throw new Error("Project references are not supported for handler generation.");
+    if (parsed.fileNames.length > maxCompilerRoots)
+      throw new Error(`Handler source count exceeds ${String(maxCompilerRoots)}.`);
+    const roots = parsed.fileNames
+      .filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file))
+      .map((file) => HandlerFiles.typeScriptFile(appRoot, file));
+    if (roots.length === 0) throw new Error("Handler source must be a TypeScript file.");
+    const program = ts.createProgram({ rootNames: roots, options: parsed.options });
+    const sources = program
+      .getSourceFiles()
+      .filter((source) => HandlerFiles.localBuildSource(appRoot, source));
+    return { program, sources };
+  },
+
+  /**
+   * Parses a confined application TypeScript project without creating a compiler program.
+   *
+   * @param appRoot Application root used for confinement.
+   * @param project Application TypeScript project path.
+   * @returns Parsed compiler roots and options.
+   */
+  readProject(appRoot: string, project: string): ts.ParsedCommandLine {
     const config = ts.readConfigFile(project, (path) => ts.sys.readFile(path));
     if (config.error !== undefined) throw new Error(HandlerFiles.configDiagnostics([config.error]));
     HandlerFiles.assertIncludes(HandlerFiles.value(config.config, "include"), appRoot);
@@ -271,25 +301,7 @@ const HandlerFiles = Object.freeze({
       project,
     );
     if (parsed.errors.length > 0) throw new Error(HandlerFiles.configDiagnostics(parsed.errors));
-    if ((parsed.projectReferences?.length ?? 0) > 0)
-      throw new Error("Project references are not supported for handler generation.");
-    if (parsed.fileNames.length > maxCompilerRoots)
-      throw new Error(`Handler source count exceeds ${String(maxCompilerRoots)}.`);
-    const roots = parsed.fileNames
-      .filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file))
-      .map((file) => HandlerFiles.typeScriptFile(appRoot, file));
-    if (roots.length === 0) throw new Error("Handler source must be a TypeScript file.");
-    const program = ts.createProgram({
-      rootNames: roots,
-      options: parsed.options,
-      ...(parsed.projectReferences === undefined
-        ? {}
-        : { projectReferences: parsed.projectReferences }),
-    });
-    const sources = roots
-      .map((root) => program.getSourceFile(root))
-      .filter(HandlerFiles.sourceFile);
-    return { program, sources };
+    return parsed;
   },
 
   /**
@@ -388,16 +400,6 @@ const HandlerFiles = Object.freeze({
       directoryExists: (path) => ts.sys.directoryExists(path),
       realpath: (path) => ts.sys.realpath?.(path) ?? path,
     };
-  },
-
-  /**
-   * Checks a resolved TypeScript source file.
-   *
-   * @param value Value being read or validated.
-   * @returns Whether a source file was resolved.
-   */
-  sourceFile(value: ts.SourceFile | undefined): value is ts.SourceFile {
-    return value !== undefined;
   },
 
   /**
