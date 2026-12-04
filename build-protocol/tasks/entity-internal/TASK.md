@@ -16,7 +16,7 @@ Correct the one Orders and nine Projects Process Manager Event subscribers to re
 
 ## Delivery
 
-High-risk task from official master `5fe41d61f`. The current scope includes focused behavior tests, independent review, release verification, versioning and immediate pushes of each feature-branch commit. Implementation proceeds through handler/model build checks, runtime read and delivery rules, and example/documentation verification. [JVM runtime change](https://github.com/SpineEventEngine/core-jvm/pull/1769) · [JVM compiler warning](https://github.com/SpineEventEngine/core-jvm-compiler/pull/142)
+Implemented on `entity-internal` from official master `5fe41d61f`. Independent reviews covered handler validation, public API, documentation, and runtime behavior. The full `pnpm verify:release` profile passed on `aa6f54776` with an isolated temporary directory and two Vitest workers. The branch is ready for human review. [JVM runtime change](https://github.com/SpineEventEngine/core-jvm/pull/1769) · [JVM compiler warning](https://github.com/SpineEventEngine/core-jvm-compiler/pull/142)
 
 ## Legacy visibility build warning
 
