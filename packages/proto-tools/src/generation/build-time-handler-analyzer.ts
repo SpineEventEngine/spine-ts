@@ -452,6 +452,11 @@ type ReceiverLineage =
  * Read-only symbol bindings discovered from source imports.
  */
 interface ImportState {
+  /**
+   * Resolves application aliases to the actual Server exports in this compilation.
+   */
+  readonly program: ts.Program;
+
   readonly generatedNamespaces: ReadonlyMap<string, GeneratedNamespace>;
   readonly generatedSymbols: ReadonlyMap<string, GeneratedSymbol>;
   readonly rejectionNamespaces: ReadonlyMap<string, RejectionNamespace>;
@@ -468,6 +473,11 @@ interface ImportState {
  * Symbol bindings accumulated while scanning source imports.
  */
 interface MutableImportState {
+  /**
+   * Compiler program supplying symbol identities.
+   */
+  readonly program: ts.Program;
+
   readonly generatedNamespaces: Map<string, GeneratedNamespace>;
   readonly generatedSymbols: Map<string, GeneratedSymbol>;
   readonly rejectionNamespaces: Map<string, RejectionNamespace>;
@@ -583,6 +593,88 @@ interface DecoratorUse {
 }
 
 /**
+ * Server exports indexed by their declarations, shared by every file in one compiler program.
+ */
+const serverExportNames = new WeakMap<ts.Program, ReadonlyMap<ts.Symbol, string>>();
+
+/**
+ * Resolves receiver bases and decorators through direct imports and local re-exports.
+ */
+const ServerExports = Object.freeze({
+  /**
+   * Finds the Server export referenced by an expression in application code.
+   *
+   * @param expression A decorator or the base class of a receiver.
+   * @param imports Imports indexed for this source file.
+   * @returns The original Server export name, if the expression refers to one.
+   */
+  name(expression: ts.Expression, imports: ImportState): string | undefined {
+    if (!ts.isIdentifier(expression) && !ts.isPropertyAccessExpression(expression))
+      return undefined;
+    if (ts.isIdentifier(expression)) {
+      const direct = imports.serverSymbols.get(expression.text);
+      if (direct !== undefined) return direct;
+    } else {
+      const namespace = HandlerTypes.expressionName(expression.expression);
+      if (namespace !== undefined && imports.serverNamespaces.has(namespace))
+        return expression.name.text;
+    }
+    const checker = imports.program.getTypeChecker();
+    const symbol = checker.getSymbolAtLocation(
+      ts.isIdentifier(expression) ? expression : expression.name,
+    );
+    if (symbol === undefined) return undefined;
+    return ServerExports.index(imports.program).get(ServerExports.target(checker, symbol));
+  },
+
+  /**
+   * Collects Server symbols once so a local export can rename or forward them.
+   *
+   * @param program Compilation containing the imported Server package.
+   * @returns Export names keyed by the original TypeScript declarations.
+   */
+  index(program: ts.Program): ReadonlyMap<ts.Symbol, string> {
+    const cached = serverExportNames.get(program);
+    if (cached !== undefined) return cached;
+    const checker = program.getTypeChecker();
+    const names = new Map<ts.Symbol, string>();
+    const modules = new Set<ts.Symbol>();
+    for (const source of program.getSourceFiles()) {
+      for (const statement of source.statements) {
+        if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+        const specifier = statement.moduleSpecifier;
+        if (
+          !specifier ||
+          !ts.isStringLiteral(specifier) ||
+          specifier.text !== "@spine-event-engine/server"
+        )
+          continue;
+        const module = checker.getSymbolAtLocation(specifier);
+        if (!module || modules.has(module)) continue;
+        modules.add(module);
+        for (const exported of checker.getExportsOfModule(module)) {
+          const declaration = ServerExports.target(checker, exported);
+          if (declaration.declarations?.length) names.set(declaration, exported.name);
+        }
+      }
+    }
+    serverExportNames.set(program, names);
+    return names;
+  },
+
+  /**
+   * Resolves an alias through any intermediate TypeScript modules.
+   *
+   * @param checker Type checker for the source program.
+   * @param symbol A local import, re-export, or original declaration.
+   * @returns The original declaration symbol.
+   */
+  target(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Symbol {
+    return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  },
+});
+
+/**
  * Handler-specific decorator accepted on a receiver method.
  */
 interface HandlerDecoratorUse extends DecoratorUse {
@@ -654,16 +746,26 @@ const HandlerSources = Object.freeze({
     const visit = (node: ts.Node): void => {
       if (
         (ts.isClassDeclaration(node) || ts.isClassExpression(node)) &&
-        !scope.source.statements.includes(node as ts.Statement) &&
-        HandlerSources.hasDecoratedMethod(node, scope.imports)
+        !scope.source.statements.includes(node as ts.Statement)
       ) {
-        HandlerTypes.pushDiagnostic(
-          scope,
-          "UNSUPPORTED_RECEIVER_PLACEMENT",
-          node.name ?? node,
-          "Decorated receiver must be a named, exported class at module level.",
-          node.name?.text ?? "LocalReceiver",
-        );
+        for (const member of node.members) {
+          if (
+            !ts.isMethodDeclaration(member) ||
+            !HandlerSources.methodDecorators(member, scope.imports).length
+          )
+            continue;
+          const binding = ts.isVariableDeclaration(node.parent)
+            ? node.parent.name.getText()
+            : undefined;
+          HandlerTypes.pushDiagnostic(
+            scope,
+            "UNSUPPORTED_RECEIVER_PLACEMENT",
+            member.name,
+            "Decorated receiver must be a named, exported class at module level.",
+            node.name?.text ?? binding ?? "LocalReceiver",
+            HandlerTypes.methodName(member) ?? member.name.getText(),
+          );
+        }
       }
       ts.forEachChild(node, visit);
     };
@@ -1294,7 +1396,7 @@ const HandlerSources = Object.freeze({
           entityBase === "ProcessManager"
             ? [
                 "Process Manager does not support @Subscribe.",
-                "Use @React for an Event; a state-only reaction declares and returns undefined.",
+                "Use @React for an Event. A reaction that only updates state declares and returns undefined.",
               ].join(" ")
             : `${entityBase} does not support @Subscribe.`,
       };
@@ -2187,17 +2289,7 @@ const HandlerSources = Object.freeze({
     expression: ts.Expression,
     imports: ImportState,
   ): ServerDecorator | undefined {
-    if (ts.isIdentifier(expression)) {
-      return HandlerTypes.serverDecorator(imports.serverSymbols.get(expression.text));
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      if (namespace !== undefined && imports.serverNamespaces.has(namespace)) {
-        return HandlerTypes.serverDecorator(expression.name.text);
-      }
-    }
-
-    return undefined;
+    return HandlerTypes.serverDecorator(ServerExports.name(expression, imports));
   },
 
   /**
@@ -2349,19 +2441,8 @@ const HandlerSources = Object.freeze({
    * @returns The entity base name, or undefined when absent.
    */
   directEntityBaseName(expression: ts.Expression, imports: ImportState): string | undefined {
-    if (ts.isIdentifier(expression)) {
-      const base = imports.serverSymbols.get(expression.text);
-      return base !== undefined && entityBaseNames.has(base) ? base : undefined;
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      return namespace !== undefined &&
-        imports.serverNamespaces.has(namespace) &&
-        entityBaseNames.has(expression.name.text)
-        ? expression.name.text
-        : undefined;
-    }
-    return undefined;
+    const name = ServerExports.name(expression, imports);
+    return name !== undefined && entityBaseNames.has(name) ? name : undefined;
   },
 
   /**
@@ -2372,19 +2453,8 @@ const HandlerSources = Object.freeze({
    * @returns The standalone base name, or undefined when absent.
    */
   directStandaloneBaseName(expression: ts.Expression, imports: ImportState): string | undefined {
-    if (ts.isIdentifier(expression)) {
-      const base = imports.serverSymbols.get(expression.text);
-      return base !== undefined && standaloneBaseNames.has(base) ? base : undefined;
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const namespace = HandlerTypes.expressionName(expression.expression);
-      return namespace !== undefined &&
-        imports.serverNamespaces.has(namespace) &&
-        standaloneBaseNames.has(expression.name.text)
-        ? expression.name.text
-        : undefined;
-    }
-    return undefined;
+    const name = ServerExports.name(expression, imports);
+    return name !== undefined && standaloneBaseNames.has(name) ? name : undefined;
   },
 
   /**
@@ -3399,6 +3469,7 @@ const HandlerSources = Object.freeze({
    */
   buildImportState(source: ts.SourceFile, program: ts.Program): ImportState {
     const state: MutableImportState = {
+      program,
       generatedNamespaces: new Map(),
       generatedSymbols: new Map(),
       rejectionNamespaces: new Map(),

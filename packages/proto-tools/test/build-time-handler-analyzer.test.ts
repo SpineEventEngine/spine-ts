@@ -109,9 +109,55 @@ describe("build-time handler analyzer", () => {
       ),
     );
     expect(result.diagnostics).toEqual([
-      expect.objectContaining({ code: "UNSUPPORTED_RECEIVER_PLACEMENT" }),
+      expect.objectContaining({
+        code: "UNSUPPORTED_RECEIVER_PLACEMENT",
+        className: "Local",
+        methodName: "onCreated",
+      }),
     ]);
   });
+  it("checks Server handler declarations forwarded by a local module", () => {
+    const program = programWithSources("src/receivers.ts", {
+      "server.d.ts": `
+        declare module "@spine-event-engine/server" {
+          export function Subscribe(...args: unknown[]): unknown;
+          export class ProcessManager<Id, Schema> {}
+        }
+      `,
+      "src/framework.ts": `
+        export { Subscribe as OnState, ProcessManager as Manager } from "@spine-event-engine/server";
+        export function Subscribe(...args: unknown[]): unknown { return undefined; }
+      `,
+      "src/receivers.ts": `
+        import * as framework from "./framework.js";
+        import { Manager, OnState, Subscribe } from "./framework.js";
+        import { TaskSchema } from "../generated/task_pb.js";
+        import { type TaskCreated } from "../generated/events_pb.js";
+        export class ManagerOne extends Manager<string, typeof TaskSchema> {
+          @OnState onNamed(event: TaskCreated): void {}
+          @framework.OnState onNamespace(event: TaskCreated): void {}
+          @Subscribe unrelated(event: TaskCreated): void {}
+        }
+      `,
+      "generated/task_pb.ts": generatedModuleWithDescriptorMessages(
+        "spine/examples/todo/tasks.proto",
+        [{ exportName: "Task", descriptorName: "Task", entityState: true }],
+      ),
+      "generated/events_pb.ts": generatedModule(
+        "spine/examples/todo/task_events.proto",
+        "TaskCreated",
+      ),
+    });
+    const result = analyzeBuildHandlers(program);
+    expect(result.diagnostics.map(({ methodName }) => methodName)).toEqual([
+      "onNamed",
+      "onNamespace",
+    ]);
+    expect(result.diagnostics.every(({ code }) => code === "UNSUPPORTED_SUBSCRIBE_HANDLER")).toBe(
+      true,
+    );
+  });
+
   it("retains ordinary Event subscriptions with the same input on a Projection", () => {
     for (const entityBase of ["Projection"]) {
       const stateSchema = entityBase === "Aggregate" ? "TaskSchema" : "TaskListSchema";

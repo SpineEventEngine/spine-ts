@@ -403,10 +403,11 @@ the generated Spine `Version`; application code supplies no third version type.
 Repository and bounded-context collaborators perform handler dispatch,
 transactions, persistence, Event publication, and produced-Command delivery.
 Process Managers and Agents also expose protected `select()` reads of Entity state.
-One Server resolves each queried Entity type to its registered context and
+One Server resolves each queried Entity type to its serving Bounded Context and
 rejects duplicate type registrations. Queries preserve the handler's effective
-tenant, reject incompatible destinations before reading, and require query
-visibility for foreign targets. Routes are installed before recovery. The server
+tenant and reject incompatible destinations before reading. A handler can query
+a public Entity in another Bounded Context. It can query an internal Entity
+only in the Bounded Context where both are registered. Routes are installed before recovery. The server
 drains accepted handlers across contexts before closing target
 read-sides, and continues independent cleanup after a context drain failure.
 An entered application effect can keep explicit close pending.
