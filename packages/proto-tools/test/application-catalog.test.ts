@@ -781,6 +781,50 @@ describe("application descriptor catalog", () => {
     expect(existsSync(join(root, "dist/server.js"))).toBe(false);
   });
 
+  it.each([false, true])(
+    "rejects an invalid imported handler with cached metadata and tsconfig=%s",
+    async (withConfig) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-stale-handler-")));
+      roots.push(root);
+      packageAt(root, "@example/app");
+      mkdirSync(join(root, "src"), { recursive: true });
+      mkdirSync(join(root, "generated"), { recursive: true });
+      const cached = join(root, "generated/spine-metadata.ts");
+      writeFileSync(cached, "export const cached = true;\n");
+      if (withConfig) {
+        writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/valid.ts"] }));
+        writeFileSync(join(root, "src/valid.ts"), "export const valid = true;\n");
+      }
+      writeFileSync(
+        join(root, "src/manager.ts"),
+        `
+          import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+          export class InvalidManager extends ProcessManager<string, unknown> {
+            @Subscribe onCreated(event: unknown): void { void event; }
+          }
+        `,
+      );
+      writeFileSync(join(root, "main.ts"), 'import "./src/manager.js";\nexport {};\n');
+
+      await expect(
+        ApplicationNodeBuild.build(root, [{ entry: "main.ts", outfile: "dist/server.js" }]),
+      ).rejects.toThrow(/InvalidManager\.onCreated/u);
+      expect(readFileSync(cached, "utf8")).toBe("export const cached = true;\n");
+      expect(existsSync(join(root, "dist/server.js"))).toBe(false);
+    },
+  );
+
+  it("keeps a config-less JavaScript Node entry buildable", async () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-javascript-entry-"));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    writeFileSync(join(root, "main.js"), 'export const applicationName = "javascript";\n');
+
+    await ApplicationNodeBuild.build(root, [{ entry: "main.js", outfile: "dist/server.js" }]);
+
+    expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("javascript");
+  });
+
   it("rejects a linked nested local schema destination", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-local-link-"));
     roots.push(root);

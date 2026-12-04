@@ -18,6 +18,7 @@ import {
   mkdirSync,
   opendirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -142,16 +143,68 @@ export function generateHandlerRegistry(
 
 const HandlerFiles = Object.freeze({
   /**
-   * Validates current handler declarations without replacing generated metadata.
+   * Validates configured and imported handler sources without replacing generated metadata.
    *
-   * @param applicationRoot Application package with a TypeScript project.
+   * @param applicationRoot Application package containing the Node entries.
+   * @param entries Node entry paths to inspect in addition to configured sources.
    */
-  validateHandlerDeclarations(applicationRoot: string): void {
-    const appRoot = HandlerFiles.directory(resolve(applicationRoot), "Application root");
-    const project = HandlerFiles.file(appRoot, join(appRoot, "tsconfig.json"), "Project");
-    const { program, sources } = HandlerFiles.program(appRoot, project);
+  validateHandlerDeclarations(applicationRoot: string, entries: readonly string[] = []): void {
+    const root = resolve(applicationRoot);
+    const appRoot = existsSync(join(root, "tsconfig.json"))
+      ? HandlerFiles.directory(root, "Application root")
+      : realpathSync(root);
+    const project = join(appRoot, "tsconfig.json");
+    const configured = existsSync(project)
+      ? HandlerFiles.program(appRoot, HandlerFiles.file(appRoot, project, "Project"))
+      : undefined;
+    const program = HandlerFiles.buildProgram(appRoot, entries, configured?.program);
+    const sources = program
+      .getSourceFiles()
+      .filter((source) => HandlerFiles.localBuildSource(appRoot, source));
     const diagnostics = BuildHandlerAnalyzer.analyze(program, sources).diagnostics;
     if (diagnostics.length > 0) throw new Error(HandlerFiles.diagnostics(diagnostics));
+  },
+
+  /**
+   * Builds a compiler graph containing configured sources and Node entry imports.
+   *
+   * @param appRoot Application package directory.
+   * @param entries Node entry paths relative to the application package.
+   * @param configured Existing configured program, when a tsconfig exists.
+   * @returns Program for current application source analysis.
+   */
+  buildProgram(appRoot: string, entries: readonly string[], configured?: ts.Program): ts.Program {
+    const roots = [
+      ...(configured?.getRootFileNames() ?? []),
+      ...entries.map((entry) => resolve(appRoot, entry)),
+    ];
+    const options = configured?.getCompilerOptions() ?? {
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    };
+    return ts.createProgram({
+      rootNames: roots,
+      options: { ...options, allowJs: true, noEmit: true },
+    });
+  },
+
+  /**
+   * Checks whether a compiler source is local application code.
+   *
+   * @param appRoot Application package directory.
+   * @param source Source file loaded by the compiler.
+   * @returns Whether the source is local application code.
+   */
+  localBuildSource(appRoot: string, source: ts.SourceFile): boolean {
+    if (source.isDeclarationFile) return false;
+    const path = relative(appRoot, source.fileName);
+    return (
+      path !== "" &&
+      !path.startsWith(`..${sep}`) &&
+      path !== ".." &&
+      !isAbsolute(path) &&
+      !path.split(sep).includes("node_modules")
+    );
   },
 
   /**
@@ -568,7 +621,9 @@ const HandlerFiles = Object.freeze({
 });
 
 /**
- * Validates current handler declarations without replacing generated metadata.
+ * Validates configured and imported handler sources without replacing generated metadata.
  */
-export const validateHandlerDeclarations: (applicationRoot: string) => void =
-  HandlerFiles.validateHandlerDeclarations;
+export const validateHandlerDeclarations: (
+  applicationRoot: string,
+  entries?: readonly string[],
+) => void = HandlerFiles.validateHandlerDeclarations;

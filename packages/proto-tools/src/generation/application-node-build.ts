@@ -13,7 +13,6 @@
  */
 
 import { resolve } from "node:path";
-import { existsSync } from "node:fs";
 
 import { ApplicationCatalog, applicationProtoEsbuildPlugin } from "./application-catalog.js";
 import { ApplicationCatalogEmitter } from "./application-catalog-emitter.js";
@@ -59,7 +58,10 @@ export const ApplicationNodeBuild: Readonly<{
     snapshot = new ApplicationBuildSnapshot(packageRoot),
   ): Promise<void> {
     const root = resolve(packageRoot);
-    if (existsSync(resolve(root, "tsconfig.json"))) validateHandlerDeclarations(root);
+    validateHandlerDeclarations(
+      root,
+      entries.map(({ entry }) => entry),
+    );
     ApplicationCatalog.generate(root, {}, snapshot);
     await new ApplicationCatalogEmitter(root, snapshot).compile();
     const { build } = await import("esbuild");
