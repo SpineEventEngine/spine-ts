@@ -17,6 +17,7 @@ import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, KnownTypes, type MessageSchema } from "@spine-event-engine/core";
 import { EventSchema, MessageIdSchema, type Event } from "@spine-event-engine/proto";
+import { AgentOperationRefSchema } from "@spine-event-engine/proto/agent";
 import { isSystemEventSchema } from "../bus/event-bus.js";
 import { isEntitySchema, MessageAccess } from "../entity/entity-metadata.js";
 
@@ -32,7 +33,7 @@ export type FindRegisteredState = (typeUrl: string) => MessageSchema | undefined
  * Checks the Entity references in a System Event before exposing it outside its Bounded Context.
  * Domain Events carry the information their model explicitly makes observable.
  */
-export class InternalEntityEvents {
+class SystemEventReferences {
   /**
    * Checks System Event references, including nested dispatch reports.
    *
@@ -41,11 +42,7 @@ export class InternalEntityEvents {
    * @param eventSchema The Event descriptor already known to the dispatcher.
    * @returns Whether the System Event contains an internal state or identifies an internal Entity.
    */
-  static contains(
-    event: Event,
-    registered?: FindRegisteredState,
-    eventSchema?: MessageSchema,
-  ): boolean {
+  contains(event: Event, registered?: FindRegisteredState, eventSchema?: MessageSchema): boolean {
     const packed = event.message;
     if (packed === undefined) return false;
     const schema = eventSchema ?? KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
@@ -67,7 +64,7 @@ export class InternalEntityEvents {
    * @param registered State descriptors available locally.
    * @returns Whether this message directly identifies an internal Entity.
    */
-  static #referencesInternal(
+  #referencesInternal(
     message: ReflectMessage,
     pending: ReflectMessage[],
     registered?: FindRegisteredState,
@@ -80,7 +77,7 @@ export class InternalEntityEvents {
         return true;
       if (isMessage(value, AnySchema) && this.#internal(value.typeUrl, registered)) return true;
       if (isMessage(value, EventSchema)) this.#nested(value.message, pending);
-      if (field.name === "operation") pending.push(child);
+      if (isMessage(value, AgentOperationRefSchema)) pending.push(child);
     }
     return false;
   }
@@ -91,7 +88,7 @@ export class InternalEntityEvents {
    * @param packed The nested Event payload.
    * @param pending Messages still to inspect.
    */
-  static #nested(packed: Any | undefined, pending: ReflectMessage[]): void {
+  #nested(packed: Any | undefined, pending: ReflectMessage[]): void {
     if (packed === undefined) return;
     const schema = KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
     if (schema !== undefined && isSystemEventSchema(schema))
@@ -105,8 +102,13 @@ export class InternalEntityEvents {
    * @param registered Local state descriptor lookup.
    * @returns Whether the referenced type is an internal Entity.
    */
-  static #internal(typeUrl: string, registered?: FindRegisteredState): boolean {
+  #internal(typeUrl: string, registered?: FindRegisteredState): boolean {
     const schema = registered?.(typeUrl) ?? KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
     return schema !== undefined && isEntitySchema(schema) && MessageAccess.isInternal(schema);
   }
 }
+
+/**
+ * Checks the typed Entity references carried by outward System Events.
+ */
+export const InternalEntityEvents: SystemEventReferences = new SystemEventReferences();

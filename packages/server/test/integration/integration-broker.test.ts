@@ -38,7 +38,6 @@ import {
 } from "@spine-event-engine/proto";
 import {
   AbstractEventSubscriber,
-  Aggregate,
   Application,
   BoundedContext,
   type BoundedContextBuilder,
@@ -393,14 +392,20 @@ describe("Wave 13 IntegrationBroker", () => {
     }
   });
   it("accepts an internal state subscriber only in its serving Bounded Context", async () => {
-    class QueryState extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
+    class QueryState extends ProcessManager<string, typeof InternalProjectQueueSchema> {
+      onAssignment(event: ReviewTaskAssigned): undefined {
+        this.update((state) => Object.assign(state, { id: event.id, queue: event.name }));
+        return undefined;
+      }
+    }
+    const queues: string[] = [];
     class LocalOnlySubscriber extends AbstractEventSubscriber {
       override takesEventsOfOtherContexts(): boolean {
         return false;
       }
 
       onState(state: InternalProjectQueue): void {
-        void state;
+        queues.push(state.queue);
       }
     }
     createStandaloneGeneratedRegistryRoot([
@@ -408,7 +413,15 @@ describe("Wave 13 IntegrationBroker", () => {
         receiverKind: "entity",
         receiverType: QueryState,
         stateSchema: InternalProjectQueueSchema,
-        handlers: [],
+        handlers: [
+          {
+            kind: "event-reaction",
+            methodName: "onAssignment",
+            input: { schema: ReviewTaskAssignedSchema },
+            outcomes: { returned: [], thrown: [] },
+            parameterCount: 1,
+          },
+        ],
       },
       {
         receiverKind: "standalone",
@@ -424,12 +437,19 @@ describe("Wave 13 IntegrationBroker", () => {
         ],
       },
     ]);
-    const contexts = await buildContexts([
+    const [source] = await buildContexts([
       BoundedContext.singleTenant("LocalQueryState")
-        .add(QueryState)
+        .add(QueryState, { eventRouting: taskEventOriginRouting })
         .addEventDispatcher(new LocalOnlySubscriber()),
     ]);
-    expect(contexts).toHaveLength(1);
+    if (source === undefined) throw new Error("Expected the queue source.");
+    try {
+      await source.eventBus().post(event(ReviewTaskAssignedSchema, "local-queue"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(source));
+      expect(queues).toEqual(["local-queue"]);
+    } finally {
+      await source.close();
+    }
     await expect(
       buildContexts([
         BoundedContext.singleTenant("QueueSource").add(QueryState),

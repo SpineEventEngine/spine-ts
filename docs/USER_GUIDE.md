@@ -555,11 +555,42 @@ Manager reads have a maximum of 1,000 results.
 
 In the Orders example, Catalog keeps the `Sku` Aggregate internal by declaring
 `option (internal_type) = true;` on its state message. Ordering's Process
-Manager can read the public `SkuCatalog` Projection during a handler call:
+Manager reads the public `SkuCatalog` Projection when it handles `OrderCreated`.
+This shortened handler shows how it gets the product name for its review.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
 
 ```ts
-const products = await this.select(SkuCatalogQuery.create().byId(event.skuId).build()).read();
-const name = products[0]?.value;
+import { create } from "@bufbuild/protobuf";
+import { ProcessManager, React } from "@spine-event-engine/server";
+import { OrderReviewSchema } from "../generated/spine/examples/orders/entities_pb.js";
+import {
+  type OrderCreated,
+  type OrderReviewed,
+  OrderReviewedSchema,
+} from "../generated/spine/examples/orders/events_pb.js";
+import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
+
+/**
+ * Reviews an order using the product name available when the order was placed.
+ */
+class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
+  /**
+   * Records the product name from the public catalog in the review Event.
+   *
+   * @param event The newly placed order.
+   * @returns The Event emitted for that order.
+   */
+  @React async onOrderCreated(event: OrderCreated): Promise<OrderReviewed> {
+    const query = SkuCatalogQuery.create().byId(event.skuId).build();
+    const catalog = await this.select(query).read();
+    return create(OrderReviewedSchema, {
+      id: event.id,
+      skuId: event.skuId,
+      skuName: catalog[0]?.value ?? "",
+    });
+  }
+}
 ```
 
 Asking for `Sku` in that handler rejects the read. A Process Manager registered

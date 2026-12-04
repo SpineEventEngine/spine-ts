@@ -13,6 +13,8 @@
  */
 
 import { create } from "@bufbuild/protobuf";
+import { StringValueSchema } from "@bufbuild/protobuf/wkt";
+import { AgentAiOperationStartedSchema } from "@spine-event-engine/proto/agent";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import { EventSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -25,6 +27,7 @@ import { describe, expect, it } from "vitest";
 import {
   InternalProjectQueueSchema,
   PublicQueueStatsSchema,
+  QueueMonitorSchema,
 } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import { InternalEntityEvents } from "../../src/integration/internal-entity-events.js";
@@ -56,6 +59,21 @@ function stateChange(typeUrl: string) {
 }
 
 describe("internal Entity System Events", () => {
+  it("recognizes an internal Agent identified by its operation reference", () => {
+    const started = create(AgentAiOperationStartedSchema, {
+      operation: {
+        agent: {
+          typeUrl: TypeUrls.derive(QueueMonitorSchema),
+          id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "inbound" })),
+        },
+      },
+    });
+    const envelope = create(EventSchema, {
+      message: AnyPacker.pack(AgentAiOperationStartedSchema, started),
+    });
+    expect(InternalEntityEvents.contains(envelope)).toBe(true);
+  });
+
   it("identifies internal Entity state in a direct update and allows public state", () => {
     expect(InternalEntityEvents.contains(stateChange(internalUrl), registered)).toBe(true);
     expect(InternalEntityEvents.contains(stateChange(publicUrl), registered)).toBe(false);

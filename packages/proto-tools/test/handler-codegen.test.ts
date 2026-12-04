@@ -351,14 +351,18 @@ describe("handler codegen", () => {
     mkdirSync(join(app, "scripts"));
     writeFileSync(join(app, "scripts/load.mts"), "export const load = true;\n");
 
-    expect(() => generateHandlerRegistry({ appRoot: app })).not.toThrow();
+    expect(() => {
+      generateHandlerRegistry({ appRoot: app });
+    }).not.toThrow();
   });
 
   it("ignores declaration roots when application sources are present", () => {
     const app = application();
     writeFileSync(join(app, "src/style.d.ts"), 'declare module "*.css";\n');
 
-    expect(() => generateHandlerRegistry({ appRoot: app })).not.toThrow();
+    expect(() => {
+      generateHandlerRegistry({ appRoot: app });
+    }).not.toThrow();
   });
 
   it("rejects declaration roots and handler-analysis diagnostics", () => {

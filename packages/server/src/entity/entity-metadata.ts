@@ -245,19 +245,32 @@ export class DescriptorMetadataError extends Error {
 /**
  * Resolves the access options of Entity states and domain Events.
  */
-export class MessageAccess {
+interface MessageAccessPolicy {
   /**
    * Resolves the message setting, including a public exception in an internal file.
    *
    * @param schema The generated message descriptor.
    * @returns Whether the message is internal to its Bounded Context.
    */
-  static isInternal(schema: DescMessage): boolean {
+  isInternal(schema: DescMessage): boolean;
+}
+
+/**
+ * Resolves the access options of Entity states and domain Events.
+ */
+export const MessageAccess: Readonly<MessageAccessPolicy> = Object.freeze({
+  /**
+   * Resolves the message setting, including a public exception in an internal file.
+   *
+   * @param schema The generated message descriptor.
+   * @returns Whether the message is internal to its Bounded Context.
+   */
+  isInternal(schema: DescMessage): boolean {
     return hasOption(schema, internal_type)
       ? getOption(schema, internal_type)
       : getOption(schema.file, internal_all);
-  }
-}
+  },
+});
 
 /**
  * Determines whether a schema declares Spine `(entity)` metadata.
