@@ -77,7 +77,6 @@ message ReleaseNotesAgentState {
 // Queryable editor summary driven only by accepted draft outcomes.
 message ReleaseDraftView {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = QUERY;
 
   // Identifies the release draft to which this domain outcome applies.
   ReleaseDraftId id = 1;

@@ -145,18 +145,17 @@ function generatedStateRegistryRoot(
 }
 
 describe("Wave 13 ThirdPartyContext", () => {
-  it("rejects a typed state subscription to a query-only Entity", async () => {
+  it("allows a foreign typed state subscription to a public Aggregate", async () => {
     const server = await import("@spine-event-engine/server");
     const stateRegistry = generatedStateRegistryRoot(QueryStateSubscriber, QueryStateAggregate);
     const environment = server.ServerEnvironment.newBuilder().build();
     try {
-      await expect(
-        server.Application.newBuilder()
-          .setServerEnvironment(environment)
-          .add(server.BoundedContext.singleTenant("QueryStateSource").add(QueryStateAggregate))
-          .add(server.BoundedContext.singleTenant("QueryStateReceiver").add(QueryStateSubscriber))
-          .build(),
-      ).rejects.toThrow(/QueryStateReceiver.*ProjectState.*SUBSCRIBE or FULL/u);
+      const application = await server.Application.newBuilder()
+        .setServerEnvironment(environment)
+        .add(server.BoundedContext.singleTenant("QueryStateSource").add(QueryStateAggregate))
+        .add(server.BoundedContext.singleTenant("QueryStateReceiver").add(QueryStateSubscriber))
+        .build();
+      await application.close();
     } finally {
       stateRegistry.clear();
     }

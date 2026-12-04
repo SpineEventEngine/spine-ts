@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { InternalEntityEvents, type FindRegisteredState } from "./internal-entity-events.js";
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
@@ -414,6 +415,7 @@ export class IntegrationBroker {
           this.#input.contextName,
           schema,
           stateType,
+          this.#input.findRegisteredState,
         );
         acquired.push(publisher);
       }
@@ -624,6 +626,11 @@ export interface IntegrationBrokerInput {
   readonly providedStateTypeUrls?: Iterable<string>;
 
   /**
+   * Looks up a registered Entity state when deciding whether a System Event can leave.
+   */
+  readonly findRegisteredState?: FindRegisteredState;
+
+  /**
    * Schemas whose external event channels this context consumes.
    */
   readonly externalEventSchemas: Iterable<MessageSchema>;
@@ -695,6 +702,7 @@ class DomesticPublisher implements Closeable {
    * @param origin Source context name.
    * @param schema Generated Event schema.
    * @param stateType Entity state type for a typed state channel, when present.
+   * @param registered Local state descriptors used to check System Event references.
    */
   private constructor(
     eventBus: EventBus,
@@ -703,6 +711,7 @@ class DomesticPublisher implements Closeable {
     origin: BoundedContextName,
     schema: MessageSchema,
     stateType?: string,
+    registered?: FindRegisteredState,
   ) {
     this.#eventBus = eventBus;
     this.#publisher = publisher;
@@ -711,7 +720,11 @@ class DomesticPublisher implements Closeable {
       messageSchemas: () => [schema],
       takesEventsOfOtherContexts: () => false,
       dispatch: async (event) => {
-        if (event.context?.external === true) return;
+        if (
+          event.context?.external === true ||
+          InternalEntityEvents.contains(event, registered, schema)
+        )
+          return;
         if (stateType !== undefined) {
           const changed =
             event.message === undefined
@@ -735,6 +748,7 @@ class DomesticPublisher implements Closeable {
    * @param origin Source context name.
    * @param schema Generated Event schema.
    * @param stateType Entity state type for a typed state channel, when present.
+   * @param registered Local state descriptors used to check System Event references.
    * @returns Registered publisher.
    */
   static async create(
@@ -744,6 +758,7 @@ class DomesticPublisher implements Closeable {
     origin: BoundedContextName,
     schema: MessageSchema,
     stateType?: string,
+    registered?: FindRegisteredState,
   ): Promise<DomesticPublisher> {
     const publisher = await factory.createPublisher(channel(targetType));
     const domestic = new DomesticPublisher(
@@ -753,6 +768,7 @@ class DomesticPublisher implements Closeable {
       origin,
       schema,
       stateType,
+      registered,
     );
     eventBus.register(domestic.#dispatcher);
     return domestic;

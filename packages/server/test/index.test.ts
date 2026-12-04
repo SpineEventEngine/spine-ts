@@ -12,6 +12,10 @@
  * the License.
  */
 
+import {
+  InternalProjectQueueSchema,
+  PublicQueueStatsSchema,
+} from "../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { TimeProvider } from "@spine-event-engine/core/time";
@@ -483,9 +487,7 @@ describe("@spine-event-engine/server", () => {
     expect(metadata.fullTypeName).toBe(ProjectOverviewStateSchema.typeName);
     expect(metadata.fileName).toBe("entity-metadata/project_states.proto");
     expect(metadata.kind).toBe("projection");
-    expect(metadata.declaredVisibility).toBe("default");
-    expect(metadata.visibility).toBe("full");
-    expect(metadata.visibilitySource).toBe("default");
+    expect(metadata.internal).toBe(false);
     expect(metadata.idField.name).toBe("id");
     expect(metadata.idField.number).toBe(1);
     expect(metadata.firstFieldRoutingHint.strategy).toBe("first-field");
@@ -495,25 +497,25 @@ describe("@spine-event-engine/server", () => {
     expect(metadata).not.toHaveProperty("semanticTags");
   });
 
-  it("keeps explicit aggregate visibility and descriptor ordering deterministic", () => {
+  it("ignores legacy Aggregate visibility and preserves descriptor order", () => {
     const metadata = describeEntityMetadata(ProjectStateSchema);
 
     expect(metadata.kind).toBe("aggregate");
-    expect(metadata.declaredVisibility).toBe("query");
-    expect(metadata.visibility).toBe("query");
-    expect(metadata.visibilitySource).toBe("explicit");
+    expect(metadata.internal).toBe(false);
     expect(metadata.columns.map((field) => field.name)).toEqual(["name"]);
     expect(metadata.setOnceFields.map((field) => field.name)).toEqual(["id"]);
   });
 
-  it("normalizes the remaining supported entity kinds and visibility values", () => {
+  it("applies the file internal option and explicit public overrides", () => {
     const processManagerMetadata = describeEntityMetadata(ProcessManagerStateSchema);
 
     expect(processManagerMetadata.kind).toBe("process-manager");
-    expect(processManagerMetadata.visibility).toBe("subscribe");
+    expect(processManagerMetadata.internal).toBe(false);
     expect(processManagerMetadata.columns.map((field) => field.name)).toEqual(["queue"]);
-    expect(describeEntityMetadata(FullVisibilityStateSchema).visibility).toBe("full");
-    expect(describeEntityMetadata(HiddenStateSchema).visibility).toBe("none");
+    expect(describeEntityMetadata(FullVisibilityStateSchema).internal).toBe(false);
+    expect(describeEntityMetadata(HiddenStateSchema).internal).toBe(false);
+    expect(describeEntityMetadata(InternalProjectQueueSchema).internal).toBe(true);
+    expect(describeEntityMetadata(PublicQueueStatsSchema).internal).toBe(false);
   });
 
   it("includes Aggregate columns and ignores generic Entity column declarations", () => {

@@ -116,6 +116,10 @@ handlers return `void`. Generated Protobuf messages represent their domain
 roles: `CreateOrder` is a Command, `OrderCreated` is an Event, `Order` is
 Aggregate state, and `OrderSummary` is a query/subscription read model.
 
+Catalog marks the `Sku` Aggregate internal. Ordering reads the public
+`SkuCatalog` row for the current tenant. The public `SkuRegistered` Event can
+cross that boundary. The saved `Order` remains public and stores its SKU ID.
+
 ## Load and recovery
 
 `runOrdersLoad({ baseUrl, users, tenants, visibilityTimeoutMs? })` accepts the

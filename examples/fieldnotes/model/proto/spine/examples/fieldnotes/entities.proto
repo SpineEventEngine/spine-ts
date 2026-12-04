@@ -61,7 +61,6 @@ message Place {
 // Provides the author-scoped read model for one place.
 message PlaceView {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   // Identifies the represented place.
   PlaceId id = 1 [

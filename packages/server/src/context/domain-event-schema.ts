@@ -14,8 +14,9 @@
 
 import { getOption, hasOption } from "@bufbuild/protobuf";
 import type { MessageSchema } from "@spine-event-engine/core";
-import { SPI_type, entity, internal_all, internal_type } from "@spine-event-engine/proto";
+import { SPI_type, entity } from "@spine-event-engine/proto";
 
+import { MessageAccess } from "../entity/entity-metadata.js";
 import { RejectionSources } from "../handler/rejection-source.js";
 
 /**
@@ -55,9 +56,8 @@ export const DomainEventSchemas: Readonly<DomainEventSchemaOperations> = Object.
       eventFile &&
       !schema.typeName.startsWith("spine.system.") &&
       !hasOption(schema, entity) &&
-      !(hasOption(schema, internal_type) && getOption(schema, internal_type)) &&
-      !(hasOption(schema, SPI_type) && getOption(schema, SPI_type)) &&
-      !(hasOption(schema.file, internal_all) && getOption(schema.file, internal_all))
+      !MessageAccess.isInternal(schema) &&
+      !(hasOption(schema, SPI_type) && getOption(schema, SPI_type))
     );
   },
 });

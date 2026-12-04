@@ -205,23 +205,22 @@ close wait for their accepted frames. A receiver failure surfaces through the
 transport close result, and Bounded Context shutdown drains those frames before
 closing its Event Bus.
 
-An Entity state subscription advertises its state type. State updates travel as
-`EntityStateChanged` Events on state-type channels and enter the consumer's
-System Event Bus. A broad `EntityStateChanged` dispatcher uses the Event channel
-instead. Typed state subscribers filter incoming updates by their state type.
-Other external System Events also enter the System Event Bus when a System
-dispatcher asks for them. A local-only typed subscriber still checks the
-visibility of an assembled local source, but it does not request a remote
-source when no local Entity serves that state type.
-During `Application.build()`, the server resolves each typed state subscription
-against assembled Entity targets. If the default private integration transport
-has no source for a state type, build fails and names the receiving Bounded
-Context and state type. A configured transport can receive from another
-deployment, so the server logs the unresolved local source with those details
-and continues listening. A source Entity must declare `SUBSCRIBE` or `FULL`
-visibility for typed state delivery. Build rejects a typed subscription to an
-assembled `NONE` or `QUERY` source, and the broker publishes typed updates only
-from eligible sources.
+An Entity state subscription receives saved states on the System Event Bus.
+In Orders, a subscriber in Catalog can receive the internal `Sku` Aggregate
+state. A subscriber in Ordering that declares the same state fails at
+`Application.build()`. The descriptor identifies an internal type even when
+the application runs in another process and has no local Sku repository.
+
+Public states can travel on state-type channels. A dispatcher for the broad
+`EntityStateChanged` Event uses the Event channel. Creation, lifecycle and
+dispatch reports identifying an internal Entity stay in the serving Bounded
+Context on both paths. This includes a report containing another such Event.
+The separately declared public `SkuRegistered` domain Event can reach Ordering.
+
+A local-only subscriber requests no remote source. A public state subscription
+that needs a remote source fails startup on the default private transport.
+With a configured transport the server logs the unresolved local source and
+listens for a peer.
 
 Incoming broker frames must contain a valid `ExternalMessage` wrapper and a
 complete `Event`. The server unpacks and validates the event, obtains the
@@ -515,10 +514,18 @@ duplicate Entity type registrations before opening the listener, identifying
 the type and both contexts. Contexts used without a
 Server retain local querying; separate Servers do not share query routes.
 
-Cross-context targets must declare `query` or `full` visibility. This applies
-to any Entity family with queryable state. Unknown targets, foreign targets
-without query visibility, and tenant mismatches produce errors before storage
-reads. Existing local and public-query visibility behavior is unchanged.
+Entity state is public by default. A message's explicit `(internal_type)`
+overrides the file's `(internal_all)` default, including an explicit `false`.
+Public Stand reads and subscriptions reject an internal target. A protected
+`this.select(...).read()` from a handler in the serving Bounded Context can
+read the state for its tenant. Passing that Bounded Context's Stand to another
+handler gives it only the public read API.
+
+The public QueryService and SubscriptionService return an unsupported-target
+error for internal states. Activating a retained subscription whose target is
+now internal fails before the first acknowledgment. The original reader can
+still cancel it. Outward Agent history omits System Events about internal
+Entities and model records enclosing them, retaining the original page cursor.
 
 Single-tenant execution resolves to the built-in `SINGLE_TENANT` identity;
 omitting the wire tenant field does not create tenant-free execution. Named
@@ -1196,8 +1203,7 @@ verified reader facts, and cancellation signal supplied by the current
 framework invocation. `ProcessManager.currentActorContext` and
 `Agent.currentActorContext` expose only the current signal's detached actor and
 tenant during a handler; neither establishes a verified principal. Constructor
-injection can bind the query function to a Server. Scoped Entity reads require
-query/full visibility and destination tenant membership. Direct calls do not
+injection can bind the query function to a Server. App Query child reads require a public Entity and destination tenant membership. Direct calls do not
 cross the Server's gRPC output-filter boundary.
 
 `ReadSideFilter<typeof MessageSchema>` declares a typed policy for a registered

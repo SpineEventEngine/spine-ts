@@ -12,6 +12,8 @@
  * the License.
  */
 
+import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
+import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
 import { create } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
@@ -62,10 +64,7 @@ import {
   ProjectQueueStateSchema,
   type ProjectOverviewState,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-import {
-  ProjectOverviewStateQuery,
-  ProjectQueueStateQuery,
-} from "../../test-fixtures/generated/repository-routing/project_states_query.js";
+import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
@@ -130,7 +129,7 @@ class HiddenReadOverviewHandler extends AppQueryHandler<
   async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
     await context
       .select(
-        ProjectQueueStateQuery.create()
+        InternalProjectQueueQuery.create()
           .byId(query.project?.value ?? "")
           .build(),
       )
@@ -1227,15 +1226,16 @@ describe("Server App Query execution", () => {
     }
   });
 
-  it("denies a subscription-only source even when its context shares this Server", async () => {
+  it("denies an internal queue even when its Bounded Context shares this Server", async () => {
+    class InternalQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
     const setup = createTestSetup();
     registerOverview(HiddenReadOverviewHandler);
     await buildContext(
       BoundedContext.singleTenant("PrivateQueues").add(
         new Repository({
-          entityType: HiddenProjectQueue,
-          schema: ProjectQueueStateSchema,
-          handlers: EntityHandlers.define(HiddenProjectQueue, ProjectQueueStateSchema, () => []),
+          entityType: InternalQueue,
+          schema: InternalProjectQueueSchema,
+          handlers: EntityHandlers.define(InternalQueue, InternalProjectQueueSchema, () => []),
         }),
       ),
       setup,

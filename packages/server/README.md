@@ -214,8 +214,8 @@ bounded query.
 
 The Entity type identifies its Bounded Context among those registered with the same
 `Server`. For example, an order process can query a product in a catalogue
-Bounded Context without naming that Bounded Context. An Entity in another Bounded Context must allow
-queries (`query` or `full` visibility). Registering the same Entity type in two
+Bounded Context without naming that Bounded Context. A handler can query a public Entity in another registered Bounded Context.
+An internal Entity is available to protected queries in the Bounded Context that serves it. Registering the same Entity type in two
 Bounded Contexts causes a startup error.
 
 The [Orders example](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/orders/README.md#cross-context-order-review)

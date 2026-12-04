@@ -24,7 +24,10 @@ message Project {
   option (entity).kind = AGGREGATE;
 
   // Uniquely identifies this project.
-  string id = 1 [(required) = true, (set_once) = true];
+  string id = 1 [
+    (required) = true,
+    (set_once) = true
+  ];
 
   // A name for the project.
   string name = 2 [(required) = true];
@@ -35,7 +38,10 @@ message Task {
   option (entity).kind = AGGREGATE;
 
   // Uniquely identifies this task.
-  string id = 1 [(required) = true, (set_once) = true];
+  string id = 1 [
+    (required) = true,
+    (set_once) = true
+  ];
 
   // The project containing the task.
   string project_id = 2 [(required) = true];
@@ -44,9 +50,13 @@ message Task {
 // A person enrolled in the workspace.
 message Person {
   option (entity).kind = AGGREGATE;
+  option (internal_type) = true;
 
   // Uniquely identifies this person.
-  string id = 1 [(required) = true, (set_once) = true];
+  string id = 1 [
+    (required) = true,
+    (set_once) = true
+  ];
 
   // A name for the person.
   string display_name = 2 [(required) = true];

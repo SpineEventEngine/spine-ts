@@ -553,12 +553,23 @@ eventually consistent Entity state, so an Aggregate must never use that data
 for an invariant. Order a bounded query before applying `limit()`; Process
 Manager reads have a maximum of 1,000 results.
 
-For example, an order process can read a product registered in a catalogue
-Bounded Context. Register both Bounded Contexts with the same `Server`; the queried Entity type
-identifies the destination, without adding a Bounded Context name to `select()`. The
-destination Entity must have `query` or `full` visibility for a read across Bounded Contexts. Registering the same Entity type in two Bounded Contexts is an error, rather than
-a choice determined by registration order. Separately running servers are not
-searched. A Bounded Context used without a Server continues to query its local state.
+In the Orders example, Catalog keeps the `Sku` Aggregate internal by declaring
+`option (internal_type) = true;` on its state message. Ordering's Process
+Manager can read the public `SkuCatalog` Projection during a handler call:
+
+```ts
+const products = await this.select(SkuCatalogQuery.create().byId(event.skuId).build()).read();
+const name = products[0]?.value;
+```
+
+Asking for `Sku` in that handler rejects the read. A Process Manager registered
+in Catalog may use the same protected query API to read its local `Sku`.
+A direct `stand.read(SkuSchema, id, { tenantId })` always uses public access.
+Public domain Events such as `SkuRegistered` keep their normal delivery rules.
+
+Use `option (internal_all) = true;` at file scope to set the default for its
+messages. An explicit `option (internal_type) = false;` on a message makes
+that message public. An unmarked Entity in an unmarked file is public.
 
 See the [Orders example](../examples/orders/README.md#cross-context-order-review)
 for the two Bounded Context builders, the handler, and a test of the complete workflow.

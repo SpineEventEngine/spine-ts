@@ -185,15 +185,12 @@ The System Event Bus receives imported updates. If a dispatcher takes broad
 `EntityStateChanged` Events as well as typed states, the broker observes the
 broad channel and filters typed receptors by the state type.
 Other imported System Events enter the System Event Bus if a System dispatcher
-requests their type. Local-only typed state subscribers still check an assembled
-source's visibility, and they make no transport request for an absent source.
-Application assembly checks each typed state subscription against registered
-Entity state targets. A missing source fails startup with the receiver and
-state type when integration uses the default private transport. With a
-configured transport, the server records the unresolved local source and keeps
-listening for a peer in another deployment. An assembled source needs
-`SUBSCRIBE` or `FULL` visibility for typed delivery; `NONE` and `QUERY` sources
-are rejected, and their updates are not published on state-type channels.
+requests their type. A typed subscription to an internal Entity state can receive local
+updates in the serving Bounded Context. Application assembly rejects a foreign
+typed subscription, including when the descriptor marks the source internal
+and the application has no repository for it. Public state types can use the
+configured transport to receive updates from a peer. Internal state updates and
+System Event reports identifying an internal Entity stay local.
 
 Incoming broker frames are the exact generated `ExternalMessage` Protobuf. The
 receiver validates wrapper identity and payload, obtains the tenant from the
@@ -300,9 +297,8 @@ to `@spine-event-engine/core`.
 Server metadata is pure and deterministic:
 
 - `(entity).kind` is normalized to server-facing entity kinds;
-- `(entity).visibility` preserves explicit values and applies Spine defaults
-  (`full` for projections, `none` for aggregates/process managers/generic
-  entities);
+- `EntityMetadata.internal` uses the explicit message option, then the file
+  option, and defaults to `false` for every Entity kind;
 - the first declared field becomes both the canonical entity ID field and the
   first-field routing hint for handler and repository code;
 - fields marked `(column) = true` are surfaced in descriptor order only for

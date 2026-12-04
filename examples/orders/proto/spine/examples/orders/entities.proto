@@ -36,6 +36,7 @@ message Order {
 // A SKU available for ordering.
 message Sku {
   option (entity).kind = AGGREGATE;
+  option (internal_type) = true;
 
   // Uniquely identifies an available SKU.
   string id = 1 [
@@ -50,7 +51,6 @@ message Sku {
 // An order review enriched with the catalog name at processing time.
 message OrderReview {
   option (entity).kind = PROCESS_MANAGER;
-  option (entity).visibility = QUERY;
 
   // Identifies the order being reviewed.
   string id = 1 [

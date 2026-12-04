@@ -14,6 +14,10 @@ The fixed registry contains three Aggregates (`Project`, `Task`, and `Person`),
 twenty Projections, and ten Process Managers: thirty-three repositories. Proto
 and handler registries are generated artifacts and must not be edited.
 
+The `Person` Aggregate is internal. Clients can query the public `PersonIndex`
+Projection for the name announced in `PersonEnrolled`. They cannot query
+the saved `Person` state through the public Stand or QueryService.
+
 The example uses in-memory storage. With a durable storage provider,
 providers can push down record IDs and declared `(column)` filters or sort
 fields, but `RecordQuery<I>` statically types IDs only. The descriptor and

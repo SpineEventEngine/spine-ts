@@ -52,7 +52,6 @@ message SupportDraftState {
 // Queryable result visible to a support person.
 message SupportReviewState {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = QUERY;
 
   // Ticket whose draft is shown.
   SupportTicketId id = 1;

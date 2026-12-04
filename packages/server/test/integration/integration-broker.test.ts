@@ -12,6 +12,10 @@
  * the License.
  */
 
+import {
+  InternalProjectQueueSchema,
+  type InternalProjectQueue,
+} from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
@@ -388,14 +392,14 @@ describe("Wave 13 IntegrationBroker", () => {
       await close(singleSource, singleReceiver, multiSource, multiReceiver);
     }
   });
-  it("rejects a local-only standalone typed state subscriber to a QUERY source", async () => {
-    class QueryState extends Aggregate<string, typeof ProjectStateSchema> {}
+  it("accepts an internal state subscriber only in its serving Bounded Context", async () => {
+    class QueryState extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
     class LocalOnlySubscriber extends AbstractEventSubscriber {
       override takesEventsOfOtherContexts(): boolean {
         return false;
       }
 
-      onState(state: ProjectState): void {
+      onState(state: InternalProjectQueue): void {
         void state;
       }
     }
@@ -403,7 +407,7 @@ describe("Wave 13 IntegrationBroker", () => {
       {
         receiverKind: "entity",
         receiverType: QueryState,
-        stateSchema: ProjectStateSchema,
+        stateSchema: InternalProjectQueueSchema,
         handlers: [],
       },
       {
@@ -413,20 +417,31 @@ describe("Wave 13 IntegrationBroker", () => {
           {
             kind: "state-subscription",
             methodName: "onState",
-            input: { schema: ProjectStateSchema },
+            input: { schema: InternalProjectQueueSchema },
             outcomes: { returned: [], thrown: [] },
             parameterCount: 1,
           },
         ],
       },
     ]);
+    const contexts = await buildContexts([
+      BoundedContext.singleTenant("LocalQueryState")
+        .add(QueryState)
+        .addEventDispatcher(new LocalOnlySubscriber()),
+    ]);
+    expect(contexts).toHaveLength(1);
     await expect(
       buildContexts([
-        BoundedContext.singleTenant("LocalQueryState")
-          .add(QueryState)
-          .addEventDispatcher(new LocalOnlySubscriber()),
+        BoundedContext.singleTenant("QueueSource").add(QueryState),
+        BoundedContext.singleTenant("OtherQueues").addEventDispatcher(new LocalOnlySubscriber()),
       ]),
-    ).rejects.toThrow(/LocalQueryState.*ProjectState.*SUBSCRIBE or FULL/u);
+    ).rejects.toThrow(/OtherQueues.*internal Entity state.*InternalProjectQueue.*QueueSource/);
+    await expect(
+      buildContexts(
+        [BoundedContext.singleTenant("RemoteQueues").addEventDispatcher(new LocalOnlySubscriber())],
+        new RecordingTransportFactory(),
+      ),
+    ).rejects.toThrow(/RemoteQueues.*internal Entity state.*InternalProjectQueue/);
   });
   it("allows a local-only typed declaration without a co-located source", async () => {
     class LocalOnlySubscriber extends AbstractEventSubscriber {
@@ -460,7 +475,7 @@ describe("Wave 13 IntegrationBroker", () => {
     await context.close();
   });
 
-  it("delivers FULL state locally to a local-only standalone subscriber", async () => {
+  it("delivers public state locally to a local-only standalone subscriber", async () => {
     class LocalOnlySubscriber extends AbstractEventSubscriber {
       readonly states: string[] = [];
 
@@ -558,6 +573,7 @@ describe("Wave 13 IntegrationBroker", () => {
   });
   it("routes a non-state System Event to the receiving System Event Bus", async () => {
     const seen: Event[] = [];
+    const local: Event[] = [];
     const systemDispatcher = (received?: Event[]) => ({
       messageSchemas: () => [EntityCreatedSchema],
       dispatch: (value: Event) => {
@@ -567,7 +583,7 @@ describe("Wave 13 IntegrationBroker", () => {
     });
     const [consumer, producer] = await buildContexts([
       BoundedContext.singleTenant("SystemReceiver").addEventDispatcher(systemDispatcher(seen)),
-      BoundedContext.singleTenant("SystemProducer").addEventDispatcher(systemDispatcher()),
+      BoundedContext.singleTenant("SystemProducer").addEventDispatcher(systemDispatcher(local)),
     ]);
     if (consumer === undefined || producer === undefined) throw new Error("Expected contexts.");
     try {
@@ -588,8 +604,27 @@ describe("Wave 13 IntegrationBroker", () => {
           }),
         ),
       });
+      const hidden = create(EventSchema, {
+        ...emitted,
+        id: create(EventIdSchema, { value: "internal-queue-created" }),
+        message: AnyPacker.pack(
+          EntityCreatedSchema,
+          create(EntityCreatedSchema, {
+            entity: {
+              typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+              id: AnyPacker.pack(
+                StringValueSchema,
+                create(StringValueSchema, { value: "inbound" }),
+              ),
+            },
+            kind: EntityOption_Kind.PROCESS_MANAGER,
+          }),
+        ),
+      });
+      await boundedContextAccess.postSystemEvent(producer, hidden);
       await boundedContextAccess.postSystemEvent(producer, emitted);
-      expect(seen).toHaveLength(1);
+      expect(local.map((event) => event.id)).toEqual([hidden.id, emitted.id]);
+      expect(seen.map((event) => event.id)).toEqual([emitted.id]);
       expect(seen[0]?.context?.external).toBe(true);
     } finally {
       await close(producer, consumer);

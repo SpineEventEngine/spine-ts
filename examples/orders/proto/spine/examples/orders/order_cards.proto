@@ -22,7 +22,6 @@ option (type_url_prefix) = "type.spine.examples.orders";
 // Displays an order whose SKU name changes on later registration Events.
 message OrderCard {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = FULL;
 
   // Identifies the order represented by this card.
   string id = 1 [

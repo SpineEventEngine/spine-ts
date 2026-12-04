@@ -762,7 +762,7 @@ upstream ADR 0001 D1. Aggregate
 transaction semantics, not event-sourcing import/applier work.
 Server metadata exports
 include `describeEntityMetadata()`, `isEntitySchema()`,
-`DescriptorMetadataError`, normalized entity kind/visibility types, first-field
+`DescriptorMetadataError`, the normalized Entity kind and effective `EntityMetadata.internal` flag, first-field
 routing hints, field metadata, and the descriptor-derived `EntityMetadata`
 contract for handler registration, transaction validation, repository assembly,
 and bounded-context assembly. Column metadata is exposed only for projection/process-manager
