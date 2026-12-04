@@ -116,6 +116,63 @@ describe("build-time handler analyzer", () => {
       }),
     ]);
   });
+  it("requires a method for every handler declaration", () => {
+    const result = analyzeBuildHandlers(
+      standaloneContractProgram(
+        "src/fields.ts",
+        `
+        import { AbstractEventSubscriber, Subscribe } from "@spine-event-engine/server";
+        export class Listener extends AbstractEventSubscriber {
+          @Subscribe changed = () => {};
+          @Subscribe get latest() { return ""; }
+          @Subscribe set previous(value: string) {}
+        }
+      `,
+      ),
+    );
+
+    expect(
+      result.diagnostics.map(({ code, className, methodName }) => [code, className, methodName]),
+    ).toEqual(
+      ["changed", "latest", "previous"].map((member) => [
+        "UNSUPPORTED_RECEIVER_PLACEMENT",
+        "Listener",
+        member,
+      ]),
+    );
+  });
+
+  it("follows a constant decorator alias and respects a shadowed import", () => {
+    const result = analyzeBuildHandlers(
+      standaloneContractProgram(
+        "src/bindings.ts",
+        `
+        import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+        import { TaskSchema } from "../generated/task_pb.js";
+        import { type TaskCreated } from "../generated/events_pb.js";
+        const OnChange = Subscribe;
+        export class Manager extends ProcessManager<string, typeof TaskSchema> {
+          @OnChange changed(event: TaskCreated): void {}
+        }
+        function create(Subscribe: () => void) {
+          class Other {
+            @Subscribe changed(): void {}
+          }
+          return Other;
+        }
+      `,
+      ),
+    );
+
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        code: "UNSUPPORTED_SUBSCRIBE_HANDLER",
+        className: "Manager",
+        methodName: "changed",
+      }),
+    ]);
+  });
+
   it("checks Server handler declarations forwarded by a local module", () => {
     const program = programWithSources("src/receivers.ts", {
       "server.d.ts": `
@@ -2769,7 +2826,10 @@ describe("build-time handler analyzer", () => {
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
       "NON_EXPORTED_RECEIVER_CLASS",
     ]);
-    expect(result.diagnostics[0]?.className).toBe("LocalAggregate");
+    expect(result.diagnostics[0]).toMatchObject({
+      className: "LocalAggregate",
+      methodName: "create",
+    });
   });
 
   it("accepts named export lists but rejects default-exported entity classes", () => {

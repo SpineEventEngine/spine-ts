@@ -814,6 +814,27 @@ describe("application descriptor catalog", () => {
     },
   );
 
+  it("reports the nested receiver and member before writing the Node bundle", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-local-receiver-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    writeFileSync(
+      join(root, "main.ts"),
+      `import { Subscribe } from "@spine-event-engine/server";
+       export function makeReceiver() {
+         const Local = class {
+           @Subscribe onChange(): void {}
+         };
+         return Local;
+       }`,
+    );
+
+    await expect(
+      ApplicationNodeBuild.build(root, [{ entry: "main.ts", outfile: "dist/server.js" }]),
+    ).rejects.toThrow(/main\.ts:4:\d+ Local\.onChange UNSUPPORTED_RECEIVER_PLACEMENT/u);
+    expect(existsSync(join(root, "dist/server.js"))).toBe(false);
+  });
+
   it("keeps a config-less JavaScript Node entry buildable", async () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-javascript-entry-"));
     roots.push(root);

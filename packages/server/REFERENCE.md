@@ -941,12 +941,15 @@ receiver determines which handler kind can run:
 | Standalone subscriber    | `@Subscribe`                    |
 
 Classes outside these receiver families cannot declare these handlers. A
-decorated receiver must be a named, exported class at module level so the
-generated registry can import it. `spine-proto handlers` reports invalid
+decorated receiver must be exported at module level so the generated registry
+can import it. For example, an Entity can use a named export and a standalone
+receiver can use an anonymous default export. Apply handler decorators to methods. A
+decorated field or accessor fails the build. `spine-proto handlers` reports invalid
 declarations at their source locations. A package build should run that command
 before compiling. `spine-proto build <entry> <outfile>` also checks current
-handler declarations when the package has a `tsconfig.json`, even if generated
-metadata from an earlier build remains on disk.
+handler declarations reachable from the supplied entry, including builds
+without a `tsconfig.json`. With a configuration it also checks the configured
+sources. Previously generated metadata does not skip this check.
 
 After the receiver check, `@Assign` accepts a Command, `@React` accepts an
 Event or declared rejection, `@Command` accepts a Command, Event, or declared

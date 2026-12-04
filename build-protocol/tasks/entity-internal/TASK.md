@@ -16,7 +16,7 @@ Correct the one Orders and nine Projects Process Manager Event subscribers to re
 
 ## Delivery
 
-Implemented on `entity-internal` from official master `5fe41d61f`. Independent reviews covered handler validation, public API, documentation, and runtime behavior. The full `pnpm verify:release` profile passed on `aa6f54776` with an isolated temporary directory and two Vitest workers. The branch is ready for human review. [JVM runtime change](https://github.com/SpineEventEngine/core-jvm/pull/1769) · [JVM compiler warning](https://github.com/SpineEventEngine/core-jvm-compiler/pull/142)
+Implemented on `entity-internal` from official master `5fe41d61f`. Independent reviews covered handler validation, public API, documentation, and runtime behavior. The Projects delivery test posts Commands and checks the persisted state of all nine affected Process Managers. Both Node application builds and handler registry generation check imported application receivers. [Pull request and current checks](https://github.com/SpineEventEngine/spine-ts/pull/33/checks). [JVM runtime change](https://github.com/SpineEventEngine/core-jvm/pull/1769) · [JVM compiler warning](https://github.com/SpineEventEngine/core-jvm-compiler/pull/142)
 
 ## Legacy visibility build warning
 

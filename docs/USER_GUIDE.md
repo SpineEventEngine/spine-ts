@@ -572,7 +572,7 @@ import {
 import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
 
 /**
- * Reviews an order using the product name available when the order was placed.
+ * Reviews an order using the product name visible when this handler processes OrderCreated.
  */
 export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
   /**
