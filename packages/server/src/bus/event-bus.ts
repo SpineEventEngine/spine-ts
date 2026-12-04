@@ -15,7 +15,6 @@
 import { clone, create, equals } from "@bufbuild/protobuf";
 import { AnyPacker, KnownTypes, Validate, type MessageSchema } from "@spine-event-engine/core";
 import { EventContextSchema, EventSchema, type Event } from "@spine-event-engine/proto";
-import * as AgentInteraction from "@spine-event-engine/proto/agent";
 import type { EventStore } from "@spine-event-engine/storage";
 import { eventStoreAccess } from "@spine-event-engine/storage/provider";
 import type { ILogLayer } from "loglayer";
@@ -29,7 +28,9 @@ import type { ServerEnvironment } from "../server/server-environment.js";
 import { EventDispatcherRegistry } from "./event-dispatcher-registry.js";
 import type { EventDispatcher } from "./event-dispatcher.js";
 import { emitServerError } from "../server/server-log.js";
-import { DomainEventSchemas } from "../context/domain-event-schema.js";
+import { DomainEventSchemas, isSystemEventSchema } from "../context/domain-event-schema.js";
+
+export { isSystemEventSchema } from "../context/domain-event-schema.js";
 
 const storedDispatchers = new WeakMap<EventBus, (event: Event) => Promise<void>>();
 const eventBusRuntimes = new WeakMap<EventBus, SingleProcessServerRuntime>();
@@ -77,27 +78,6 @@ const eventAdmissions = new WeakMap<EventBus, (event: Event) => Promise<void>>()
  * Selects whether an EventBus accepts domain event schemas or framework System event schemas.
  */
 type EventBusRole = "domain" | "system";
-
-const agentSystemTypes = new Set<string>([
-  AgentInteraction.AgentAiOperationStartedSchema.typeName,
-  AgentInteraction.AgentModelAttemptStartedSchema.typeName,
-  AgentInteraction.AgentModelAttemptFinishedSchema.typeName,
-  AgentInteraction.AgentAiResultAdmittedSchema.typeName,
-  AgentInteraction.AgentAiOperationFailedSchema.typeName,
-  AgentInteraction.AgentToolCallStartedSchema.typeName,
-  AgentInteraction.AgentToolCallFinishedSchema.typeName,
-  AgentInteraction.AgentModelSelectionChangedSchema.typeName,
-  AgentInteraction.AgentInvocationTerminatedSchema.typeName,
-]);
-
-/**
- * Checks whether a schema defines a framework System Event, including Agent interactions.
- *
- * @param schema Event payload schema.
- * @returns Whether the Event belongs to the System bus.
- */
-export const isSystemEventSchema = (schema: MessageSchema): boolean =>
-  schema.typeName.startsWith("spine.system.") || agentSystemTypes.has(schema.typeName);
 
 /**
  * Pairs a recipient with the cloned Event it accepted, preserving its accepted payload for dispatch.

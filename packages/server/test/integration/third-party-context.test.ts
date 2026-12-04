@@ -19,6 +19,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import {
+  AgentAiOperationStartedSchema,
+  AgentOperationRefSchema,
+} from "@spine-event-engine/proto/agent";
+import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
@@ -33,6 +38,7 @@ import {
   EventContextSchema,
   EventIdSchema,
   EventSchema,
+  MessageIdSchema,
   TenantIdSchema,
   UserIdSchema,
 } from "@spine-event-engine/proto";
@@ -246,6 +252,41 @@ describe("Wave 13 ThirdPartyContext", () => {
 
     expect(context.isOpen()).toBe(false);
     await expect(context.emittedEvent(event, user)).rejects.toThrow("ThirdPartyContext is closed.");
+  });
+
+  it("rejects Agent System Events at the third-party API before transport publication", async () => {
+    const transport = new RecordingTransportFactory();
+    const source = DirectSourceThirdPartyContext.singleTenant("AgentSystemImportSource");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(
+        DirectSourceServerEnvironment.newBuilder()
+          .under(EnvironmentType.Local, (setting) => {
+            setting.use({ integrationChannelFactory: transport });
+          })
+          .build(),
+      )
+      .add(source)
+      .build();
+    const actor = create(UserIdSchema, { value: "importer" });
+    try {
+      await expect(source.emittedEvent(reviewEvent("ordinary"), actor)).resolves.toBeUndefined();
+      const publishedBeforeSystemImport = [...transport.published];
+      await expect(
+        source.emittedEvent(
+          create(AgentAiOperationStartedSchema, {
+            operation: create(AgentOperationRefSchema, {
+              agent: create(MessageIdSchema, {
+                typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+              }),
+            }),
+          }),
+          actor,
+        ),
+      ).rejects.toThrow(/cannot emit.*AgentAiOperationStarted/u);
+      expect(transport.published).toEqual(publishedBeforeSystemImport);
+    } finally {
+      await application.close();
+    }
   });
 
   it("acknowledges an imported Event before a receptor finishes and drains it on close", async () => {
