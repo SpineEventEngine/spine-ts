@@ -155,7 +155,12 @@ const HandlerFiles = Object.freeze({
       : realpathSync(root);
     const project = join(appRoot, "tsconfig.json");
     const configured = existsSync(project)
-      ? HandlerFiles.readProject(appRoot, HandlerFiles.file(appRoot, project, "Project"))
+      ? HandlerFiles.readProject(
+          appRoot,
+          HandlerFiles.file(appRoot, project, "Project"),
+          "node",
+          entries.length > 0,
+        )
       : undefined;
     const program = HandlerFiles.buildProgram(appRoot, entries, configured);
     const sources = program
@@ -287,21 +292,60 @@ const HandlerFiles = Object.freeze({
    *
    * @param appRoot Application root used for confinement.
    * @param project Application TypeScript project path.
+   * @param mode Registry generation or Node build discovery.
+   * @param hasEntries Whether Node build entries can supply missing project inputs.
    * @returns Parsed compiler roots and options.
    */
-  readProject(appRoot: string, project: string): ts.ParsedCommandLine {
+  readProject(
+    appRoot: string,
+    project: string,
+    mode: "registry" | "node" = "registry",
+    hasEntries = false,
+  ): ts.ParsedCommandLine {
     const config = ts.readConfigFile(project, (path) => ts.sys.readFile(path));
     if (config.error !== undefined) throw new Error(HandlerFiles.configDiagnostics([config.error]));
     HandlerFiles.assertIncludes(HandlerFiles.value(config.config, "include"), appRoot);
     const parsed = ts.parseJsonConfigFileContent(
       config.config,
-      HandlerFiles.configHost(appRoot, dirname(project)),
+      mode === "registry"
+        ? HandlerFiles.configHost(appRoot, dirname(project))
+        : HandlerFiles.nodeConfigHost(appRoot),
       dirname(project),
       undefined,
       project,
     );
-    if (parsed.errors.length > 0) throw new Error(HandlerFiles.configDiagnostics(parsed.errors));
+    const errors =
+      mode === "node" && hasEntries
+        ? parsed.errors.filter(({ code }) => code !== 18002 && code !== 18003)
+        : parsed.errors;
+    if (errors.length > 0) throw new Error(HandlerFiles.configDiagnostics(errors));
+    if (mode === "node")
+      for (const file of parsed.fileNames)
+        HandlerFiles.containedPath(appRoot, file, "Node project source");
     return parsed;
+  },
+
+  /**
+   * Creates ordinary TypeScript discovery with confined Node project sources.
+   *
+   * @param appRoot Application package directory.
+   * @returns A TypeScript configuration host for Node builds.
+   */
+  nodeConfigHost(appRoot: string): ts.ParseConfigHost {
+    return {
+      useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
+      readDirectory: (path, extensions, excludes, includes, depth) => {
+        HandlerFiles.containedPath(appRoot, path, "Node project directory");
+        const files = ts.sys.readDirectory(path, extensions, excludes, includes, depth);
+        for (const file of files) HandlerFiles.containedPath(appRoot, file, "Node project source");
+        return files;
+      },
+      fileExists: (path) => ts.sys.fileExists(path),
+      readFile: (path) => ts.sys.readFile(path),
+      trace: () => undefined,
+      directoryExists: (path) => ts.sys.directoryExists(path),
+      realpath: (path) => ts.sys.realpath?.(path) ?? path,
+    };
   },
 
   /**

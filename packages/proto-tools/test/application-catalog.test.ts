@@ -860,6 +860,47 @@ describe("application descriptor catalog", () => {
     expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("references");
   });
 
+  it("builds a Node entry beside many unrelated files", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-unrelated-files-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/**/*"] }));
+    writeFileSync(join(root, "src/main.ts"), 'export const applicationName = "many files";\n');
+    for (let index = 0; index < 1001; index += 1)
+      writeFileSync(join(root, "src", `note-${String(index)}.txt`), "unrelated\n");
+
+    await ApplicationNodeBuild.build(root, [{ entry: "src/main.ts", outfile: "dist/server.js" }]);
+
+    expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("many files");
+  });
+
+  it("builds an explicit mjs entry when tsconfig includes no TypeScript source", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-mjs-entry-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/**/*"] }));
+    writeFileSync(join(root, "src/app.mjs"), 'export const applicationName = "mjs";\n');
+
+    await ApplicationNodeBuild.build(root, [{ entry: "src/app.mjs", outfile: "dist/server.js" }]);
+
+    expect(readFileSync(join(root, "dist/server.js"), "utf8")).toContain("mjs");
+  });
+
+  it("rejects malformed tsconfig beside an explicit Node entry", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-bad-config-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    writeFileSync(join(root, "tsconfig.json"), "{ invalid");
+    writeFileSync(join(root, "main.mjs"), 'export const applicationName = "mjs";\n');
+
+    await expect(
+      ApplicationNodeBuild.build(root, [{ entry: "main.mjs", outfile: "dist/server.js" }]),
+    ).rejects.toThrow();
+    expect(existsSync(join(root, "dist/server.js"))).toBe(false);
+  });
+
   it.each([false, true])(
     "rejects an extensionless ESM import of an invalid handler with tsconfig=%s",
     async (withConfig) => {
