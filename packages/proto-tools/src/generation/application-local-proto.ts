@@ -35,6 +35,7 @@ import { ApplicationPaths } from "./application-paths.js";
 import { ProtoImports } from "./proto-imports.js";
 import { ApplicationBuildSnapshot } from "./application-build-snapshot.js";
 import { generatedSource } from "./generated-source-policy.js";
+import { LegacyVisibilityWarning } from "./legacy-visibility-warning.js";
 
 /**
 
@@ -119,6 +120,7 @@ const LocalProtoGeneration = Object.freeze({
     try {
       LocalProtoGeneration.stage(staging, sources);
       LocalProtoGeneration.compile(staging, local);
+      LocalProtoGeneration.warnLegacyVisibility(staging, protoRoot, local);
       LocalProtoGeneration.publish(root, staging, generatedRoot, local, sources);
     } finally {
       rmSync(staging, { recursive: true, force: true });
@@ -289,6 +291,44 @@ const LocalProtoGeneration = Object.freeze({
       throw new Error(
         `spine-proto: application Proto generation failed: ${result.stderr || result.stdout}`,
       );
+  },
+
+  /**
+   * Reports explicit legacy Entity visibility in application-authored Proto.
+   *
+   * @param staging Staged Buf module.
+   * @param protoRoot The application's authored Proto directory.
+   * @param local Local Proto paths selected for generation.
+   */
+  warnLegacyVisibility(staging: string, protoRoot: string, local: readonly string[]): void {
+    const candidates = local.filter((proto) =>
+      readFileSync(join(staging, proto), "utf8").includes("visibility"),
+    );
+    if (candidates.length === 0) return;
+    const request = createRequire(import.meta.url);
+    const buf = request.resolve("@bufbuild/buf/bin/buf");
+    const result = spawnSync(
+      buf,
+      [
+        "build",
+        "--as-file-descriptor-set",
+        "-o",
+        "descriptor.bin",
+        ...candidates.flatMap((proto) => ["--path", proto]),
+      ],
+      { cwd: staging, encoding: "utf8" },
+    );
+    if (result.error !== undefined) throw result.error;
+    if (result.status !== 0)
+      throw new Error(
+        `spine-proto: application Proto validation failed: ${result.stderr || result.stdout}`,
+      );
+    for (const warning of LegacyVisibilityWarning.read(
+      readFileSync(join(staging, "descriptor.bin")),
+      protoRoot,
+      candidates,
+    ))
+      console.warn(warning);
   },
 
   /**

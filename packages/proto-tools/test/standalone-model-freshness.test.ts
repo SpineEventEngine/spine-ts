@@ -27,7 +27,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { ApplicationLocalProto } from "../src/generation/application-local-proto.js";
 import { ApplicationCatalog } from "../src/generation/application-catalog.js";
@@ -92,6 +92,114 @@ it("keeps published files intact on an unchanged standalone generation", () => {
   ApplicationLocalProto.generate(root);
 
   expect(statSync(manifest).mtimeMs).toBe(old.getTime());
+});
+
+it("reports legacy visibility on generation and an unchanged cache hit", () => {
+  const root = model();
+  const packagePath = join(root, "package.json");
+  writeFileSync(
+    packagePath,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(packagePath, "utf8")),
+      dependencies: {
+        "@spine-event-engine/proto": "2.0.0-snapshot.35",
+        "@spine-event-engine/core": "2.0.0-snapshot.35",
+      },
+    }),
+  );
+  const configPath = join(root, "spine-proto.json");
+  writeFileSync(
+    configPath,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(configPath, "utf8")),
+      dependencies: ["@spine-event-engine/proto"],
+    }),
+  );
+  mkdirSync(join(root, "node_modules/@spine-event-engine"), { recursive: true });
+  symlinkSync(
+    join(process.cwd(), "packages/proto"),
+    join(root, "node_modules/@spine-event-engine/proto"),
+  );
+  symlinkSync(
+    join(process.cwd(), "packages/core"),
+    join(root, "node_modules/@spine-event-engine/core"),
+  );
+  writeFileSync(
+    join(root, "proto/example.proto"),
+    [
+      'syntax = "proto3";',
+      "package example;",
+      'import "spine/options.proto";',
+      "// A model message.",
+      "message Example {",
+      "  option (entity).kind = AGGREGATE;",
+      "  option (entity).visibility = DEFAULT;",
+      "  string id = 1;",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    ApplicationLocalProto.generate(root);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("example.proto:7:3: Example"));
+    warning.mockClear();
+    ApplicationLocalProto.generate(root);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("example.proto:7:3: Example"));
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+it("reports legacy visibility during model-less application Proto generation", () => {
+  const root = model();
+  writeFileSync(
+    join(root, "spine-proto.json"),
+    JSON.stringify({
+      formatVersion: 1,
+      mode: "application",
+      packageName: "@example/fresh-model",
+      modelPackages: [],
+    }),
+  );
+  const packagePath = join(root, "package.json");
+  writeFileSync(
+    packagePath,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(packagePath, "utf8")),
+      dependencies: { "@spine-event-engine/proto": "2.0.0-snapshot.35" },
+    }),
+  );
+  mkdirSync(join(root, "node_modules/@spine-event-engine"), { recursive: true });
+  symlinkSync(
+    join(process.cwd(), "packages/proto"),
+    join(root, "node_modules/@spine-event-engine/proto"),
+  );
+  writeFileSync(
+    join(root, "proto/example.proto"),
+    [
+      'syntax = "proto3";',
+      "package example;",
+      'import "spine/options.proto";',
+      "// option (entity).visibility = FULL; is only a comment.",
+      "message Example {",
+      "  option (entity).kind = AGGREGATE;",
+      "  option (entity).visibility = FULL;",
+      "  string id = 1;",
+      "}",
+      "message Inline { option (entity).kind = PROJECTION; option (entity).visibility = DEFAULT; string id = 1; }",
+      "",
+    ].join("\n"),
+  );
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    ApplicationLocalProto.generate(root);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("example.proto:7:3: Example"));
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("example.proto:10:"));
+    expect(warning).toHaveBeenCalledTimes(2);
+  } finally {
+    warning.mockRestore();
+  }
 });
 
 it("keeps model generation warm across repeated mixed-package catalog builds", () => {

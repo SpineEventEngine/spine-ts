@@ -27,7 +27,7 @@ import { ApplicationGeneratedPaths } from "./application-generated-paths.js";
 import { SourceViewInputs } from "./source-view.js";
 
 const cacheName = "spine-proto-standalone";
-const cacheFormat = 1;
+const cacheFormat = 2;
 
 const handlerOutputNames = new Set([
   "spine-bootstrap.ts",
@@ -52,6 +52,9 @@ interface FreshnessRecord {
    * Checksum of the published model generation output.
    */
   readonly outputs: string;
+
+  /** Warnings produced by the successful descriptor build. */
+  readonly warnings: readonly string[];
 }
 
 /**
@@ -91,7 +94,9 @@ export class StandaloneModelFreshness {
       );
       const previous = record?.data;
       if (previous?.format !== cacheFormat || previous.inputs !== inputs) return false;
-      return previous.outputs === this.digest(this.outputs(), cache);
+      if (previous.outputs !== this.digest(this.outputs(), cache)) return false;
+      for (const warning of previous.warnings) console.warn(warning);
+      return true;
     } catch {
       return false;
     }
@@ -99,8 +104,10 @@ export class StandaloneModelFreshness {
 
   /**
    * Persists a checksum baseline after successful publication when inputs stayed stable.
+   *
+   * @param warnings Diagnostics emitted by the successful build.
    */
-  record(): void {
+  record(warnings: readonly string[]): void {
     try {
       const cache = this.cache();
       const inputs = this.digest(this.inputs(), cache);
@@ -108,7 +115,12 @@ export class StandaloneModelFreshness {
       const outputs = this.digest(this.outputs(), cache);
       const key = join(this.root, "package.json");
       const descriptor = cache.getFileDescriptor(key);
-      descriptor.meta.data = { format: cacheFormat, inputs, outputs } satisfies FreshnessRecord;
+      descriptor.meta.data = {
+        format: cacheFormat,
+        inputs,
+        outputs,
+        warnings,
+      } satisfies FreshnessRecord;
       cache.cache.setKey(key, descriptor.meta);
       mkdirSync(dirname(this.cachePath()), { recursive: true });
       cache.reconcile();
