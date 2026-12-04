@@ -6,7 +6,7 @@ The approved change replaces Entity visibility levels with the existing Proto op
 
 A handler's protected query and a typed subscriber can access an internal state in its serving Bounded Context. The public Stand, public read services, foreign handlers, and server-level App Query child reads cannot. Public Stand calls use their public entry point regardless of the caller. The protected query uses the Stand bound during handler invocation. Foreign typed state subscriptions fail at Application assembly. Public services use the existing unsupported-target statuses. Activation of a saved subscription with a newly internal target fails before acknowledgment. An authorized reader may cancel it.
 
-Keep System Events identifying an internal Entity local, including dispatch reports and nested state updates. Outward Agent history withholds such records before paging. Public domain Events keep their independent access rules.
+Keep System Events identifying an internal Entity local, including dispatch reports and nested state updates. Outward Agent history omits such records from each returned page and preserves the storage cursor. A page may be empty and still have a continuation. Public domain Events keep their independent access rules.
 
 ## Handler declarations
 

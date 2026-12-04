@@ -574,7 +574,7 @@ import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_
 /**
  * Reviews an order using the product name available when the order was placed.
  */
-class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
+export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
   /**
    * Records the product name from the public catalog in the review Event.
    *
@@ -592,6 +592,9 @@ class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
   }
 }
 ```
+
+If the catalog Projection has yet to save a row for that SKU, the query returns
+an empty list. The handler then emits `OrderReviewed` with an empty `skuName`.
 
 Asking for `Sku` in that handler rejects the read. A Process Manager registered
 in Catalog may use the same protected query API to read its local `Sku`.
