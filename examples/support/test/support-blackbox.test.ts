@@ -19,8 +19,8 @@ import { ActorContextSchema } from "@spine-event-engine/proto";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import { QueryIdSchema } from "@spine-event-engine/proto/client";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { AiTestBackend, BlackBox } from "@spine-event-engine/testing";
-import { describe, expect, it } from "vitest";
+import { AiTestBackend, BlackBox, type BlackBoxScope } from "@spine-event-engine/testing";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
   DraftSupportReplySchema,
@@ -53,7 +53,7 @@ function registry(backend: AiTestBackend): AiRegistry {
   }).register(backend.registration);
 }
 
-async function started(backend: AiTestBackend) {
+async function opened(backend: AiTestBackend) {
   const box = await BlackBox.from(SupportContext.create(registry(backend)), {
     storageFactory: new InMemoryStorageFactory(),
   });
@@ -66,6 +66,10 @@ async function started(backend: AiTestBackend) {
     }),
   );
   expect(opened.kind).toBe("ok");
+  return { box, scope };
+}
+
+async function postDraft(scope: BlackBoxScope) {
   const posted = await scope.post(
     DraftSupportReplySchema,
     create(DraftSupportReplySchema, {
@@ -75,7 +79,12 @@ async function started(backend: AiTestBackend) {
     }),
   );
   expect(posted.kind).toBe("ok");
-  return { box, scope };
+}
+
+async function started(backend: AiTestBackend) {
+  const fixture = await opened(backend);
+  await postDraft(fixture.scope);
+  return fixture;
 }
 
 function reviewQuery() {
@@ -363,25 +372,27 @@ describe("warehouse support draft through BlackBox", () => {
       .forModel(draftSupportReply)
       .respondWith(create(SupportReplySchema, { subject: " ", body: " " }))
       .respondWith(corrected);
-    const { box } = await started(backend);
-    try {
-      const suggested = await box.eventually(
-        () =>
-          box
-            .assertEvents()
-            .flatMap((event) =>
-              event.message === undefined
-                ? []
-                : [AnyPacker.tryUnpack(event.message, SupportReplySuggestedSchema)],
-            )
-            .filter((event) => event !== undefined),
-        (events) => events.length === 1,
-      );
-      expect(suggested[0]?.reply).toEqual(corrected);
-      expect(backend.requests()).toHaveLength(2);
-      backend.assertSatisfied();
-    } finally {
-      await box.close();
-    }
+    const { box, scope } = await opened(backend);
+    onTestFinished(() => box.close());
+    const subscription = await scope.createSubscription([SupportReplySuggestedSchema], {
+      kind: "event",
+    });
+    await subscription.activate();
+    await postDraft(scope);
+    const update = await subscription.updates[Symbol.asyncIterator]().next();
+    if (update.done) throw new Error("Support reply subscription ended before an Event arrived.");
+    expect(update.value.kind).toBe("update");
+    const suggested = box
+      .assertEvents()
+      .flatMap((event) =>
+        event.message === undefined
+          ? []
+          : [AnyPacker.tryUnpack(event.message, SupportReplySuggestedSchema)],
+      )
+      .filter((event) => event !== undefined);
+    expect(suggested).toHaveLength(1);
+    expect(suggested[0]?.reply).toEqual(corrected);
+    expect(backend.requests()).toHaveLength(2);
+    backend.assertSatisfied();
   });
 });
