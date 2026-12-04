@@ -49,7 +49,7 @@ export const LegacyVisibilityWarning: Readonly<{
         const advice = this.advice(file, messagePath);
         warnings.push(
           `${join(protoRoot, file.name)}:${line}:${column}: ${messageName}: ` +
-            `(entity).visibility is legacy and ignored. ${advice}`,
+            `(entity).visibility is unsupported and ignored. ${advice}`,
         );
       }
     }

@@ -294,7 +294,7 @@ const LocalProtoGeneration = Object.freeze({
   },
 
   /**
-   * Reports explicit legacy Entity visibility in application-authored Proto.
+   * Reads application-authored Proto descriptors and writes legacy visibility warnings.
    *
    * @param staging Staged Buf module.
    * @param protoRoot The application's authored Proto directory.

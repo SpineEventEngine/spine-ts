@@ -671,7 +671,7 @@ const protoGeneration = Object.freeze({
     if (!existsSync(descriptorPath)) return [];
     return LegacyVisibilityWarning.read(
       readFileSync(descriptorPath),
-      join(stage.packageRoot, stage.config.protoRoot),
+      join(stage.sourceView.packageRoot, stage.config.protoRoot),
       manifest.protoFiles,
     );
   },

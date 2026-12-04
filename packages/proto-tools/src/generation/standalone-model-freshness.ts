@@ -53,7 +53,9 @@ interface FreshnessRecord {
    */
   readonly outputs: string;
 
-  /** Warnings produced by the successful descriptor build. */
+  /**
+   * Warnings produced by the successful descriptor build.
+   */
   readonly warnings: readonly string[];
 }
 

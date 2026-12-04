@@ -31,8 +31,19 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ApplicationLocalProto } from "../src/generation/application-local-proto.js";
 import { ApplicationCatalog } from "../src/generation/application-catalog.js";
+import { ProtoGeneration } from "../src/generation/generator.js";
 
 const roots: string[] = [];
+const protoVersion = (
+  JSON.parse(readFileSync(join(process.cwd(), "packages/proto/package.json"), "utf8")) as {
+    version: string;
+  }
+).version;
+const coreVersion = (
+  JSON.parse(readFileSync(join(process.cwd(), "packages/core/package.json"), "utf8")) as {
+    version: string;
+  }
+).version;
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
@@ -102,8 +113,8 @@ it("reports legacy visibility on generation and an unchanged cache hit", () => {
     JSON.stringify({
       ...JSON.parse(readFileSync(packagePath, "utf8")),
       dependencies: {
-        "@spine-event-engine/proto": "2.0.0-snapshot.35",
-        "@spine-event-engine/core": "2.0.0-snapshot.35",
+        "@spine-event-engine/proto": protoVersion,
+        "@spine-event-engine/core": coreVersion,
       },
     }),
   );
@@ -146,6 +157,24 @@ it("reports legacy visibility on generation and an unchanged cache hit", () => {
     warning.mockClear();
     ApplicationLocalProto.generate(root);
     expect(warning).toHaveBeenCalledWith(expect.stringContaining("example.proto:7:3: Example"));
+    const staged = model();
+    for (const name of ["package.json", "spine-proto.json", "proto/example.proto"])
+      writeFileSync(join(staged, name), readFileSync(join(root, name)));
+    mkdirSync(join(staged, "node_modules/@spine-event-engine"), { recursive: true });
+    for (const name of ["proto", "core"])
+      symlinkSync(
+        join(process.cwd(), "packages", name),
+        join(staged, "node_modules/@spine-event-engine", name),
+      );
+    warning.mockClear();
+    ProtoGeneration.generate(staged, {
+      livePackageRoot: root,
+      runInterfacePhase: () => undefined,
+    });
+    expect(warning).toHaveBeenCalledWith(
+      expect.stringContaining(`${join(root, "proto/example.proto")}:7:3: Example`),
+    );
+    expect(warning).not.toHaveBeenCalledWith(expect.stringContaining(`${staged}/proto/`));
   } finally {
     warning.mockRestore();
   }
@@ -167,7 +196,7 @@ it("reports legacy visibility during model-less application Proto generation", (
     packagePath,
     JSON.stringify({
       ...JSON.parse(readFileSync(packagePath, "utf8")),
-      dependencies: { "@spine-event-engine/proto": "2.0.0-snapshot.35" },
+      dependencies: { "@spine-event-engine/proto": protoVersion },
     }),
   );
   mkdirSync(join(root, "node_modules/@spine-event-engine"), { recursive: true });

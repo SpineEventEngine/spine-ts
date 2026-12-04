@@ -21,3 +21,5 @@ High-risk task from official master `5fe41d61f`. The current scope includes focu
 ## Legacy visibility build warning
 
 Model generation reads Buf's descriptor source locations and reports each explicit `(entity).visibility` leaf in authored Proto, including `DEFAULT` and nested messages. The warning points to the exact file, line, and column and explains `(internal_type)` or `(internal_all)`. A successful standalone model cache record retains the warnings for unchanged builds. Application-local Proto generation uses the same descriptor reader for local sources. Comments and imports do not produce warnings. Focused proto-tools tests cover descriptor mapping, model generation and cache replay, and model-less application generation.
+
+Root staged generation maps diagnostics through the live authored-source view, so warnings name the maintained Proto path instead of a temporary `.generated-*` directory. The warning states that legacy visibility is unsupported and ignored. Fixture dependency pins follow the current workspace package versions.
