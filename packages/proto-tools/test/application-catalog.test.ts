@@ -759,6 +759,28 @@ describe("application descriptor catalog", () => {
     }
   });
 
+  it("rejects current invalid handlers before linking against generated metadata", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "spine-catalog-invalid-handler-")));
+    roots.push(root);
+    packageAt(root, "@example/app");
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/**/*.ts"] }));
+    writeFileSync(
+      join(root, "src/manager.ts"),
+      `
+        import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+        export class InvalidManager extends ProcessManager<string, unknown> {
+          @Subscribe onCreated(event: unknown): void { void event; }
+        }
+      `,
+    );
+    writeFileSync(join(root, "main.ts"), 'export const applicationName = "standalone";');
+    await expect(
+      ApplicationNodeBuild.build(root, [{ entry: "main.ts", outfile: "dist/server.js" }]),
+    ).rejects.toThrow(/InvalidManager\.onCreated/u);
+    expect(existsSync(join(root, "dist/server.js"))).toBe(false);
+  });
+
   it("rejects a linked nested local schema destination", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-local-link-"));
     roots.push(root);

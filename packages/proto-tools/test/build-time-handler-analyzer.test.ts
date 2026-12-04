@@ -39,8 +39,74 @@ function entityReceivers(analysis: ReturnType<typeof BuildHandlerAnalyzer.analyz
 }
 
 describe("build-time handler analyzer", () => {
-  it("retains ordinary Event receptors with the same input across Entity families", () => {
-    for (const entityBase of ["Aggregate", "ProcessManager", "Projection"]) {
+  it.each([
+    ["Aggregate", "@Subscribe", "UNSUPPORTED_SUBSCRIBE_HANDLER"],
+    ["ProcessManager", "@Subscribe", "UNSUPPORTED_SUBSCRIBE_HANDLER"],
+    ["Agent", "@Subscribe", "UNSUPPORTED_SUBSCRIBE_HANDLER"],
+    ["Projection", "@React", "UNSUPPORTED_REACT_HANDLER"],
+    ["Aggregate", "@Command", "UNSUPPORTED_COMMAND_HANDLER"],
+  ])("rejects %s declaring %s", (base, decorator, code) => {
+    const result = analyzeBuildHandlers(
+      standaloneContractProgram(
+        "src/unsupported.ts",
+        `
+          import { ${base}, React, Subscribe, Command } from "@spine-event-engine/server";
+          import { TaskSchema } from "../generated/task_pb.js";
+          import { type TaskCreated } from "../generated/events_pb.js";
+          export class Unsupported extends ${base}<string, typeof TaskSchema> {
+            ${decorator} onCreated(event: TaskCreated): undefined { void event; return undefined; }
+          }
+        `,
+      ),
+    );
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ code, className: "Unsupported", methodName: "onCreated" }),
+    ]);
+  });
+
+  it.each(["@React @Subscribe", "@Subscribe @React", "@React @React"])(
+    "rejects multiple primary decorators in %s order",
+    (decorators) => {
+      const result = analyzeBuildHandlers(
+        standaloneContractProgram(
+          "src/duplicate.ts",
+          `
+            import { ProcessManager, React, Subscribe } from "@spine-event-engine/server";
+            import { TaskSchema } from "../generated/task_pb.js";
+            import { type TaskCreated } from "../generated/events_pb.js";
+            export class Duplicate extends ProcessManager<string, typeof TaskSchema> {
+              ${decorators} onCreated(event: TaskCreated): undefined { void event; return undefined; }
+            }
+          `,
+        ),
+      );
+      expect(result.diagnostics).toEqual([
+        expect.objectContaining({ code: "MULTIPLE_HANDLER_DECORATORS", methodName: "onCreated" }),
+      ]);
+    },
+  );
+
+  it.each([
+    "function create() { class Local extends ProcessManager<string, typeof TaskSchema> { @Subscribe onCreated(event: TaskCreated): void { void event; } } return Local; }",
+    "const Local = class extends ProcessManager<string, typeof TaskSchema> { @Subscribe onCreated(event: TaskCreated): void { void event; } };",
+  ])("reports decorated receiver in unsupported placement", (declaration) => {
+    const result = analyzeBuildHandlers(
+      standaloneContractProgram(
+        "src/local.ts",
+        `
+          import { ProcessManager, React, Subscribe } from "@spine-event-engine/server";
+          import { TaskSchema } from "../generated/task_pb.js";
+          import { type TaskCreated } from "../generated/events_pb.js";
+          ${declaration}
+        `,
+      ),
+    );
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ code: "UNSUPPORTED_RECEIVER_PLACEMENT" }),
+    ]);
+  });
+  it("retains ordinary Event subscriptions with the same input on a Projection", () => {
+    for (const entityBase of ["Projection"]) {
       const stateSchema = entityBase === "Aggregate" ? "TaskSchema" : "TaskListSchema";
       const result = analyzeBuildHandlers(
         programWithSources(
@@ -348,7 +414,7 @@ describe("build-time handler analyzer", () => {
       "src/return-shapes.ts",
       {
         "src/return-shapes.ts": `
-        import { ProcessManager, Assign, React, Subscribe } from "@spine-event-engine/server";
+        import { ProcessManager, Projection, Assign, React, Subscribe } from "@spine-event-engine/server";
         import { TaskSchema } from "../generated/task_pb.js";
         import { type CreateTask } from "../generated/commands_pb.js";
         import { type TaskCreated, type TaskRenamed } from "../generated/events_pb.js";
@@ -372,6 +438,8 @@ describe("build-time handler analyzer", () => {
           @Assign missing(command: CreateTask): [TaskCreated | undefined] { throw Error(String(command)); }
           @Assign missingUnion(command: CreateTask): [TaskCreated?] | [TaskRenamed] { throw Error(String(command)); }
           @Assign missingAlias(command: CreateTask): MaybeTuple { throw Error(String(command)); }
+        }
+        export class ReturnSubscribers extends Projection<string, typeof TaskSchema> {
           @Subscribe parenthesized(event: TaskCreated): (void) { void event; }
           @Subscribe aliased(event: TaskCreated): Promise<VoidAlias> { void event; return Promise.resolve(); }
           @Subscribe genericVoid(event: TaskCreated): Identity<void> { void event; }
@@ -411,6 +479,8 @@ describe("build-time handler analyzer", () => {
       "optional",
       "union",
       "generic",
+    ]);
+    expect(entityReceivers(result)[1]?.handlers.map(({ methodName }) => methodName)).toEqual([
       "parenthesized",
       "aliased",
       "genericVoid",
@@ -423,7 +493,7 @@ describe("build-time handler analyzer", () => {
       "src/optional-reactions.ts",
       {
         "src/optional-reactions.ts": `
-        import { ProcessManager, Command, React, Subscribe } from "@spine-event-engine/server";
+        import { ProcessManager, Projection, Command, React, Subscribe } from "@spine-event-engine/server";
         import { TaskSchema } from "../generated/task_pb.js";
         import { type CreateTask, type RenameTask } from "../generated/commands_pb.js";
         import { type TaskCreated, type TaskRenamed } from "../generated/events_pb.js";
@@ -436,6 +506,8 @@ describe("build-time handler analyzer", () => {
           @React silentEvent(event: TaskCreated): undefined { throw Error(String(event)); }
           @Command transform(command: CreateTask): CreateTask | undefined { throw Error(String(command)); }
           @React invalidVoid(event: TaskCreated): void { void event; }
+        }
+        export class InvalidSubscriber extends Projection<string, typeof TaskSchema> {
           @Subscribe invalidSubscriber(event: TaskCreated): undefined { return undefined; }
         }
       `,
@@ -1065,7 +1137,7 @@ describe("build-time handler analyzer", () => {
       programWithSource(
         "src/invalid-declared-rejections.ts",
         `
-          import { Aggregate, Assign, Subscribe, Throws } from "@spine-event-engine/server";
+          import { Aggregate, Projection, Assign, Subscribe, Throws } from "@spine-event-engine/server";
           import { TaskAlreadyDone } from "../generated/rejections.js";
           import { TaskCreated } from "../generated/events.js";
           import { TaskSchema } from "../generated/task_pb.js";
@@ -1073,9 +1145,6 @@ describe("build-time handler analyzer", () => {
           import { type TaskCreated as TaskCreatedMessage } from "../generated/events_pb.js";
 
           export class InvalidDeclarations extends Aggregate<string, typeof TaskSchema> {
-            @Subscribe @Throws(TaskAlreadyDone)
-            misplaced(event: TaskCreatedMessage): void { void event; }
-
             @Assign @Throws()
             empty(command: CreateTask): TaskCreatedMessage { throw new Error(String(command)); }
 
@@ -1084,6 +1153,10 @@ describe("build-time handler analyzer", () => {
 
             @Assign @Throws(TaskCreated)
             wrongRole(command: CreateTask): TaskCreatedMessage { throw new Error(String(command)); }
+          }
+          export class InvalidSubscriberDeclaration extends Projection<string, typeof TaskSchema> {
+            @Subscribe @Throws(TaskAlreadyDone)
+            misplaced(event: TaskCreatedMessage): void { void event; }
           }
         `,
       ),
@@ -1103,7 +1176,7 @@ describe("build-time handler analyzer", () => {
       programWithSource(
         "src/context-contract.ts",
         `
-          import { Assign, Command, ProcessManager, Subscribe } from "@spine-event-engine/server";
+          import { Assign, Command, ProcessManager, Projection, Subscribe } from "@spine-event-engine/server";
           import { type CommandContext, type EventContext } from "@spine-event-engine/proto";
           import { TaskSchema } from "../generated/task_pb.js";
           import { type CreateTask, type RenameTask } from "../generated/commands_pb.js";
@@ -1116,6 +1189,8 @@ describe("build-time handler analyzer", () => {
             @Command substitute(command: CreateTask, context: CommandContext): RenameTask {
               throw new Error(String(command) + String(context));
             }
+          }
+          export class InvalidContextSubscriber extends Projection<string, typeof TaskSchema> {
             @Subscribe observe(event: TaskCreated, context: CommandContext): void { void event; void context; }
           }
         `,
@@ -1136,7 +1211,7 @@ describe("build-time handler analyzer", () => {
       programWithSource(
         "src/canonical-context.ts",
         `
-          import { Assign, Command, ProcessManager, Subscribe } from "@spine-event-engine/server";
+          import { Assign, Command, ProcessManager, Projection, Subscribe } from "@spine-event-engine/server";
           import { type CommandContext as CommandMetadata } from "@spine-event-engine/proto";
           import * as proto from "@spine-event-engine/proto";
           import { TaskSchema } from "../generated/task_pb.js";
@@ -1150,6 +1225,8 @@ describe("build-time handler analyzer", () => {
             @Command substitute(command: CreateTask, context: CommandMetadata): RenameTask {
               throw new Error(String(command) + String(context));
             }
+          }
+          export class CanonicalSubscriber extends Projection<string, typeof TaskSchema> {
             @Subscribe observe(event: TaskCreated, context: proto.EventContext): void { void event; void context; }
           }
         `,
@@ -1638,7 +1715,7 @@ describe("build-time handler analyzer", () => {
       programWithSource(
         "src/message-board-shape.ts",
         `
-          import { ProcessManager, Subscribe } from "@spine-event-engine/server";
+          import { ProcessManager, React, Subscribe } from "@spine-event-engine/server";
           import { TaskListSchema } from "../generated/task_list_pb.js";
           import { type TaskCreated } from "../generated/events_pb.js";
 
@@ -1648,15 +1725,14 @@ describe("build-time handler analyzer", () => {
             @Subscribe observe(): void {}
           }
           export class TaskProcessManager extends ProcessManager<string, typeof TaskListSchema> {
-            @Subscribe observe(event: TaskCreated): void { void event; }
+            @React observe(event: TaskCreated): undefined { void event; return undefined; }
           }
         `,
       ),
     );
 
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
-      "MISSING_ENTITY_STATE_SCHEMA",
-      "INVALID_PARAMETER_COUNT",
+      "UNSUPPORTED_RECEIVER_PLACEMENT",
     ]);
     expect(entityReceivers(result).map((entity) => entity.className)).toEqual([
       "TaskProcessManager",
@@ -1674,13 +1750,6 @@ describe("build-time handler analyzer", () => {
         stateSchema: schema("../generated/spine/examples/todo/tasks_pb.js", "TaskSchema"),
         handlers: [
           handlerRecord(
-            "event-subscription",
-            "observeCreated",
-            schema("../generated/spine/examples/todo/task_events_pb.js", "TaskCreatedSchema"),
-            [],
-            1,
-          ),
-          handlerRecord(
             "command-reaction",
             "renameAgain",
             schema("../generated/spine/examples/todo/task_events_pb.js", "TaskCreatedSchema"),
@@ -1695,6 +1764,20 @@ describe("build-time handler analyzer", () => {
               schema("../generated/spine/examples/todo/task_events_pb.js", "TaskRenamedSchema"),
               schema("../generated/spine/examples/todo/task_events_pb.js", "TaskCompletedSchema"),
             ],
+            1,
+          ),
+        ],
+      },
+      {
+        className: "TaskSubscriber",
+        sourceFile: "src/task.ts",
+        stateSchema: schema("../generated/spine/examples/todo/tasks_pb.js", "TaskSchema"),
+        handlers: [
+          handlerRecord(
+            "event-subscription",
+            "observeCreated",
+            schema("../generated/spine/examples/todo/task_events_pb.js", "TaskCreatedSchema"),
+            [],
             1,
           ),
           handlerRecord(
@@ -1830,6 +1913,7 @@ describe("build-time handler analyzer", () => {
       ["Command", "compensate", "RenameTask", "command-reaction", ["RenameTaskSchema"], 1],
     ] as const;
     const methods = roles
+      .slice(1)
       .map(
         ([decorator, methodName, returnType, , , parameterCount]) => `
           @${decorator}
@@ -1843,13 +1927,20 @@ describe("build-time handler analyzer", () => {
     const result = analyzeBuildHandlers(
       programWithSource(
         "src/rejection-consumers.ts",
-        handlerFixtureSource("ProcessManager", "TaskListSchema", methods, rejectionRoleImports),
+        `${handlerFixtureSource("ProcessManager", "TaskListSchema", methods, rejectionRoleImports)}
+          export class RejectionSubscriber extends Projection<string, typeof TaskListSchema> {
+            @Subscribe observe(rejection: TaskAlreadyDone, context: EventContext): void {
+              void rejection;
+              void context;
+            }
+          }
+        `,
       ),
     );
 
     expect(result.diagnostics).toEqual([]);
     expect(entityReceivers(result)[0]?.handlers).toEqual(
-      roles.map(([, methodName, , kind, returnedSchemas, parameterCount]) =>
+      roles.slice(1).map(([, methodName, , kind, returnedSchemas, parameterCount]) =>
         handlerRecord(
           kind,
           methodName,
@@ -1864,14 +1955,19 @@ describe("build-time handler analyzer", () => {
         ),
       ),
     );
+    expect(entityReceivers(result)[1]?.handlers).toEqual([
+      handlerRecord(
+        "event-subscription",
+        "observe",
+        schema("../generated/rejections_pb.js", "TaskAlreadyDoneSchema"),
+        [],
+        2,
+      ),
+    ]);
   });
 
   it("records Where declarations for all Event-consuming handler kinds", () => {
     const methods = `
-      @Subscribe
-      @Where({ eventField: "board", equals: "announcements" })
-      observe(event: TaskCreated): void { void event; }
-
       @Where({ eventField: "board", equals: "archive" })
       @React
       react(event: TaskCreated): TaskCreated { return event; }
@@ -1883,7 +1979,7 @@ describe("build-time handler analyzer", () => {
     const result = analyzeBuildHandlers(
       programWithSource(
         "src/where-handlers.ts",
-        handlerFixtureSource(
+        `${handlerFixtureSource(
           "ProcessManager",
           "TaskListSchema",
           methods,
@@ -1891,7 +1987,13 @@ describe("build-time handler analyzer", () => {
             import { type RenameTask } from "../generated/commands_pb.js";
             import { type TaskCreated } from "../generated/events_pb.js";
           `,
-        ),
+        )}
+          export class WhereSubscriber extends Projection<string, typeof TaskListSchema> {
+            @Subscribe
+            @Where({ eventField: "board", equals: "announcements" })
+            observe(event: TaskCreated): void { void event; }
+          }
+        `,
       ),
     );
 
@@ -1902,12 +2004,13 @@ describe("build-time handler analyzer", () => {
         where: input.where,
       })),
     ).toEqual([
-      {
-        kind: "event-subscription",
-        where: { eventField: "board", equals: "announcements" },
-      },
       { kind: "event-reaction", where: { eventField: "board", equals: "archive" } },
       { kind: "command-reaction", where: { eventField: "board", equals: "commands" } },
+    ]);
+    expect(
+      entityReceivers(result)[1]?.handlers.map(({ kind, input }) => ({ kind, where: input.where })),
+    ).toEqual([
+      { kind: "event-subscription", where: { eventField: "board", equals: "announcements" } },
     ]);
   });
 
@@ -1957,6 +2060,11 @@ describe("build-time handler analyzer", () => {
       @Where({ eventField: "board", equals: "one" })
       undecorated(event: TaskCreated): void { void event; }
     `;
+    const assignmentStart = methods.indexOf(
+      '      @Where({ eventField: "board", equals: "one" })\n      @Assign',
+    );
+    const subscriberMethods = methods.slice(0, assignmentStart);
+    const managerMethods = methods.slice(assignmentStart);
     const result = analyzeBuildHandlers(
       programWithSource(
         "src/invalid-where.ts",
@@ -1965,12 +2073,15 @@ describe("build-time handler analyzer", () => {
           ${handlerFixtureSource(
             "ProcessManager",
             "TaskListSchema",
-            methods,
+            managerMethods,
             `
               import { type CreateTask, type RenameTask } from "../generated/commands_pb.js";
               import { type TaskCreated } from "../generated/events_pb.js";
             `,
           )}
+          export class InvalidWhereSubscriber extends Projection<string, typeof TaskListSchema> {
+            ${subscriberMethods}
+          }
         `,
       ),
     );
@@ -1978,6 +2089,9 @@ describe("build-time handler analyzer", () => {
     expect(entityReceivers(result)).toEqual([]);
     expect(result.diagnostics.map(({ code, methodName }) => [code, methodName])).toEqual(
       [
+        "assignment",
+        "commandInput",
+        "undecorated",
         "variable",
         "spread",
         "computed",
@@ -1986,9 +2100,6 @@ describe("build-time handler analyzer", () => {
         "unknown",
         "nonString",
         "multiple",
-        "assignment",
-        "commandInput",
-        "undecorated",
       ].map((methodName) => ["INVALID_WHERE", methodName]),
     );
   });
@@ -2335,7 +2446,7 @@ describe("build-time handler analyzer", () => {
     expect(result.diagnostics).toEqual([]);
     expect(entityReceivers(result)).toEqual([
       {
-        className: "TaskProjection",
+        className: "TaskProcessManager",
         sourceFile: "src/reaction.ts",
         stateSchema: schema("../generated/task_list_pb.js", "TaskListSchema"),
         handlers: [
@@ -2577,14 +2688,14 @@ describe("build-time handler analyzer", () => {
 
     expect(entityReceivers(result)).toEqual([]);
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
-      "MISSING_ENTITY_STATE_SCHEMA",
+      "UNSUPPORTED_RECEIVER_PLACEMENT",
       "SCHEMA_BEARING_DECORATOR",
       "INVALID_HANDLER_VISIBILITY",
       "MISSING_SIGNAL_TYPE",
       "INVALID_PARAMETER_COUNT",
-      "INVALID_SUBSCRIBE_RETURN",
       "FRAMEWORK_ENVELOPE_RETURN",
       "MISSING_EMITTED_SCHEMAS",
+      "INVALID_SUBSCRIBE_RETURN",
     ]);
     expect(result.diagnostics.map((diagnostic) => diagnostic.methodName)).toEqual([
       "create",
@@ -2592,9 +2703,9 @@ describe("build-time handler analyzer", () => {
       "hidden",
       "missingSignal",
       "tooMany",
-      "badSubscribe",
       "envelope",
       "silentCommand",
+      "badSubscribe",
     ]);
   });
 
@@ -3186,7 +3297,7 @@ function fileDescriptor(
 }
 
 const validTaskSource = `
-  import { Command, ProcessManager, Subscribe } from "@spine-event-engine/server";
+  import { Command, ProcessManager, Projection, Subscribe } from "@spine-event-engine/server";
   import { type EventContext } from "@spine-event-engine/proto";
   import * as server from "@spine-event-engine/server";
   import { TaskSchema } from "../generated/spine/examples/todo/tasks_pb.js";
@@ -3194,11 +3305,6 @@ const validTaskSource = `
   import * as events from "../generated/spine/examples/todo/task_events_pb.js";
 
   export class TaskProcessManager extends ProcessManager<string, typeof TaskSchema> {
-    @Subscribe
-    async observeCreated(event: events.TaskCreated): Promise<void> {
-      void event;
-    }
-
     @Command
     renameAgain(event: events.TaskCreated, context: EventContext): Promise<Array<RenameTask>> {
       throw new Error(String(event) + String(context));
@@ -3207,6 +3313,14 @@ const validTaskSource = `
     @server.React
     reactToCreated(event: events.TaskCreated): Promise<readonly [events.TaskRenamed, events.TaskCompleted]> {
       throw new Error(String(event));
+    }
+
+  }
+
+  export class TaskSubscriber extends Projection<string, typeof TaskSchema> {
+    @Subscribe
+    async observeCreated(event: events.TaskCreated): Promise<void> {
+      void event;
     }
 
     @Subscribe
@@ -3303,7 +3417,7 @@ const mixedDescriptorSource = `
 `;
 
 const forgedDescriptorSource = `
-  import { Aggregate, Assign, Subscribe } from "@spine-event-engine/server";
+  import { Aggregate, Projection, Assign, Subscribe } from "@spine-event-engine/server";
   import { TaskSchema } from "../generated/task_pb.js";
   import { type CreateTask } from "../generated/commands_pb.js";
   import { type TaskCreated } from "../generated/events_pb.js";
@@ -3314,6 +3428,8 @@ const forgedDescriptorSource = `
       throw new Error(String(command));
     }
 
+  }
+  export class ForgedDescriptorSubscriber extends Projection<string, typeof TaskSchema> {
     @Subscribe
     forgedEvent(event: TaskCreated): void {
       void event;
@@ -3608,11 +3724,11 @@ const malformedSource = `
 `;
 
 const noEmissionSource = `
-  import { Projection, React } from "@spine-event-engine/server";
+  import { ProcessManager, React } from "@spine-event-engine/server";
   import { TaskListSchema } from "../generated/task_list_pb.js";
   import { type TaskCreated } from "../generated/events_pb.js";
 
-  export class TaskProjection extends Projection<string, typeof TaskListSchema> {
+  export class TaskProcessManager extends ProcessManager<string, typeof TaskListSchema> {
     @React
     observe(event: TaskCreated): undefined {
       void event;
@@ -3641,11 +3757,11 @@ const voidEmissionSource = `
 `;
 
 const emptyTupleReactSource = `
-  import { Projection, React } from "@spine-event-engine/server";
+  import { ProcessManager, React } from "@spine-event-engine/server";
   import { TaskListSchema } from "../generated/task_list_pb.js";
   import { type TaskCreated } from "../generated/events_pb.js";
 
-  export class TaskProjection extends Projection<string, typeof TaskListSchema> {
+  export class TaskProcessManager extends ProcessManager<string, typeof TaskListSchema> {
     @React
     observe(event: TaskCreated): [] {
       void event;
@@ -3669,7 +3785,7 @@ const stringNameSource = `
 `;
 
 const invalidSource = `
-  import { Assign, Command, ProcessManager, Subscribe } from "@spine-event-engine/server";
+  import { Assign, Command, ProcessManager, Projection, Subscribe } from "@spine-event-engine/server";
   import { type Event } from "@spine-event-engine/proto";
   import { TaskSchema } from "../generated/task_pb.js";
   import { CreateTaskSchema, type CreateTask } from "../generated/commands_pb.js";
@@ -3703,11 +3819,6 @@ const invalidSource = `
       throw new Error(String(command) + String(context) + String(extra));
     }
 
-    @Subscribe
-    badSubscribe(event: TaskCreated): TaskCreated {
-      throw new Error(String(event));
-    }
-
     @Assign
     envelope(command: CreateTask): Event {
       throw new Error(String(command));
@@ -3716,6 +3827,12 @@ const invalidSource = `
     @Command
     silentCommand(command: CreateTask): void {
       void command;
+    }
+  }
+  export class BadSubscriber extends Projection<string, typeof TaskSchema> {
+    @Subscribe
+    badSubscribe(event: TaskCreated): TaskCreated {
+      throw new Error(String(event));
     }
   }
 `;

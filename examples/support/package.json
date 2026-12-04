@@ -7,7 +7,7 @@
   "scripts": {
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b"
+    "prepack": "pnpm exec spine-proto handlers && pnpm clean:generated-dist && tsc -b"
   },
   "exports": {
     "./spine": {

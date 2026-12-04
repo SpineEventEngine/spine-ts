@@ -306,11 +306,14 @@ export type BuildHandlerDiagnosticCode =
   | "MISSING_ENTITY_STATE_SCHEMA"
   | "MISSING_RETURN_TYPE"
   | "MISSING_SIGNAL_TYPE"
+  | "MULTIPLE_HANDLER_DECORATORS"
   | "NON_EXPORTED_RECEIVER_CLASS"
   | "SCHEMA_BEARING_DECORATOR"
   | "TYPESCRIPT_SYNTAX_ERROR"
   | "UNSUPPORTED_ASSIGN_HANDLER"
   | "UNSUPPORTED_COMMAND_HANDLER"
+  | "UNSUPPORTED_REACT_HANDLER"
+  | "UNSUPPORTED_RECEIVER_PLACEMENT"
   | "UNSUPPORTED_SUBSCRIBE_HANDLER"
   | "UNSUPPORTED_RETURN_TYPE";
 
@@ -614,7 +617,7 @@ const HandlerSources = Object.freeze({
   },
 
   /**
-   * Collects supported receiver classes declared in one source file.
+   * Collects module-level receivers and reports decorated local class forms.
    *
    * @param scope The current source, imports, program, and diagnostic collection.
    * @returns The receiver records found in the source file.
@@ -636,6 +639,24 @@ const HandlerSources = Object.freeze({
         receivers.push(receiver);
       }
     }
+
+    const visit = (node: ts.Node): void => {
+      if (
+        (ts.isClassDeclaration(node) || ts.isClassExpression(node)) &&
+        !scope.source.statements.includes(node as ts.Statement) &&
+        HandlerSources.hasDecoratedMethod(node, scope.imports)
+      ) {
+        HandlerTypes.pushDiagnostic(
+          scope,
+          "UNSUPPORTED_RECEIVER_PLACEMENT",
+          node.name ?? node,
+          "Decorated receiver must be a named, exported class at module level.",
+          node.name?.text ?? "LocalReceiver",
+        );
+      }
+      ts.forEachChild(node, visit);
+    };
+    ts.forEachChild(scope.source, visit);
 
     return receivers;
   },
@@ -761,10 +782,22 @@ const HandlerSources = Object.freeze({
     scope: AnalyzerScope,
   ): BuildHandlerRecord | undefined {
     const decorators = HandlerSources.methodDecorators(node, scope.imports);
-    const handler = decorators.find(HandlerSources.isHandlerUse);
+    const handlers = decorators.filter(HandlerSources.isHandlerUse);
+    const handler = handlers[0];
     const whereUses = decorators.filter((decorator) => decorator.name === "Where");
     const throwsUses = decorators.filter((decorator) => decorator.name === "Throws");
     const method = HandlerTypes.methodName(node);
+    if (handlers.length > 1) {
+      HandlerTypes.pushDiagnostic(
+        scope,
+        "MULTIPLE_HANDLER_DECORATORS",
+        handlers[1]?.node ?? node,
+        "A method must declare exactly one primary handler decorator.",
+        className,
+        method,
+      );
+      return undefined;
+    }
     const use = {
       node,
       handler,
@@ -1177,6 +1210,15 @@ const HandlerSources = Object.freeze({
     readonly className: string;
     readonly method: string | undefined;
   }): boolean {
+    if (input.receiverKind === undefined)
+      return HandlerSources.unsupported(
+        input.scope,
+        "UNSUPPORTED_RECEIVER_PLACEMENT",
+        input.handler.node,
+        `Class does not support @${input.handler.name}.`,
+        input.className,
+        input.method,
+      );
     return (
       HandlerSources.validEntityHandlerKind(input) &&
       HandlerSources.validStandaloneHandlerKind(input)
@@ -1197,17 +1239,28 @@ const HandlerSources = Object.freeze({
     readonly method: string | undefined;
   }): boolean {
     const { entityBase, handler } = input;
-    if (entityBase === "Agent" && handler.name === "Subscribe")
+    if (
+      (entityBase === "Agent" || entityBase === "Aggregate" || entityBase === "ProcessManager") &&
+      handler.name === "Subscribe"
+    )
       return HandlerSources.unsupportedEntity(
         input,
         "UNSUPPORTED_SUBSCRIBE_HANDLER",
-        "Agent handlers cannot use @Subscribe.",
+        entityBase === "ProcessManager"
+          ? "Process Manager does not support @Subscribe. Use @React for an Event; a state-only reaction declares and returns undefined."
+          : `${entityBase} does not support @Subscribe.`,
+      );
+    if (entityBase === "Projection" && handler.name === "React")
+      return HandlerSources.unsupportedEntity(
+        input,
+        "UNSUPPORTED_REACT_HANDLER",
+        "Projection does not support @React.",
       );
     if (entityBase === "Projection" && handler.name === "Assign")
       return HandlerSources.unsupportedEntity(
         input,
         "UNSUPPORTED_ASSIGN_HANDLER",
-        "Projection handlers cannot use @Assign.",
+        "Projection does not support @Assign.",
       );
     return (
       (entityBase !== "Aggregate" && entityBase !== "Projection") ||
@@ -1215,7 +1268,7 @@ const HandlerSources = Object.freeze({
       HandlerSources.unsupportedEntity(
         input,
         "UNSUPPORTED_COMMAND_HANDLER",
-        "Only Process Managers support @Command handlers.",
+        `${entityBase} does not support @Command.`,
       )
     );
   },
@@ -1486,7 +1539,7 @@ const HandlerSources = Object.freeze({
    * @param node The syntax node being inspected.
    * @returns Whether the class has a recognized decorated method.
    */
-  hasDecoratedMethod(node: ts.ClassDeclaration, imports: ImportState): boolean {
+  hasDecoratedMethod(node: ts.ClassLikeDeclaration, imports: ImportState): boolean {
     return node.members.some(
       (member) =>
         ts.isMethodDeclaration(member) &&

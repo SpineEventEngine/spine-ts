@@ -39,6 +39,10 @@ application and its installed dependencies. The emitted Node file binds Core's
 registry import is needed. A package with raw local Proto declares
 `@bufbuild/protobuf` as a runtime dependency.
 
+When the package has a `tsconfig.json`, the build checks its current handler
+declarations before linking. An invalid declaration fails the build even if
+the generated registry is from an earlier successful build.
+
 The command also emits `dist/generated/application-proto.js` for direct Node
 imports. It compiles local generated schemas into the same shared module graph,
 so importing a local schema and looking up that file in the catalog returns the

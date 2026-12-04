@@ -917,6 +917,35 @@ handler, `update(mutator)` changes the active draft and returns the draft;
 `tryUpdate(mutator)` validates a scratch draft and returns violations without
 applying an invalid change. Entity lifecycle and version changes are committed
 only after the transaction accepts.
+
+A method declares one primary handler decorator. The generated registry rejects
+two primary decorators, including two copies of the same decorator. `@Where`
+and `@Throws` modify a handler and do not count as primary decorators. The
+receiver determines which handler kind can run:
+
+| Receiver                 | Supported decorators            |
+| ------------------------ | ------------------------------- |
+| Aggregate                | `@Assign`, `@React`             |
+| Process Manager or Agent | `@Assign`, `@React`, `@Command` |
+| Projection               | `@Subscribe`                    |
+| Standalone assignee      | `@Assign`                       |
+| Standalone commander     | `@Command`                      |
+| Standalone reactor       | `@React`                        |
+| Standalone subscriber    | `@Subscribe`                    |
+
+Classes outside these receiver families cannot declare these handlers. A
+decorated receiver must be a named, exported class at module level so the
+generated registry can import it. `spine-proto handlers` reports invalid
+declarations at their source locations. A package build should run that command
+before compiling. `spine-proto build <entry> <outfile>` also checks current
+handler declarations when the package has a `tsconfig.json`, even if generated
+metadata from an earlier build remains on disk.
+
+After the receiver check, `@Assign` accepts a Command, `@React` accepts an
+Event or declared rejection, `@Command` accepts a Command, Event, or declared
+rejection, and `@Subscribe` accepts an Event, declared rejection, or Entity
+state. Other input messages and primitive values fail handler generation.
+
 Every Entity exposes the generated Spine `Version` message, starting at number
 zero. A dispatch that produces Events or changes state or lifecycle advances it
 once; no-op and rejected dispatches do not. Repositories restore and persist the

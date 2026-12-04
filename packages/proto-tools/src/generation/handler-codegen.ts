@@ -140,6 +140,20 @@ export function generateHandlerRegistry(
   HandlerFiles.writePair(appRoot, files, operations);
 }
 
+/**
+ * Validates current handler declarations without replacing generated metadata.
+ *
+ * @param applicationRoot Application package with a TypeScript project.
+ * @returns Nothing after validation succeeds.
+ */
+export function validateHandlerDeclarations(applicationRoot: string): void {
+  const appRoot = HandlerFiles.directory(resolve(applicationRoot), "Application root");
+  const project = HandlerFiles.file(appRoot, join(appRoot, "tsconfig.json"), "Project");
+  const { program, sources } = HandlerFiles.program(appRoot, project);
+  const diagnostics = BuildHandlerAnalyzer.analyze(program, sources).diagnostics;
+  if (diagnostics.length > 0) throw new Error(HandlerFiles.diagnostics(diagnostics));
+}
+
 const HandlerFiles = Object.freeze({
   /**
    * Renders passive imports against the application's direct package edges.
@@ -210,8 +224,9 @@ const HandlerFiles = Object.freeze({
     if (parsed.fileNames.length > maxCompilerRoots)
       throw new Error(`Handler source count exceeds ${String(maxCompilerRoots)}.`);
     const roots = parsed.fileNames
-      .filter((file) => file !== join(appRoot, "generated/spine-dependencies.d.ts"))
+      .filter((file) => !/\.d\.(?:ts|mts|cts)$/u.test(file))
       .map((file) => HandlerFiles.typeScriptFile(appRoot, file));
+    if (roots.length === 0) throw new Error("Handler source must be a TypeScript file.");
     const program = ts.createProgram({
       rootNames: roots,
       options: parsed.options,
@@ -346,13 +361,19 @@ const HandlerFiles = Object.freeze({
       readonly column: number;
       readonly code: string;
       readonly message: string;
+      readonly className?: string;
+      readonly methodName?: string;
     }[],
   ): string {
     return diagnostics
       .map((diagnostic) => {
         const location =
           `${diagnostic.sourceFile}:${String(diagnostic.line)}:` + String(diagnostic.column);
-        return `${location} ${diagnostic.code} ${diagnostic.message}`;
+        const declaration =
+          diagnostic.className === undefined
+            ? ""
+            : ` ${diagnostic.className}${diagnostic.methodName === undefined ? "" : `.${diagnostic.methodName}`}`;
+        return `${location}${declaration} ${diagnostic.code} ${diagnostic.message}`;
       })
       .join("\n");
   },
@@ -393,7 +414,7 @@ const HandlerFiles = Object.freeze({
    * @returns Validated TypeScript source path.
    */
   typeScriptFile(root: string, value: string): string {
-    if (!value.endsWith(".ts") || value.endsWith(".d.ts"))
+    if (!/\.(?:ts|tsx|mts|cts)$/u.test(value) || /\.d\.(?:ts|mts|cts)$/u.test(value))
       throw new Error(`Handler source must be a TypeScript file: ${value}`);
     return HandlerFiles.file(root, value, "Handler source");
   },

@@ -11,7 +11,7 @@
     "test:datastore": "pnpm -C ../.. typecheck:build && pnpm exec vitest --root ../.. --config vitest.infrastructure.config.ts run examples/orders/test/datastore-live.test.ts",
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/orders"
+    "prepack": "pnpm exec spine-proto handlers && pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/orders"
   },
   "exports": {
     "./spine": {

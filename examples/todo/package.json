@@ -13,7 +13,7 @@
     "smoke": "node scripts/smoke.mjs",
     "proto:generate": "spine-proto generate",
     "clean:generated-dist": "node scripts/clean-generated-dist.mjs",
-    "prepack": "pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/todo"
+    "prepack": "pnpm exec spine-proto handlers && pnpm clean:generated-dist && tsc -b && node ../../scripts/link-node-applications.mjs examples/todo"
   },
   "exports": {
     "./spine": {

@@ -149,6 +149,11 @@ command. To run `compose`, specify its output path in `registryOutput`.
 
 `handlers` must run after a decorated handler or its generated command, event,
 or state types change. Compile the generated registry with the application.
+Run `spine-proto handlers` before compiling a package that declares handlers;
+this rejects unsupported receiver and decorator combinations at the source
+declaration, even when an older generated registry exists. The `spine-proto
+build <entry> <outfile>` command validates current handler declarations when
+the package has a `tsconfig.json`.
 It also inspects declared runtime dependencies transitively. A participating
 package publishes its passive generated metadata through a `./spine` export
 with JavaScript and declaration targets; build dependency packages before

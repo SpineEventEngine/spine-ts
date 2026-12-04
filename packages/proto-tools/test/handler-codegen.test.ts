@@ -346,6 +346,21 @@ describe("handler codegen", () => {
     }).not.toThrow();
   });
 
+  it("accepts module TypeScript roots alongside handler sources", () => {
+    const app = application({ include: ["src/**/*.ts", "scripts/**/*.mts"] });
+    mkdirSync(join(app, "scripts"));
+    writeFileSync(join(app, "scripts/load.mts"), "export const load = true;\n");
+
+    expect(() => generateHandlerRegistry({ appRoot: app })).not.toThrow();
+  });
+
+  it("ignores declaration roots when application sources are present", () => {
+    const app = application();
+    writeFileSync(join(app, "src/style.d.ts"), 'declare module "*.css";\n');
+
+    expect(() => generateHandlerRegistry({ appRoot: app })).not.toThrow();
+  });
+
   it("rejects declaration roots and handler-analysis diagnostics", () => {
     const declarations = application({ files: ["src/types.d.ts"], include: undefined });
     writeFileSync(join(declarations, "src/types.d.ts"), "declare const value: string;\n");
