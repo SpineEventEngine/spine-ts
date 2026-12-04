@@ -36,14 +36,27 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { CreateProjectSchema } from "../generated/spine/examples/projects/commands_pb.js";
+import {
+  CreateProjectSchema,
+  EnrollPersonSchema,
+} from "../generated/spine/examples/projects/commands_pb.js";
 import { ProjectSummarySchema } from "../generated/spine/examples/projects/read_models_pb.js";
 import { CreateTaskSchema } from "../generated/spine/examples/projects/commands_pb.js";
 import {
+  AuditManagerSchema,
+  CleanupManagerSchema,
+  DueDateManagerSchema,
+  NotificationManagerSchema,
+  ProjectLifecycleManagerSchema,
+  StatusManagerSchema,
+  SubscriptionFanoutManagerSchema,
   TaskAssignmentSchema,
+  TaskDependencyManagerSchema,
   TaskListSchema,
+  WorkloadManagerSchema,
 } from "../generated/spine/examples/projects/read_models_pb.js";
 import { TaskSchema } from "../generated/spine/examples/projects/entities_pb.js";
+import { serverEnvironmentAccess } from "../../../packages/server/dist/server/server-environment.js";
 
 const metadata = new SignalMetadata();
 
@@ -268,6 +281,67 @@ describe("project-management load example", () => {
       expect(
         repositories.filter((repository) => repository.entityFamily === "process-manager"),
       ).toHaveLength(10);
+    } finally {
+      await application.close();
+    }
+  });
+
+  it("reacts to real Events in all nine fixed-topology Process Managers", async () => {
+    const { createProjectManagementContext } = await import("../dist/src/index.js");
+    const environment = ServerEnvironment.newBuilder().build();
+    const application = await Application.newBuilder()
+      .setServerEnvironment(environment)
+      .add(createProjectManagementContext())
+      .build();
+    const context = application.contexts()[0];
+    if (context === undefined) throw new Error("Expected a Bounded Context in the Application.");
+    const actorContext = metadata.actorContext({
+      actor: create(UserIdSchema, { value: "process-manager-user" }),
+    });
+    const projectId = "process-project";
+    const taskId = "process-task";
+    const personId = "process-person";
+    const cases = [
+      { schema: NotificationManagerSchema, id: projectId },
+      { schema: ProjectLifecycleManagerSchema, id: projectId },
+      { schema: AuditManagerSchema, id: projectId },
+      { schema: SubscriptionFanoutManagerSchema, id: projectId },
+      { schema: DueDateManagerSchema, id: taskId },
+      { schema: StatusManagerSchema, id: taskId },
+      { schema: WorkloadManagerSchema, id: taskId },
+      { schema: TaskDependencyManagerSchema, id: taskId },
+      { schema: CleanupManagerSchema, id: personId },
+    ] as const;
+    try {
+      await context.commandBus().post(
+        SignalEnvelopes.command({
+          context: metadata.commandContext({ actorContext }),
+          schema: CreateProjectSchema,
+          message: create(CreateProjectSchema, { id: projectId, name: "Process project" }),
+        }),
+      );
+      await context.commandBus().post(
+        SignalEnvelopes.command({
+          context: metadata.commandContext({ actorContext }),
+          schema: CreateTaskSchema,
+          message: create(CreateTaskSchema, { id: taskId, projectId }),
+        }),
+      );
+      await context.commandBus().post(
+        SignalEnvelopes.command({
+          context: metadata.commandContext({ actorContext }),
+          schema: EnrollPersonSchema,
+          message: create(EnrollPersonSchema, { id: personId, displayName: "Process person" }),
+        }),
+      );
+      await serverEnvironmentAccess.whenDeliveryIdle(environment);
+      for (const { schema, id } of cases) {
+        const persisted = await context.stand().readVersioned(schema, id);
+        expect(persisted, schema.typeName).toMatchObject({
+          state: { id, updates: 1 },
+          version: { number: 1 },
+        });
+      }
     } finally {
       await application.close();
     }
