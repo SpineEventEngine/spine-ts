@@ -10,10 +10,10 @@ index 4a485677d293d846ea4f5dade134d166da200f16..dc1564dd080dae696bf199a00ac73837
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/commonjs/index.js b/dist/commonjs/index.js
-index 26fb55444006d665e6f26c96d7604635405107ce..9215fa844a9236ea699855aca8bec51d07a0a751 100644
+index 8e1a2b994958305e1a04d9809496e5fabc178507..cdecadb565340de6b65ef62164e542f59d021b26 100644
 --- a/dist/commonjs/index.js
 +++ b/dist/commonjs/index.js
-@@ -1850,4 +1850,7 @@ Object.defineProperty(exports, "unescape", { enumerable: true, get: function ()
+@@ -1879,4 +1879,7 @@ Object.defineProperty(exports, "unescape", { enumerable: true, get: function ()
  exports.minimatch.Minimatch = Minimatch;
  exports.minimatch.escape = escape_js_1.escape;
  exports.minimatch.unescape = unescape_js_1.unescape;
@@ -34,10 +34,10 @@ index 4a485677d293d846ea4f5dade134d166da200f16..dc1564dd080dae696bf199a00ac73837
  //# sourceMappingURL=index.d.ts.map
 \ No newline at end of file
 diff --git a/dist/esm/index.js b/dist/esm/index.js
-index 805b688d43f0cae527cb1101b77bcb5c37378db0..5fbc8255964c04221853aa83bb6bcd2ef6bcbc8e 100644
+index f764d4497df46cf0473ff54140cb1a8be889ae81..5d1c83d293896ab876fe4f92099c1d222775bafa 100644
 --- a/dist/esm/index.js
 +++ b/dist/esm/index.js
-@@ -1839,4 +1839,5 @@ export { unescape } from './unescape.js';
+@@ -1868,4 +1868,5 @@ export { unescape } from './unescape.js';
  minimatch.Minimatch = Minimatch;
  minimatch.escape = escape;
  minimatch.unescape = unescape;
