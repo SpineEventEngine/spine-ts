@@ -172,6 +172,16 @@ that needs that guarantee must reject a handle that does not declare it.
 
 ## Query behavior
 
+Native Entity reads use `candidateLimit: null` in the normalized storage plan.
+This lets the provider examine as many rows as the query needs. The query’s
+optional `limit` determines how many matching rows it requests. A provider can
+fetch multiple pages to satisfy one read. `queryPlanEntries(plan, signal?)`
+accepts a signal with `throwIfAborted()`. Datastore checks it between pages.
+The SQL adapters allow an in-flight statement to finish. They check cancellation
+before decoding its results.
+Repository reads use `exhaustive: true`
+when the shared evaluator must determine the complete result and its order.
+
 Record queries validate positive limits, non-negative offsets, and
 continuations that match the requested sort fields. Query plans are normalized
 and checked against adapter capabilities. If a provider returns more candidates
@@ -179,7 +189,7 @@ than a plan's explicit query budget, or the exported
 `defaultQueryCandidateLimit` of 10,000 when it is omitted,
 `QueryCandidateLimitError` is thrown before
 local materialization can return a partial semantic result.
-An explicit query budget must be a positive safe integer no greater
+A finite row budget must be a positive safe integer no greater
 than 10,000.
 
 An accepted query budget is distinct from the one-row raw-provider

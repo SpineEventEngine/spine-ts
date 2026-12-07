@@ -100,8 +100,8 @@ requests, arbitrary Aggregate/system/App Query targets, forged actors, and
 foreign handles. Native service calls require the configured reader proof.
 
 State/outcome filters use the verified principal, not a caller-supplied actor.
-Require the author predicate before storage selects bounded query candidates;
-post-selection filtering alone can omit permitted records behind foreign ones.
+The gateway requires an author predicate before it forwards a Place query.
+The requested page therefore selects places for the verified author.
 
 Entity subscription targets must retain the author predicate but allow its
 removal markers. Do not substitute a broad target with a UI-side filter:
@@ -114,9 +114,8 @@ Privacy tests must inspect the wire updates and controls.
 complete domain Event. The Projection preserves it across rename, move, note
 and deletion results. The typed `PlaceId` remains the entity identity.
 
-Generated queries support full-precision Protobuf Timestamp ranges and ordering. Use
-`QUERY_SERVICE_MAX_RESULTS` from the public core package as the existing
-per-request capacity, and traverse author+active queries with an optional
+Generated queries support full-precision Protobuf Timestamp ranges and ordering. The browser requests 1,000 places per page.
+It traverses author+active queries with an optional
 `whenCreated < cursor` predicate and `orderBy("whenCreated", "desc")` until an
 empty page. Preserve exact canonical
 Target checks and the author-only live subscription.

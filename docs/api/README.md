@@ -513,9 +513,8 @@ comparisons and ordering require a string or numeric scalar column,
 `Timestamp`, or `version`; ordering accepts only `ASCENDING` or `DESCENDING`.
 Use proto field names such as `open_task_count`, not generated TS local names such as
 `openTaskCount`. At most 100 IDs, 16 simple filters, 8 composites, and 8
-ordering directives are accepted. Absent or zero wire limits use an implicit
-1,000-row cap without requiring ordering; a positive limit of at most 1,000
-requires ordering.
+ordering directives are accepted. An absent or zero wire limit requests every match.
+A positive limit requires ordering and selects at most the requested number of rows.
 The imported `ResponseFormat.field_mask` field is ignored; reads return complete states.
 Undeclared columns, wrong value types, unsupported operators, invalid ordering
 or limits, missing criteria, and `include_all = false` reject with gRPC

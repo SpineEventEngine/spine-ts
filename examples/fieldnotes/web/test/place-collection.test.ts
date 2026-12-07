@@ -14,7 +14,6 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,
@@ -25,7 +24,7 @@ import {
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { UserIdSchema } from "@spine-event-engine/proto/generated/spine/core/user_id_pb.js";
 import { expect, it } from "vitest";
-import { FieldnotesPlaceCollection } from "../src/place-collection";
+import { FieldnotesPlaceCollection, placePageSize } from "../src/place-collection";
 
 function place(id: string, revision = 1, removed = false, seconds = 1n, nanos = 0): PlaceView {
   return create(PlaceViewSchema, {
@@ -63,8 +62,8 @@ it("shows scanned and live places newest first using full creation-time precisio
 });
 
 it("traverses descending creation-time pages and detaches each precise cursor", async () => {
-  const first = Array.from({ length: QUERY_SERVICE_MAX_RESULTS }, (_, i) =>
-    place(`a-${String(i).padStart(5, "0")}`, 1, false, 100n, QUERY_SERVICE_MAX_RESULTS - i),
+  const first = Array.from({ length: placePageSize }, (_, i) =>
+    place(`a-${String(i).padStart(5, "0")}`, 1, false, 100n, placePageSize - i),
   );
   const second = [place("á-place", 1, false, 99n, 2), place("東京-place", 1, false, 99n, 1)];
   const pages = [first, second, []];
@@ -79,7 +78,7 @@ it("traverses descending creation-time pages and detaches each precise cursor", 
     () => undefined,
   );
   await collection.scan();
-  expect(collection.places()).toHaveLength(QUERY_SERVICE_MAX_RESULTS + 2);
+  expect(collection.places()).toHaveLength(placePageSize + 2);
   expect(cursors).toHaveLength(3);
   expect(cursors[0]).toBeUndefined();
   expect(cursors[1]).toEqual(first.at(-1)?.whenCreated);
@@ -195,7 +194,7 @@ it("rejects malformed page boundaries before replacing a complete collection", a
     [[place("removed", 2, true)], "removed state"],
     [[foreign], "invalid author"],
     [
-      Array.from({ length: QUERY_SERVICE_MAX_RESULTS + 1 }, (_, i) => place(`p-${String(i)}`)),
+      Array.from({ length: placePageSize + 1 }, (_, i) => place(`p-${String(i)}`)),
       "exceeds capacity",
     ],
   ];

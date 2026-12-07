@@ -540,6 +540,56 @@ describe("MysqlRecordStorage", () => {
     expect(query?.sql).not.toContain("LIMIT");
   });
 
+  it("keeps native no-budget predicates and finite SQL limits", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = schemaStorage(
+      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
+    );
+    await storage.queryPlan({
+      candidateLimit: null,
+      predicate: { kind: "ids", ids: ["2"] },
+      order: [{ column: "value", direction: "asc" }],
+      limit: 3,
+    });
+    const finite = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
+    expect(finite?.sql).toContain("WHERE");
+    expect(finite?.sql).toContain("LIMIT");
+    calls.length = 0;
+    await storage.queryPlan({ candidateLimit: null, predicate: { kind: "ids", ids: ["2"] } });
+    const all = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
+    expect(all?.sql).toContain("WHERE");
+    expect(all?.sql).not.toContain("LIMIT");
+  });
+
+  it("stops a canceled normalized read before decoding returned SQL rows", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const cancellation = new AbortController();
+    const connection = readyConnection(calls, {
+      columns: ["ID", "bytes", "value"],
+      planRows: [
+        {
+          ID: "bad",
+          get bytes() {
+            throw new Error("row decoded after cancellation");
+          },
+        },
+      ],
+    });
+    const query = connection.query;
+    connection.query = (sql, values) => {
+      const result = query(sql, values);
+      if (sql.startsWith("SELECT ID, bytes")) cancellation.abort();
+      return result;
+    };
+    const storage = schemaStorage(connection as never);
+
+    await expect(
+      storage.queryPlanEntries({ candidateLimit: null }, cancellation.signal),
+    ).rejects.toMatchObject({
+      cause: { name: "AbortError" },
+    });
+  });
+
   it("evaluates exhaustive text and ID order after fetching all collation-sensitive rows", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const values = ["A", "a", "á", "a ", "\uE000", "😀"];

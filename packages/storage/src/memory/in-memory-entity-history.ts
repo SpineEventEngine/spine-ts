@@ -415,7 +415,10 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
-    const limit = plan.exhaustive ? Number.POSITIVE_INFINITY : (plan.candidateLimit ?? 10_000);
+    const limit =
+      plan.exhaustive || plan.candidateLimit === null
+        ? Number.POSITIVE_INFINITY
+        : (plan.candidateLimit ?? 10_000);
     const candidates: EntityRecord[] = [];
     for (const record of this.#records.values()) {
       if (!plan.exhaustive && record.lifecycleFlags?.deleted) continue;

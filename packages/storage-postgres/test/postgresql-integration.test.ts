@@ -573,7 +573,7 @@ describe("PostgreSQL live storage acceptance", () => {
     }
   });
 
-  it("reads an exhaustive late match and a large explicit ID set through live SQL", async () => {
+  it("reads more than 10,000 records and honors ordered limits through live SQL", async () => {
     const storage = factory.createRecordStorage(
       context("repository_reads"),
       stringSpec(),
@@ -587,6 +587,15 @@ describe("PostgreSQL live storage acceptance", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await storage.writeAll(values.slice(offset, offset + 500).map(value));
       }
+      await expect(storage.queryPlan({ candidateLimit: null })).resolves.toHaveLength(
+        values.length,
+      );
+      const first = await storage.queryPlan({
+        candidateLimit: null,
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       expect(
         (
           await storage.queryPlan({

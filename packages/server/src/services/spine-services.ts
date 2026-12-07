@@ -46,13 +46,7 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import {
-  TypeUrls,
-  AnyPacker,
-  Validate,
-  KnownTypes,
-  QUERY_SERVICE_MAX_RESULTS,
-} from "@spine-event-engine/core";
+import { TypeUrls, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -210,9 +204,8 @@ interface SpineServicesAccess {
  * declared `(column)` proto field or supported system column, and values must
  * match its type. Range comparisons and ordering require a string or numeric
  * scalar column, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
- * or `DESCENDING`. An absent response format or zero
- * wire limit receives an implicit 1,000-row cap without requiring ordering; a
- * positive limit of at most 1,000 requires at least one ordering directive.
+ * or `DESCENDING`. An absent response format or zero limit leaves the result
+ * unbounded. A positive wire limit requires at least one ordering directive.
  * Queries allow at most 100 IDs, 16 simple filters, 8 composites, and 8 orderings.
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
@@ -938,6 +931,7 @@ export class SpineServices {
         signal,
       );
     } catch (error) {
+      if (signal?.aborted) throw new ConnectError("Query read canceled.", Code.Canceled);
       if (error instanceof TenantUnknownError) throw TenantStatuses.unknown(error);
       throw ReadRequestStatus.technical(error, "Query read failed.");
     }
@@ -983,11 +977,11 @@ export class SpineServices {
       route.schema,
       plan,
       tenantId,
-      ServiceValues.queryResultLimit,
       query,
       facts,
     );
     const visible = await this.#visibleStates(route, results, facts);
+    signal?.throwIfAborted();
 
     return create(QueryResponseSchema, {
       response: ServiceValues.okResponse(),
@@ -1008,13 +1002,17 @@ export class SpineServices {
     results: readonly StandReadResult[],
     facts: ReadSideContext,
   ): Promise<readonly StandReadResult[]> {
+    facts.signal?.throwIfAborted();
     const filters = serviceReadFilters.get(this);
     if (filters === undefined) return results;
     const visible: StandReadResult[] = [];
     for (const result of results) {
+      facts.signal?.throwIfAborted();
       const state = await filters.apply(route.schema, result.state, facts);
+      facts.signal?.throwIfAborted();
       if (state !== null) visible.push({ ...result, state });
     }
+    facts.signal?.throwIfAborted();
     return visible;
   }
 
@@ -2641,12 +2639,6 @@ function formatReadError(format: Query["format"], route: StateRoute): ContractEr
   if (format.orderBy.length > QueryLimits.orderCount) {
     return unsupportedFormatError("QueryService.Read order_by may contain at most 8 entries.");
   }
-  if (format.limit > QUERY_SERVICE_MAX_RESULTS) {
-    return {
-      type: "INVALID_QUERY",
-      message: `QueryService.Read limit may be at most ${String(QUERY_SERVICE_MAX_RESULTS)}.`,
-    };
-  }
   if (format.limit > 0 && format.orderBy.length === 0) {
     return {
       type: "INVALID_QUERY",
@@ -3975,7 +3967,6 @@ const ServiceValues = Object.freeze({
   okResponse,
   okStatus,
   packVersionedState,
-  queryResultLimit: QUERY_SERVICE_MAX_RESULTS,
   stateRouteIdField,
   subscriptionLimit,
   tenantMismatch,

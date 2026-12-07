@@ -15,10 +15,11 @@
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 export type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import type { NormalizedQueryEntry } from "../query/query-execution.js";
-import type { NormalizedQueryPlan } from "../query/query-policy.js";
+import type { NormalizedQueryPlan, QueryReadSignal } from "../query/query-policy.js";
 
 /**
  * Internal latest-state persistence port for one Entity identifier type.
+ * @typeParam I Entity identifier type.
  */
 export interface EntityRecordStorage<I> {
   // prettier-ignore
@@ -43,7 +44,11 @@ export interface EntityRecordStorage<I> {
    * Reads normalized current records with provider materialized columns.
    *
    * @param plan The normalized current-record query plan.
+   * @param signal Optional cancellation for a paged read.
    * @returns Matching records and materialized columns.
    */
-  query(plan: NormalizedQueryPlan<I>): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
+  query(
+    plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
+  ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
 }

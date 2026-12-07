@@ -33,6 +33,7 @@ import {
   RecordStorage,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
+  type QueryReadSignal,
   type RecordEntry,
   type InboxRecordEntry,
   type RecordQuery,
@@ -656,8 +657,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   /**
    * Reads one bounded, fully provider-executed page.
    *
-   * Entity history uses this internal seam for records that would otherwise
-   * exceed the public query materialization budget.
+   * Entity history uses the returned cursor to read the next page.
    *
    * @param request The provider filters, ordering, continuation, and row limit.
    * @returns The decoded page and an explicit continuation when more rows remain.
@@ -925,10 +925,12 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * Returns candidate records for a normalized query plan.
    *
    * @param plan The normalized query plan.
+   * @param signal Optional cancellation for paged reads.
    * @returns The candidate storage entries.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const legal = DatastoreQueryPushdown.legal(plan);
     const largeIds =
@@ -941,9 +943,10 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       );
     for (const order of plan.order ?? []) this.#codec.columnProperty(order.column);
     if (plan.exhaustive) {
-      if (largeIds !== undefined) return this.largeIdPlanEntries(largeIds);
-      return this.exhaustivePlanEntries(plan, true);
+      if (largeIds !== undefined) return this.largeIdPlanEntries(largeIds, signal);
+      return this.exhaustivePlanEntries(plan, true, signal);
     }
+    if (plan.candidateLimit === null) return this.exhaustivePlanEntries(plan, true, signal);
     return this.boundedPlanEntries(plan);
   }
 
@@ -951,19 +954,25 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * Reads a mandatory large ID set through provider-legal key batches.
    *
    * @param ids Explicit IDs that every matching record must have.
+   * @param signal Optional cancellation between ID batches.
    * @returns Unique candidates for global predicate and ordering evaluation.
    */
-  private async largeIdPlanEntries(ids: readonly I[]): Promise<readonly RecordEntry<I, R>[]> {
+  private async largeIdPlanEntries(
+    ids: readonly I[],
+    signal?: QueryReadSignal,
+  ): Promise<readonly RecordEntry<I, R>[]> {
     const unique = new Map<string, I>();
     for (const id of ids) unique.set(this.#codec.idName(id), id);
     const selected = [...unique.values()];
     const entries: RecordEntry<I, R>[] = [];
     for (let start = 0; start < selected.length; start += 30) {
+      signal?.throwIfAborted();
       const batch = selected.slice(start, start + 30);
       entries.push(
         ...(await this.exhaustivePlanEntries(
           { exhaustive: true, predicate: { kind: "ids", ids: batch } },
           true,
+          signal,
         )),
       );
     }
@@ -975,29 +984,37 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    *
    * @param plan Validated normalized query plan.
    * @param pushdown Whether the provider can apply the predicate and ordering.
+   * @param signal Optional cancellation between provider pages.
    * @returns Every candidate entry in provider page order.
    */
   private async exhaustivePlanEntries(
     plan: NormalizedQueryPlan<I>,
     pushdown: boolean,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const entries: RecordEntry<I, R>[] = [];
     let cursor: Buffer | string | undefined;
     const seen = new Set<string>();
     for (;;) {
-      const query = this.planQuery(plan, pushdown);
-      query.limit(128);
-      if (cursor !== undefined) query.start(cursor);
-      const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
-      entries.push(
-        ...DatastoreResults.entities(response).map((entity) => ({
-          id: this.#codec.id(entity, this.client),
-          record: this.#codec.decode(entity),
-        })),
+      const remaining =
+        plan.exhaustive || plan.limit === undefined
+          ? Number.POSITIVE_INFINITY
+          : plan.limit - entries.length;
+      const scanBudget = plan.exhaustive ? Infinity : this.#codec.queryLimit() - entries.length;
+      const page = await this.readPlanPage(
+        plan,
+        pushdown,
+        cursor,
+        Math.min(128, remaining, scanBudget),
+        signal,
       );
-      const info = DatastoreResults.queryInfo(response);
-      if (!info.more) return entries;
-      const next = info.cursor;
+      entries.push(...page.entries);
+      if (!plan.exhaustive && entries.length >= this.#codec.queryLimit())
+        throw new DatastoreQueryLimitError(this.#codec.queryLimit() - 1);
+      if (!plan.exhaustive && plan.limit !== undefined && entries.length >= plan.limit)
+        return entries;
+      if (!page.info.more) return entries;
+      const next = page.info.cursor;
       const key = typeof next === "string" ? next : next.toString("base64");
       if (seen.has(key)) throw new Error("Datastore query continuation did not advance.");
       seen.add(key);
@@ -1006,7 +1023,42 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
-   * Reads one bounded provider result for public and Process Manager plans.
+   * Reads one bounded native page and checks cancellation around provider work.
+   *
+   * @param plan Normalized query plan.
+   * @param pushdown Whether provider predicates and order apply.
+   * @param cursor Continuation from the prior page.
+   * @param limit Maximum rows for this page.
+   * @param signal Optional cancellation of the read.
+   * @returns Decoded page entries and continuation information.
+   */
+  private async readPlanPage(
+    plan: NormalizedQueryPlan<I>,
+    pushdown: boolean,
+    cursor: Buffer | string | undefined,
+    limit: number,
+    signal?: QueryReadSignal,
+  ): Promise<{
+    readonly entries: RecordEntry<I, R>[];
+    readonly info: ReturnType<typeof DatastoreResults.queryInfo>;
+  }> {
+    signal?.throwIfAborted();
+    const query = this.planQuery(plan, pushdown);
+    query.limit(limit);
+    if (cursor !== undefined) query.start(cursor);
+    const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
+    signal?.throwIfAborted();
+    return {
+      entries: DatastoreResults.entities(response).map((entity) => ({
+        id: this.#codec.id(entity, this.client),
+        record: this.#codec.decode(entity),
+      })),
+      info: DatastoreResults.queryInfo(response),
+    };
+  }
+
+  /**
+   * Reads candidates for a plan with a finite provider budget.
    *
    * @param plan Validated normalized query plan.
    * @returns Candidate entries within the provider's configured bound.
@@ -1053,7 +1105,11 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         (column) => this.#codec.columnProperty(column),
         (column, value) => this.#codec.columnValue(column, value),
       );
-    if (plan.exhaustive && (!pushdown || (plan.order?.length ?? 0) === 0)) query.order("__key__");
+    if (
+      (plan.exhaustive || plan.candidateLimit === null) &&
+      (!pushdown || (plan.order?.length ?? 0) === 0)
+    )
+      query.order("__key__");
     return query;
   }
 

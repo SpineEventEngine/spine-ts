@@ -1737,6 +1737,53 @@ describe("Postgres record storage", () => {
     expect(query?.sql).not.toContain("LIMIT");
   });
 
+  it("keeps native no-budget predicates and finite SQL limits", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    vi.clearAllMocks();
+    driver.calls.length = 0;
+    await storage.queryPlan({
+      candidateLimit: null,
+      predicate: { kind: "ids", ids: ["2"] },
+      order: [{ column: "value", direction: "asc" }],
+      limit: 3,
+    });
+    const finite = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(finite?.sql).toContain(" WHERE ");
+    expect(finite?.sql).toContain(" LIMIT ");
+    driver.calls.length = 0;
+    await storage.queryPlan({ candidateLimit: null, predicate: { kind: "ids", ids: ["2"] } });
+    const all = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(all?.sql).toContain(" WHERE ");
+    expect(all?.sql).not.toContain(" LIMIT ");
+  });
+
+  it("stops a canceled normalized read before decoding returned SQL rows", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    const cancellation = new AbortController();
+    driver.query.mockImplementation((sql, values) => {
+      driver.recordCall(sql, values);
+      cancellation.abort();
+      return Promise.resolve({
+        rows: [
+          {
+            ID: "bad",
+            get bytes() {
+              throw new Error("row decoded after cancellation");
+            },
+          },
+        ],
+      });
+    });
+
+    await expect(
+      storage.queryPlanEntries({ candidateLimit: null }, cancellation.signal),
+    ).rejects.toMatchObject({
+      cause: { name: "AbortError" },
+    });
+  });
+
   it("keeps rewritten nested filters and aligns nullable numeric order with the evaluator", async () => {
     const spec = new RecordSpec<number, StringValue>({
       recordType: StringValueSchema,

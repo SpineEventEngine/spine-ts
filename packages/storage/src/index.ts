@@ -32,6 +32,7 @@ export type {
   NormalizedQueryOrder,
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
+  QueryReadSignal,
   StorageQueryCapabilities,
   StorageQueryFeature,
 } from "./query/query-policy.js";

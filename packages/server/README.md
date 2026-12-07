@@ -171,8 +171,7 @@ Place the primary handler decorator first for readability. Reversing the two
 decorators has the same behavior.
 
 Process Managers have protected read-only `select()` during a handler. Agents use
-the generated `select(query).read()` form with the same actor, tenant, and
-1,000-state limits. Aggregates do not expose handler-scoped queries.
+the generated `select(query).read()` form with the current actor and tenant. Aggregates do not expose handler-scoped queries.
 
 For Process Manager's schema-and-columns query form:
 
@@ -208,9 +207,8 @@ abstract class RequestCoordinator extends ProcessManager<string, typeof RequestV
 }
 ```
 
-These reads are eventually consistent. `limit()` may not exceed 1,000, and
-`all()` can be expensive for a large read model; prefer a targeted, ordered,
-bounded query.
+These reads are eventually consistent. Omit `limit()` to read every match.
+To retrieve a prefix, order the query and set the number of states you need.
 
 The Entity type identifies its Bounded Context among those registered with the same
 `Server`. For example, an order process can query a product in a catalogue

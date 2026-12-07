@@ -537,6 +537,7 @@ const expectedStorageExports = [
   "StorageQueryCapabilities",
   "defaultQueryCandidateLimit",
   "QueryCandidateLimitError",
+  "QueryReadSignal",
   "StorageQueryFeature",
   "StorageQueryEvaluator",
   "StorageQueryPolicy",

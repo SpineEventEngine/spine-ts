@@ -275,7 +275,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     }
   }, 30_000);
 
-  it("reads every exhaustive match and finds a late ordered match beyond 10,000 rows", async () => {
+  it("pages beyond 10,000 records and honors ordered limits through live Datastore", async () => {
     const client = datastore();
     const kind = unique("ExhaustiveRows");
     const records = DatastoreStorageFactory.newBuilder()
@@ -291,6 +291,15 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await records.writeAll(values.slice(offset, offset + 500).map(message));
       }
+      await expect(records.queryPlan({ candidateLimit: null })).resolves.toHaveLength(
+        values.length,
+      );
+      const first = await records.queryPlan({
+        candidateLimit: null,
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       await expect(
         records.query({
           filters: [{ column: "value", value: "item-10001" }],

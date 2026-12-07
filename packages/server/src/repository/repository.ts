@@ -4597,19 +4597,11 @@ const ProcessManagerQueries = Object.freeze({
     query: Query,
     schema: Schema,
   ): Promise<readonly MessageShape<Schema>[]> {
-    const results = await QueryReader.read(
-      stand,
-      registeredSchema,
-      plan,
-      destination,
-      10_000,
-      query,
-      {
-        operation: { kind: "query", query },
-        ...(query.context === undefined ? {} : { actorContext: query.context }),
-        ...(destination === undefined ? {} : { effectiveTenant: destination }),
-      },
-    );
+    const results = await QueryReader.read(stand, registeredSchema, plan, destination, query, {
+      operation: { kind: "query", query },
+      ...(query.context === undefined ? {} : { actorContext: query.context }),
+      ...(destination === undefined ? {} : { effectiveTenant: destination }),
+    });
     return Object.freeze(results.map((result) => clone(schema, result.state as never)));
   },
 });

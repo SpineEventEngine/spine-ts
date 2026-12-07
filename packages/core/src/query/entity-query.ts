@@ -363,14 +363,14 @@ export class EntityQueryBuilder<
   }
 
   /**
-   * Sets a positive result limit that requires ordering.
+   * Sets the positive uint32 limit carried by ResponseFormat. A limit requires ordering.
    *
    * @param value Positive maximum number of returned entities.
    * @returns This builder.
    */
   limit(value: number): this {
-    if (!Number.isSafeInteger(value) || value <= 0) {
-      throw new TypeError("Entity query limit must be a positive integer.");
+    if (!Number.isInteger(value) || value <= 0 || value > 0xffff_ffff) {
+      throw new TypeError("Entity query limit must be a positive integer that fits uint32.");
     }
     this.#limit = value;
     return this;
@@ -625,7 +625,7 @@ export class EntityQueryDraft<
   }
 
   /**
-   * Sets a positive result limit that requires ordering.
+   * Sets the positive uint32 limit carried by ResponseFormat. A limit requires ordering.
    *
    * @param value Maximum number of matching states.
    * @returns This draft.

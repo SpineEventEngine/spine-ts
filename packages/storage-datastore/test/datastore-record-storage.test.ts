@@ -463,6 +463,89 @@ describe("DatastoreRecordStorage", () => {
     ).toHaveLength(2);
   });
 
+  it("keeps native finite reads to the requested prefix and pages an unbounded native read", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client);
+    await records.writeAll(
+      Array.from({ length: 300 }, (_, index) => message(`item-${String(index).padStart(4, "0")}`)),
+    );
+
+    const prefix = await records.queryPlan({
+      candidateLimit: null,
+      order: [{ column: "value", direction: "asc" }],
+      limit: 3,
+    });
+    expect(prefix.map((record) => record.value)).toEqual(["item-0000", "item-0001", "item-0002"]);
+    expect(client.pages).toBe(1);
+    expect(client.queries[0]?.limitValue).toBe(3);
+
+    const all = await records.queryPlan({ candidateLimit: null });
+    expect(all).toHaveLength(300);
+    expect(client.pages).toBeGreaterThan(2);
+  });
+
+  it("retains a configured provider scan ceiling for a native no-budget read", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client, 2);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+    await expect(records.queryPlan({ candidateLimit: null })).rejects.toThrow(
+      "client-side scan limit of 2",
+    );
+    expect(client.pages).toBe(1);
+  });
+
+  it("stops a paged read after cancellation without issuing another provider query", async () => {
+    const cancellation = new AbortController();
+    class AbortingDatastore extends PagingFlatDatastore {
+      override async runQuery(query: FlatQuery): Promise<readonly [readonly Entity[]]> {
+        const page = await super.runQuery(query);
+        cancellation.abort();
+        return page;
+      }
+    }
+    const client = new AbortingDatastore();
+    const records = storage(client);
+    await records.writeAll(
+      Array.from({ length: 300 }, (_, index) => message(`item-${String(index).padStart(4, "0")}`)),
+    );
+
+    await expect(
+      records.queryPlanEntries({ candidateLimit: null }, cancellation.signal),
+    ).rejects.toThrow();
+    expect(client.pages).toBe(1);
+  });
+
+  it("stops exhaustive large ID batches after cancellation", async () => {
+    const cancellation = new AbortController();
+    class AbortingDatastore extends PagingFlatDatastore {
+      override async runQuery(query: FlatQuery): Promise<readonly [readonly Entity[]]> {
+        const page = await super.runQuery(query);
+        cancellation.abort();
+        return page;
+      }
+    }
+    const client = new AbortingDatastore();
+    const records = storage(client);
+    await records.writeAll(
+      Array.from({ length: 60 }, (_, index) => message(`item-${String(index).padStart(4, "0")}`)),
+    );
+
+    await expect(
+      records.queryPlanEntries(
+        {
+          exhaustive: true,
+          predicate: {
+            kind: "ids",
+            ids: Array.from({ length: 60 }, (_, index) => `item-${String(index).padStart(4, "0")}`),
+          },
+        },
+        cancellation.signal,
+      ),
+    ).rejects.toThrow();
+    expect(client.pages).toBe(1);
+  });
+
   it("narrows exhaustive large ID reads before globally filtering and ordering", async () => {
     const client = new PagingFlatDatastore();
     const records = storage(client);
@@ -776,7 +859,10 @@ function message(value: string): StringValue {
   return create(StringValueSchema, { value });
 }
 
-function storage(client: FlatDatastore): DatastoreRecordStorage<string, StringValue> {
+function storage(
+  client: FlatDatastore,
+  maxClientSideScan = 1_000,
+): DatastoreRecordStorage<string, StringValue> {
   return new DatastoreRecordStorage(
     { name: "test", multitenant: false },
     new RecordSpec<string, StringValue>({
@@ -792,7 +878,7 @@ function storage(client: FlatDatastore): DatastoreRecordStorage<string, StringVa
       ],
     }),
     client as never,
-    1_000,
+    maxClientSideScan,
   );
 }
 

@@ -136,8 +136,9 @@ Normalized plans have no offset; `RecordQuery.offset` remains separate. The sele
 tenant pool is acquired before the resolved family table is accessed; only that
 validated table and declared columns are interpolated, while IDs, operands, and
 limits are bound. Ordering ends with `ID` for a stable tie-break. An omitted
-query budget accepts at most 10,000 rows; an explicit value cannot exceed
-10,000. The provider fetches only the
+query budget accepts at most 10,000 rows. Native Entity reads set
+`candidateLimit: null` and retain their SQL predicates and ordering.
+For a finite row budget, the provider fetches only the
 smaller safe bound from the exact limit and query budget plus one, so it may
 read one overflow-lookahead row (10,001 raw rows at the default) before
 rejecting an oversized result. The primary
@@ -148,12 +149,10 @@ MySQL accepts at most 1,000 bound parameters including its provider limit;
 oversized ID sets or composite predicate bind work reject before a connection is
 acquired.
 
-For a limited non-exhaustive plan ordered by an unrestricted `BLOB` byte column, MySQL may sort
-only a configured byte prefix. The adapter therefore fetches through the existing record-evaluation
-budget plus one before applying full unsigned byte order and the requested result limit in the
-shared evaluator. If the set of matching records exceeds that budget, the existing record-evaluation budget error
-is returned instead of an inaccurate prefix. Fixed-width `VARBINARY` columns and exhaustive reads
-retain their prior planning behavior.
+MySQL may sort unrestricted `BLOB` columns using only a byte prefix. For native
+Entity reads ordered by such a column, the adapter fetches the matching rows
+and applies the requested limit after sorting the full byte values. A finite
+row budget on a storage query can still reject an oversized result.
 
 ## Entity history seam
 

@@ -644,7 +644,7 @@ does not authorize another user to activate or cancel that subscription.
 ## Private reads and live updates
 
 The browser requests `PlaceView` records for its verified author. The gateway
-checks the author predicate before storage selects query candidates. State
+verifies the author predicate before forwarding the query. State
 and outcome filters independently check the authenticated principal before
 returning data.
 
@@ -656,10 +656,8 @@ can also carry identifiers.
 
 ### Complete collection reads
 
-An Entity query has a per-request result capacity. Fieldnotes uses the public
-`QUERY_SERVICE_MAX_RESULTS` value for each request and continues through all
-pages until an empty page confirms the end. There is no total-place or
-page-count limit in the application.
+Fieldnotes requests 1,000 places per page to keep each browser response small.
+It continues until an empty page confirms the end of the collection.
 
 Each `PlaceView` includes `when_created`, its trusted immutable creation time.
 The collection is newest first, independent of display name and pin position.
@@ -675,7 +673,6 @@ and `cursor` is the previous raw page's last creation time, or `undefined` for p
 import { create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Client } from "@spine-event-engine/client-web";
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { QueryResponse } from "@spine-event-engine/proto/client";
 import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
@@ -700,7 +697,7 @@ async function readPlacePage(
   }
   return client
     .onBehalfOf(principalId)
-    .send(query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build());
+    .send(query.orderBy("whenCreated", "desc").limit(1_000).build());
 }
 ```
 

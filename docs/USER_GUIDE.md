@@ -161,9 +161,9 @@ Spine TS ships durable providers for [MySQL](../packages/storage-mysql/README.md
 and [PostgreSQL](../packages/storage-postgres/README.md). PostgreSQL tenants
 require one physical database per tenant; schemas do not provide that boundary.
 Text sorting follows the database-native collation and can differ from
-JavaScript ordering. Normalized queries have a 1,000-bind budget and a 10,000
-row default with one lookahead row; `RecordQuery` offsets remain a distinct
-provider-side pagination feature.
+JavaScript ordering. Entity queries use the supplied filters and optional result
+limit. Storage callers can also select normalized plans with a finite row
+budget or use `RecordQuery` offsets for pagination.
 
 ## 4. Implement behavior
 
@@ -486,7 +486,8 @@ generated application catalog supplies schemas for compact Proto JSON `Any` valu
 | Datastore tenancy | Select a native namespace per tenant.                                                      |
 | Physical layout   | Configure provider record families; a Bounded Context name is diagnostic, not a partition. |
 
-Normalized provider plans are capability-gated execution contracts. MySQL
+Entity queries and repository reads request every match when the caller omits a result limit. Storage callers
+can also submit a normalized plan with a row budget. In that mode, MySQL
 pushes every admitted filter, order, and finite bound into parameterized SQL in
 the selected tenant database and resolved storage-group table; it does not read
 a storage group for Node filtering. The default accepted query budget is
@@ -550,8 +551,8 @@ transactions cover the short reads and writes, not the asynchronous handler wait
 
 Process Managers and Agents provide protected `select()` read APIs. They read
 eventually consistent Entity state, so an Aggregate must never use that data
-for an invariant. Order a bounded query before applying `limit()`; Process
-Manager reads have a maximum of 1,000 results.
+for an invariant. A report can read all matching states in one query. To read just the
+first 10,000, order the query by a report column and apply `limit(10_000)`.
 
 In the Orders example, Catalog keeps the `Sku` Aggregate internal by declaring
 `option (internal_type) = true;` on its state message. Ordering's Process

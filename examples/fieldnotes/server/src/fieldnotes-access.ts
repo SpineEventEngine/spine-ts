@@ -162,7 +162,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
   }
 
   /**
-   * Checks for the verified author predicate before bounded candidate selection.
+   * Checks that the query selects places for the verified author.
    *
    * @param principalId Verified application principal ID.
    * @param target Requested PlaceView target.

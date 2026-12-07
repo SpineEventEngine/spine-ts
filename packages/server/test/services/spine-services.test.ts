@@ -37,7 +37,6 @@ import {
   type MessageSchema,
   TypeUrls,
   AnyPacker,
-  QUERY_SERVICE_MAX_RESULTS,
 } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import {
@@ -141,6 +140,7 @@ import { spineServicesAccess } from "../../src/services/spine-services.js";
 import { ReadRequestStatus } from "../../src/services/read-request-status.js";
 import { SubscriptionRuntime } from "../../src/stand/subscription-runtime.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
+import type { ReadSideFilterEngine } from "../../src/stand/read-side-filter-engine.js";
 import { TaskAlreadyDone } from "../../../../examples/todo/generated/spine/examples/todo/task_rejections.js";
 import { TaskAlreadyDoneSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_rejections_pb.js";
 import { CreateTaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";
@@ -2445,6 +2445,61 @@ describe("SpineServices", () => {
     ]);
   });
 
+  it("returns more than 10,000 matching states and honors an explicit smaller limit", async () => {
+    const repository = new Repository({
+      entityType: TaskProjection,
+      schema: ProjectOverviewStateSchema,
+    });
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("LargeQueries").add(repository),
+    );
+    await Promise.all(
+      Array.from({ length: 10_001 }, (_, index) =>
+        context
+          .stand()
+          .update(
+            ProjectOverviewStateSchema,
+            createState(`task-${String(index).padStart(5, "0")}`, "Open", index),
+          ),
+      ),
+    );
+    const handlers = registeredQueryHandlers(context);
+    const all = await handlers.read(createColumnFilterQuery("name", packStringId("Open")));
+    const ordered = await handlers.read(
+      createFormattedIncludeAllQuery(
+        create(ResponseFormatSchema, {
+          orderBy: [
+            create(OrderBySchema, { column: "priority", direction: OrderBy_Direction.ASCENDING }),
+          ],
+          limit: 10_001,
+        }),
+      ),
+    );
+    const smaller = await handlers.read(
+      createFormattedIncludeAllQuery(
+        create(ResponseFormatSchema, {
+          orderBy: [
+            create(OrderBySchema, { column: "priority", direction: OrderBy_Direction.ASCENDING }),
+          ],
+          limit: 3,
+        }),
+      ),
+    );
+    expect(all.message).toHaveLength(10_001);
+    expect(ordered.message).toHaveLength(10_001);
+    expect(smaller.message.map((message) => unpackProjectOverviewState(message.state)?.id)).toEqual(
+      ["task-00000", "task-00001", "task-00002"],
+    );
+    const server = await startServices(context);
+    try {
+      const client = createClient(QueryService, createGrpcTransport({ baseUrl: server.baseUrl }));
+      const network = await client.read(createColumnFilterQuery("name", packStringId("Open")));
+      expect(network.message).toHaveLength(10_001);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("filters and orders by the Projection version system column", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
@@ -2594,7 +2649,7 @@ describe("SpineServices", () => {
     expect(responseErrorMessage(response)).toBe("QueryService.Read limit requires ordering.");
   });
 
-  it("adds the implicit storage query cap without requiring ordering", async () => {
+  it("uses native queries without a candidate budget or ordering requirement", async () => {
     const observedQueries: NormalizedQueryPlan<unknown>[] = [];
     const { context, stand } = await createRoutedFakeContext({
       onQuery: (query) => {
@@ -2646,13 +2701,77 @@ describe("SpineServices", () => {
       undefined,
       7,
     ]);
-    expect(observedQueries.map((query) => query.candidateLimit)).toEqual([
-      1_000, 1_000, 1_000, 1_000,
+    expect(observedQueries.map((query) => query.exhaustive)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
     ]);
+    expect(observedQueries.map((query) => query.candidateLimit)).toEqual([null, null, null, null]);
     await stand.close();
   });
 
-  it("applies tenant filtering before the implicit storage query cap", async () => {
+  it("reports caller cancellation during a storage read as canceled", async () => {
+    const cancellation = new AbortController();
+    const { context, stand } = await createRoutedFakeContext({
+      onQuery: () => {
+        cancellation.abort();
+      },
+    });
+    let read: ((query: Query, context: HandlerContext) => Promise<QueryResponse>) | undefined;
+    new SpineServices({ application: applicationFor(context) }).register({
+      service(schema: unknown, implementation: unknown) {
+        if (schema === QueryService) read = (implementation as { read: typeof read }).read;
+        return this;
+      },
+    } as never);
+
+    await expect(
+      read?.(createIncludeAllQuery(), {
+        requestHeader: new Headers(),
+        signal: cancellation.signal,
+      } as HandlerContext),
+    ).rejects.toMatchObject({ code: Code.Canceled });
+    await stand.close();
+  });
+
+  it("stops Server result filtering when the caller cancels during a state policy", async () => {
+    const cancellation = new AbortController();
+    let evaluated = 0;
+    const filterEngine = {
+      apply(_schema: unknown, state: ProjectOverviewState): Promise<ProjectOverviewState> {
+        evaluated += 1;
+        cancellation.abort();
+        return Promise.resolve(state);
+      },
+    } as unknown as ReadSideFilterEngine;
+    const { context, stand } = await createRoutedFakeContext({
+      states: [
+        { state: createState("task-1", "First") },
+        { state: createState("task-2", "Second") },
+      ],
+    });
+    let read: ((query: Query, context: HandlerContext) => Promise<QueryResponse>) | undefined;
+    const services = new SpineServices({ application: applicationFor(context) });
+    spineServicesAccess.installReadFilters(services, filterEngine);
+    services.register({
+      service(schema: unknown, implementation: unknown) {
+        if (schema === QueryService) read = (implementation as { read: typeof read }).read;
+        return this;
+      },
+    } as never);
+
+    await expect(
+      read?.(createIncludeAllQuery(), {
+        requestHeader: new Headers(),
+        signal: cancellation.signal,
+      } as HandlerContext),
+    ).rejects.toMatchObject({ code: Code.Canceled });
+    expect(evaluated).toBe(1);
+    await stand.close();
+  });
+
+  it("applies tenant filtering to exhaustive queries", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
       schema: ProjectOverviewStateSchema,
@@ -2683,60 +2802,54 @@ describe("SpineServices", () => {
       });
     const handlers = registeredQueryHandlers(context);
 
-    const tenantA = await queryFailure(handlers.read(createIncludeAllQuery("tenant-a")));
+    const tenantA = await handlers.read(createIncludeAllQuery("tenant-a"));
     const tenantB = await handlers.read(createIncludeAllQuery("tenant-b"));
-    const tenantASystem = await queryFailure(
-      handlers.read(
-        createFormattedIncludeAllQuery(
-          create(ResponseFormatSchema, {
-            orderBy: [
-              create(OrderBySchema, {
-                column: "version",
-                direction: OrderBy_Direction.ASCENDING,
-              }),
-            ],
-          }),
-          "tenant-a",
-        ),
+    const tenantASystem = await handlers.read(
+      createFormattedIncludeAllQuery(
+        create(ResponseFormatSchema, {
+          orderBy: [
+            create(OrderBySchema, {
+              column: "version",
+              direction: OrderBy_Direction.ASCENDING,
+            }),
+          ],
+        }),
+        "tenant-a",
       ),
     );
-    const tenantAExplicit = await queryFailure(
-      handlers.read(
-        createFormattedIncludeAllQuery(
-          create(ResponseFormatSchema, {
-            limit: 1,
-            orderBy: [
-              create(OrderBySchema, {
-                column: "name",
-                direction: OrderBy_Direction.ASCENDING,
-              }),
-            ],
-          }),
-          "tenant-a",
-        ),
+    const tenantAExplicit = await handlers.read(
+      createFormattedIncludeAllQuery(
+        create(ResponseFormatSchema, {
+          limit: 1,
+          orderBy: [
+            create(OrderBySchema, {
+              column: "name",
+              direction: OrderBy_Direction.ASCENDING,
+            }),
+          ],
+        }),
+        "tenant-a",
       ),
     );
-    const tenantAExplicitSystem = await queryFailure(
-      handlers.read(
-        createFormattedIncludeAllQuery(
-          create(ResponseFormatSchema, {
-            limit: 1,
-            orderBy: [
-              create(OrderBySchema, {
-                column: "version",
-                direction: OrderBy_Direction.ASCENDING,
-              }),
-            ],
-          }),
-          "tenant-a",
-        ),
+    const tenantAExplicitSystem = await handlers.read(
+      createFormattedIncludeAllQuery(
+        create(ResponseFormatSchema, {
+          limit: 1,
+          orderBy: [
+            create(OrderBySchema, {
+              column: "version",
+              direction: OrderBy_Direction.ASCENDING,
+            }),
+          ],
+        }),
+        "tenant-a",
       ),
     );
 
-    expect(responseErrorMessage(tenantA)).toBe("Query read failed.");
-    expect(responseErrorMessage(tenantASystem)).toBe("Query read failed.");
-    expect(responseErrorMessage(tenantAExplicit)).toBe("Query read failed.");
-    expect(responseErrorMessage(tenantAExplicitSystem)).toBe("Query read failed.");
+    expect(tenantA.message).toHaveLength(1_001);
+    expect(tenantASystem.message).toHaveLength(1_001);
+    expect(tenantAExplicit.message).toHaveLength(1);
+    expect(tenantAExplicitSystem.message).toHaveLength(1);
     expect(tenantB.message.map((message) => unpackProjectOverviewState(message.state)?.id)).toEqual(
       ["tenant-b-1", "tenant-b-2"],
     );
@@ -2888,21 +3001,6 @@ describe("SpineServices", () => {
         ),
       ),
     );
-    const tooLargeLimit = await queryFailure(
-      handlers.read(
-        createFormattedIncludeAllQuery(
-          create(ResponseFormatSchema, {
-            limit: QUERY_SERVICE_MAX_RESULTS + 1,
-            orderBy: [
-              create(OrderBySchema, {
-                column: "name",
-                direction: OrderBy_Direction.ASCENDING,
-              }),
-            ],
-          }),
-        ),
-      ),
-    );
 
     expect(responseErrorMessage(tooManyIds)).toBe(
       "QueryService.Read id_filter may contain at most 100 IDs.",
@@ -2918,9 +3016,6 @@ describe("SpineServices", () => {
     );
     expect(responseErrorMessage(tooManyOrderings)).toBe(
       "QueryService.Read order_by may contain at most 8 entries.",
-    );
-    expect(responseErrorMessage(tooLargeLimit)).toBe(
-      `QueryService.Read limit may be at most ${String(QUERY_SERVICE_MAX_RESULTS)}.`,
     );
   });
 

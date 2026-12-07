@@ -12,10 +12,14 @@
  * the License.
  */
 
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import { clone } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import type { PlaceView } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
+
+/**
+ * Number of places the browser requests per page while loading the complete map.
+ */
+export const placePageSize = 1_000;
 
 /**
  * Reads one canonical author-scoped active page from the private gateway.
@@ -284,7 +288,7 @@ export class FieldnotesPlaceCollection {
     for (;;) {
       const page = await this.read(cursor, signal);
       signal.throwIfAborted();
-      if (page.length > QUERY_SERVICE_MAX_RESULTS) throw new Error("Place page exceeds capacity.");
+      if (page.length > placePageSize) throw new Error("Place page exceeds capacity.");
       if (page.length === 0) return snapshot;
       let previous = cursor;
       for (const view of page) {

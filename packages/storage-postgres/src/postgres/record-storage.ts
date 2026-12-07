@@ -29,6 +29,7 @@ import {
   type ColumnMapping,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
+  type QueryReadSignal,
   type RecordEntry,
   type RecordSpec,
   type StorageContext,
@@ -484,8 +485,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Queries a normalized plan under the factory admission fence.
-   * @inheritdoc
+   * Executes a normalized plan under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching records.
    */
   override queryPlan(plan: NormalizedQueryPlan<I>): Promise<readonly R[]> {
     return this.admit(async () =>
@@ -494,11 +497,17 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Queries normalized entries under the factory admission fence.
-   * @inheritdoc
+   * Reads normalized entries under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @param signal Optional cancellation for provider reads.
+   * @returns Matching record entries.
    */
-  override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
-    return this.admit(() => super.queryPlanEntries(plan));
+  override queryPlanEntries(
+    plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => super.queryPlanEntries(plan, signal));
   }
 
   /**
@@ -744,13 +753,18 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * Executes a normalized plan as one parameterized statement.
    *
    * @param plan Defines the validated normalized predicate and bounds.
+   * @param signal Optional cancellation of the read.
    * @returns The decoded records admitted by the plan.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     this.validatePlan(plan);
-    return this.using((client) => this.entries(client, this.planQuery(plan)));
+    return this.using((client) => {
+      signal?.throwIfAborted();
+      return this.entries(client, this.planQuery(plan), signal);
+    });
   }
 
   /**
@@ -1049,13 +1063,16 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    *
    * @param client Provides the active client.
    * @param query Supplies the compiled SQL and bind values.
+   * @param signal Optional cancellation before decoding rows.
    * @returns The decoded record entries.
    */
   private async entries(
     client: PoolClient,
     query: Compiled,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const result = await client.query<Row>(query.sql, [...query.values]);
+    signal?.throwIfAborted();
     try {
       return result.rows.map((row) => ({
         id: this.#idColumn.read(row.ID),
@@ -1209,12 +1226,13 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
         "PostgreSQL normalized query exceeds the 1000-parameter bind budget.",
       );
     const order = this.planOrder(plan);
-    const limit = plan.exhaustive
-      ? plan.limit
-      : Math.min(
-          plan.limit ?? Number.MAX_SAFE_INTEGER,
-          (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-        );
+    const limit =
+      plan.exhaustive || plan.candidateLimit === null
+        ? plan.limit
+        : Math.min(
+            plan.limit ?? Number.MAX_SAFE_INTEGER,
+            (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
+          );
     const exactLimit =
       !plan.exhaustive ||
       (!scanAll && safePredicate === plan.predicate && this.exhaustiveOrderMatches(plan));

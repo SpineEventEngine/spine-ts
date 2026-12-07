@@ -18,7 +18,7 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import { AnyPacker, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -475,12 +475,13 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
         const foreign = create(UserIdSchema, { value: "foreign-author" });
         const storage = openPlaceViewFixtureStorage(factory);
         try {
+          const pageSize = 1_000;
           const read = async (cursor?: Timestamp): Promise<PlaceView[]> => {
             let query = PlaceViewQuery.create().author().is(author).removed().is(false);
             if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
             const response = await client
               .onBehalfOf(author.value)
-              .send(query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build());
+              .send(query.orderBy("whenCreated", "desc").limit(pageSize).build());
             return response.message.map((entry) => {
               const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
               if (state === undefined) throw new Error("Page returned a non-PlaceView state.");
@@ -490,13 +491,13 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
           expect(await read()).toEqual([]);
           const active = [
             ...Array.from(
-              { length: QUERY_SERVICE_MAX_RESULTS - 1 },
+              { length: pageSize - 1 },
               (_, index) => `a-${String(index).padStart(5, "0")}`,
             ),
             "á-place",
             "b-place",
             ...Array.from(
-              { length: QUERY_SERVICE_MAX_RESULTS - 4 },
+              { length: pageSize - 4 },
               (_, index) => `m-${String(index).padStart(5, "0")}`,
             ),
             "ñ-place",
@@ -507,7 +508,7 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
             "😀-e\u0301",
           ];
           const tombstones = Array.from(
-            { length: QUERY_SERVICE_MAX_RESULTS },
+            { length: pageSize },
             (_, index) => `0-${String(index).padStart(5, "0")}`,
           );
           const foreignIds = Array.from(
@@ -527,12 +528,12 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
             await storage.current.write(
               placeViewFixture(key, author, false, active.length - index),
             );
-            if (index === QUERY_SERVICE_MAX_RESULTS - 1) {
-              expect((await read()).length).toBe(QUERY_SERVICE_MAX_RESULTS);
+            if (index === pageSize - 1) {
+              expect((await read()).length).toBe(pageSize);
             }
-            if (index === QUERY_SERVICE_MAX_RESULTS) {
+            if (index === pageSize) {
               const first = await read();
-              expect(first.length).toBe(QUERY_SERVICE_MAX_RESULTS);
+              expect(first.length).toBe(pageSize);
               const next = await read(first.at(-1)?.whenCreated);
               expect(next.length).toBe(1);
             }
@@ -546,7 +547,7 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
                 .author()
                 .is(author)
                 .orderBy("whenCreated", "desc")
-                .limit(QUERY_SERVICE_MAX_RESULTS)
+                .limit(pageSize)
                 .build(),
             );
           expect(recovery.message).toEqual([]);

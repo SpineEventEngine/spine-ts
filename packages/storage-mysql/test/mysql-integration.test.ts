@@ -296,6 +296,8 @@ live("MySQL-family record layout", () => {
       expect((await records.queryPlan(plan)).map((record) => record.value)).toEqual(["z-low"]);
       await records.write(create(StringValueSchema, { value: "m-middle" }));
       await expect(records.queryPlan(plan)).rejects.toBeInstanceOf(QueryCandidateLimitError);
+      const unbudgeted = await records.queryPlan({ ...plan, candidateLimit: null });
+      expect(unbudgeted.map((record) => record.value)).toEqual(["z-low"]);
     } finally {
       records.close();
     }
@@ -678,7 +680,7 @@ live("MySQL-family record layout", () => {
     storage.close();
   });
 
-  it("reads an exhaustive late match and a large explicit ID set through live SQL", async () => {
+  it("reads more than 10,000 records and honors ordered limits through live SQL", async () => {
     const spec = new RecordSpec<string, StringValue>({
       recordType: StringValueSchema,
       idKind: "string",
@@ -703,6 +705,15 @@ live("MySQL-family record layout", () => {
           values.slice(offset, offset + 500).map((value) => create(StringValueSchema, { value })),
         );
       }
+      await expect(storage.queryPlan({ candidateLimit: null })).resolves.toHaveLength(
+        values.length,
+      );
+      const first = await storage.queryPlan({
+        candidateLimit: null,
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       expect(
         (
           await storage.queryPlan({

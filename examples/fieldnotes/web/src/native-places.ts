@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Client, type ClientRequest, type Subscription } from "@spine-event-engine/client-web";
-import { AnyPacker, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,
@@ -28,7 +28,7 @@ import {
   TopicSchema,
   type EntityStateUpdate,
 } from "@spine-event-engine/proto/client";
-import { FieldnotesPlaceCollection } from "./place-collection";
+import { FieldnotesPlaceCollection, placePageSize } from "./place-collection";
 import { FieldnotesPlaceCommands } from "./place-commands";
 
 /**
@@ -140,7 +140,7 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Sends one canonical active page with the existing public capacity.
+   * Sends one canonical active page with the browser’s requested page size.
    *
    * @param cursor Detached creation-time continuation value.
    * @param signal Current scan cancellation.
@@ -151,7 +151,7 @@ export class FieldnotesNativePlaces {
     let query = PlaceViewQuery.create().author().is(author).removed().is(false);
     if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
     const response = await this.#request.send(
-      query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build(),
+      query.orderBy("whenCreated", "desc").limit(placePageSize).build(),
       { abortOn: signal },
     );
     return response.message.map((entry) => {

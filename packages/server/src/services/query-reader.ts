@@ -39,7 +39,6 @@ interface QueryReaderAccess {
    * @param schema Requested state schema.
    * @param plan Normalized storage plan.
    * @param tenantId Effective tenant.
-   * @param candidateLimit Existing query candidate limit.
    * @param query Original submitted Query, if present.
    * @param readSide Trusted invocation context, if present.
    * @returns Visible state records.
@@ -49,7 +48,6 @@ interface QueryReaderAccess {
     schema: Schema,
     plan: NormalizedQueryPlan<unknown>,
     tenantId: TenantId | undefined,
-    candidateLimit: number,
     query?: Query,
     readSide?: ReadSideContext,
   ): Promise<readonly StandReadResult<Schema>[]>;
@@ -75,7 +73,6 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
    * @param schema Requested state schema.
    * @param plan Normalized storage plan.
    * @param tenantId Effective tenant.
-   * @param candidateLimit Existing query candidate limit.
    * @param query Original submitted Query, if present.
    * @param readSide Trusted invocation context, if present.
    * @returns Visible state records.
@@ -85,7 +82,6 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
     schema: Schema,
     plan: NormalizedQueryPlan<unknown>,
     tenantId: TenantId | undefined,
-    candidateLimit: number,
     query?: Query,
     readSide?: ReadSideContext,
   ): Promise<readonly StandReadResult<Schema>[]> {
@@ -99,7 +95,7 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
       }
     }
     const options = tenantId === undefined ? {} : { tenantId };
-    const selected = { ...plan, candidateLimit };
+    const selected = { ...plan, candidateLimit: null };
     return readSide === undefined
       ? stand.queryPlanVersioned(schema, selected, options)
       : standAccess.queryPlanVersioned(stand, schema, selected, options, readSide);

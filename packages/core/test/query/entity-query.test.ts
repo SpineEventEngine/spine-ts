@@ -455,6 +455,16 @@ describe("EntityQuery", () => {
     expect(documented.target?.criterion.case).toBe("filters");
   });
 
+  it("accepts the full uint32 range of positive ResponseFormat limits", () => {
+    const query = EntityQuery.select({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      context,
+    }).orderBy(columns.priority);
+    expect(query.limit(0xffff_ffff).build().format?.limit).toBe(0xffff_ffff);
+    expect(() => query.limit(0x1_0000_0000)).toThrow("uint32");
+  });
+
   it("rejects invalid runtime limits before wire compilation", () => {
     expect(() =>
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(1).build(),

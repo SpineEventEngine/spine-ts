@@ -43,7 +43,12 @@ import {
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { RecordSpec, type RecordStorage } from "@spine-event-engine/storage";
+import {
+  RecordSpec,
+  type NormalizedQueryPlan,
+  type QueryReadSignal,
+  type RecordStorage,
+} from "@spine-event-engine/storage";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreRecordStorage, type DatastorePageCursor } from "./record-storage.js";
@@ -993,10 +998,11 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * Returns current Entity records and their configured columns.
    *
    * @param plan Specifies the normalized query.
+   * @param signal Optional cancellation for a paged read.
    * @returns Matching Entity records and column values.
    */
-  async query(plan: import("@spine-event-engine/storage").NormalizedQueryPlan<I>) {
-    return (await this.records.queryPlanEntries(plan)).map((entry) => ({
+  async query(plan: NormalizedQueryPlan<I>, signal?: QueryReadSignal) {
+    return (await this.records.queryPlanEntries(plan, signal)).map((entry) => ({
       ...entry,
       columns: new Map(
         this.input.columns.map((column) => [column.name, column.valueIn(entry.record)]),

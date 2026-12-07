@@ -1875,7 +1875,7 @@ describe("Process Manager querying", () => {
     expectTypeOf<Aggregate<string, typeof ProjectOverviewStateSchema>>().not.toHaveProperty(
       "select",
     );
-    expect(() => query.limit(1_001)).toThrow("Process Manager query limit may be at most 1000.");
+    expect(query.limit(10_001)).toBe(query);
     const manyIds = Array.from({ length: 1_001 }, (_, index) => `item-${String(index)}`);
     await expect(
       lookup
@@ -1896,7 +1896,7 @@ describe("Process Manager querying", () => {
     );
   });
 
-  it("caps an unlimited read at 1,000 states", async () => {
+  it("returns every state for an unlimited read and honors a larger explicit limit", async () => {
     const lookup = new ProjectLookup(
       {
         id: "process-1",
@@ -1908,7 +1908,7 @@ describe("Process Manager querying", () => {
       identityNameFilter,
     );
     const states = Object.freeze(
-      Array.from({ length: 1_001 }, (_, index) =>
+      Array.from({ length: 10_001 }, (_, index) =>
         create(ProjectOverviewStateSchema, {
           id: `state-${String(index)}`,
           name: "waiting",
@@ -1916,21 +1916,32 @@ describe("Process Manager querying", () => {
         }),
       ),
     );
+    const observedLimits: (number | undefined)[] = [];
     const release = processManagerQueryAccess.bind(
       lookup,
       <Schema extends DescriptorMessageSchema>(
-        _plan: import("@spine-event-engine/core/spi/entity-query-plan").EntityQueryPlan,
+        plan: import("@spine-event-engine/core/spi/entity-query-plan").EntityQueryPlan,
         schema: Schema,
       ): Promise<readonly MessageShape<Schema>[]> => {
         if (schema.typeName !== ProjectOverviewStateSchema.typeName) {
           return Promise.reject(new Error("Expected a Projection query."));
         }
-        return Promise.resolve(states as unknown as readonly MessageShape<Schema>[]);
+        observedLimits.push(plan.limit);
+        return Promise.resolve(
+          states.slice(0, plan.limit) as unknown as readonly MessageShape<Schema>[],
+        );
       },
       create(ActorContextSchema),
     );
 
-    await expect(lookup.query().all()).resolves.toHaveLength(1_000);
+    await expect(lookup.query().all()).resolves.toHaveLength(10_001);
+    await expect(
+      lookup.query().orderBy(projectionColumns.priority).limit(10_001).read(),
+    ).resolves.toHaveLength(10_001);
+    await expect(
+      lookup.query().orderBy(projectionColumns.priority).limit(3).read(),
+    ).resolves.toEqual(states.slice(0, 3));
+    expect(observedLimits).toEqual([undefined, 10_001, 3]);
     release();
   });
 

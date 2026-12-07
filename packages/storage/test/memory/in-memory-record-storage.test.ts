@@ -1109,6 +1109,36 @@ describe("InMemoryRecordStorage", () => {
     expect(storage.queries).toEqual([{ limit: 10_001 }]);
   });
 
+  it("returns every row through the base provider fallback for an exhaustive plan", async () => {
+    const records = Array.from({ length: 10_002 }, (_, index) =>
+      createEvent(`event-${String(index)}`, "type.spine.io/tasks.TaskCreated", BigInt(index)),
+    );
+    const storage = new QueryEntriesStorage(
+      { name: "Tasks", multitenant: false },
+      createSpec(),
+      records,
+    );
+
+    const result = await storage.queryPlan({ exhaustive: true });
+
+    expect(result).toHaveLength(10_002);
+    expect(storage.queries).toEqual([{}]);
+  });
+
+  it("returns every row through the base provider fallback without a candidate budget", async () => {
+    const records = Array.from({ length: 10_002 }, (_, index) =>
+      createEvent(`event-${String(index)}`, "type.spine.io/tasks.TaskCreated", BigInt(index)),
+    );
+    const storage = new QueryEntriesStorage(
+      { name: "Tasks", multitenant: false },
+      createSpec(),
+      records,
+    );
+
+    expect(await storage.queryPlan({ candidateLimit: null })).toHaveLength(10_002);
+    expect(storage.queries).toEqual([{}]);
+  });
+
   it("uses the 10,001 default fetch sentinel for an empty in-memory normalized plan", async () => {
     const records = new ObservingTenantRecords<EventId, Event>();
     const storage = new InMemoryRecordStorage(
@@ -1249,7 +1279,7 @@ class QueryEntriesStorage extends RecordStorage<EventId, Event> {
   ): Promise<readonly { id: EventId; record: Event }[]> {
     this.queries.push(query);
     return Promise.resolve(
-      this.#records.map((record) => ({
+      this.#records.slice(0, query.limit).map((record) => ({
         id: this.recordSpec.idValueIn(record),
         record,
       })),

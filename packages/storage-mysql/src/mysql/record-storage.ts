@@ -27,6 +27,7 @@ import type {
   ColumnMapping,
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
+  QueryReadSignal,
   RecordEntry,
   RecordFilter,
   RecordOrder,
@@ -291,7 +292,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * @inheritdoc
+   * Executes a normalized plan under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching records.
    */
   override queryPlan(plan: NormalizedQueryPlan<I>): Promise<readonly R[]> {
     return this.admit(async () =>
@@ -300,10 +304,17 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * @inheritdoc
+   * Reads normalized entries under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @param signal Optional cancellation for provider reads.
+   * @returns Matching record entries.
    */
-  override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
-    return this.admit(() => super.queryPlanEntries(plan));
+  override queryPlanEntries(
+    plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => super.queryPlanEntries(plan, signal));
   }
 
   /**
@@ -735,14 +746,18 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * Executes the complete candidate selection in contained, bound MySQL SQL.
    *
    * @param plan The validated normalized query plan.
+   * @param signal Optional cancellation of the read.
    * @returns The selected record entries.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const compiled = this.planSql(plan);
     return this.using(async (connection) => {
+      signal?.throwIfAborted();
       const [rows] = await connection.query<Row[]>(compiled.sql, compiled.values);
+      signal?.throwIfAborted();
       try {
         return rows.map((row) => ({
           id: this.decodeId(row.ID),
@@ -1304,6 +1319,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         type?.kind === "scalar" && type.scalar === ScalarType.BYTES && type.byteLength === undefined
       );
     });
+    if (plan.candidateLimit === null) return variableBytesOrder ? undefined : plan.limit;
     const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
     return Math.min(
       variableBytesOrder ? Number.MAX_SAFE_INTEGER : (plan.limit ?? Number.MAX_SAFE_INTEGER),

@@ -227,10 +227,11 @@ MySQL compares the materialized column, then Spine decodes each matching
 authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 
-An unrestricted `BLOB` byte column can have a MySQL sort-prefix limit. For a bounded normalized
-query ordered by that column, Spine fetches through its existing record-evaluation budget and applies
-full byte ordering after decoding. An oversized set of matching records returns the normal budget error;
-fixed-width `VARBINARY` ordering keeps its usual limited SQL query.
+MySQL can sort an unrestricted `BLOB` using only a byte prefix. For an Entity
+query ordered by that column, Spine reads the matching rows, sorts their complete
+byte values, and then applies the requested result limit. A storage query with a
+finite row budget raises an error if too many rows match. Fixed-width
+`VARBINARY` ordering can apply the result limit in SQL.
 
 ## 🧪 Verify with a disposable database
 

@@ -200,7 +200,7 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
     return Promise.resolve(
       this.records().queryEntries(
         this.recordSpec,
-        plan.exhaustive
+        plan.exhaustive || plan.candidateLimit === null
           ? {}
           : {
               limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,

@@ -577,16 +577,12 @@ export class Stand {
       const copiedPlan = ReadSideMessages.copy(plan);
       const registration = this.#registration(schema, "read", readSide === undefined);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
-      const storage = this.#leaseCurrent(registration, tenantId);
-      let results: StandReadResult<Schema>[];
-      try {
-        const stored = await storage.current.query(copiedPlan);
-        results = stored
-          .map((entry) => this.#entryResult(registration, entry.record))
-          .filter((result): result is StandReadResult<Schema> => result !== undefined);
-      } finally {
-        storage.release();
-      }
+      const results = await this.#queryCurrent(
+        registration,
+        copiedPlan,
+        tenantId,
+        captured.readSide?.signal,
+      );
       return await this.#filteredResults(
         registration.schema,
         results,
@@ -598,6 +594,35 @@ export class Stand {
       );
     } finally {
       finish();
+    }
+  }
+
+  /**
+   * Reads current records within one storage lease and decodes visible states.
+   *
+   * @typeParam Schema Registered state schema.
+   * @param registration State registration.
+   * @param plan Detached normalized query plan.
+   * @param tenantId Effective tenant.
+   * @param signal Current request cancellation.
+   * @returns Decoded current state records.
+   */
+  async #queryCurrent<Schema extends MessageSchema>(
+    registration: Registration<Schema>,
+    plan: NormalizedQueryPlan<unknown>,
+    tenantId: TenantId | undefined,
+    signal?: AbortSignal,
+  ): Promise<StandReadResult<Schema>[]> {
+    const storage = this.#leaseCurrent(registration, tenantId);
+    try {
+      signal?.throwIfAborted();
+      const stored = await storage.current.query(plan, signal);
+      signal?.throwIfAborted();
+      return stored
+        .map((entry) => this.#entryResult(registration, entry.record))
+        .filter((result): result is StandReadResult<Schema> => result !== undefined);
+    } finally {
+      storage.release();
     }
   }
 
@@ -644,6 +669,7 @@ export class Stand {
     options: CapturedStandRead,
     operation: ReadSideOperation,
   ): Promise<StandReadResult<Schema> | undefined> {
+    options.readSide?.signal?.throwIfAborted();
     if (result === undefined) return undefined;
     const filters = standReadFilters.get(this);
     if (filters === undefined) return result;
@@ -655,6 +681,7 @@ export class Stand {
       ...(options.tenantId === undefined ? {} : { effectiveTenant: options.tenantId }),
     };
     const state = await filters.apply(schema, result.state, context);
+    options.readSide?.signal?.throwIfAborted();
     return state === null ? undefined : { ...result, state };
   }
 
@@ -674,12 +701,15 @@ export class Stand {
     options: CapturedStandRead,
     operation: ReadSideOperation,
   ): Promise<readonly StandReadResult<Schema>[]> {
+    options.readSide?.signal?.throwIfAborted();
     if (!standReadFilters.has(this)) return results;
     const visible: StandReadResult<Schema>[] = [];
     for (const result of results) {
+      options.readSide?.signal?.throwIfAborted();
       const next = await this.#filteredResult(schema, result, options, operation);
       if (next !== undefined) visible.push(next);
     }
+    options.readSide?.signal?.throwIfAborted();
     return visible;
   }
 

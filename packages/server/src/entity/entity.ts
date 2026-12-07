@@ -120,7 +120,7 @@ interface EntityQueryRead<Schema extends DescriptorMessageSchema> {
   /**
    * Reads matching states using the current handler actor and tenant.
    *
-   * @returns Matching state snapshots, capped at 1,000.
+   * @returns Matching state snapshots.
    */
   read(): Promise<readonly MessageShape<Schema>[]>;
 }
@@ -139,18 +139,15 @@ interface ProcessManagerQueryCapability {
 const processManagerQueries = new WeakMap<object, ProcessManagerQueryCapability>();
 
 /**
- * Keeps handler query limits at the read boundary.
+ * Keeps handler query ID limits at the read boundary.
  */
 const ProcessManagerQueryLimits = Object.freeze({
   /**
-   * Rejects plans that exceed Entity query result or explicit-ID limits.
+   * Rejects plans that exceed the Entity query explicit-ID limit.
    *
    * @param plan Compiled query plan to execute.
    */
   check(plan: EntityQueryPlan): void {
-    if (plan.limit !== undefined && plan.limit > 1_000) {
-      throw new TypeError("Entity query limit may be at most 1000.");
-    }
     if (plan.predicate !== undefined && this.ids(plan.predicate) > 1_000) {
       throw new TypeError("Entity query ID filter may contain at most 1000 IDs.");
     }
@@ -191,7 +188,7 @@ const EntityQueryReads = Object.freeze({
       /**
        * Reads projection states with the current handler actor and tenant.
        *
-       * @returns Matching state snapshots, capped at 1,000.
+       * @returns Matching state snapshots.
        */
       async read(): Promise<readonly MessageShape<Schema>[]> {
         const active = processManagerQueryAccess.require(entity);
@@ -200,7 +197,7 @@ const EntityQueryReads = Object.freeze({
         const wire = query.build();
         wire.context = clone(ActorContextSchema, active.actorContext);
         const states = await active.execute(plan, query.schema, wire);
-        return Object.freeze(states.slice(0, 1_000));
+        return Object.freeze([...states]);
       },
     });
   },
@@ -368,15 +365,12 @@ export class ProcessManagerQuery<
   }
 
   /**
-   * Sets the returned-state limit to at most 1,000 entries.
+   * Sets the returned-state limit.
    *
    * @param value Maximum number of states to return.
    * @returns This query for fluent configuration.
    */
   limit(value: number): this {
-    if (value > 1_000) {
-      throw new TypeError("Process Manager query limit may be at most 1000.");
-    }
     this.#builder.limit(value);
     return this;
   }
@@ -391,7 +385,7 @@ export class ProcessManagerQuery<
     const plan = this.#builder.buildPlan();
     ProcessManagerQueryLimits.check(plan);
     const states = await capability.execute(plan, this.#schema, this.#builder.build());
-    return Object.freeze(states.slice(0, 1_000));
+    return Object.freeze([...states]);
   }
 
   /**

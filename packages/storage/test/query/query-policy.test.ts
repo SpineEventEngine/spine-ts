@@ -164,10 +164,16 @@ describe("StorageQueryPolicy", () => {
       StorageQueryPolicy.validate({ candidateLimit: 10_000 }, completeCapabilities);
     }).not.toThrow();
     expect(() => {
+      StorageQueryPolicy.validate({ candidateLimit: null }, completeCapabilities);
+    }).not.toThrow();
+    expect(() => {
       StorageQueryPolicy.validate({ exhaustive: false } as never, completeCapabilities);
     }).toThrow(/exhaustive policy must be true/);
     expect(() => {
       StorageQueryPolicy.validate({ exhaustive: true, candidateLimit: 5 }, completeCapabilities);
+    }).toThrow(/cannot set a candidate limit/);
+    expect(() => {
+      StorageQueryPolicy.validate({ exhaustive: true, candidateLimit: null }, completeCapabilities);
     }).toThrow(/cannot set a candidate limit/);
     expect(() => {
       StorageQueryPolicy.validate({ exhaustive: true }, completeCapabilities);

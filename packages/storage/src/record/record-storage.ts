@@ -23,7 +23,11 @@ import {
   StorageQueryEvaluator,
 } from "../query/query-execution.js";
 import { StorageQueryPolicy } from "../query/query-policy.js";
-import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
+import type {
+  NormalizedQueryPlan,
+  QueryReadSignal,
+  StorageQueryCapabilities,
+} from "../query/query-policy.js";
 
 /**
  * Common record-oriented storage contract for identified Protobuf messages.
@@ -182,14 +186,20 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   /**
    * Executes a normalized plan and retains actual storage slot IDs.
    * @param plan The validated normalized plan.
+   * @param signal Optional cancellation for provider pages.
    * @returns The matching storage entries.
    */
-  async queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
+  async queryPlanEntries(
+    plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
+  ): Promise<readonly RecordEntry<I, R>[]> {
     this.requireOpen();
+    signal?.throwIfAborted();
     StorageQueryPolicy.validate(plan, this.queryCapabilities());
-    const candidates = await this.queryPlanRecordEntries(plan);
+    const candidates = await this.queryPlanRecordEntries(plan, signal);
+    signal?.throwIfAborted();
     const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
-    if (!plan.exhaustive && candidates.length > candidateLimit) {
+    if (!plan.exhaustive && plan.candidateLimit !== null && candidates.length > candidateLimit) {
       throw new QueryCandidateLimitError(candidateLimit);
     }
     const materialized = candidates.map((entry) => {
@@ -283,18 +293,23 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   /**
    * Returns provider candidates for a normalized plan; shared evaluation applies the complete plan afterward.
    * @param plan The normalized query plan.
+   * @param signal Optional cancellation for provider pages.
    * @returns The candidate storage entries.
    */
   protected queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
+    signal?.throwIfAborted();
     if (plan.predicate !== undefined || (plan.order?.length ?? 0) > 0 || plan.limit !== undefined)
       return Promise.reject(
         new TypeError("Storage provider must implement normalized query-plan execution."),
       );
-    return this.queryRecordEntries({
-      limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-    });
+    return this.queryRecordEntries(
+      plan.exhaustive || plan.candidateLimit === null
+        ? {}
+        : { limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1 },
+    );
   }
 
   /**

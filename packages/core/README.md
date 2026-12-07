@@ -211,10 +211,8 @@ Every build captures a detached value;
 the client or Process Manager supplies actor and tenant context when it executes the query.
 `EntityQuery` remains available for callers using the existing schema-and-columns builder.
 
-`QUERY_SERVICE_MAX_RESULTS` is the current native QueryService capacity for returned and evaluated records for
-one request. It does not limit an entire collection or promise that every storage provider can
-execute every query of that size. Use generated column comparisons, ordering, and repeated bounded
-queries when an application needs to traverse a larger collection.
+Omit `limit()` to request every matching state. For a report on the newest 10,000
+states, order by creation time descending and apply `limit(10_000)`.
 
 ## 🚫 Throw a generated domain rejection
 
