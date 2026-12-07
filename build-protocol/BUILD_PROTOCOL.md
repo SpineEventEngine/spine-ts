@@ -599,6 +599,26 @@ historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
 
+## Human-facing review documents
+
+Write each issue as a numbered section with subsections. Every section and
+subsection, including each rejected alternative, must make sense on its own.
+Name the affected operation, give a concrete input, and show what the reader
+would observe. Explain the decision, the reason, and the resulting behavior
+using that example. For instance, for an ordered query with `limit(1)`, show
+the stored values, the query sent to storage, and the row the caller receives.
+
+Use the real Proto declarations, code, queries, and storage layout where they
+explain the behavior. Distinguish excerpts from proposed code and test
+fixtures from application use. Cite the source and put enough of the example
+in the text that the reader can follow it without opening the link. Include a
+diagram when the sequence of calls or data transformations needs one.
+
+Identify decisions the human has settled, changes already implemented, and
+proposals awaiting implementation. Before sending a revision, recheck every
+comment, section, and subsection for context, technical accuracy, examples,
+and disposition. End with a **Questions** section even when no questions remain.
+
 ## Human Questions
 
 All questions addressed to the human must appear in a dedicated **Questions**
