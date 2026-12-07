@@ -18,6 +18,7 @@ import { AnyPacker, Identifiers } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
+  LifecycleFlagsSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { EntityStateKeySchema } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
@@ -145,7 +146,7 @@ describe("MysqlEntityStorage independent histories", () => {
       signal?.throwIfAborted();
       return Promise.resolve([{ record: value }]);
     });
-    const current = { ...fakeRecords([]), read, queryPlanEntries };
+    const current = { ...fakeRecords([]), recordSpec: input.recordSpec, read, queryPlanEntries };
     const storage = new MysqlEntityStorage(input, () => current as never);
     try {
       await expect(storage.current.read(taskId("missing"))).resolves.toBeUndefined();
@@ -161,6 +162,42 @@ describe("MysqlEntityStorage independent histories", () => {
         name: "AbortError",
       });
       expect(queryPlanEntries).toHaveBeenLastCalledWith({}, cancellation.signal);
+    } finally {
+      storage.close();
+    }
+  });
+
+  it("selects a live current prefix when a custom layout has no deleted column", async () => {
+    const deleted = create(EntityRecordSchema, {
+      ...record("deleted", 1, 1n),
+      lifecycleFlags: create(LifecycleFlagsSchema, { deleted: true }),
+    });
+    const live = record("live", 2, 2n);
+    const queryPlanEntries = vi.fn(() =>
+      Promise.resolve([
+        { id: taskId("deleted"), record: deleted },
+        { id: taskId("live"), record: live },
+      ]),
+    );
+    const input = entityInput(false, false);
+    const storage = new MysqlEntityStorage(
+      input,
+      () => ({ ...fakeRecords([]), recordSpec: input.recordSpec, queryPlanEntries }) as never,
+    );
+    try {
+      const entries = await storage.current.query({
+        candidateLimit: null,
+        order: [{ column: "version", direction: "asc" }],
+        limit: 1,
+      });
+      expect(entries.map((entry) => entry.id.value)).toEqual(["live"]);
+      expect(
+        (await storage.current.query({ candidateLimit: null })).map((entry) => entry.id.value),
+      ).toEqual(["live"]);
+      expect(queryPlanEntries).toHaveBeenCalledWith(
+        { candidateLimit: null, order: [{ column: "version", direction: "asc" }] },
+        undefined,
+      );
     } finally {
       storage.close();
     }

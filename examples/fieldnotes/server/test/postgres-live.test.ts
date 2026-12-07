@@ -476,12 +476,12 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
         const storage = openPlaceViewFixtureStorage(factory);
         try {
           const pageSize = 1_000;
-          const read = async (cursor?: Timestamp): Promise<PlaceView[]> => {
+          const read = async (cursor?: Timestamp, limit = pageSize): Promise<PlaceView[]> => {
             let query = PlaceViewQuery.create().author().is(author).removed().is(false);
             if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
             const response = await client
               .onBehalfOf(author.value)
-              .send(query.orderBy("whenCreated", "desc").limit(pageSize).build());
+              .send(query.orderBy("whenCreated", "desc").limit(limit).build());
             return response.message.map((entry) => {
               const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
               if (state === undefined) throw new Error("Page returned a non-PlaceView state.");
@@ -540,6 +540,13 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
           }
           for (const key of foreignIds)
             await storage.current.write(placeViewFixture(key, foreign, false));
+          await storage.current.write(
+            placeViewFixture("deleted-newest", author, false, 999_999_999, {
+              archived: false,
+              deleted: true,
+            }),
+          );
+          expect((await read(undefined, 1)).map((place) => place.id?.value)).toEqual([active[0]]);
           const recovery = await client
             .onBehalfOf(author.value)
             .send(
@@ -642,6 +649,7 @@ function placeViewFixture(
   author: ReturnType<typeof create<typeof UserIdSchema>>,
   removed: boolean,
   ordinal = 1,
+  lifecycle = { archived: false, deleted: false },
 ) {
   const id = create(PlaceIdSchema, { value: key });
   const whenOccurred = create(TimestampSchema, { seconds: 1_700_000_000n, nanos: ordinal });
@@ -658,5 +666,5 @@ function placeViewFixture(
     whenUpdated: whenOccurred,
     removed,
   });
-  return EntityRecords.pack(PlaceViewSchema, id, state, 1n, { archived: false, deleted: false });
+  return EntityRecords.pack(PlaceViewSchema, id, state, 1n, lifecycle);
 }

@@ -580,6 +580,54 @@ describe("DatastoreRecordStorage", () => {
     expect(prefix).toEqual(complete.slice(0, 2));
   });
 
+  it("retains Unicode text range matches beyond the provider byte-order boundary", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["zz", "\uE000", "😀"].map(message));
+    const predicate = {
+      kind: "comparison",
+      column: "value",
+      operator: "lessThan",
+      value: "\uE000",
+    } as const;
+    const plan = {
+      candidateLimit: null,
+      predicate,
+      order: [{ column: "value", direction: "asc" }],
+    } as const;
+    expect((await records.queryPlan(plan)).map((row) => row.value)).toEqual(["zz", "😀"]);
+    expect((await records.queryPlan({ ...plan, limit: 1 })).map((row) => row.value)).toEqual([
+      "zz",
+    ]);
+    expect(client.queries.at(-1)?.filters).toEqual([]);
+  });
+
+  it("keeps exact native filters while reconciling an unsafe text range", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["zz", "\uE000", "😀"].map(message));
+    const plan = {
+      candidateLimit: null,
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "ids", ids: ["zz", "😀"] },
+          { kind: "comparison", column: "value", operator: "lessThan", value: "\uE000" },
+        ],
+      },
+      order: [{ column: "value", direction: "asc" }],
+    } as const;
+    expect((await records.queryPlan(plan)).map((row) => row.value)).toEqual(["zz", "😀"]);
+    expect(client.queries.at(-1)?.filters).toHaveLength(1);
+    await expect(
+      records.queryPlan({
+        candidateLimit: null,
+        predicate: { kind: "comparison", column: "missing", operator: "lessThan", value: "z" },
+        order: [{ column: "missing", direction: "asc" }],
+      }),
+    ).rejects.toThrow(/not declared/);
+  });
+
   it("retains a configured provider scan ceiling for a native no-budget read", async () => {
     const client = new PagingFlatDatastore();
     const records = storage(client, 2);
@@ -589,6 +637,24 @@ describe("DatastoreRecordStorage", () => {
       "client-side scan limit of 2",
     );
     expect(client.pages).toBe(1);
+  });
+
+  it("counts rejected lifecycle candidates against a configured provider scan ceiling", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client, 2);
+    await records.writeAll(["Alpha", "Beta", "Gamma"].map(message));
+
+    await expect(
+      records.queryEligiblePlanEntries(
+        {
+          candidateLimit: null,
+          order: [{ column: "value", direction: "asc" }],
+          limit: 1,
+        },
+        () => false,
+      ),
+    ).rejects.toThrow(/client-side scan limit of 2/);
+    expect(client.pages).toBe(2);
   });
 
   it("stops a paged read after cancellation without issuing another provider query", async () => {

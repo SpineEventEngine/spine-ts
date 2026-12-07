@@ -565,6 +565,7 @@ const expectedStorageProviderDocumentedExports = [
   "EntityCommitStorage",
   "EntityCommitStorageFactories",
   "EntityCommitStorageFactory",
+  "EntityCurrentPlans",
   "EntityEventHistoryPort",
   "EntityHistoryConformance",
   "EntityHistoryConformanceAdapter",

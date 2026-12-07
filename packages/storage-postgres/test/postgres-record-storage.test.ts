@@ -1779,6 +1779,37 @@ describe("Postgres record storage", () => {
     expect(driver.calls.at(-1)?.sql).not.toContain(" LIMIT ");
   });
 
+  it("keeps text range candidates outside the provider byte-order range", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    const rows = ["zz", "\uE000", "😀"].map((value) => ({
+      ID: value,
+      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
+    }));
+    driver.query.mockImplementation((sql, values) => {
+      driver.recordCall(sql, values);
+      return Promise.resolve({
+        rows: sql.includes('"value" <') ? rows.filter(({ ID }) => ID === "zz") : rows,
+      });
+    });
+    const predicate = {
+      kind: "comparison",
+      column: "value",
+      operator: "lessThan",
+      value: "\uE000",
+    } as const;
+    const plan = {
+      candidateLimit: null,
+      predicate,
+      order: [{ column: "value", direction: "asc" }],
+    } as const;
+    expect((await storage.queryPlan(plan)).map((row) => row.value)).toEqual(["zz", "😀"]);
+    expect((await storage.queryPlan({ ...plan, limit: 1 })).map((row) => row.value)).toEqual([
+      "zz",
+    ]);
+    expect(driver.calls.at(-1)?.sql).not.toContain('"value" <');
+  });
+
   it("stops a canceled normalized read before decoding returned SQL rows", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();

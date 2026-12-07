@@ -20,6 +20,10 @@ history and Entity commit contracts, query values, tenant boundaries/catalogs,
 and record access. The storage root intentionally does not export
 these provider seams; application code uses its root storage contracts instead.
 
+SQL adapters use `EntityCurrentPlans.canPushDeleted(spec)` to check for a
+Boolean `deleted` column. When one is present, `EntityCurrentPlans.visible(plan)`
+adds the lifecycle filter to a current-Entity query before SQL selects a prefix.
+
 `StorageFactory.close()` synchronously rejects new handles and returns a Promise
 for admitted provider work and cleanup. Await it to observe cleanup failures;
 repeated calls return the same completion. Provider-only Entity commit handles
@@ -175,7 +179,10 @@ that needs that guarantee must reject a handle that does not declare it.
 Native Entity reads use `candidateLimit: null` in the normalized storage plan.
 This lets the provider examine as many rows as the query needs. The query’s
 optional `limit` determines how many matching rows it requests. A provider can
-fetch multiple pages to satisfy one read. `queryPlanEntries(plan, signal?)`
+fetch multiple pages to satisfy one read. A provider can also narrow by some
+filters and leave a text range for the shared evaluator. For example, under a
+case-insensitive SQL collation, pushing `name > "A"` to SQL could discard
+`"a"` even though the Entity query includes it. `queryPlanEntries(plan, signal?)`
 accepts a signal with `throwIfAborted()`. Datastore checks it between pages.
 The SQL adapters allow an in-flight statement to finish. They check cancellation
 before decoding its results.
@@ -212,9 +219,10 @@ IDs; equality and the five comparisons on mapped orderable columns; nested
 Datastore admits only IDs, equality, one provider-legal inequality column, flat
 `all`, compatible ordering, and limits. Both reject unsupported shapes
 before provider access. Normalized plans never include offset: the existing
-`RecordQuery.offset` path is separate. MySQL executes every admitted predicate,
-order, and finite bound in contained parameterized SQL; Datastore executes only
-that stated overlap. See each provider reference for mappings and index needs.
+`RecordQuery.offset` path is separate. MySQL uses parameterized SQL to narrow the read where the comparison
+preserves the matching rows. It can apply an Entity result limit in SQL when the
+database also selects the same prefix as the shared evaluator, including the ID
+tie-break. Otherwise the evaluator selects the prefix after the provider read. See each provider reference for mappings and index needs.
 
 ## Lifecycle
 

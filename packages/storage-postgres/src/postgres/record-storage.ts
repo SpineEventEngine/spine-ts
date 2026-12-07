@@ -1215,9 +1215,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   private planQuery(plan: NormalizedQueryPlan<I>): Compiled {
     const bind = new Binds();
     const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
-    const safePredicate = plan.exhaustive
-      ? this.exhaustivePredicate(plan.predicate)
-      : plan.predicate;
+    const safePredicate = this.planSafePredicate(plan);
     const scanAll =
       plan.exhaustive && this.predicateBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
@@ -1249,6 +1247,19 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Returns safe provider narrowing for exhaustive and native plans.
+   *
+   * @param plan Validated normalized plan.
+   * @returns Predicate safe to evaluate before shared filtering.
+   */
+  private planSafePredicate(plan: NormalizedQueryPlan<I>): NormalizedQueryPredicate<I> | undefined {
+    if (plan.exhaustive) return this.exhaustivePredicate(plan.predicate);
+    return plan.candidateLimit === null
+      ? this.exhaustivePredicate(plan.predicate, true)
+      : plan.predicate;
+  }
+
+  /**
    * Builds provider ordering for a normalized record query.
    *
    * @param plan Supplies the declared column order.
@@ -1270,13 +1281,16 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * the shared evaluator through text collation or NULL comparison semantics.
    *
    * @param predicate Predicate to inspect for safe narrowing.
+   * @param native Whether the native predicate may preserve equality and IDs.
    * @returns A safe necessary condition, or undefined for a complete scan.
    */
   private exhaustivePredicate(
     predicate: NormalizedQueryPredicate<I> | undefined,
+    native = false,
   ): NormalizedQueryPredicate<I> | undefined {
     if (predicate === undefined) return undefined;
     if (predicate.kind === "ids") {
+      if (native) return predicate;
       const sqlType = this.table.columns.find((column) => column.name === "ID")?.postgresType;
       return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
         (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
@@ -1284,9 +1298,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
         : undefined;
     }
     if (predicate.kind === "comparison") {
+      if (native) return this.nativeComparison(predicate);
       return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
     }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child));
+    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child, native));
     if (predicate.kind === "either")
       return children.every((child, index) => child === predicate.predicates[index])
         ? predicate
@@ -1298,6 +1313,22 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     return children.every((child, index) => child === predicate.predicates[index])
       ? predicate
       : { kind: "all", predicates: retained };
+  }
+
+  /**
+   * Removes only text ranges whose provider collation can omit logical matches.
+   * @param predicate Native comparison to narrow.
+   * @returns Original comparison unless it is an unsafe text range.
+   */
+  private nativeComparison(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): NormalizedQueryPredicate<I> | undefined {
+    const type = this.recordSpec.columns.find((item) => item.name === predicate.column)?.type;
+    return type?.kind === "scalar" &&
+      type.scalar === ScalarType.STRING &&
+      predicate.operator !== "equal"
+      ? undefined
+      : predicate;
   }
 
   /**
@@ -1378,7 +1409,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   private predicateBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
     if (predicate === undefined) return 0;
     if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 1;
+    if (predicate.kind === "comparison") return this.systemDeletedFalse(predicate) ? 0 : 1;
     return predicate.predicates.reduce((count, child) => count + this.predicateBindCount(child), 0);
   }
 
@@ -1502,6 +1533,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (predicate.kind === "ids")
       return `"ID" IN (${predicate.ids.map((id) => bind.add(this.id(id))).join(", ")})`;
     if (predicate.kind === "comparison") {
+      if (this.systemDeletedFalse(predicate)) return `${this.column("deleted")} = FALSE`;
       const comparisonOperator =
         predicate.operator === "equal"
           ? this.equalityOperator(predicate.column, predicate.value)
@@ -1513,6 +1545,24 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.predicate(child, bind)).join(joiner)})`;
+  }
+
+  /**
+   * Checks the internal lifecycle equality that needs no SQL bind.
+   * @param predicate Comparison inspected for the declared boolean column.
+   * @returns Whether SQL can use its fixed false literal.
+   */
+  private systemDeletedFalse(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): boolean {
+    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
+    return (
+      predicate.column === "deleted" &&
+      predicate.operator === "equal" &&
+      predicate.value === false &&
+      type?.kind === "scalar" &&
+      type.scalar === ScalarType.BOOL
+    );
   }
 
   /**

@@ -23,7 +23,10 @@ import {
 } from "@spine-event-engine/proto/agent";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 import { AnyPacker, Identifiers, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
-import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
+import {
+  EntityRecordSchema,
+  LifecycleFlagsSchema,
+} from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import {
   AgentAttributes,
@@ -992,6 +995,38 @@ describe("Datastore generated Entity records", () => {
     expect(entries[0]?.columns.get("state_type")).toBe(
       `type.spine.examples.todo/${TaskSchema.typeName}`,
     );
+  });
+
+  it("selects a live descending current-Entity prefix without a lifecycle index", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const client = backend.client();
+    const priority = new RecordColumn(
+      "priority",
+      ColumnTypes.scalar(ScalarType.INT32),
+      (entry: ReturnType<typeof create<typeof EntityRecordSchema>>) => entry.version?.number ?? 0,
+    );
+    const storage = factory(backend, client).createEntityStorage(input(false, [priority]));
+    const current = (id: string, value: number, deleted = false) =>
+      create(EntityRecordSchema, {
+        entityId: packId(id),
+        state: Identifiers.pack(TaskSchema, create(TaskSchema, { id: taskId(id), title: id })),
+        version: { number: value },
+        lifecycleFlags: create(LifecycleFlagsSchema, { deleted }),
+      });
+    await storage.current.write(current("deleted", 200, true));
+    await storage.current.write(current("live", 199));
+    for (let value = 0; value < 140; value += 1)
+      await storage.current.write(current(`lower-${String(value)}`, value));
+    const before = client.queryCalls;
+    const result = await storage.current.query({
+      candidateLimit: null,
+      order: [{ column: "priority", direction: "desc" }],
+      limit: 1,
+    });
+    expect(result.map((entry) => entry.id.value)).toEqual(["live"]);
+    expect(client.queryCalls - before).toBe(2);
+    expect(client.queryLimits.slice(-2)).toEqual([2, 1]);
+    expect(client.queries.slice(-2).every((query) => query.filters.length === 0)).toBe(true);
   });
 
   it("honors layouts for Entity families without using record creators", async () => {

@@ -146,14 +146,18 @@ read.
 `writeAll()` uses batches of at most 500 mutations and is not atomic across
 batches.
 
-Provider-legal ID predicates, declared-property comparisons, and ordering are
-pushed only when Datastore can execute the whole selected conjunction. Runtime
-descriptor/column validation happens before that decision. An omitted normalized-query
+The adapter checks the whole query shape before issuing a provider request.
+It uses native filters that preserve every logical match. For example, a text
+range can compare differently in Datastore and the Entity evaluator. In that
+case the adapter keeps the safe filters and evaluates the range on their
+results. An omitted normalized-query
 budget uses the shared 10,000-record materialization bound. A finite row
 budget can be at most 10,000. Native Entity reads use `candidateLimit: null`
 and follow provider cursors. For an ordered limit, the adapter can stop once
 later rows cannot change the selected prefix. It may read additional pages to
 resolve ties or reconcile the provider order with the Entity query order.
+A current-Entity read drops deleted records from each page before counting
+live rows. This works with the same indexes as the original query.
 For example, numeric IDs 2 and 10 are stored as text keys. When two states tie
 on the ordered column, the Entity query puts ID 2 first even though Datastore
 sorts the key `"10"` before `"2"`. Legacy `RecordQuery` reads follow Datastore

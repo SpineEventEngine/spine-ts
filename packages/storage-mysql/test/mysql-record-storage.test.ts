@@ -583,6 +583,38 @@ describe("MysqlRecordStorage", () => {
     expect(prefix).toEqual(complete.slice(0, 1));
   });
 
+  it("keeps text range candidates outside the provider collation range", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const rows = ["A", "a", "B"].map((value) => ({
+      ID: value,
+      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
+    }));
+    const connection = readyConnection(calls, { columns: ["ID", "bytes", "value"] });
+    const query = connection.query;
+    connection.query = (sql, values) =>
+      sql.startsWith("SELECT ID, bytes")
+        ? Promise.resolve([
+            sql.includes("WHERE `value` >") ? rows.filter(({ ID }) => ID === "B") : rows,
+            [],
+          ] as never)
+        : query(sql, values);
+    const storage = schemaStorage(connection as never);
+    const predicate = {
+      kind: "comparison",
+      column: "value",
+      operator: "greaterThan",
+      value: "A",
+    } as const;
+    const plan = {
+      candidateLimit: null,
+      predicate,
+      order: [{ column: "value", direction: "asc" }],
+    } as const;
+    expect((await storage.queryPlan(plan)).map((row) => row.value)).toEqual(["B", "a"]);
+    expect((await storage.queryPlan({ ...plan, limit: 1 })).map((row) => row.value)).toEqual(["B"]);
+    expect(calls.at(-1)?.sql).not.toContain("WHERE `value` >");
+  });
+
   it("stops a canceled normalized read before decoding returned SQL rows", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const cancellation = new AbortController();
@@ -829,6 +861,12 @@ describe("MysqlRecordStorage", () => {
         predicate: { kind: "comparison", column: "missing", operator: "equal", value: "two" },
       }),
     ).rejects.toThrow("not declared");
+    await expect(
+      storage.queryPlan({
+        candidateLimit: null,
+        predicate: { kind: "comparison", column: "missing", operator: "lessThan", value: "z" },
+      }),
+    ).rejects.toThrow("not declared");
     expect(calls.some((call) => call.sql.startsWith("SELECT ID, bytes"))).toBe(false);
   });
 
@@ -847,8 +885,40 @@ describe("MysqlRecordStorage", () => {
         predicate: { kind: "ids", ids: Array.from({ length: 1_000 }, (_, index) => String(index)) },
       }),
     ).rejects.toThrow("bind budget");
+    await expect(
+      storage.queryPlan({
+        candidateLimit: null,
+        predicate: {
+          kind: "all",
+          predicates: Array.from({ length: 1_000 }, () => ({
+            kind: "comparison" as const,
+            column: "value",
+            operator: "lessThan" as const,
+            value: "z",
+          })),
+        },
+      }),
+    ).rejects.toThrow("bind budget");
     expect(acquires).toBe(0);
     expect(calls).toEqual([]);
+  });
+
+  it("keeps a native current-Entity ID target within the bind budget", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = entitySchemaStorage("tinyint(1)", calls);
+    await storage.queryPlan({
+      candidateLimit: null,
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "ids", ids: Array.from({ length: 999 }, (_, index) => String(index)) },
+          { kind: "comparison", column: "deleted", operator: "equal", value: false },
+        ],
+      },
+    });
+    const read = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
+    expect(read?.sql).toContain("`deleted` = FALSE");
+    expect(read?.values).toHaveLength(999);
   });
 
   it.each([
@@ -2393,10 +2463,15 @@ function primaryKey(names: readonly string[] = ["ID"]) {
   return names.map((column_name, index) => ({ column_name, seq_in_index: index + 1 }));
 }
 
-function schemaConnection(calls: string[], layout: SchemaLayout) {
+function schemaConnection(
+  calls: string[],
+  layout: SchemaLayout,
+  boundCalls?: { sql: string; values?: readonly unknown[] }[],
+) {
   return {
-    query: (sql: string) => {
+    query: (sql: string, values?: readonly unknown[]) => {
       calls.push(sql);
+      boundCalls?.push({ sql, values });
       if (sql.includes("information_schema.columns"))
         return Promise.resolve([layout.columns, []] as never);
       if (sql.includes("information_schema.statistics") && sql.includes("index_name='PRIMARY'"))
@@ -2442,7 +2517,10 @@ function schemaStorage(
   );
 }
 
-function entitySchemaStorage(booleanType: string) {
+function entitySchemaStorage(
+  booleanType: string,
+  calls: { sql: string; values?: readonly unknown[] }[] = [],
+) {
   const columns: SchemaColumn[] = [
     ...canonicalColumns().slice(0, 2),
     {
@@ -2467,7 +2545,7 @@ function entitySchemaStorage(booleanType: string) {
       extra: "",
     },
   ];
-  const connection = schemaConnection([], { columns, primary: primaryKey() });
+  const connection = schemaConnection([], { columns, primary: primaryKey() }, calls);
   const spec = new RecordSpec<string, EntityRecord>({
     sourceType: StringValueSchema,
     recordType: EntityRecordSchema,

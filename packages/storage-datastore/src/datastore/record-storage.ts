@@ -32,6 +32,8 @@ import {
   ColumnMappings,
   defaultQueryCandidateLimit,
   RecordStorage,
+  StorageQueryEvaluator,
+  StorageQueryPolicy,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
   type QueryReadSignal,
@@ -927,11 +929,13 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    *
    * @param plan The normalized query plan.
    * @param signal Optional cancellation for paged reads.
+   * @param eligible Optional page-local eligibility check.
    * @returns The candidate storage entries.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
     signal?: QueryReadSignal,
+    eligible?: (entry: RecordEntry<I, R>) => boolean,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const legal = DatastoreQueryPushdown.legal(plan);
     const largeIds =
@@ -947,8 +951,41 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       if (largeIds !== undefined) return this.largeIdPlanEntries(largeIds, signal);
       return this.exhaustivePlanEntries(plan, true, signal);
     }
-    if (plan.candidateLimit === null) return this.exhaustivePlanEntries(plan, true, signal);
+    if (plan.candidateLimit === null)
+      return this.exhaustivePlanEntries(plan, true, signal, eligible);
     return this.boundedPlanEntries(plan);
+  }
+
+  /**
+   * Reads a current-Entity prefix after page-local lifecycle eligibility.
+   *
+   * @param plan Validated no-budget native query plan.
+   * @param eligible Determines whether a decoded current record is live.
+   * @param signal Optional cancellation between provider pages.
+   * @returns Immutable entries selected by the shared evaluator.
+   */
+  async queryEligiblePlanEntries(
+    plan: NormalizedQueryPlan<I>,
+    eligible: (entry: RecordEntry<I, R>) => boolean,
+    signal?: QueryReadSignal,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    if (!this.isOpen()) throw new Error("RecordStorage is closed.");
+    signal?.throwIfAborted();
+    StorageQueryPolicy.validate(plan, this.queryCapabilities());
+    if (plan.exhaustive || plan.candidateLimit !== null)
+      throw new TypeError("Eligible plan reads require a native no-budget query.");
+    const candidates = await this.queryPlanRecordEntries(plan, signal, eligible);
+    signal?.throwIfAborted();
+    const materialized = candidates.map(({ id, record }) => {
+      const stored = this.recordSpec.materialize(record);
+      return { id, record: stored.record, columns: stored.columns };
+    });
+    return StorageQueryEvaluator.evaluate(materialized, plan).map(({ id, record }) =>
+      Object.freeze({
+        id: this.recordSpec.cloneId(id),
+        record: this.recordSpec.cloneRecord(record),
+      }),
+    );
   }
 
   /**
@@ -986,19 +1023,22 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @param plan Validated normalized query plan.
    * @param pushdown Whether the provider can apply the predicate and ordering.
    * @param signal Optional cancellation between provider pages.
+   * @param eligible Optional page-local eligibility check.
    * @returns Every candidate entry in provider page order.
    */
   private async exhaustivePlanEntries(
     plan: NormalizedQueryPlan<I>,
     pushdown: boolean,
     signal?: QueryReadSignal,
+    eligible?: (entry: RecordEntry<I, R>) => boolean,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const entries: RecordEntry<I, R>[] = [];
+    let scanned = 0;
     let cursor: Buffer | string | undefined;
     const seen = new Set<string>();
     for (;;) {
       const remaining = this.nativePrefixLookahead(plan, entries.length);
-      const scanBudget = plan.exhaustive ? Infinity : this.#codec.queryLimit() - entries.length;
+      const scanBudget = plan.exhaustive ? Infinity : this.#codec.queryLimit() - scanned;
       const page = await this.readPlanPage(
         plan,
         pushdown,
@@ -1006,8 +1046,9 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         Math.min(128, remaining, scanBudget),
         signal,
       );
-      entries.push(...page.entries);
-      if (!plan.exhaustive && entries.length >= this.#codec.queryLimit())
+      scanned += page.entries.length;
+      entries.push(...(eligible === undefined ? page.entries : page.entries.filter(eligible)));
+      if (!plan.exhaustive && scanned >= this.#codec.queryLimit())
         throw new DatastoreQueryLimitError(this.#codec.queryLimit() - 1);
       if (this.nativePrefixComplete(plan, entries)) return entries;
       if (!page.info.more) return entries;
@@ -1044,7 +1085,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     if (plan.exhaustive || plan.predicate !== undefined || plan.limit === undefined) return false;
     if (entries.length <= plan.limit) return false;
     const first = plan.order?.[0];
-    if (first?.direction !== "asc") return false;
+    if (first === undefined) return false;
     const column = this.recordSpec.columns.find((item) => item.name === first.column);
     if (column?.type.kind !== "scalar") return false;
     const boundaryEntry = entries[plan.limit - 1];
@@ -1059,6 +1100,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         typeof lookahead === "string" &&
         /^[ -~]*$/.test(boundary) &&
         /^[ -~]*$/.test(lookahead) &&
+        first.direction === "asc" &&
         boundary < lookahead
       );
     }
@@ -1068,7 +1110,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       typeof lookahead === "number" &&
       Number.isFinite(boundary) &&
       Number.isFinite(lookahead) &&
-      boundary < lookahead
+      (first.direction === "asc" ? boundary < lookahead : boundary > lookahead)
     );
   }
 
@@ -1147,20 +1189,48 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     pushdown: boolean,
   ): ReturnType<Datastore["createQuery"]> {
     const query = this.#codec.createQuery(this.client);
-    if (pushdown)
+    if (pushdown) {
+      const { predicate: original, ...rest } = plan;
+      const predicate =
+        plan.exhaustive || plan.candidateLimit === null
+          ? this.safePlanPredicate(original)
+          : original;
       DatastoreQueryPushdown.plan(
         query,
-        plan,
+        predicate === undefined ? rest : { ...rest, predicate },
         (id) => this.#codec.key(this.client, id),
         (column) => this.#codec.columnProperty(column),
         (column, value) => this.#codec.columnValue(column, value),
       );
+    }
     if (
       (plan.exhaustive || plan.candidateLimit === null) &&
       (!pushdown || (plan.order?.length ?? 0) === 0)
     )
       query.order("__key__");
     return query;
+  }
+
+  /**
+   * Returns provider filters that cannot remove a shared-evaluator match.
+   *
+   * @param predicate Validated predicate to narrow.
+   * @returns A safe provider predicate, or undefined for a full local comparison.
+   */
+  private safePlanPredicate(
+    predicate: NormalizedQueryPredicate<I> | undefined,
+  ): NormalizedQueryPredicate<I> | undefined {
+    if (predicate === undefined) return undefined;
+    const leaves = predicate.kind === "all" ? predicate.predicates : [predicate];
+    const retained = leaves.filter((leaf) => {
+      if (leaf.kind !== "comparison") return true;
+      const type = this.recordSpec.columns.find((item) => item.name === leaf.column)?.type;
+      return (
+        type?.kind !== "scalar" || type.scalar !== ScalarType.STRING || leaf.operator === "equal"
+      );
+    });
+    if (retained.length === 0) return undefined;
+    return retained.length === leaves.length ? predicate : { kind: "all", predicates: retained };
   }
 
   /**

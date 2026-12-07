@@ -23,6 +23,7 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { RecordSpec } from "@spine-event-engine/storage";
 import {
+  EntityCurrentPlans,
   eventHistorySpec,
   stateHistorySpec,
   type EntityEventHistoryPort,
@@ -461,8 +462,17 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
     plan: NormalizedQueryPlan<I>,
     signal?: QueryReadSignal,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
-    const entries = await this.records.queryPlanEntries(plan, signal);
-    return entries.map((entry) => {
+    const pushed =
+      plan.exhaustive === true || EntityCurrentPlans.canPushDeleted(this.records.recordSpec);
+    const { limit, ...unlimited } = plan;
+    const entries = await this.records.queryPlanEntries(
+      pushed ? EntityCurrentPlans.visible(plan) : unlimited,
+      signal,
+    );
+    const visible = pushed
+      ? entries
+      : entries.filter((entry) => entry.record.lifecycleFlags?.deleted !== true);
+    return (pushed || limit === undefined ? visible : visible.slice(0, limit)).map((entry) => {
       if (entry.record.entityId === undefined) throw new Error("EntityRecord requires entityId.");
       const id = this.input.id.unpack(entry.record.entityId);
       if (id === undefined) throw new Error("EntityRecord ID does not match storage.");

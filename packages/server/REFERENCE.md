@@ -492,6 +492,9 @@ the generated `select(query).read()` form under the same handler scope. Aggregat
 `select(schema, columns)` supports `byId`, typed `where`, `orderBy`,
 `limit`, `read`, `findById`, and `all`. A Process Manager query reads all matches unless the caller supplies a result limit.
 A positive limit requires at least one ordering column.
+Deleted Entities are excluded before the limit is applied. Read-side policies
+can then remove or redact states from the selected rows. If a policy hides
+the first row of a `limit(1)` query, the response can be empty.
 Its ID predicate accepts at most 1,000 explicit IDs at execution. A generated
 `StateQuery.create()...build()` value also works with `this.select(query).read()`; its read
 binds the current handler actor and tenant. `all()` is a convenience and can be costly on a large read model;

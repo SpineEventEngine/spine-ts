@@ -628,6 +628,26 @@ describe("PostgreSQL live storage acceptance", () => {
     }
   }, 120_000);
 
+  it("keeps supplementary characters that satisfy a native Entity text range", async () => {
+    const storage = factory.createRecordStorage(
+      context("text_ranges"),
+      stringSpec(),
+      group("text_ranges"),
+    );
+    try {
+      await storage.writeAll(["A", "😀", "\uE000"].map(value));
+      const plan = {
+        candidateLimit: null,
+        predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "\uE000" },
+        order: [{ column: "value", direction: "desc" }],
+      } as const;
+      await expect(storage.queryPlan(plan)).resolves.toEqual([value("😀"), value("A")]);
+      await expect(storage.queryPlan({ ...plan, limit: 1 })).resolves.toEqual([value("😀")]);
+    } finally {
+      storage.close();
+    }
+  });
+
   it("creates custom DDL in an explicit non-public schema", async () => {
     const schema = `t0230_pg_${run}_custom`;
     const catalog = new Pool({ connectionString: url });

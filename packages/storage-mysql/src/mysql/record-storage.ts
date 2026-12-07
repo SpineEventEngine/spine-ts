@@ -1275,10 +1275,13 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private planSql(plan: NormalizedQueryPlan<I>): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
+    if (plan.candidateLimit === null) this.validateNativePlanPredicate(plan.predicate);
     const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
     const safePredicate = plan.exhaustive
       ? this.exhaustivePredicate(plan.predicate)
-      : plan.predicate;
+      : plan.candidateLimit === null
+        ? this.exhaustivePredicate(plan.predicate, true)
+        : plan.predicate;
     const scanAll =
       plan.exhaustive === true && this.planBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
@@ -1302,6 +1305,23 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         limitClause,
       values,
     };
+  }
+
+  /**
+   * Validates original native terms before safe provider narrowing removes any text range.
+   * @param predicate Original native predicate.
+   */
+  private validateNativePlanPredicate(predicate: NormalizedQueryPredicate<I> | undefined): void {
+    if (this.planBindCount(predicate) >= maximumNormalizedPlanBinds)
+      throw new MysqlStorageOperationError(
+        `MySQL normalized query exceeds the ${String(maximumNormalizedPlanBinds)}-parameter bind budget.`,
+      );
+    const visit = (term: NormalizedQueryPredicate<I>): void => {
+      if (term.kind === "comparison") this.planColumn(term.column);
+      if (term.kind === "all" || term.kind === "either")
+        for (const child of term.predicates) visit(child);
+    };
+    if (predicate !== undefined) visit(predicate);
   }
 
   /**
@@ -1368,13 +1388,16 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * unsafe branch of a disjunction requires a complete scan.
    *
    * @param predicate Predicate to inspect for safe SQL narrowing.
+   * @param native Whether the native predicate may preserve equality and IDs.
    * @returns A safe necessary condition, or undefined for a complete scan.
    */
   private exhaustivePredicate(
     predicate: NormalizedQueryPredicate<I> | undefined,
+    native = false,
   ): NormalizedQueryPredicate<I> | undefined {
     if (predicate === undefined) return undefined;
     if (predicate.kind === "ids") {
+      if (native) return predicate;
       const sqlType = this.tableSpec.columns.find((column) => column.name === "ID")?.mysqlType;
       return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
         (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
@@ -1382,9 +1405,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         : undefined;
     }
     if (predicate.kind === "comparison") {
+      if (native) return this.nativeComparison(predicate);
       return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
     }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child));
+    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child, native));
     if (predicate.kind === "either")
       return children.every((child, index) => child === predicate.predicates[index])
         ? predicate
@@ -1396,6 +1420,22 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     return children.every((child, index) => child === predicate.predicates[index])
       ? predicate
       : { kind: "all", predicates: retained };
+  }
+
+  /**
+   * Removes only text ranges whose provider collation can omit logical matches.
+   * @param predicate Native comparison to narrow.
+   * @returns Original comparison unless it is an unsafe text range.
+   */
+  private nativeComparison(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): NormalizedQueryPredicate<I> | undefined {
+    const type = this.recordSpec.columns.find((item) => item.name === predicate.column)?.type;
+    return type?.kind === "scalar" &&
+      type.scalar === ScalarType.STRING &&
+      predicate.operator !== "equal"
+      ? undefined
+      : predicate;
   }
 
   /**
@@ -1476,7 +1516,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   private planBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
     if (predicate === undefined) return 0;
     if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 1;
+    if (predicate.kind === "comparison") return this.systemDeletedFalse(predicate) ? 0 : 1;
     return predicate.predicates.reduce((count, child) => count + this.planBindCount(child), 0);
   }
 
@@ -1493,6 +1533,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       return `ID IN (${predicate.ids.map(() => "?").join(", ")})`;
     }
     if (predicate.kind === "comparison") {
+      if (this.systemDeletedFalse(predicate)) return `${this.planColumn("deleted")} = FALSE`;
       const column = this.planColumn(predicate.column);
       const operator =
         predicate.operator === "equal"
@@ -1509,6 +1550,24 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.planPredicate(child, values)).join(joiner)})`;
+  }
+
+  /**
+   * Checks the internal lifecycle equality that needs no SQL bind.
+   * @param predicate Comparison inspected for the declared boolean column.
+   * @returns Whether SQL can use its fixed false literal.
+   */
+  private systemDeletedFalse(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): boolean {
+    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
+    return (
+      predicate.column === "deleted" &&
+      predicate.operator === "equal" &&
+      predicate.value === false &&
+      type?.kind === "scalar" &&
+      type.scalar === ScalarType.BOOL
+    );
   }
 
   /**

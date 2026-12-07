@@ -1002,7 +1002,19 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * @returns Matching Entity records and column values.
    */
   async query(plan: NormalizedQueryPlan<I>, signal?: QueryReadSignal) {
-    return (await this.records.queryPlanEntries(plan, signal)).map((entry) => ({
+    const { limit, ...unlimited } = plan;
+    const eligible = (entry: { readonly record: EntityRecord }) =>
+      entry.record.lifecycleFlags?.deleted !== true;
+    const selected = plan.exhaustive
+      ? await this.records.queryPlanEntries(plan, signal)
+      : plan.candidateLimit === null && this.records instanceof DatastoreRecordStorage
+        ? await (this.records as DatastoreRecordStorage<I, EntityRecord>).queryEligiblePlanEntries(
+            plan,
+            eligible,
+            signal,
+          )
+        : (await this.records.queryPlanEntries(unlimited, signal)).filter(eligible).slice(0, limit);
+    return selected.map((entry) => ({
       ...entry,
       columns: new Map(
         this.input.columns.map((column) => [column.name, column.valueIn(entry.record)]),

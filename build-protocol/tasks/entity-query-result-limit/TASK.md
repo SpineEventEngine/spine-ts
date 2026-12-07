@@ -8,6 +8,7 @@ remove states from an ordered prefix.
 
 The native Entity read requests provider-side filtering and ordering without
 the default storage row budget. An application can still choose a page size.
+A deleted Entity is ineligible before the ordered prefix is selected.
 SQL providers can finish a statement already in flight after cancellation. A
 unary response must fit the transport message size and available memory.
 

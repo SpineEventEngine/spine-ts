@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
@@ -20,7 +20,7 @@ import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { RecordSpec } from "@spine-event-engine/storage";
+import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -94,6 +94,13 @@ const driver = vi.hoisted(() => {
               character_maximum_length: null,
               is_nullable: "NO",
               column_default: null,
+            },
+            {
+              column_name: "deleted",
+              data_type: "boolean",
+              character_maximum_length: null,
+              is_nullable: "NO",
+              column_default: "false",
             },
           ],
         });
@@ -490,6 +497,21 @@ describe("PostgreSQL Entity history", () => {
         columns: new Map(),
       },
     ]);
+    await expect(
+      current.query({
+        candidateLimit: null,
+        predicate: {
+          kind: "ids",
+          ids: [
+            taskId("task"),
+            ...Array.from({ length: 998 }, (_, index) => taskId(`other-${String(index)}`)),
+          ],
+        },
+      }),
+    ).resolves.toHaveLength(1);
+    const bounded = driver.calls.at(-1);
+    expect(bounded?.sql).toContain('"deleted" = FALSE');
+    expect(bounded?.values).toHaveLength(999);
     const cancellation = new AbortController();
     cancellation.abort();
     driver.calls.splice(0);
@@ -843,6 +865,13 @@ function entityInput(stateHistory = false, eventHistory = false): EntityStorageI
         if (id === undefined) throw new Error("Expected a TaskId in the Entity record.");
         return id;
       },
+      columns: [
+        new RecordColumn(
+          "deleted",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.deleted ?? false,
+        ),
+      ],
     }),
     sourceType: TaskSchema,
     stateSchema: TaskSchema,

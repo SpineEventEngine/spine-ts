@@ -796,6 +796,14 @@ live("MySQL-family record layout", () => {
         create(StringValueSchema, { value: "A" }),
         create(StringValueSchema, { value: "B" }),
       ]);
+      const range = {
+        candidateLimit: null,
+        predicate: { kind: "comparison", column: "value", operator: "greaterThan", value: "A" },
+        order: [{ column: "value", direction: "asc" }],
+      } as const;
+      const matches = ["B", "a", "a ", "á"].map((value) => create(StringValueSchema, { value }));
+      await expect(storage.queryPlan(range)).resolves.toEqual(matches);
+      await expect(storage.queryPlan({ ...range, limit: 2 })).resolves.toEqual(matches.slice(0, 2));
       const nativeOrder = {
         candidateLimit: null,
         order: [{ column: "value", direction: "asc" }],

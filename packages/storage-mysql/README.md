@@ -230,8 +230,8 @@ authoritative `bytes` payload. The adapter does not create an index for
 MySQL can sort an unrestricted `BLOB` using only a byte prefix. For an Entity
 query ordered by that column, Spine reads the matching rows, sorts their complete
 byte values, and then applies the requested result limit. A storage query with a
-finite row budget raises an error if too many rows match. Fixed-width
-`VARBINARY` ordering can apply the result limit in SQL.
+finite row budget raises an error if too many rows match. Fixed-width `VARBINARY` avoids the prefix-sort issue. Native Entity queries
+ordered by bytes still select their final prefix in the shared evaluator.
 
 ## 🧪 Verify with a disposable database
 

@@ -365,6 +365,29 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     }
   }, 120_000);
 
+  it("keeps supplementary characters that satisfy a native Entity text range", async () => {
+    const client = datastore();
+    const kind = unique("TextRanges");
+    const storage = DatastoreStorageFactory.newBuilder()
+      .setClient(client)
+      .organizeRecords(StringValueSchema, { kind })
+      .build()
+      .createRecordStorage({ name: kind, multitenant: false }, stringSpec());
+    try {
+      await storage.writeAll(["A", "x😀", "x\uE000"].map(message));
+      const plan = {
+        candidateLimit: null,
+        predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "x\uE000" },
+        order: [{ column: "value", direction: "desc" }],
+      } as const;
+      await expect(storage.queryPlan(plan)).resolves.toEqual([message("x😀"), message("A")]);
+      await expect(storage.queryPlan({ ...plan, limit: 1 })).resolves.toEqual([message("x😀")]);
+    } finally {
+      storage.close();
+      await deleteKind(client, kind);
+    }
+  });
+
   it("shares context-neutral families while groups and tenant namespaces isolate", async () => {
     const client = datastore();
     const name = unique("isolation");

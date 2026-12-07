@@ -42,6 +42,7 @@ const expectedStorageProviderExports = [
   "EntityCommitStorage",
   "EntityCommitStorageFactories",
   "EntityCommitStorageFactory",
+  "EntityCurrentPlans",
   "EntityEventHistoryPort",
   "EntityHistoryConformance",
   "EntityHistoryConformanceAdapter",

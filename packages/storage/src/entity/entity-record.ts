@@ -12,10 +12,68 @@
  * the License.
  */
 
+import { ScalarType, type Message } from "@bufbuild/protobuf";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 export type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import type { NormalizedQueryEntry } from "../query/query-execution.js";
-import type { NormalizedQueryPlan, QueryReadSignal } from "../query/query-policy.js";
+import type {
+  NormalizedQueryPlan,
+  NormalizedQueryPredicate,
+  QueryReadSignal,
+} from "../query/query-policy.js";
+import type { RecordSpec } from "../record/record-spec.js";
+
+/**
+ * Supplies lifecycle eligibility for public current-Entity queries.
+ */
+export const EntityCurrentPlans = {
+  /**
+   * Checks whether a current-record layout can narrow deleted rows in storage.
+   *
+   * @param spec Current Entity record specification.
+   * @returns Whether the system deleted column is a declared boolean.
+   * @typeParam I Entity identifier type.
+   * @typeParam R Stored record type.
+   */
+  canPushDeleted<I, R extends Message>(spec: RecordSpec<I, R>): boolean {
+    return spec.columns.some(
+      (column) =>
+        column.name === "deleted" &&
+        column.type.kind === "scalar" &&
+        column.type.scalar === ScalarType.BOOL,
+    );
+  },
+
+  /**
+   * Returns a plan requiring a live current Entity before sorting and limiting.
+   *
+   * @param plan Validated current-Entity query plan.
+   * @returns A plan that excludes deleted records before its result limit.
+   * @typeParam I Entity identifier type.
+   */
+  visible<I>(plan: NormalizedQueryPlan<I>): NormalizedQueryPlan<I> {
+    if (plan.exhaustive) return plan;
+    const active: NormalizedQueryPredicate<I> = {
+      kind: "comparison",
+      column: "deleted",
+      operator: "equal",
+      value: false,
+    };
+    return {
+      ...plan,
+      predicate:
+        plan.predicate === undefined
+          ? active
+          : {
+              kind: "all",
+              predicates: [
+                ...(plan.predicate.kind === "all" ? plan.predicate.predicates : [plan.predicate]),
+                active,
+              ],
+            },
+    };
+  },
+};
 
 /**
  * Internal latest-state persistence port for one Entity identifier type.
