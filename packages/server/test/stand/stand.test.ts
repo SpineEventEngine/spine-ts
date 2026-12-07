@@ -12,6 +12,10 @@
  * the License.
  */
 
+import {
+  InternalProjectQueueSchema,
+  PublicQueueStatsSchema,
+} from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
@@ -109,6 +113,42 @@ import {
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 describe("Stand", () => {
+  it("keeps all direct reads and subscriptions outside internal Entity state", async () => {
+    const stand = new Stand({
+      context: { name: "Queues", multitenant: false },
+      storageFactory: new InMemoryStorageFactory(),
+    });
+    stand.register(InternalProjectQueueSchema);
+    stand.register(PublicQueueStatsSchema);
+    try {
+      await stand.update(
+        InternalProjectQueueSchema,
+        create(InternalProjectQueueSchema, { id: "inbound", queue: "sales" }),
+      );
+      expect(
+        (await standAccess.readCurrent(stand, InternalProjectQueueSchema, "inbound", {}))?.state
+          .queue,
+      ).toBe("sales");
+      await expect(stand.read(InternalProjectQueueSchema, "inbound")).rejects.toThrow(/internal/);
+      await expect(stand.readVersioned(InternalProjectQueueSchema, "absent")).rejects.toThrow(
+        /internal/,
+      );
+      await expect(stand.readAllVersioned(InternalProjectQueueSchema)).rejects.toThrow(/internal/);
+      await expect(stand.queryVersioned(InternalProjectQueueSchema, {})).rejects.toThrow(
+        /internal/,
+      );
+      await expect(stand.queryPlanVersioned(InternalProjectQueueSchema, {})).rejects.toThrow(
+        /internal/,
+      );
+      const observer = { next: vi.fn(), error: vi.fn() };
+      expect(() => stand.subscribe(InternalProjectQueueSchema, observer)).toThrow(/internal/);
+      expect(observer.error).not.toHaveBeenCalled();
+      await expect(stand.read(PublicQueueStatsSchema, "absent")).resolves.toBeUndefined();
+    } finally {
+      await stand.close();
+    }
+  });
+
   it("keeps subscription lifecycle operations out of the Stand access seam", () => {
     expect("startSubscriptions" in standAccess).toBe(false);
     expect("consumeSubscription" in standAccess).toBe(false);

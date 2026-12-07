@@ -598,7 +598,7 @@ export class DueDateManager extends ProcessManager<string, typeof DueDateManager
    *
    * @param event The task-created event that triggers the update.
    */
-  @Subscribe onTaskCreated(event: TaskCreated): void {
+  @React onTaskCreated(event: TaskCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -606,6 +606,7 @@ export class DueDateManager extends ProcessManager<string, typeof DueDateManager
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -620,7 +621,7 @@ export class StatusManager extends ProcessManager<string, typeof StatusManagerSc
    *
    * @param event The task-created event that triggers the update.
    */
-  @Subscribe onTaskCreated(event: TaskCreated): void {
+  @React onTaskCreated(event: TaskCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -628,6 +629,7 @@ export class StatusManager extends ProcessManager<string, typeof StatusManagerSc
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -642,7 +644,7 @@ export class NotificationManager extends ProcessManager<string, typeof Notificat
    *
    * @param event The project-created event that triggers the update.
    */
-  @Subscribe onProjectCreated(event: ProjectCreated): void {
+  @React onProjectCreated(event: ProjectCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -650,6 +652,7 @@ export class NotificationManager extends ProcessManager<string, typeof Notificat
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -664,7 +667,7 @@ export class WorkloadManager extends ProcessManager<string, typeof WorkloadManag
    *
    * @param event The task-created event that triggers the update.
    */
-  @Subscribe onTaskCreated(event: TaskCreated): void {
+  @React onTaskCreated(event: TaskCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -672,6 +675,7 @@ export class WorkloadManager extends ProcessManager<string, typeof WorkloadManag
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -689,7 +693,7 @@ export class ProjectLifecycleManager extends ProcessManager<
    *
    * @param event The project-created event that triggers the update.
    */
-  @Subscribe onProjectCreated(event: ProjectCreated): void {
+  @React onProjectCreated(event: ProjectCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -697,6 +701,7 @@ export class ProjectLifecycleManager extends ProcessManager<
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -714,7 +719,7 @@ export class TaskDependencyManager extends ProcessManager<
    *
    * @param event The task-created event that triggers the update.
    */
-  @Subscribe onTaskCreated(event: TaskCreated): void {
+  @React onTaskCreated(event: TaskCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -722,6 +727,7 @@ export class TaskDependencyManager extends ProcessManager<
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -736,11 +742,12 @@ export class AuditManager extends ProcessManager<string, typeof AuditManagerSche
    *
    * @param event The project-created event that triggers the update.
    */
-  @Subscribe onProjectCreated(event: ProjectCreated): void {
+  @React onProjectCreated(event: ProjectCreated): undefined {
     this.update((draft) =>
       Object.assign(draft, create(AuditManagerSchema, { id: this.id, updates: draft.updates + 1 })),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -758,7 +765,7 @@ export class SubscriptionFanoutManager extends ProcessManager<
    *
    * @param event The project-created event that triggers the update.
    */
-  @Subscribe onProjectCreated(event: ProjectCreated): void {
+  @React onProjectCreated(event: ProjectCreated): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -766,6 +773,7 @@ export class SubscriptionFanoutManager extends ProcessManager<
       ),
     );
     void event;
+    return undefined;
   }
 }
 
@@ -780,7 +788,7 @@ export class CleanupManager extends ProcessManager<string, typeof CleanupManager
    *
    * @param event The person-enrolled event that triggers the update.
    */
-  @Subscribe onPersonEnrolled(event: PersonEnrolled): void {
+  @React onPersonEnrolled(event: PersonEnrolled): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
@@ -788,6 +796,7 @@ export class CleanupManager extends ProcessManager<string, typeof CleanupManager
       ),
     );
     void event;
+    return undefined;
   }
 }
 

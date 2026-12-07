@@ -2950,10 +2950,10 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("reads a repository without public query visibility", async () => {
+  it("reads the registered Aggregate through its repository routing interface", async () => {
     const setup = createTestSetup(true);
     const repository = createRegisteredProjectAggregateRepository();
-    expect(repository.metadata.visibility).toBe("none");
+    expect(repository.metadata.internal).toBe(false);
     const factory = new ObservedReadStorageFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(

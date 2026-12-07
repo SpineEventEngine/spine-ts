@@ -2,6 +2,14 @@
 
 Navigation: [README](README.md)
 
+## Internal Entity state and handler declarations
+
+The [internal Entity task](tasks/entity-internal/TASK.md) supersedes the
+visibility levels in D-0128. A protected query can read an internal Entity in
+the Bounded Context that registered the handler. A public Stand read cannot.
+Only a Projection or standalone subscriber can declare a state subscription.
+The build diagnoses unsupported handlers at their declarations.
+
 ## Aggregate dispatch and inbox cleanup
 
 Accepted on 27 November 2026 for the [shard delivery task](tasks/shard-delivery-correctness-and-performance/TASK.md).

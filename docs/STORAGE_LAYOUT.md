@@ -303,7 +303,6 @@ message Ticket {
 // Tickets included in a list shown to support staff.
 message TicketList {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = QUERY;
 
   // Name used to retrieve this list of Tickets.
   TicketListId id = 1;
@@ -2111,7 +2110,6 @@ message Ticket {
 // Tickets included in a list shown to support staff.
 message TicketList {
   option (entity).kind = PROJECTION;
-  option (entity).visibility = QUERY;
 
   // Name used to retrieve this list of Tickets.
   TicketListId id = 1;

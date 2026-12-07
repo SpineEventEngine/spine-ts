@@ -39,6 +39,9 @@ application and its installed dependencies. The emitted Node file binds Core's
 registry import is needed. A package with raw local Proto declares
 `@bufbuild/protobuf` as a runtime dependency.
 
+The build checks current TypeScript handler declarations before linking. An invalid declaration fails the build even if
+the generated registry is from an earlier successful build.
+
 The command also emits `dist/generated/application-proto.js` for direct Node
 imports. It compiles local generated schemas into the same shared module graph,
 so importing a local schema and looking up that file in the catalog returns the
@@ -96,6 +99,12 @@ tsc -b
 Do not edit generated output by hand: change the Proto source or configuration,
 then run generation again. A model's published schema modules provide the
 descriptors used by the application catalog.
+
+If an authored Entity still sets `(entity).visibility`, generation prints a
+warning with the Proto filename and line. The setting has no effect at runtime.
+For example, to keep a `Sku` state inside Catalog, put
+`option (internal_type) = true;` on its state message. An unmarked state is
+public by default.
 
 ## Explicit model registry composition
 

@@ -27,7 +27,7 @@ import {
   type Event,
   type TenantId,
 } from "@spine-event-engine/proto";
-import { SPI_type, internal_all, internal_type } from "@spine-event-engine/proto";
+import { SPI_type } from "@spine-event-engine/proto";
 import {
   ColumnTypes,
   EventStore,
@@ -75,10 +75,11 @@ import {
   type ProjectionInboxTarget,
   type RepositoryView,
 } from "../repository/repository.js";
-import type {
-  DescriptorMessageSchema,
-  DescriptorFieldMetadata,
-  EntityMetadata,
+import {
+  MessageAccess,
+  type DescriptorMessageSchema,
+  type DescriptorFieldMetadata,
+  type EntityMetadata,
 } from "../entity/entity-metadata.js";
 import { SpineMetadataInventory } from "../handler/spine-metadata-inventory.js";
 import {
@@ -555,7 +556,7 @@ const contextIntegrations = new WeakMap<
   { readonly broker: IntegrationBroker; ready?: Promise<void> }
 >();
 const contextStateInterests = new WeakMap<BoundedContext, readonly string[]>();
-const contextDeclaredStateTypes = new WeakMap<BoundedContext, readonly string[]>();
+const contextDeclaredStateSchemas = new WeakMap<BoundedContext, readonly MessageSchema[]>();
 const systemEventPosters = new WeakMap<BoundedContext, (event: Event) => Promise<void>>();
 
 const builderAssemblies = new WeakMap<
@@ -740,9 +741,9 @@ interface BoundedContextAccess {
   /**
    * Lists every locally declared typed state subscription, including local-only receptors.
    * @param context Assembled receiving Bounded Context.
-   * @returns State type URLs that need visibility validation if served locally.
+   * @returns Declared state schemas to check against their serving Bounded Contexts.
    */
-  declaredStateTypes(context: BoundedContext): readonly string[];
+  declaredStateSchemas(context: BoundedContext): readonly MessageSchema[];
 
   /**
    * Subscribes to a public event type on a built context.
@@ -2295,8 +2296,8 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
   /**
    * Reads all typed state declarations after the broker is attached.
    */
-  declaredStateTypes(context: BoundedContext): readonly string[] {
-    return contextDeclaredStateTypes.get(context) ?? [];
+  declaredStateSchemas(context: BoundedContext): readonly MessageSchema[] {
+    return contextDeclaredStateSchemas.get(context) ?? [];
   },
 
   /**
@@ -4132,10 +4133,7 @@ const ContextParts = Object.freeze({
       context,
       Object.freeze(stateSchemas.map((schema) => TypeUrls.derive(schema))),
     );
-    contextDeclaredStateTypes.set(
-      context,
-      Object.freeze([...new Set([...localStateSchemas].map((schema) => TypeUrls.derive(schema)))]),
-    );
+    contextDeclaredStateSchemas.set(context, Object.freeze([...new Set(localStateSchemas)]));
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: context.name.value }),
       pairedContextName: create(BoundedContextNameSchema, { value: systemSpec.name.value }),
@@ -4144,8 +4142,9 @@ const ContextParts = Object.freeze({
       eventBus,
       systemEventBus,
       externalEventSchemas,
-      stateUpdateSchemas: stateSchemas,
+      stateUpdateSchemas: stateSchemas.filter((schema) => !MessageAccess.isInternal(schema)),
       providedStateTypeUrls: ContextParts.publishedStateTypes(context),
+      findRegisteredState: (typeUrl) => context.stand().observedState(typeUrl)?.schema,
       acceptImported: (event) => ContextParts.acceptImportedTenant(context, event),
       postImported: (event) => ContextParts.postImportedEvent(context, eventBus, event),
       postImportedState: (event) => ContextParts.postImportedEvent(context, systemEventBus, event),
@@ -4157,16 +4156,12 @@ const ContextParts = Object.freeze({
    * Lists Entity state types eligible for typed integration publication.
    *
    * @param context Source Bounded Context.
-   * @returns State type URLs with subscription visibility.
+   * @returns Public state type URLs.
    */
   publishedStateTypes(context: BoundedContext): readonly string[] {
     return context
       .registeredRepositories()
-      .filter(
-        (repository) =>
-          repository.metadata.visibility === "subscribe" ||
-          repository.metadata.visibility === "full",
-      )
+      .filter((repository) => !repository.metadata.internal)
       .map((repository) => TypeUrls.derive(repository.stateSchema));
   },
 
@@ -4282,9 +4277,8 @@ const ContextParts = Object.freeze({
    */
   isInternalEventSchema(schema: DescriptorMessageSchema): boolean {
     return (
-      (hasOption(schema, internal_type) && getOption(schema, internal_type)) ||
-      (hasOption(schema, SPI_type) && getOption(schema, SPI_type)) ||
-      (hasOption(schema.file, internal_all) && getOption(schema.file, internal_all))
+      MessageAccess.isInternal(schema) ||
+      (hasOption(schema, SPI_type) && getOption(schema, SPI_type))
     );
   },
 
@@ -4718,7 +4712,7 @@ const ContextParts = Object.freeze({
     applicationPreparations.delete(context);
     contextIntegrations.delete(context);
     contextStateInterests.delete(context);
-    contextDeclaredStateTypes.delete(context);
+    contextDeclaredStateSchemas.delete(context);
     eventSubscribers.delete(context);
     systemEventPosters.delete(context);
   },

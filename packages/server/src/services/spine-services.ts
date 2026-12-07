@@ -397,7 +397,7 @@ export class SpineServices {
         kind: "state",
         schema,
         typeUrl,
-        visibility: repository.metadata.visibility,
+        internal: repository.metadata.internal,
       });
     }
   }
@@ -889,8 +889,8 @@ export class SpineServices {
     ReadRequestStatus.check("query", () => Validate.check(QuerySchema, query));
     const target = query.target;
     const route = this.#readRoute(target);
-    if (target === undefined || route === undefined) {
-      throw ReadRequestStatus.invalid("query", true, "No bounded context owns query target.");
+    if (target === undefined || route === undefined || route.internal) {
+      throw ReadRequestStatus.invalid("query", true, "Unsupported Entity query target.");
     }
     const queryError = ServiceValues.validateReadQuery(query, target, route);
     if (queryError !== undefined) {
@@ -1028,6 +1028,7 @@ export class SpineServices {
   #subscribe(topic: Topic, reader: ReaderIdentity): Promise<Subscription> {
     ReadRequestStatus.check("topic", () => Validate.check(TopicSchema, topic));
     const routes = this.#subscriptionRoutes(topic);
+    ServiceValues.checkPublicTargets(routes);
     ServiceValues.checkTopicSemantics(topic, routes);
     const tenantId = ServiceValues.topicTenant(topic);
     for (const context of ServiceValues.routeContexts(routes)) {
@@ -1266,6 +1267,7 @@ export class SpineServices {
     const record = this.#subscriptions.get(id) ?? (await this.#findSubscription(id, reader));
     if (record === undefined) throw ReadRequestStatus.unknownSubscription();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
+    ServiceValues.checkPublicTargets(record.routes);
     let attached: SubscriptionRecord | undefined;
     await this.#requireSubscriptionTenant(record, async () => {
       attached = await this.#activateKnownRecord(record, id, reader, signal);
@@ -1512,10 +1514,7 @@ export class SpineServices {
     tenantId: TenantId | undefined,
   ): readonly SubscriptionRoute[] {
     const state = this.#stateRoutes.get(target.type);
-    if (state !== undefined) {
-      if (state.visibility === "subscribe" || state.visibility === "full") return [state];
-      throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
-    }
+    if (state !== undefined) return [state];
     const eventRoutes = this.#eventRoutes.get(target.type) ?? this.#knownEventRoutes(target.type);
     const matches = eventRoutes.filter(
       ({ context }) =>
@@ -2075,9 +2074,9 @@ interface StateRoute {
   readonly typeUrl: string;
 
   /**
-   * Effective Entity visibility used only for subscription admission.
+   * Whether the Entity state is internal to the serving Bounded Context.
    */
-  readonly visibility: import("../entity/entity-metadata.js").EntityVisibility;
+  readonly internal: boolean;
 }
 
 /**
@@ -3723,6 +3722,16 @@ const VALUE_DECODERS = Object.freeze([
  * Groups non-public service contract, query, and subscription operations.
  */
 const ServiceValues = Object.freeze({
+  /**
+   * Rejects a Topic containing an internal Entity before creating or activating a subscription.
+   *
+   * @param routes Resolved targets of the entire Topic.
+   */
+  checkPublicTargets(routes: readonly TargetRoute[]): void {
+    if (routes.some(({ route }) => route.kind === "state" && route.internal))
+      throw ReadRequestStatus.invalid("topic", true, "Unsupported subscription target.");
+  },
+
   /**
    * Maps supported Topic shape errors to structured public failures.
    *

@@ -226,7 +226,7 @@ describe("handler metadata", () => {
     expect(metadata.entity).toMatchObject({
       fullTypeName: entity.fullTypeName,
       kind: entity.kind,
-      visibility: entity.visibility,
+      internal: entity.internal,
     });
     expect(metadata.entityType).toBe(TaskProjection);
     expect(metadata.handlers.map((handler) => handler.kind)).toEqual([

@@ -14,9 +14,32 @@
 
 import { getOption, hasOption } from "@bufbuild/protobuf";
 import type { MessageSchema } from "@spine-event-engine/core";
-import { SPI_type, entity, internal_all, internal_type } from "@spine-event-engine/proto";
+import { SPI_type, entity } from "@spine-event-engine/proto";
+import * as AgentInteraction from "@spine-event-engine/proto/agent";
 
+import { MessageAccess } from "../entity/entity-metadata.js";
 import { RejectionSources } from "../handler/rejection-source.js";
+
+const agentSystemTypes = new Set<string>([
+  AgentInteraction.AgentAiOperationStartedSchema.typeName,
+  AgentInteraction.AgentModelAttemptStartedSchema.typeName,
+  AgentInteraction.AgentModelAttemptFinishedSchema.typeName,
+  AgentInteraction.AgentAiResultAdmittedSchema.typeName,
+  AgentInteraction.AgentAiOperationFailedSchema.typeName,
+  AgentInteraction.AgentToolCallStartedSchema.typeName,
+  AgentInteraction.AgentToolCallFinishedSchema.typeName,
+  AgentInteraction.AgentModelSelectionChangedSchema.typeName,
+  AgentInteraction.AgentInvocationTerminatedSchema.typeName,
+]);
+
+/**
+ * Checks whether a schema defines a framework System Event, including Agent interactions.
+ *
+ * @param schema Event payload schema.
+ * @returns Whether the Event is delivered through the System bus.
+ */
+export const isSystemEventSchema = (schema: MessageSchema): boolean =>
+  schema.typeName.startsWith("spine.system.") || agentSystemTypes.has(schema.typeName);
 
 /**
  * Checks which generated descriptors application Event buses may use as model fallbacks.
@@ -53,11 +76,10 @@ export const DomainEventSchemas: Readonly<DomainEventSchemaOperations> = Object.
       RejectionSources.matches(schema.file.name);
     return (
       eventFile &&
-      !schema.typeName.startsWith("spine.system.") &&
+      !isSystemEventSchema(schema) &&
       !hasOption(schema, entity) &&
-      !(hasOption(schema, internal_type) && getOption(schema, internal_type)) &&
-      !(hasOption(schema, SPI_type) && getOption(schema, SPI_type)) &&
-      !(hasOption(schema.file, internal_all) && getOption(schema.file, internal_all))
+      !MessageAccess.isInternal(schema) &&
+      !(hasOption(schema, SPI_type) && getOption(schema, SPI_type))
     );
   },
 });

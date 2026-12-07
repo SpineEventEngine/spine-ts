@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "9d3ad06a-cd52-4a51-ab0b-50dea7cad96f",
+  "generationId": "43c3b302-2005-42b5-8bd7-dc011dd29a63",
   "packageName": "@spine-event-engine/server-test-fixtures",
-  "packageVersion": "2.0.0-snapshot.35",
+  "packageVersion": "2.0.0-snapshot.36",
   "protoFiles": [
     "entity-metadata/empty.proto",
     "entity-metadata/invalid-column.proto",
@@ -10,6 +10,7 @@
     "entity-metadata/project_commands.proto",
     "entity-metadata/project_events.proto",
     "entity-metadata/project_states.proto",
+    "entity-metadata/queue_states.proto",
     "entity-metadata/support_agent_commands.proto",
     "entity-metadata/support_agent_events.proto",
     "entity-metadata/support_agent_rejections.proto",
@@ -45,6 +46,7 @@
     "entity-metadata/project_commands.proto": "generated/entity-metadata/project_commands_pb.js",
     "entity-metadata/project_events.proto": "generated/entity-metadata/project_events_pb.js",
     "entity-metadata/project_states.proto": "generated/entity-metadata/project_states_pb.js",
+    "entity-metadata/queue_states.proto": "generated/entity-metadata/queue_states_pb.js",
     "entity-metadata/support_agent_commands.proto": "generated/entity-metadata/support_agent_commands_pb.js",
     "entity-metadata/support_agent_events.proto": "generated/entity-metadata/support_agent_events_pb.js",
     "entity-metadata/support_agent_rejections.proto": "generated/entity-metadata/support_agent_rejections_pb.js",
