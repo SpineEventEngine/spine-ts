@@ -2471,7 +2471,7 @@ function schemaConnection(
   return {
     query: (sql: string, values?: readonly unknown[]) => {
       calls.push(sql);
-      boundCalls?.push({ sql, values });
+      boundCalls?.push({ sql, values: values ?? [] });
       if (sql.includes("information_schema.columns"))
         return Promise.resolve([layout.columns, []] as never);
       if (sql.includes("information_schema.statistics") && sql.includes("index_name='PRIMARY'"))
