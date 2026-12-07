@@ -88,6 +88,21 @@ it("traverses descending creation-time pages and detaches each precise cursor", 
   expect(cursors[2]).toEqual(second.at(-1)?.whenCreated);
 });
 
+it("rejects a boundary response that includes a removed place or another timestamp", async () => {
+  const page = Array.from({ length: placePageSize }, (_, index) =>
+    place(String(index), 1, false, 10n),
+  );
+  for (const invalid of [place("removed", 2, true), place("older", 1, false, 9n)]) {
+    const collection = new FieldnotesPlaceCollection(
+      "author",
+      (_cursor, _signal, atBoundary) => Promise.resolve(atBoundary ? [invalid] : page),
+      () => undefined,
+    );
+    await expect(collection.scan()).rejects.toThrow("active page boundary");
+    expect(collection.places()).toEqual([]);
+  }
+});
+
 it("keeps a live insertion before the cursor and a terminal deletion across a full scan", async () => {
   let next!: (value: PlaceView[]) => void;
   const pending = new Promise<PlaceView[]>((resolve) => {

@@ -313,7 +313,7 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
-   * Includes places that share the last timestamp of a full page.
+   * Merges places that share the last timestamp of a full page.
    *
    * @param snapshot Active places already seen in this scan.
    * @param cursor The timestamp about to become the exclusive cursor.
