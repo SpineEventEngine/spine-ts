@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "4fcbca57-6192-4ea4-becc-680ce7b9ea64",
   "packageName": "@spine-event-engine/example-release-notes",
-  "packageVersion": "2.0.0-snapshot.36",
+  "packageVersion": "2.0.0-snapshot.37",
   "protoFiles": [
     "spine/examples/releasenotes/commands.proto",
     "spine/examples/releasenotes/events.proto",

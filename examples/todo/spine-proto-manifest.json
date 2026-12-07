@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "54d3d420-389d-4e9b-89e0-5e5f9e786b4d",
   "packageName": "@spine-event-engine/example-todo",
-  "packageVersion": "2.0.0-snapshot.36",
+  "packageVersion": "2.0.0-snapshot.37",
   "protoFiles": [
     "spine/examples/todo/task_assignee.proto",
     "spine/examples/todo/task_commands.proto",
