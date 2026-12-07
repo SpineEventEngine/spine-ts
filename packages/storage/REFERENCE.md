@@ -192,10 +192,10 @@ local materialization can return a partial semantic result.
 A finite row budget must be a positive safe integer no greater
 than 10,000.
 
-An accepted query budget is distinct from the one-row raw-provider
-overflow lookahead used to detect excess: the shared default accepts 10,000
-records and can fetch 10,001 raw rows; a provider may declare a lower accepted
-ceiling, such as Datastore's 1,000 accepted / 1,001 raw rows.
+For a storage plan with a 10,000-row budget, a provider can fetch a 10,001st
+row to detect overflow. A custom Datastore handle configured to scan 1,000
+rows can use a 1,001st row for the same check. With the standard handle, a
+native Entity read can follow cursors past both 1,000 and 10,000 rows.
 
 `StorageQueryPolicy` validates normalized plans and
 `StorageQueryEvaluator` applies the portable query semantics. Provider packages

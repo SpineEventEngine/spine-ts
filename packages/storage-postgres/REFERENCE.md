@@ -76,9 +76,10 @@ The adapter uses `$1` parameters, `IS NOT DISTINCT FROM`, PostgreSQL upsert,
 independent bounded history maintenance pages, and a normalized query plan. It preserves
 the common 1,000-bind plan budget and 10,000-row default with one
 overflow lookahead row for plans with a row budget. Native Entity reads
-use `candidateLimit: null` and only add a SQL row limit when the query requests one.
-The database collation controls text ordering; the
-provider does not invent a JavaScript-compatible collation.
+use `candidateLimit: null`. A requested limit can run in SQL when the database
+can select the same ordered prefix as the Entity query. If the ordering can
+differ, the adapter fetches the rows and the shared evaluator selects the
+prefix. Direct record queries use the database collation for text ordering.
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column

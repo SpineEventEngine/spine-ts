@@ -160,9 +160,9 @@ the complete generated-contract and source-provenance rules.
 Spine TS ships durable providers for [MySQL](../packages/storage-mysql/README.md)
 and [PostgreSQL](../packages/storage-postgres/README.md). PostgreSQL tenants
 require one physical database per tenant; schemas do not provide that boundary.
-Text sorting follows the database-native collation and can differ from
-JavaScript ordering. Entity queries use the supplied filters and optional result
-limit. Storage callers can also select normalized plans with a finite row
+A direct SQL record query sorts text using the database collation.
+For an ordered Entity query, `limit(1)` selects the first row of the same
+query run without a limit, before read policies apply. Storage callers can also select normalized plans with a finite row
 budget or use `RecordQuery` offsets for pagination.
 
 ## 4. Implement behavior
@@ -486,15 +486,15 @@ generated application catalog supplies schemas for compact Proto JSON `Any` valu
 | Datastore tenancy | Select a native namespace per tenant.                                                      |
 | Physical layout   | Configure provider record families; a Bounded Context name is diagnostic, not a partition. |
 
-Entity queries and repository reads request every match when the caller omits a result limit. Storage callers
-can also submit a normalized plan with a row budget. In that mode, MySQL
-pushes every admitted filter, order, and finite bound into parameterized SQL in
-the selected tenant database and resolved storage-group table; it does not read
-a storage group for Node filtering. The default accepted query budget is
-10,000 records; an explicit query budget must be a positive safe integer no
-greater than 10,000. MySQL may fetch one additional overflow-lookahead row
-(10,001 raw rows) to reject an oversized result. Datastore accepts at most
-1,000 records and may read one additional lookahead row (1,001 raw rows).
+An Entity query requests every match when you omit the result limit. For
+example, a native Datastore read with 1,500 matches follows provider cursors and
+returns all 1,500. If you request an ordered prefix, it stops when it has enough
+rows or reaches the end.
+
+Direct storage callers can set a row budget on a normalized plan. The default
+budget for that API is 10,000 rows. A provider can fetch one additional row to
+detect overflow and report an error. A custom Datastore handle can also set a
+smaller scan budget. These budgets govern storage work.
 Normalized plans do not support offset (`RecordQuery.offset` remains a separate
 API). Datastore supports only its provider-legal overlap; see the storage
 provider references before selecting indexes or query shapes.

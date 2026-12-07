@@ -137,7 +137,10 @@ tenant pool is acquired before the resolved family table is accessed; only that
 validated table and declared columns are interpolated, while IDs, operands, and
 limits are bound. Ordering ends with `ID` for a stable tie-break. An omitted
 query budget accepts at most 10,000 rows. Native Entity reads set
-`candidateLimit: null` and retain their SQL predicates and ordering.
+`candidateLimit: null`. If MySQL might order matching rows differently from
+the shared evaluator, the adapter leaves the final result limit to the
+evaluator. For example, a case-insensitive SQL sort can put `aardvark`
+before `Alpha` while the Entity query sorts `Alpha` first.
 For a finite row budget, the provider fetches only the
 smaller safe bound from the exact limit and query budget plus one, so it may
 read one overflow-lookahead row (10,001 raw rows at the default) before
