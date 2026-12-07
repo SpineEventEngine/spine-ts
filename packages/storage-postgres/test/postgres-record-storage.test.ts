@@ -1737,7 +1737,7 @@ describe("Postgres record storage", () => {
     expect(query?.sql).not.toContain("LIMIT");
   });
 
-  it("keeps native no-budget predicates and finite SQL limits", async () => {
+  it("keeps native no-budget ID predicates while avoiding unsafe SQL limits", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
     vi.clearAllMocks();
@@ -1750,12 +1750,33 @@ describe("Postgres record storage", () => {
     });
     const finite = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
     expect(finite?.sql).toContain(" WHERE ");
-    expect(finite?.sql).toContain(" LIMIT ");
+    expect(finite?.sql).not.toContain(" LIMIT ");
     driver.calls.length = 0;
     await storage.queryPlan({ candidateLimit: null, predicate: { kind: "ids", ids: ["2"] } });
     const all = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
     expect(all?.sql).toContain(" WHERE ");
     expect(all?.sql).not.toContain(" LIMIT ");
+  });
+
+  it("returns the shared text-order prefix for a native no-budget limit", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    const rows = ["aardvark", "Alpha"].map((value) => ({
+      ID: value,
+      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
+    }));
+    driver.query.mockImplementation((sql, values) => {
+      driver.recordCall(sql, values);
+      return Promise.resolve({ rows: sql.includes(" LIMIT ") ? rows.slice(0, 1) : rows });
+    });
+    const order = [{ column: "value", direction: "asc" }] as const;
+
+    const complete = await storage.queryPlanEntries({ candidateLimit: null, order });
+    const prefix = await storage.queryPlanEntries({ candidateLimit: null, order, limit: 1 });
+
+    expect(complete.map((entry) => entry.id)).toEqual(["Alpha", "aardvark"]);
+    expect(prefix).toEqual(complete.slice(0, 1));
+    expect(driver.calls.at(-1)?.sql).not.toContain(" LIMIT ");
   });
 
   it("stops a canceled normalized read before decoding returned SQL rows", async () => {
@@ -1858,6 +1879,12 @@ describe("Postgres record storage", () => {
         limit: 1,
       });
       expect(ordered.sql).toContain(`"number" ${nulls}, "ID" ASC LIMIT $1`);
+      const native = compiler.planQuery({
+        candidateLimit: null,
+        order: [{ column: "number", direction }],
+        limit: 1,
+      });
+      expect(native.sql).toContain(`"number" ${nulls}, "ID" ASC LIMIT $1`);
     }
   });
 

@@ -30,7 +30,11 @@ import {
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import type { NormalizedQueryEntry, NormalizedQueryPlan } from "@spine-event-engine/storage";
+import type {
+  NormalizedQueryEntry,
+  NormalizedQueryPlan,
+  QueryReadSignal,
+} from "@spine-event-engine/storage";
 import { MysqlRecordStorage, type OnPublicOperation } from "./record-storage.js";
 
 /**
@@ -436,24 +440,28 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * Reads current records with a normalized provider plan.
    *
    * @param plan Supplies filters, ordering, and bounds.
+   * @param signal Optional cancellation of the read.
    * @returns Matching records and mapped column values.
    */
   async query(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
-    return this.onAdmit(() => this.queryAdmitted(plan));
+    return this.onAdmit(() => this.queryAdmitted(plan, signal));
   }
 
   /**
    * Executes an admitted provider operation.
    *
    * @param plan Normalized query.
+   * @param signal Optional cancellation of the read.
    * @returns Current records and columns.
    */
   private async queryAdmitted(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
-    const entries = await this.records.queryPlanEntries(plan);
+    const entries = await this.records.queryPlanEntries(plan, signal);
     return entries.map((entry) => {
       if (entry.record.entityId === undefined) throw new Error("EntityRecord requires entityId.");
       const id = this.input.id.unpack(entry.record.entityId);

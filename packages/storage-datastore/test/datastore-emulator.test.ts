@@ -14,7 +14,7 @@
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
-import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { Int32ValueSchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
@@ -49,6 +49,43 @@ const emulatorHost = process.env.DATASTORE_EMULATOR_HOST;
 const projectId = process.env.DATASTORE_PROJECT_ID ?? "spine-t0135-emulator";
 
 describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
+  it("uses logical numeric IDs to break native ordered-limit ties", async () => {
+    const client = datastore();
+    const kind = unique("NumericTiePrefix");
+    const spec = new RecordSpec({
+      recordType: Int32ValueSchema,
+      idKind: "int32",
+      extractId: (record: { value: number }) => record.value,
+      columns: [
+        new RecordColumn(
+          "group",
+          ColumnTypes.scalar(ScalarType.INT32),
+          (record: { value: number }) =>
+            record.value === 2 || record.value === 10 ? 1 : record.value,
+        ),
+      ],
+    });
+    const records = new DatastoreRecordStorage(
+      { name: kind, multitenant: false },
+      spec,
+      client,
+      undefined,
+      undefined,
+      kind,
+    );
+    try {
+      await records.writeAll([10, 2, 3].map((value) => create(Int32ValueSchema, { value })));
+      const order = [{ column: "group", direction: "asc" }] as const;
+      const complete = await records.queryPlanEntries({ candidateLimit: null, order });
+      const prefix = await records.queryPlanEntries({ candidateLimit: null, order, limit: 1 });
+      expect(complete.map((entry) => entry.id)).toEqual([2, 10, 3]);
+      expect(prefix).toEqual(complete.slice(0, 1));
+    } finally {
+      records.close();
+      await deleteKind(client, kind);
+    }
+  }, 30_000);
+
   it("pages indexed fixed bytes and equality buckets at the exact provider boundary", async () => {
     const client = datastore();
     const kind = unique("IndexedBytes");

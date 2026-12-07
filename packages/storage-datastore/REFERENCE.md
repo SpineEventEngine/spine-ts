@@ -151,8 +151,13 @@ pushed only when Datastore can execute the whole selected conjunction. Runtime
 descriptor/column validation happens before that decision. An omitted normalized-query
 budget uses the shared 10,000-record materialization bound. A finite row
 budget can be at most 10,000. Native Entity reads use `candidateLimit: null`
-and follow provider cursors until the requested limit or the end of the results. Legacy `RecordQuery`
-reads follow Datastore cursors until they have all rows needed for the result.
+and follow provider cursors. For an ordered limit, the adapter can stop once
+later rows cannot change the selected prefix. It may read additional pages to
+resolve ties or reconcile the provider order with the Entity query order.
+For example, numeric IDs 2 and 10 are stored as text keys. When two states tie
+on the ordered column, the Entity query puts ID 2 first even though Datastore
+sorts the key `"10"` before `"2"`. Legacy `RecordQuery` reads follow Datastore
+cursors until they have all rows needed for the result.
 An explicitly configured scan policy on a custom record storage handle can
 still reject a larger local reconciliation. There is no public Datastore cursor API.
 

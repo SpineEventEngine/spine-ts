@@ -1214,6 +1214,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private planQuery(plan: NormalizedQueryPlan<I>): Compiled {
     const bind = new Binds();
+    const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
     const safePredicate = plan.exhaustive
       ? this.exhaustivePredicate(plan.predicate)
       : plan.predicate;
@@ -1234,8 +1235,12 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
             (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
           );
     const exactLimit =
-      !plan.exhaustive ||
-      (!scanAll && safePredicate === plan.predicate && this.exhaustiveOrderMatches(plan));
+      !reconciled ||
+      (!scanAll &&
+        (plan.exhaustive
+          ? safePredicate === plan.predicate
+          : this.exhaustivePredicate(plan.predicate) === plan.predicate) &&
+        this.exhaustiveOrderMatches(plan));
     const limitClause = limit !== undefined && exactLimit ? ` LIMIT ${bind.add(limit)}` : "";
     return bind.done(
       `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate} ORDER BY ${order}` +

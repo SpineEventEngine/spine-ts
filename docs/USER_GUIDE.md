@@ -488,8 +488,8 @@ generated application catalog supplies schemas for compact Proto JSON `Any` valu
 
 An Entity query requests every match when you omit the result limit. For
 example, a native Datastore read with 1,500 matches follows provider cursors and
-returns all 1,500. If you request an ordered prefix, it stops when it has enough
-rows or reaches the end.
+returns all 1,500. If you request an ordered prefix, the provider may need to
+read past the requested count to resolve ties before returning the first rows.
 
 Direct storage callers can set a row budget on a normalized plan. The default
 budget for that API is 10,000 rows. A provider can fetch one additional row to

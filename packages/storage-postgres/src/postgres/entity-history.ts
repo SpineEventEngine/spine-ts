@@ -33,6 +33,7 @@ import {
 import type {
   NormalizedQueryEntry,
   NormalizedQueryPlan,
+  QueryReadSignal,
   RecordStorage,
 } from "@spine-event-engine/storage";
 
@@ -928,13 +929,15 @@ class PostgresCurrentStorage<I, S extends Message> implements EntityRecordStorag
    * Executes one normalized current-Entity query.
    *
    * @param plan Normalized storage query plan.
+   * @param signal Optional cancellation of the read.
    * @returns Matching records with materialized column values.
    */
   async query(
     plan: NormalizedQueryPlan<I>,
+    signal?: QueryReadSignal,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
     return this.onAdmit(async () => {
-      const entries = await this.records.queryPlanEntries(plan);
+      const entries = await this.records.queryPlanEntries(plan, signal);
       return entries.map((entry) => ({
         id: entry.id,
         record: entry.record,

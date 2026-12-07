@@ -490,6 +490,11 @@ describe("PostgreSQL Entity history", () => {
         columns: new Map(),
       },
     ]);
+    const cancellation = new AbortController();
+    cancellation.abort();
+    driver.calls.splice(0);
+    await expect(current.query({}, cancellation.signal)).rejects.toThrow();
+    expect(driver.calls.some(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'))).toBe(false);
     driver.calls.splice(0);
     driver.setHistoryRecords([]);
   });

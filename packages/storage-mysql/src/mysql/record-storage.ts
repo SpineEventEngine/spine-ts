@@ -1275,11 +1275,12 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private planSql(plan: NormalizedQueryPlan<I>): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
+    const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
     const safePredicate = plan.exhaustive
       ? this.exhaustivePredicate(plan.predicate)
       : plan.predicate;
     const scanAll =
-      plan.exhaustive && this.planBindCount(safePredicate) >= maximumNormalizedPlanBinds;
+      plan.exhaustive === true && this.planBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
       safePredicate === undefined || scanAll
         ? undefined
@@ -1290,9 +1291,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       );
     }
     const limit = this.planResultBound(plan);
-    const exactLimit =
-      !plan.exhaustive ||
-      (!scanAll && safePredicate === plan.predicate && this.exhaustiveOrderMatches(plan));
+    const exactLimit = this.planLimitIsExact(plan, reconciled, safePredicate, scanAll);
     if (limit !== undefined && exactLimit) values.push(limit);
     const limitClause = limit !== undefined && exactLimit ? " LIMIT ?" : "";
     return {
@@ -1303,6 +1302,27 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         limitClause,
       values,
     };
+  }
+
+  /**
+   * Checks whether a provider bound preserves the shared query prefix.
+   * @param plan Normalized query plan.
+   * @param reconciled Whether shared filtering and sorting follow the SQL read.
+   * @param safePredicate Predicate sent to SQL.
+   * @param scanAll Whether SQL predicate pushdown was disabled.
+   * @returns Whether applying SQL LIMIT can leave the result prefix unchanged.
+   */
+  private planLimitIsExact(
+    plan: NormalizedQueryPlan<I>,
+    reconciled: boolean,
+    safePredicate: NormalizedQueryPredicate<I> | undefined,
+    scanAll: boolean,
+  ): boolean {
+    if (!reconciled) return true;
+    const predicateExact = plan.exhaustive
+      ? safePredicate === plan.predicate
+      : this.exhaustivePredicate(plan.predicate) === plan.predicate;
+    return !scanAll && predicateExact && this.exhaustiveOrderMatches(plan);
   }
 
   /**

@@ -540,7 +540,7 @@ describe("MysqlRecordStorage", () => {
     expect(query?.sql).not.toContain("LIMIT");
   });
 
-  it("keeps native no-budget predicates and finite SQL limits", async () => {
+  it("keeps native no-budget ID predicates while avoiding unsafe SQL limits", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = schemaStorage(
       readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
@@ -553,12 +553,34 @@ describe("MysqlRecordStorage", () => {
     });
     const finite = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(finite?.sql).toContain("WHERE");
-    expect(finite?.sql).toContain("LIMIT");
+    expect(finite?.sql).not.toContain("LIMIT");
     calls.length = 0;
     await storage.queryPlan({ candidateLimit: null, predicate: { kind: "ids", ids: ["2"] } });
     const all = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(all?.sql).toContain("WHERE");
     expect(all?.sql).not.toContain("LIMIT");
+  });
+
+  it("returns the shared text-order prefix for a native no-budget limit", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const rows = ["aardvark", "Alpha"].map((value) => ({
+      ID: value,
+      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
+    }));
+    const connection = readyConnection(calls, { columns: ["ID", "bytes", "value"] });
+    const query = connection.query;
+    connection.query = (sql, values) =>
+      sql.startsWith("SELECT ID, bytes")
+        ? Promise.resolve([sql.includes(" LIMIT ") ? rows.slice(0, 1) : rows, []] as never)
+        : query(sql, values);
+    const storage = schemaStorage(connection as never);
+    const order = [{ column: "value", direction: "asc" }] as const;
+
+    const complete = await storage.queryPlanEntries({ candidateLimit: null, order });
+    const prefix = await storage.queryPlanEntries({ candidateLimit: null, order, limit: 1 });
+
+    expect(complete.map((entry) => entry.id)).toEqual(["Alpha", "aardvark"]);
+    expect(prefix).toEqual(complete.slice(0, 1));
   });
 
   it("stops a canceled normalized read before decoding returned SQL rows", async () => {
@@ -661,6 +683,16 @@ describe("MysqlRecordStorage", () => {
     const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(query?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC, ID ASC LIMIT ?");
     expect(query?.values).toEqual([2, 1]);
+    calls.length = 0;
+    await storage.queryPlan({
+      candidateLimit: null,
+      predicate: { kind: "comparison", column: "number", operator: "greaterThan", value: 2 },
+      order: [{ column: "number", direction: "asc" }],
+      limit: 1,
+    });
+    const native = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
+    expect(native?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC, ID ASC LIMIT ?");
+    expect(native?.values).toEqual([2, 1]);
   });
 
   it("keeps rewritten nested conjunctions and disjunctions safe under text collation", async () => {

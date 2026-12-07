@@ -13,7 +13,12 @@
  */
 
 import { create, ScalarType } from "@bufbuild/protobuf";
-import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import {
+  Int32ValueSchema,
+  StringValueSchema,
+  type Int32Value,
+  type StringValue,
+} from "@bufbuild/protobuf/wkt";
 import { StringifierRegistry } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
@@ -477,11 +482,102 @@ describe("DatastoreRecordStorage", () => {
     });
     expect(prefix.map((record) => record.value)).toEqual(["item-0000", "item-0001", "item-0002"]);
     expect(client.pages).toBe(1);
-    expect(client.queries[0]?.limitValue).toBe(3);
+    expect(client.queries[0]?.limitValue).toBe(4);
 
     const all = await records.queryPlan({ candidateLimit: null });
     expect(all).toHaveLength(300);
     expect(client.pages).toBeGreaterThan(2);
+  });
+
+  it("includes a complete numeric boundary tie before selecting a native limit", async () => {
+    const client = new PagingFlatDatastore();
+    const spec = new RecordSpec<number, Int32Value>({
+      recordType: Int32ValueSchema,
+      idKind: "int32",
+      extractId: (record) => record.value,
+      columns: [
+        new RecordColumn("group", ColumnTypes.scalar(ScalarType.INT32), (record) =>
+          record.value === 2 || record.value === 10 ? 1 : record.value,
+        ),
+      ],
+    });
+    const records = new DatastoreRecordStorage(
+      { name: "numeric-ties", multitenant: false },
+      spec,
+      client as never,
+      undefined,
+    );
+    await records.writeAll([10, 2, 3].map((value) => create(Int32ValueSchema, { value })));
+    const order = [{ column: "group", direction: "asc" }] as const;
+
+    const complete = await records.queryPlanEntries({ candidateLimit: null, order });
+    client.pages = 0;
+    client.queries.length = 0;
+    const prefix = await records.queryPlanEntries({ candidateLimit: null, order, limit: 1 });
+
+    expect(complete.map((entry) => entry.id)).toEqual([2, 10, 3]);
+    expect(prefix.map((entry) => entry.id)).toEqual([2]);
+    expect(client.pages).toBe(2);
+    expect(client.queries[0]?.limitValue).toBe(2);
+
+    const strictClient = new PagingFlatDatastore();
+    const strict = new DatastoreRecordStorage(
+      { name: "numeric-strict", multitenant: false },
+      spec,
+      strictClient as never,
+      undefined,
+    );
+    await strict.writeAll([4, 5, 6].map((value) => create(Int32ValueSchema, { value })));
+    expect(
+      (await strict.queryPlanEntries({ candidateLimit: null, order, limit: 1 })).map(
+        ({ id }) => id,
+      ),
+    ).toEqual([4]);
+    expect(strictClient.pages).toBe(1);
+    expect(strictClient.queries[0]?.limitValue).toBe(2);
+  });
+
+  it("scans beyond a native prefix when shared predicate filtering can discard candidates", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["Alpha", "Beta", "Gamma"].map(message));
+    const plan = {
+      candidateLimit: null,
+      predicate: { kind: "comparison", column: "value", operator: "equal", value: "Gamma" },
+      order: [{ column: "value", direction: "asc" }],
+    } as const;
+    const complete = await records.queryPlan(plan);
+    client.pages = 0;
+    const prefix = await records.queryPlan({ ...plan, limit: 1 });
+    expect(prefix).toEqual(complete.slice(0, 1));
+    expect(prefix.map((row) => row.value)).toEqual(["Gamma"]);
+    expect(client.pages).toBe(2);
+
+    const limited = storage(new PagingFlatDatastore(), 2);
+    await limited.writeAll(["Alpha", "Beta", "Gamma"].map(message));
+    await expect(limited.queryPlan({ ...plan, limit: 1 })).rejects.toThrow(
+      /client-side scan limit of 2/,
+    );
+  });
+
+  it("uses a bounded ASCII lookahead and scans Unicode order before limiting", async () => {
+    const asciiClient = new PagingFlatDatastore();
+    const ascii = storage(asciiClient);
+    await ascii.writeAll(["Alpha", "Beta", "Gamma"].map(message));
+    const order = [{ column: "value", direction: "asc" }] as const;
+    expect(
+      (await ascii.queryPlan({ candidateLimit: null, order, limit: 1 })).map((row) => row.value),
+    ).toEqual(["Alpha"]);
+    expect(asciiClient.pages).toBe(1);
+    expect(asciiClient.queries[0]?.limitValue).toBe(2);
+
+    const unicodeClient = new PagingFlatDatastore();
+    const unicode = storage(unicodeClient);
+    await unicode.writeAll(["zz", "\uE000", "😀"].map(message));
+    const complete = await unicode.queryPlan({ candidateLimit: null, order });
+    const prefix = await unicode.queryPlan({ candidateLimit: null, order, limit: 2 });
+    expect(complete.map((row) => row.value)).toEqual(["zz", "😀", "\uE000"]);
+    expect(prefix).toEqual(complete.slice(0, 2));
   });
 
   it("retains a configured provider scan ceiling for a native no-budget read", async () => {

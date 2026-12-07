@@ -16,6 +16,7 @@ import {
   clearField,
   equals,
   fromBinary,
+  ScalarType,
   toBinary,
   isMessage,
   type Message,
@@ -996,10 +997,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     let cursor: Buffer | string | undefined;
     const seen = new Set<string>();
     for (;;) {
-      const remaining =
-        plan.exhaustive || plan.limit === undefined
-          ? Number.POSITIVE_INFINITY
-          : plan.limit - entries.length;
+      const remaining = this.nativePrefixLookahead(plan, entries.length);
       const scanBudget = plan.exhaustive ? Infinity : this.#codec.queryLimit() - entries.length;
       const page = await this.readPlanPage(
         plan,
@@ -1011,8 +1009,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       entries.push(...page.entries);
       if (!plan.exhaustive && entries.length >= this.#codec.queryLimit())
         throw new DatastoreQueryLimitError(this.#codec.queryLimit() - 1);
-      if (!plan.exhaustive && plan.limit !== undefined && entries.length >= plan.limit)
-        return entries;
+      if (this.nativePrefixComplete(plan, entries)) return entries;
       if (!page.info.more) return entries;
       const next = page.info.cursor;
       const key = typeof next === "string" ? next : next.toString("base64");
@@ -1020,6 +1017,59 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       seen.add(key);
       cursor = next;
     }
+  }
+
+  /**
+   * Returns a native page size with one lookahead row for a finite prefix.
+   * @param plan Normalized plan for the provider read.
+   * @param count Candidate rows already read.
+   * @returns Maximum useful rows before checking the boundary again.
+   */
+  private nativePrefixLookahead(plan: NormalizedQueryPlan<I>, count: number): number {
+    if (plan.exhaustive || plan.limit === undefined) return Infinity;
+    return count <= plan.limit ? Math.max(1, plan.limit + 1 - count) : Infinity;
+  }
+
+  /**
+   * Stops only after provider ordering has advanced beyond the first ordered term.
+   * A complete boundary tie lets the shared evaluator apply its logical ID order.
+   * @param plan Normalized plan for the provider read.
+   * @param entries Candidate rows already read.
+   * @returns Whether later provider pages cannot change the requested prefix.
+   */
+  private nativePrefixComplete(
+    plan: NormalizedQueryPlan<I>,
+    entries: readonly RecordEntry<I, R>[],
+  ): boolean {
+    if (plan.exhaustive || plan.predicate !== undefined || plan.limit === undefined) return false;
+    if (entries.length <= plan.limit) return false;
+    const first = plan.order?.[0];
+    if (first?.direction !== "asc") return false;
+    const column = this.recordSpec.columns.find((item) => item.name === first.column);
+    if (column?.type.kind !== "scalar") return false;
+    const boundaryEntry = entries[plan.limit - 1];
+    const lookaheadEntry = entries.at(-1);
+    if (boundaryEntry === undefined || lookaheadEntry === undefined) return false;
+    const boundary = this.recordSpec.materialize(boundaryEntry.record).columns.get(first.column);
+    const lookahead = this.recordSpec.materialize(lookaheadEntry.record).columns.get(first.column);
+    if (column.type.scalar === ScalarType.STRING) {
+      // Datastore UTF-8 and JavaScript code-unit order agree through ASCII.
+      return (
+        typeof boundary === "string" &&
+        typeof lookahead === "string" &&
+        /^[ -~]*$/.test(boundary) &&
+        /^[ -~]*$/.test(lookahead) &&
+        boundary < lookahead
+      );
+    }
+    return (
+      column.type.scalar === ScalarType.INT32 &&
+      typeof boundary === "number" &&
+      typeof lookahead === "number" &&
+      Number.isFinite(boundary) &&
+      Number.isFinite(lookahead) &&
+      boundary < lookahead
+    );
   }
 
   /**

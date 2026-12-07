@@ -141,7 +141,10 @@ describe("MysqlEntityStorage independent histories", () => {
       }),
     };
     const read = vi.fn((id: TaskId) => Promise.resolve(id.value === "task" ? value : undefined));
-    const queryPlanEntries = vi.fn(() => Promise.resolve([{ record: value }]));
+    const queryPlanEntries = vi.fn((_plan: unknown, signal?: { throwIfAborted(): void }) => {
+      signal?.throwIfAborted();
+      return Promise.resolve([{ record: value }]);
+    });
     const current = { ...fakeRecords([]), read, queryPlanEntries };
     const storage = new MysqlEntityStorage(input, () => current as never);
     try {
@@ -151,7 +154,13 @@ describe("MysqlEntityStorage independent histories", () => {
         { id: taskId("task"), record: value, columns: new Map([["entity_id", value.entityId]]) },
       ]);
       expect(read).toHaveBeenCalledWith(taskId("task"));
-      expect(queryPlanEntries).toHaveBeenCalledWith({});
+      expect(queryPlanEntries).toHaveBeenCalledWith({}, undefined);
+      const cancellation = new AbortController();
+      cancellation.abort();
+      await expect(storage.current.query({}, cancellation.signal)).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      expect(queryPlanEntries).toHaveBeenLastCalledWith({}, cancellation.signal);
     } finally {
       storage.close();
     }
