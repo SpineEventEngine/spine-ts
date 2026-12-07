@@ -70,15 +70,17 @@ it("traverses descending creation-time pages and detaches each precise cursor", 
   const cursors: (ReturnType<typeof place>["whenCreated"] | undefined)[] = [];
   const collection = new FieldnotesPlaceCollection(
     "author",
-    async (cursor) => {
+    async (cursor, _signal, atBoundary) => {
       await Promise.resolve();
+      if (atBoundary) return [place("boundary-extra", 1, false, 100n, 1)];
       cursors.push(cursor);
       return pages.shift() ?? [];
     },
     () => undefined,
   );
   await collection.scan();
-  expect(collection.places()).toHaveLength(placePageSize + 2);
+  expect(collection.places()).toHaveLength(placePageSize + 3);
+  expect(collection.places().some((view) => view.id?.value === "boundary-extra")).toBe(true);
   expect(cursors).toHaveLength(3);
   expect(cursors[0]).toBeUndefined();
   expect(cursors[1]).toEqual(first.at(-1)?.whenCreated);

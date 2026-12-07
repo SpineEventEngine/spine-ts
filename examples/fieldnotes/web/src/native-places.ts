@@ -68,7 +68,7 @@ export class FieldnotesNativePlaces {
     this.#request = this.#client.onBehalfOf(principalId);
     this.#collection = new FieldnotesPlaceCollection(
       principalId,
-      (cursor, signal) => this.page(cursor, signal),
+      (cursor, signal, atBoundary) => this.page(cursor, signal, atBoundary),
       () => {
         this.onChange(this.#collection.places());
       },
@@ -89,6 +89,8 @@ export class FieldnotesNativePlaces {
           value: this.principalId,
         }),
       )
+      .orderBy("whenCreated", "desc")
+      .limit(placePageSize)
       .build();
     const target = query.build().target;
     if (target === undefined) throw new Error("Author-only topic target is missing.");
@@ -144,16 +146,21 @@ export class FieldnotesNativePlaces {
    *
    * @param cursor Detached creation-time continuation value.
    * @param signal Current scan cancellation.
-   * @returns Decoded native PlaceView page.
+   * @param atBoundary Read all active places at the exact cursor timestamp.
+   * @returns Decoded native PlaceView states.
    */
-  private async page(cursor: Timestamp | undefined, signal: AbortSignal): Promise<PlaceView[]> {
+  private async page(
+    cursor: Timestamp | undefined,
+    signal: AbortSignal,
+    atBoundary = false,
+  ): Promise<PlaceView[]> {
     const author = create(UserIdSchema, { value: this.principalId });
     let query = PlaceViewQuery.create().author().is(author).removed().is(false);
-    if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
-    const response = await this.#request.send(
-      query.orderBy("whenCreated", "desc").limit(placePageSize).build(),
-      { abortOn: signal },
-    );
+    if (cursor !== undefined) {
+      query = atBoundary ? query.whenCreated().is(cursor) : query.whenCreated().isLessThan(cursor);
+    }
+    const selected = atBoundary ? query : query.orderBy("whenCreated", "desc").limit(placePageSize);
+    const response = await this.#request.send(selected.build(), { abortOn: signal });
     return response.message.map((entry) => {
       const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
       if (state === undefined) throw new Error("Place page returned a non-PlaceView state.");
