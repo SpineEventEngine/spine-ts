@@ -599,6 +599,21 @@ historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
 
+## Framework behavior and example applications
+
+When an example appears to need a workaround, trace the real application call
+and identify which behavior the framework promises and controls. Show the
+input, the expected result, and the observed failure. A test that manufactures
+the condition demonstrates a possible input; it does not by itself establish
+an application defect or a framework obligation.
+
+If the framework breaks its contract, correct the framework and exercise the
+example through the normal API. Add an example-level workaround only when it
+is absolutely necessary. Explain the demonstrated need and why a framework
+correction cannot address it. If the example already meets the requirement,
+omit the workaround. For example, an extra query after every full page needs
+evidence that the supported pagination path loses records.
+
 ## Human-facing review documents
 
 Write each issue as a numbered section with subsections. Every section and
