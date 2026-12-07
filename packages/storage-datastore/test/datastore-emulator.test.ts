@@ -14,7 +14,12 @@
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
-import { Int32ValueSchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import {
+  Int32ValueSchema,
+  StringValueSchema,
+  TimestampSchema,
+  type Int32Value,
+} from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
@@ -52,16 +57,13 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
   it("uses logical numeric IDs to break native ordered-limit ties", async () => {
     const client = datastore();
     const kind = unique("NumericTiePrefix");
-    const spec = new RecordSpec({
+    const spec = new RecordSpec<number, Int32Value>({
       recordType: Int32ValueSchema,
       idKind: "int32",
-      extractId: (record: { value: number }) => record.value,
+      extractId: (record) => record.value,
       columns: [
-        new RecordColumn(
-          "group",
-          ColumnTypes.scalar(ScalarType.INT32),
-          (record: { value: number }) =>
-            record.value === 2 || record.value === 10 ? 1 : record.value,
+        new RecordColumn("group", ColumnTypes.scalar(ScalarType.INT32), (record) =>
+          record.value === 2 || record.value === 10 ? 1 : record.value,
         ),
       ],
     });
