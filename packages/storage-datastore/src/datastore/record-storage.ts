@@ -1234,9 +1234,13 @@ class DatastoreQueryPushdownHelper {
     }
     if (inequalityColumns.size > 1) return undefined;
     const inequalityColumn = inequalityColumns.values().next().value;
-    if (inequalityColumn !== undefined && plan.order?.[0]?.column !== inequalityColumn) {
+    const firstOrder = plan.order?.[0];
+    if (
+      inequalityColumn !== undefined &&
+      firstOrder !== undefined &&
+      firstOrder.column !== inequalityColumn
+    )
       return undefined;
-    }
     return predicate;
   }
 

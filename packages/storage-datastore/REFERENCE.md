@@ -146,8 +146,9 @@ read.
 `writeAll()` uses batches of at most 500 mutations and is not atomic across
 batches.
 
-The adapter validates the normalized query shape before issuing a provider
-request. Datastore executes supported filters and ordering in the declared
+A range filter can run without an explicit order. If the caller orders a range query,
+the first ordering column must match the inequality column. For example, a query for
+`open_task_count > 0` can omit both ordering and limit. Datastore executes supported filters and ordering in the declared
 order, and receives the requested result limit. An ordered `limit(1)` read
 asks Datastore for one row. The native limit field is a signed 32-bit integer.
 For a larger explicit Entity limit, each request uses at most 2,147,483,647 rows

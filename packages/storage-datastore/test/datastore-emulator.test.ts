@@ -301,14 +301,18 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
           limit: 1,
         }),
       ).resolves.toEqual([message("item-10001")]);
+      const range = {
+        kind: "comparison",
+        column: "value",
+        operator: "greaterThan",
+        value: "item-10000",
+      } as const;
+      await expect(records.queryPlan({ predicate: range })).resolves.toEqual([
+        message("item-10001"),
+      ]);
       await expect(
         records.queryPlan({
-          predicate: {
-            kind: "comparison",
-            column: "value",
-            operator: "greaterThan",
-            value: "item-10000",
-          },
+          predicate: range,
           order: [{ column: "value", direction: "asc" }],
           limit: 1,
         }),

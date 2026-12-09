@@ -3264,10 +3264,11 @@ retain the required privileges for those components.
       occur in the full serialized message. Check signed numeric ranges, 512-character
       SQL keys and configured collation; register packed application types and any
       custom stringifiers consistently. The default `bytes BLOB` holds at most
-      65,535 bytes, including the complete AgentHistoryEntry. Agent prompts/results
-      can exceed that. For larger records, administrators can precreate `bytes` as
-      `MEDIUMBLOB`/`LONGBLOB`, or use `useOperationFactory()` to emit that DDL;
-      the adapter accepts these wider payload types during compatibility checks.
+      65,535 bytes. For an ordinary Entity record, administrators can precreate
+      a wider `bytes` column or use `useOperationFactory()` to declare
+      `MEDIUMBLOB` or `LONGBLOB`. The per-type Agent history table uses a
+      separate native schema. Each complete serialized `AgentHistoryEntry`, including
+      its typed Agent ID and enclosed record, must fit in its 65,535-byte `BLOB`.
       Configure strict SQL mode so oversized values fail instead of being silently
       truncated. Size `max_allowed_packet` for the intended writes too. See
       [MySQL BLOB/TEXT sizes](https://dev.mysql.com/doc/refman/26.10/en/string-type-syntax.html)
@@ -4738,10 +4739,11 @@ server setting. MySQL table names are limited to 64 bytes.
 
 #### MySQL/MariaDB: larger binary records
 
-The default `bytes BLOB` column can hold at most 65,535 bytes. A long Agent
-conversation or a large Entity state may need a larger column. The application
-can precreate a compatible table or supply creation SQL that uses `LONGBLOB`
-for the complete-record column:
+The default `bytes BLOB` column can hold at most 65,535 bytes. An ordinary
+Entity state can exceed that size. The application can precreate its record
+table with a wider payload column or use the following creation SQL for
+ordinary record tables. Native per-type Agent history tables use a separate
+schema with a `BLOB` for the complete history entry.
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
