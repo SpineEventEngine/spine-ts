@@ -90,103 +90,43 @@ history table per registered Agent type. Each table contains many instances
 of that type in the selected tenant storage. Datastore needs a distinct kind
 per registered type. Memory can partition by type and then by instance.
 
-The existing SQL providers use eight columns in a shared table. The December 7
-seven-column selector design was an unimplemented proposal for that same
-shared table. The earlier benchmarks compared those two shared layouts. The
-new per-type decision supersedes the shared-table proposal.
+In the December 9 review following `3cf06cac4`, the maintainer approved
+storing the complete original selectors and payload. The same day the
+maintainer approved a separate, ordinary `entry_key` column computed by
+Spine. InnoDB rejected a 3,510-byte full-value composite key against its
+3,072-byte limit. An existing PostgreSQL history provider accepted a
+4,096-byte conversation which would exceed the tested B-tree entry limit
+when indexed in full. Retain the complete values. Do not truncate IDs.
 
-In comment II of the December 9 review following `3cf06cac4`, the maintainer
-approved the complete per-type SQL table. Its primary key is (instance ID,
-entry kind, record ID). For example, two Agent types
-can each record request `call-7` for the same ticket. In a single type, two
-tickets can also use `call-7`. A changed retry of the same ticket, kind and
-record ID still conflicts. The state type and ID Proto type are available
-from registration. For `SupportReplyAgentId{ticket_number: "T-proof"}`, the storage prototype
-configured a function that produces `{"ticketNumber":"T-proof"}` and used
-the 26 UTF-8 bytes of that text. The server registration tests use a different
-conversion, base64 of the serialized typed Protobuf Any. In both cases the
-repository must supply the same conversion to writers and readers.
-The maintainer questioned repeating type URLs in physical lookup columns.
-The full serialized `AgentHistoryEntry` in `bytes` was always required.
+The eight columns are `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, `bytes` and `entry_key`.
+The unique entry key is 32 raw bytes of SHA-256 over the instance ID byte
+length, repository-configured ID bytes, numeric kind and original record ID.
+For example, two different Agent types can use the same ticket and record
+a model request `call-7`. In one type, two different tickets can also use
+`call-7`. An identical retry is accepted. A changed record at the same
+entry key must fail. The complete serialized `AgentHistoryEntry` retains
+the typed Agent identity and the original record or Event.
 
-The approved SQL columns are `agent_id`, `entry_kind`, `record_id`,
-nullable `conversation_id`, `when_seconds`, `when_nanos`, and `bytes`.
-The three secondary indexes serve the full, kind-filtered and conversation
-pages. Implement the per-type layout directly. The maintainer explicitly
-reaffirmed the project rule against data migration. Existing shared-table
-rows are outside the new readers' scope.
-SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
-record ID ascending. Only a conversation exchange projects a conversation
-ID. The per-type Datastore prototype used the existing complete order key
-for its exclusive continuation. Distinct kind names need corresponding indexes.
-Apply the same per-type mapping to preparation, reads, standalone appends
-and atomic Entity commits.
+The registered state type selects the physical table. The repository
+supplies the same ID conversion to standalone writes, atomic Entity commits
+and reads. For example, a configured JSON conversion may produce
+`{"ticketNumber":"T-proof"}`. The server registration fixtures use base64
+of the serialized typed Protobuf Any. In both cases the adapter stores
+the full UTF-8 bytes returned by the repository.
 
-The per-type SQL prototype exercised two types, two instances and all seven
-entry kinds on PostgreSQL, MySQL and MariaDB. Its MySQL-family identity
-widths fit the fixtures only. A 3,510-byte composite primary-key declaration
-exceeded the 3,072-byte InnoDB limit on both servers. In the Datastore
-emulator, the existing adapter read a 1,501-byte conversation ID, while
-directly indexing that original string failed. Provider key sizing and
-selection of a compact physical representation where required remain design
-work. The maintainer has not approved narrower application IDs or a particular
-physical fallback.
+History selection applies exact Agent and optional conversation or kind
+predicates before the page limit. SQL orders by timestamp seconds and nanos
+descending, then kind and unsigned UTF-8 record ID ascending. Only a
+conversation exchange projects a conversation ID. Use “history entry” for a
+recorded item and retain `when_occurred` for the timestamp. No data migration
+or shared-table compatibility read is part of the task.
 
-### Physical SQL key decision
-
-The current MySQL and PostgreSQL **history adapters** each stored and retrieved
-a 4,096-byte ticket identifier with a short conversation, and a short ticket
-identifier with a 4,096-byte conversation. This checked the history provider
-API. The SQL current-Entity ID helpers separately limit ID text to 512 UTF-16
-code units. A long conversation does not require a long Entity ID.
-
-The approved literal full-value primary key cannot cover all the existing
-history-provider inputs on InnoDB. PostgreSQL also rejected a 4,096-byte UTF-8
-conversation value in an ordinary B-tree index on a one-byte Agent identity
-and the conversation. The reported index item size was 4,112 bytes, with a
-2,704-byte maximum on the tested instance.
-
-On December 9 the maintainer approved an ordinary `entry_key` column
-computed by Spine. Use 32 bytes of SHA-256 over an unambiguous encoding of
-the repository's instance ID text, numeric entry kind, and complete record
-ID. Enforce uniqueness in the database. Keep `agent_id`, `entry_kind`,
-`record_id`, nullable `conversation_id`, `when_seconds`, `when_nanos` and
-the full serialized `bytes`. Compare the original identity and content on
-retry. Use one table per registered Agent state type within the tenant, for
-preparation, direct request lookup, history views, appends, and atomic Agent
-commits. Full ID and conversation comparisons must precede the page limit.
-Use original timestamp, kind and record ID for paging. No migration.
-Use “history entry” for a recorded item and retain `when_occurred` for time.
-
-The [query guide](../../../packages/core/README.md) shows the builder API.
-Provider tests exercise 10,002 matches and an ordered limit of 10,001 on
-PostgreSQL, MySQL and Datastore.
-
-Integrated Process Manager and Datastore factory checks now expect the same
-native query contract: an ordinary Process Manager query selects active states,
-and an unbounded Datastore record query sends no provider row limit. The
-factory's custom-provider scan argument remains available; the built-in
-Datastore adapter does not apply it to native reads.
-
-## Implementation status
-
-Entity queries execute in native durable storage. The evaluator is private to
-memory. The generated ordering columns, JVM lifecycle default, Stand query
-pass-through, and Fieldnotes exclusive timestamp cursor are in use.
-
-Memory and Datastore partition Agent history by registered state type for
-preparation, appends, atomic commits and reads. Each instance uses the
-repository's ID conversion in memory. Datastore retains the complete Proto,
-indexes bounded selectors, and checks their full identities when reading.
-Two types using the same ticket ID can retain independent histories. Deploy
-the three ordered history indexes for each registered Datastore kind, as
-described in the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
-The SQL adapters are being updated to use the approved per-type layout. No migration is part of this work.
-
-The combined affected-suite run passed 2,337 tests. Separate live runs passed
-61 provider cases and 12 atomic Agent commit cases. Build, tooling typecheck,
-documentation, and TSDoc checks passed. The two requested final review rounds
-and release verification follow completion of the SQL implementation.
+The [query guide](../../../packages/core/README.md) shows the generated
+builder API and its Todo Projection. The [storage guide](../../../docs/STORAGE_LAYOUT.md)
+documents the per-type SQL tables and Datastore kinds. Deploy the three
+ordered history indexes for each registered Datastore kind as described in
+the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
 
 ## Agent history page size
 

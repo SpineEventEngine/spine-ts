@@ -433,7 +433,9 @@ const Checks = Object.freeze({
     const original = adapter.domain("same-event", adapter.occurredAt(6n, 1));
     try {
       await storage.append("ticket-duplicate", original);
-      await storage.append("ticket-duplicate", original);
+      await Promise.all(
+        Array.from({ length: 4 }, () => storage.append("ticket-duplicate", original)),
+      );
       await this.rejects(
         storage.append("ticket-duplicate", adapter.domain("same-event", adapter.occurredAt(6n, 2))),
         "same category and record ID with different content must fail",
