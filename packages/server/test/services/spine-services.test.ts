@@ -167,6 +167,7 @@ import {
   ProjectPortfolioStateSchema,
   ProjectStateSchema,
 } from "../../test-fixtures/dist/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
 import { ProjectWorkflowStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 // prettier-ignore
@@ -2699,6 +2700,52 @@ describe("SpineServices", () => {
       undefined,
       undefined,
       7,
+    ]);
+    await stand.close();
+  });
+
+  it("passes flat conjunctions from generated client queries to storage", async () => {
+    const observedQueries: NormalizedQueryPlan<unknown>[] = [];
+    const { context, stand } = await createRoutedFakeContext({
+      states: [{ state: createState("A", "Open", 3) }, { state: createState("B", "Closed", 1) }],
+      onQuery: (query) => observedQueries.push(query),
+    });
+    const handlers = registeredQueryHandlers(context);
+    const byId = ProjectOverviewStateQuery.create()
+      .byId("A", "B", "C")
+      .deleted()
+      .is(true)
+      .build()
+      .build();
+    byId.context = createActorContext();
+    const comparisons = ProjectOverviewStateQuery.create()
+      .name()
+      .is("Open")
+      .priority()
+      .isAtLeast(2)
+      .build()
+      .build();
+    comparisons.context = createActorContext();
+
+    await handlers.read(byId);
+    const compared = await handlers.read(comparisons);
+
+    expect(observedQueries[0]?.predicate).toEqual({
+      kind: "all",
+      predicates: [
+        { kind: "ids", ids: ["A", "B", "C"] },
+        { kind: "comparison", column: "deleted", operator: "equal", value: true },
+      ],
+    });
+    expect(observedQueries[1]?.predicate).toEqual({
+      kind: "all",
+      predicates: [
+        { kind: "comparison", column: "name", operator: "equal", value: "Open" },
+        { kind: "comparison", column: "priority", operator: "greaterOrEqual", value: 2 },
+      ],
+    });
+    expect(compared.message.map((entry) => unpackProjectOverviewState(entry.state)?.id)).toEqual([
+      "A",
     ]);
     await stand.close();
   });

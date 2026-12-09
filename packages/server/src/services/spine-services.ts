@@ -98,6 +98,7 @@ import {
   type Status,
 } from "@spine-event-engine/proto";
 import {
+  StorageQueryPolicy,
   type NormalizedComparisonOperator,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
@@ -2696,9 +2697,11 @@ function createReadPlan(
   }
   predicates.push(...filters.filter.map((filter) => normalizedComposite(filter, route)));
   const onlyPredicate = predicates[0];
-  return predicates.length === 1 && onlyPredicate !== undefined
-    ? onlyPredicate
-    : { kind: "all", predicates };
+  const combined: NormalizedQueryPredicate<unknown> =
+    predicates.length === 1 && onlyPredicate !== undefined
+      ? onlyPredicate
+      : { kind: "all", predicates };
+  return StorageQueryPolicy.flattenConjunctions(combined);
 }
 
 /**

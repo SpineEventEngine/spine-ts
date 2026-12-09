@@ -2933,32 +2933,12 @@ const RepositoryReadPredicates = {
     const plan =
       selected.predicate === undefined
         ? selected
-        : { ...selected, predicate: this.flattenConjunctions(selected.predicate) };
+        : { ...selected, predicate: StorageQueryPolicy.flattenConjunctions(selected.predicate) };
     StorageQueryPolicy.validate(plan, {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
     return plan;
-  },
-
-  /**
-   * Normalizes adjacent conjunctions so providers that require flat filters can admit them.
-   *
-   * @param predicate Compiled predicate after lifecycle selection.
-   * @returns Equivalent predicate with no directly nested conjunctions.
-   */
-  flattenConjunctions(
-    predicate: NonNullable<NormalizedQueryPlan<unknown>["predicate"]>,
-  ): NonNullable<NormalizedQueryPlan<unknown>["predicate"]> {
-    if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
-    const children = predicate.predicates.map((child) => this.flattenConjunctions(child));
-    return {
-      kind: predicate.kind,
-      predicates:
-        predicate.kind === "all"
-          ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
-          : children,
-    };
   },
 };
 

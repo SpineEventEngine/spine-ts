@@ -476,7 +476,12 @@ describe("PostgreSQL Entity commit", () => {
         R
       >;
     };
-    const commit = new PostgresEntityCommitStorage(entity, open, () => undefined);
+    const commit = new PostgresEntityCommitStorage(
+      entity,
+      open,
+      () => undefined,
+      () => Promise.resolve(),
+    );
     try {
       await commit.commit({
         context: entity.context,

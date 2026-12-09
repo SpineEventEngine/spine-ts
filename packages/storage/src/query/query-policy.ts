@@ -154,6 +154,15 @@ const knownPlanProperties = new Set(["predicate", "order", "limit"]);
  */
 export const StorageQueryPolicy: Readonly<{
   /**
+   * Flattens adjacent conjunctions while preserving disjunction boundaries.
+   *
+   * @typeParam Id The storage slot identifier type used by the predicate.
+   * @param predicate Predicate to normalize.
+   * @returns Equivalent predicate with no directly nested conjunctions.
+   */
+  flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id>;
+
+  /**
    * Rejects malformed plans and requirements unsupported by the provider.
    *
    * @typeParam Id The storage slot identifier type used by the plan.
@@ -162,6 +171,25 @@ export const StorageQueryPolicy: Readonly<{
    */
   validate<Id>(plan: NormalizedQueryPlan<Id>, capabilities: StorageQueryCapabilities): void;
 }> = Object.freeze({
+  /**
+   * Flattens adjacent conjunctions while preserving disjunction boundaries.
+   *
+   * @typeParam Id The storage slot identifier type used by the predicate.
+   * @param predicate Predicate to normalize.
+   * @returns Equivalent predicate with no directly nested conjunctions.
+   */
+  flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id> {
+    if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
+    const children = predicate.predicates.map((child) => this.flattenConjunctions(child));
+    return {
+      kind: predicate.kind,
+      predicates:
+        predicate.kind === "all"
+          ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
+          : children,
+    };
+  },
+
   /**
    * Rejects malformed plans and requirements unsupported by the provider.
    *

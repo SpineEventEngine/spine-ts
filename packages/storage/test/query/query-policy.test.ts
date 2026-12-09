@@ -26,6 +26,52 @@ const completeCapabilities = Object.freeze<StorageQueryCapabilities>({
 });
 
 describe("StorageQueryPolicy", () => {
+  it("flattens adjacent conjunctions while keeping disjunction branches intact", () => {
+    const predicate = {
+      kind: "all",
+      predicates: [
+        { kind: "ids", ids: ["A", "B", "C"] },
+        {
+          kind: "all",
+          predicates: [
+            {
+              kind: "comparison",
+              column: "deleted",
+              operator: "equal",
+              value: true,
+            },
+            {
+              kind: "either",
+              predicates: [
+                {
+                  kind: "comparison",
+                  column: "name",
+                  operator: "equal",
+                  value: "A",
+                },
+                {
+                  kind: "comparison",
+                  column: "name",
+                  operator: "equal",
+                  value: "B",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    } as const;
+
+    expect(StorageQueryPolicy.flattenConjunctions(predicate)).toEqual({
+      kind: "all",
+      predicates: [
+        predicate.predicates[0],
+        predicate.predicates[1].predicates[0],
+        predicate.predicates[1].predicates[1],
+      ],
+    });
+  });
+
   it("accepts one normalized nested plan before provider execution", () => {
     const plan: NormalizedQueryPlan<string> = {
       predicate: {

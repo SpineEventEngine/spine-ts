@@ -128,6 +128,24 @@ documents the per-type SQL tables and Datastore kinds. Deploy the three
 ordered history indexes for each registered Datastore kind as described in
 the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
 
+## Storage and QueryService decisions
+
+QueryService flattens adjacent conjunctions so a generated
+`byId(A, B, C).deleted().is(true)` reaches Datastore as one ID predicate and
+one deletion predicate. OR groups retain their boundaries. Projection catch-up
+explicitly selects `deleted == false` so it can also reset archived states.
+Datastore follows native continuations for result limits larger than its
+signed 32-bit wire field and for unbounded reads.
+
+Atomic and standalone Agent history writes share per-type preparation.
+An administrator can prepare the tables and have the runtime check them on
+startup. Its first atomic write reuses that check. MySQL validates each
+native `BLOB` field before inserting to preserve original IDs and payloads
+even under permissive SQL mode.
+
+This branch changes shared runtime and provider contracts. Its release
+profile is `pnpm verify:release`.
+
 ## Agent history page size
 
 The maintainer questioned the extra SQL row in comment V of the review of
