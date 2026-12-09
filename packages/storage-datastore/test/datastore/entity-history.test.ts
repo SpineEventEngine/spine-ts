@@ -26,6 +26,7 @@ import { AnyPacker, Identifiers, StringifierRegistry, TypeUrls } from "@spine-ev
 import {
   EntityRecordSchema,
   LifecycleFlagsSchema,
+  type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import {

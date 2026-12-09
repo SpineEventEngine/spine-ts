@@ -140,7 +140,6 @@ import { spineServicesAccess } from "../../src/services/spine-services.js";
 import { ReadRequestStatus } from "../../src/services/read-request-status.js";
 import { SubscriptionRuntime } from "../../src/stand/subscription-runtime.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
-import type { ReadSideFilterEngine } from "../../src/stand/read-side-filter-engine.js";
 import { TaskAlreadyDone } from "../../../../examples/todo/generated/spine/examples/todo/task_rejections.js";
 import { TaskAlreadyDoneSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_rejections_pb.js";
 import { CreateTaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";

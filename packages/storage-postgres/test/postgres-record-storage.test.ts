@@ -14,12 +14,7 @@
 
 import { create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
 import { AnyPacker, Identifiers } from "@spine-event-engine/core";
-import {
-  EventSchema,
-  TenantIdSchema,
-  UserIdSchema,
-  VersionSchema,
-} from "@spine-event-engine/proto";
+import { EventSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -39,14 +34,7 @@ import {
   ShardIndexSchema,
   type InboxMessage,
 } from "@spine-event-engine/proto/delivery";
-import {
-  ColumnTypes,
-  InMemoryRecordStorage,
-  RecordColumn,
-  RecordSpec,
-  StorageGroup,
-  type NormalizedQueryPlan,
-} from "@spine-event-engine/storage";
+import { ColumnTypes, RecordColumn, RecordSpec, StorageGroup } from "@spine-event-engine/storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface QueryResult {

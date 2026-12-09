@@ -18,7 +18,6 @@ import { AnyPacker, Identifiers } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
-  LifecycleFlagsSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { EntityStateKeySchema } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";

@@ -190,9 +190,9 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Evaluates the normalized plan against in-memory records.
+   * Returns records selected by the normalized plan in memory.
    * @param plan The normalized query plan.
-   * @returns The candidate storage entries.
+   * @returns The selected storage entries.
    */
   protected override queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,

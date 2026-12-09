@@ -13,12 +13,7 @@
  */
 
 import { create, ScalarType } from "@bufbuild/protobuf";
-import {
-  Int32ValueSchema,
-  StringValueSchema,
-  type Int32Value,
-  type StringValue,
-} from "@bufbuild/protobuf/wkt";
+import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
 import { StringifierRegistry } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";

@@ -43,13 +43,7 @@ import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import {
-  ColumnTypes,
-  InMemoryRecordStorage,
-  RecordColumn,
-  RecordSpec,
-  type NormalizedQueryPlan,
-} from "@spine-event-engine/storage";
+import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import { eventHistorySpec } from "@spine-event-engine/storage/provider";
 import { describe, expect, it } from "vitest";
 

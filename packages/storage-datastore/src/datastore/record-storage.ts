@@ -1135,7 +1135,7 @@ class DatastoreQueryPushdownHelper {
         );
         const cursor = { values, key: keyFor(recordQuery.after.id) };
         if (fields.length === 1 && fields[0]?.property === "__key__") {
-          query.filter(new PropertyFilter("__key__", fields[0]?.direction === "desc" ? "<" : ">", cursor.key));
+          query.filter(new PropertyFilter("__key__", fields[0].direction === "desc" ? "<" : ">", cursor.key));
         } else {
           query.filter(keysetFilter(fields, cursor, "asc"));
         }
