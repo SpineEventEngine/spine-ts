@@ -180,7 +180,6 @@ class FlatEntityCodec<I, R extends Message> {
    * @param context Storage tenant context.
    * @param recordSpec Generated record and column contract.
    * @param client Datastore client supplying the default namespace.
-   * @param maxClientSideScan Optional local materialization budget.
    * @param group Optional storage group used in the physical kind.
    * @param kind Optional explicit physical kind.
    * @param namespaceConverter Converts tenant IDs to Datastore namespaces.
@@ -191,7 +190,6 @@ class FlatEntityCodec<I, R extends Message> {
     context: StorageContext,
     private readonly recordSpec: RecordSpec<I, R>,
     client: Datastore,
-    private readonly maxClientSideScan: number | undefined,
     private readonly group: StorageGroup | undefined,
     kind: string | undefined,
     namespaceConverter: NamespaceConverter,
@@ -500,7 +498,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @param context Storage tenancy and naming context.
    * @param recordSpec Schema, identifier, and column materialization contract.
    * @param client Injected Datastore client owned by the factory.
-   * @param maxClientSideScan Optional maximum candidate records to materialize locally.
+   * @param maxClientSideScan Factory scan setting, unused by native query execution.
    * @param group The optional generated storage group.
    * @param kind The optional physical Datastore kind override.
    * @param namespaceConverter Converts complete tenants to native namespaces.
@@ -521,11 +519,11 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     private readonly inboxMutations?: DatastoreInboxMutations | undefined,
   ) {
     super(context, recordSpec);
+    void maxClientSideScan;
     this.#codec = new FlatEntityCodec(
       context,
       recordSpec,
       client,
-      maxClientSideScan,
       group,
       kind,
       namespaceConverter instanceof NamespaceAssignments

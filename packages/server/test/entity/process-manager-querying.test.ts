@@ -2117,7 +2117,7 @@ describe("Process Manager querying", () => {
     }
   });
 
-  it("includes archived state, excludes deleted state, and returns clones", async () => {
+  it("selects active state by default and returns clones", async () => {
     ProjectLookup.reset();
     const application = await buildApplication([
       BoundedContext.singleTenant("ProcessManagerQueries")
@@ -2150,7 +2150,7 @@ describe("Process Manager querying", () => {
 
       await context.commandBus().post(queryCommand("manager", "all", undefined, "second"));
       await queryDeliveryIdle(application);
-      expect(ProjectLookup.results.map((state) => state.name).sort()).toEqual(["archived", "live"]);
+      expect(ProjectLookup.results.map((state) => state.name)).toEqual(["live"]);
       const live = ProjectLookup.results.find((state) => state.id === "live");
       if (live === undefined) throw new Error("Expected live query result.");
       live.name = "changed by handler";

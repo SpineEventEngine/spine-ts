@@ -157,6 +157,12 @@ The [query guide](../../../packages/core/README.md) shows the builder API.
 Provider tests exercise 10,002 matches and an ordered limit of 10,001 on
 PostgreSQL, MySQL and Datastore.
 
+Integrated Process Manager and Datastore factory checks now expect the same
+native query contract: an ordinary Process Manager query selects active states,
+and an unbounded Datastore record query sends no provider row limit. The
+factory's custom-provider scan argument remains available; the built-in
+Datastore adapter does not apply it to native reads.
+
 ## Agent history page size
 
 The maintainer questioned the extra SQL row in comment V of the review of
