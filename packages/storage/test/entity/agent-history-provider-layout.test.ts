@@ -382,6 +382,25 @@ describe("Agent history native query paging", () => {
     expect(next.hasMore).toBe(false);
   });
 
+  it("advances SQL through successive chunks with the last entry's original key", async () => {
+    const agent = scope.agent("ticket");
+    const rows = Array.from({ length: 141 }, (_, index) =>
+      AgentHistoryRecords.capture(
+        agent,
+        event(String(index), occurredAt(BigInt(141 - index)), false),
+      ),
+    );
+    const boundaries: (string | undefined)[] = [];
+    const result = await AgentHistoryPages.readByKey({ count: 140 }, agent, (after, limit) => {
+      boundaries.push(after?.recordId);
+      const start = after === undefined ? 0 : Number(after.recordId) + 1;
+      return Promise.resolve(rows.slice(start, start + limit));
+    });
+    expect(boundaries).toEqual([undefined, "127"]);
+    expect(result.entries).toEqual(rows.slice(0, 140));
+    expect(result.hasMore).toBe(true);
+  });
+
   it("stops at byte limits and rejects a first entry that cannot fit", async () => {
     const firstRecord = records[0];
     if (firstRecord === undefined) throw new Error("Expected the first history fixture.");

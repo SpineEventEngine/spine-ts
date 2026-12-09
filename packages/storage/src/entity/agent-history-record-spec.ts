@@ -25,7 +25,7 @@ import { RecordColumn } from "../record/record-column.js";
 import { ColumnTypes } from "../record/column-type.js";
 import { RecordSpec } from "../record/record-spec.js";
 import { StorageGroup } from "../record/storage-group.js";
-import { AgentHistoryKeys } from "./agent-history.js";
+import { AgentHistoryKeys, validateHistoryKey } from "./agent-history.js";
 
 /**
  * Physical family shared by Agent state types within one tenant.
@@ -166,7 +166,7 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
   requireIdentity(entry: AgentHistoryEntry, agent: AgentId): AgentHistoryEntry {
     if (entry.agent === undefined || AgentIdentity.text(entry.agent) !== AgentIdentity.text(agent))
       throw new Error("Agent history identity conflict.");
-    AgentHistoryKeys.fromEntry(entry);
+    validateHistoryKey(AgentHistoryKeys.fromEntry(entry));
     return entry;
   },
 
