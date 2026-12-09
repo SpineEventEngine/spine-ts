@@ -28,19 +28,9 @@ import { StorageGroup } from "../record/storage-group.js";
 import { AgentHistoryKeys, validateHistoryKey } from "./agent-history.js";
 
 /**
- * Physical family shared by Agent state types within one tenant.
- */
-const agentHistoryGroup = new StorageGroup("agent_history");
-
-/**
  * Provides the direct entry layout and complete identity checks for providers.
  */
 interface AgentHistoryLayout {
-  /**
-   * Physical history family shared within one tenant.
-   */
-  readonly group: StorageGroup;
-
   /**
    * Returns the physical history family for one registered Agent state type.
    *
@@ -123,11 +113,6 @@ interface AgentHistoryLayout {
  * Materializes direct Agent history entries and their indexed columns.
  */
 export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
-  /**
-   * Physical family shared by Agent state types within one tenant.
-   */
-  group: agentHistoryGroup,
-
   /**
    * Uses the registered Proto state type name as its history group.
    *
