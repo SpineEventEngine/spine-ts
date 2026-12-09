@@ -82,7 +82,7 @@ export class TenantRecords<I, R extends Message> {
   }
 
   /**
-   * Selects tenant records using the column values captured at write time.
+   * Returns matching tenant records using the column values captured at write time.
    *
    * @param plan Normalized predicates, ordering and optional result limit.
    * @returns Selected records with their storage slot identifiers.

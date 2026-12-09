@@ -181,6 +181,46 @@ describe("MysqlStorageFactory builder contract", () => {
     }
   });
 
+  it("passes the native Agent layout to custom table creation", async () => {
+    const query = vi.fn((sql: string, values: readonly unknown[] = []) =>
+      agentMetadataQuery(sql, values, true),
+    );
+    vi.mocked(createPool).mockReturnValue({
+      getConnection: vi.fn(() => Promise.resolve(mysqlConnection(query))),
+      end: vi.fn(() => Promise.resolve()),
+    } as never);
+    const operation = vi.fn((table: MysqlTableSpec<unknown, Message>) => ({
+      sql: `CREATE TABLE IF NOT EXISTS \`${table.tableName}\` (custom_native_layout INT)`,
+    }));
+    const factory = await MysqlStorageFactory.newBuilder()
+      .setOptions({ url: "mysql://db.example/agent_custom" })
+      .useOperationFactory(operation as never)
+      .build();
+    try {
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      expect(operation).toHaveBeenCalledOnce();
+      const table = operation.mock.calls[0]?.[0];
+      expect(table?.columns.map((column) => column.name)).toEqual([
+        "agent_id",
+        "entry_kind",
+        "record_id",
+        "conversation_id",
+        "when_seconds",
+        "when_nanos",
+        "entry_key",
+        "bytes",
+      ]);
+      expect(table?.primaryKey).toEqual(["entry_key"]);
+      expect(table?.columns.find((column) => column.name === "bytes")?.mysqlType).toBe("LONGBLOB");
+      expect(query.mock.calls.some(([sql]) => sql.includes("custom_native_layout"))).toBe(true);
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "check");
+      expect(operation).toHaveBeenCalledOnce();
+    } finally {
+      await factory.close();
+    }
+  });
+
   it("runs a queued Agent index check after creation and retries changed metadata", async () => {
     const entered = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<undefined>();

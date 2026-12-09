@@ -352,7 +352,12 @@ const PostgresCatalog = Object.freeze({
   },
 });
 
-const PostgresLocks = Object.freeze({
+/**
+ * Calculates the same physical-table advisory lock across preparation paths.
+ */
+export const PostgresLocks: Readonly<{
+  key(database: string, schema: string, table: string): bigint;
+}> = Object.freeze({
   /**
    * Calculates the advisory lock key for one physical table.
    *

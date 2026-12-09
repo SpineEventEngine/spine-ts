@@ -328,19 +328,46 @@ export const PostgresAgentHistorySql = {
    * @param client PostgreSQL connection for this operation.
    * @param table Physical table selected for this Agent state type.
    * @param mode Whether to create missing storage or validate existing storage.
+   * @param customCreate Optional native-table create statement from the configured factory.
    * @returns Completion after the requested storage preparation.
    */
-  async prepare(client: PoolClient, table: string, mode: StoragePreparationMode): Promise<void> {
+  async prepare(
+    client: PoolClient,
+    table: string,
+    mode: StoragePreparationMode,
+    customCreate?: string,
+  ): Promise<void> {
     if (mode === "create")
       await client.query(
-        `CREATE TABLE IF NOT EXISTS ${table} (` +
-          `agent_id bytea NOT NULL, entry_kind smallint NOT NULL, record_id bytea NOT NULL, ` +
-          `conversation_id bytea, when_seconds bigint NOT NULL, when_nanos integer NOT NULL, ` +
-          `entry_key bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
+        customCreate ??
+          `CREATE TABLE IF NOT EXISTS ${table} (` +
+            `agent_id bytea NOT NULL, entry_kind smallint NOT NULL, record_id bytea NOT NULL, ` +
+            `conversation_id bytea, when_seconds bigint NOT NULL, when_nanos integer NOT NULL, ` +
+            `entry_key bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
       );
     await this.checkColumns(client, table);
     await this.checkPrimary(client, table);
+    await this.checkUnique(client, table);
     await PostgresAgentIndexes.prepare(client, table, mode);
+  },
+
+  /**
+   * Rejects extra unique keys that would exclude a distinct immutable entry.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after all extra unique keys are compatible.
+   */
+  async checkUnique(client: PoolClient, table: string): Promise<void> {
+    const indexes = await client.query<{ includes_entry_key: boolean }>(
+      "SELECT EXISTS (SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) AS position(n) " +
+        "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[position.n] " +
+        "WHERE a.attname='entry_key') AS includes_entry_key FROM pg_index i " +
+        "WHERE i.indrelid=to_regclass($1) AND i.indisunique AND NOT i.indisprimary",
+      [table],
+    );
+    if (indexes.rows.some((index) => !index.includes_entry_key))
+      throw new Error("PostgreSQL Agent history unique index is incompatible.");
   },
 
   /**

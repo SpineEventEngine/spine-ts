@@ -53,6 +53,7 @@ import { Pool, type PoolConfig, type PoolClient } from "pg";
 import {
   PostgresStorageConfigurationError,
   PostgresStorageConnectionError,
+  PostgresRollbackErrors,
   PostgresStorageSchemaError,
 } from "./errors.js";
 import {
@@ -69,8 +70,8 @@ import {
 import { PostgresEntityCommitStorage } from "./entity-commit.js";
 import { PostgresTableResolver } from "./table-resolver.js";
 import { PostgresTableSpecs } from "./table-spec.js";
-import { PostgresTableInitializer } from "./table-initializer.js";
-import type { PostgresDdlType } from "./data-type.js";
+import { PostgresTableInitializer, PostgresLocks } from "./table-initializer.js";
+import { PostgresDataTypes, type PostgresDdlType } from "./data-type.js";
 
 /**
  * Configures a PostgreSQL storage connection pool.
@@ -720,7 +721,7 @@ export class PostgresStorageFactory extends StorageFactory {
       const retry = () => this.prepareAudit(context, spec, group, mode);
       return current.pending.then(retry, retry);
     }
-    return this.startAudit(entries, key, boundary, binding, name, mode, current);
+    return this.startAudit(entries, key, boundary, binding, name, mode, spec, group, current);
   }
 
   /**
@@ -732,16 +733,22 @@ export class PostgresStorageFactory extends StorageFactory {
    * @param binding Resolved destination.
    * @param name Physical audit table name.
    * @param mode Creation or read-only check.
+   * @param spec Agent history record declaration.
+   * @param group Per-type Agent history group.
    * @param prior Earlier successful preparation, if any.
    * @returns Completion after index compatibility.
+   * @typeParam I Agent identifier type.
+   * @typeParam R Audit record type.
    */
-  private startAudit(
+  private startAudit<I, R extends Message>(
     entries: Map<string, PostgresPreparedAudit>,
     key: string,
     boundary: TenantBoundary,
     binding: PostgresBoundDatabase,
     name: string,
     mode: StoragePreparationMode,
+    spec: RecordSpec<I, R>,
+    group: StorageGroup,
     prior?: PostgresPreparedAudit,
   ): Promise<void> {
     const entry: PostgresPreparedAudit = prior ?? {
@@ -751,7 +758,7 @@ export class PostgresStorageFactory extends StorageFactory {
     };
     entry.pendingMode = mode;
     entries.set(key, entry);
-    entry.pending = this.attemptAudit(boundary, binding, name, mode)
+    entry.pending = this.attemptAudit(boundary, binding, name, mode, spec, group)
       .then(
         () => {
           entry.ready = true;
@@ -774,25 +781,25 @@ export class PostgresStorageFactory extends StorageFactory {
    * @param binding Resolved destination and schema.
    * @param table Physical audit table name.
    * @param mode Creation or read-only check.
+   * @param spec Agent history record declaration.
+   * @param group Per-type Agent history group.
    * @returns Completion including temporary pool cleanup.
+   * @typeParam I Agent identifier type.
+   * @typeParam R Audit record type.
    */
-  private async attemptAudit(
+  private async attemptAudit<I, R extends Message>(
     boundary: TenantBoundary,
     binding: PostgresBoundDatabase,
     table: string,
     mode: StoragePreparationMode,
+    spec: RecordSpec<I, R>,
+    group: StorageGroup,
   ): Promise<void> {
     const runtime = this.#databases.get(boundary.key);
     const pool = runtime?.pool ?? new Pool(binding.config.poolOptions);
-    const qualified = `"${binding.schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
     let failure: Error | undefined;
     try {
-      const client = await pool.connect();
-      try {
-        await PostgresAgentHistorySql.prepare(client, qualified, mode);
-      } finally {
-        client.release();
-      }
+      await this.prepareAuditClient(pool, boundary, binding, table, mode, spec, group);
     } catch (error) {
       failure =
         error instanceof Error
@@ -801,6 +808,91 @@ export class PostgresStorageFactory extends StorageFactory {
     }
     if (runtime === undefined) await this.closeCheckedPool(pool, failure);
     else if (failure !== undefined) throw failure;
+  }
+
+  /**
+   * Prepares native history under the ordinary table transaction lock.
+   *
+   * @param pool Bound or temporary database pool.
+   * @param boundary Captured tenant boundary.
+   * @param binding Resolved database and schema.
+   * @param table Physical Agent history table.
+   * @param mode Creation or read-only checking.
+   * @param spec Agent history record declaration.
+   * @param group Per-type Agent history group.
+   * @returns Completion after the connection is released.
+   * @typeParam I Agent identifier type.
+   * @typeParam R Audit record type.
+   */
+  private async prepareAuditClient<I, R extends Message>(
+    pool: Pool,
+    boundary: TenantBoundary,
+    binding: PostgresBoundDatabase,
+    table: string,
+    mode: StoragePreparationMode,
+    spec: RecordSpec<I, R>,
+    group: StorageGroup,
+  ): Promise<void> {
+    const client = await pool.connect();
+    let discard: Error | undefined;
+    try {
+      if (mode === "create") {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock($1)", [
+          PostgresLocks.key(binding.config.target, binding.schema, table),
+        ]);
+      }
+      const qualified = `"${binding.schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
+      const native = this.nativeAuditTable(boundary, binding, table, spec, group);
+      const custom = mode === "create" ? this.operation?.(native).sql : undefined;
+      await PostgresAgentHistorySql.prepare(client, qualified, mode, custom);
+      if (mode === "create") await client.query("COMMIT");
+    } catch (error) {
+      if (mode === "create")
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          discard = PostgresRollbackErrors.discard(error);
+        }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
+  }
+
+  /**
+   * Describes the actual native columns passed to custom table creation.
+   *
+   * @param boundary Captured tenant boundary.
+   * @param binding Resolved database and schema.
+   * @param table Physical Agent history table.
+   * @param spec Agent history record declaration.
+   * @param group Per-type Agent history group.
+   * @returns Native eight-column table specification.
+   * @typeParam I Agent identifier type.
+   * @typeParam R Audit record type.
+   */
+  private nativeAuditTable<I, R extends Message>(
+    boundary: TenantBoundary,
+    binding: PostgresBoundDatabase,
+    table: string,
+    spec: RecordSpec<I, R>,
+    group: StorageGroup,
+  ): PostgresTableSpec<I, R> {
+    return {
+      ...this.tableSpec(boundary, table, binding.schema, spec, group),
+      columns: [
+        { name: "agent_id", postgresType: PostgresDataTypes.bytea, nullable: false },
+        { name: "entry_kind", postgresType: PostgresDataTypes.smallInt, nullable: false },
+        { name: "record_id", postgresType: PostgresDataTypes.bytea, nullable: false },
+        { name: "conversation_id", postgresType: PostgresDataTypes.bytea, nullable: true },
+        { name: "when_seconds", postgresType: PostgresDataTypes.bigInt, nullable: false },
+        { name: "when_nanos", postgresType: PostgresDataTypes.integer, nullable: false },
+        { name: "entry_key", postgresType: PostgresDataTypes.bytea, nullable: false },
+        { name: "bytes", postgresType: PostgresDataTypes.bytea, nullable: false },
+      ],
+      primaryKey: ["entry_key"],
+    };
   }
 
   /**

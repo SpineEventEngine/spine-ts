@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
@@ -49,7 +49,7 @@ import {
   SupportReplyAgentIdSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { entityInput as supportAgentInput } from "../../storage/test/entity/agent-live-fixtures.js";
-import { conversation } from "../../storage/test/entity/agent-history-fixtures.js";
+import { conversation, scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import { PostgresTableInitializer } from "../src/postgres/table-initializer.js";
 import { PostgresEntityCommitStorage } from "../src/postgres/entity-commit.js";
@@ -215,6 +215,80 @@ vi.mock("pg", () => ({ Pool: driver.Pool }));
 import { PostgresStorageFactory } from "../src/index.js";
 
 describe("PostgreSQL Entity commit", () => {
+  it("locks native Agent creation and passes the eight-column layout to custom DDL", async () => {
+    const operation = vi.fn(
+      (
+        table: import("../src/postgres/storage-factory.js").PostgresTableSpec<unknown, Message>,
+      ) => ({
+        sql: `CREATE TABLE IF NOT EXISTS "${table.schema}"."${table.tableName}" (custom_native_layout INT)`,
+      }),
+    );
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .useOperationFactory(operation as never)
+      .build();
+    const prepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
+    try {
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      expect(operation).toHaveBeenCalledOnce();
+      const table = operation.mock.calls[0]?.[0];
+      expect(table?.columns.map((column) => column.name)).toEqual([
+        "agent_id",
+        "entry_kind",
+        "record_id",
+        "conversation_id",
+        "when_seconds",
+        "when_nanos",
+        "entry_key",
+        "bytes",
+      ]);
+      expect(table?.primaryKey).toEqual(["entry_key"]);
+      expect(prepare.mock.calls[0]?.[3]).toContain("custom_native_layout");
+      const sql = driver.query.mock.calls.map(([statement]) => statement);
+      expect(sql.indexOf("BEGIN")).toBeLessThan(sql.indexOf("SELECT pg_advisory_xact_lock($1)"));
+      expect(sql.indexOf("SELECT pg_advisory_xact_lock($1)")).toBeLessThan(sql.indexOf("COMMIT"));
+    } finally {
+      prepare.mockRestore();
+      await factory.close();
+    }
+  });
+
+  it("rolls back native Agent creation when custom DDL fails and keeps check mode read-only", async () => {
+    const failure = new Error("custom native creation failed");
+    const operation = vi.fn(() => {
+      throw failure;
+    });
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .useOperationFactory(operation)
+      .build();
+    const prepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
+    try {
+      await expect(
+        StoragePreparations.for(factory).prepareAgentHistory(scope, "create"),
+      ).rejects.toBe(failure);
+      const sql = driver.query.mock.calls.map(([statement]) => statement);
+      expect(sql).toContain("BEGIN");
+      expect(sql).toContain("SELECT pg_advisory_xact_lock($1)");
+      expect(sql).toContain("ROLLBACK");
+      expect(sql).not.toContain("COMMIT");
+      expect(driver.release).toHaveBeenCalled();
+      driver.query.mockClear();
+      operation.mockClear();
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "check");
+      expect(operation).not.toHaveBeenCalled();
+      expect(
+        driver.query.mock.calls.every(
+          ([statement]) =>
+            statement !== "BEGIN" && statement !== "COMMIT" && !statement.includes("pg_advisory"),
+        ),
+      ).toBe(true);
+      expect(prepare.mock.calls.at(-1)?.[2]).toBe("check");
+    } finally {
+      prepare.mockRestore();
+      await factory.close();
+    }
+  });
   it("reads current state and attributes with one PostgreSQL data statement after preparation", async () => {
     const stringifiers = new StringifierRegistry();
     const factory = await PostgresStorageFactory.newBuilder()

@@ -148,6 +148,12 @@ and Agent history entry. PostgreSQL uses `bytea`. A 1 MiB reply must survive
 an atomic write and a read through both the Entity state and conversation
 history, including their serialized envelopes.
 
+SQL history creation honors the configured table name and creation operation
+for each registered Agent type. For example, a PostgreSQL application can
+select its tablespace in the callback. Concurrent initializers serialize the
+creation of the same PostgreSQL table. A unique index on `when_seconds` is
+incompatible because two distinct entries can occur in the same second.
+
 This branch changes shared runtime and provider contracts. Its release
 profile is `pnpm verify:release`.
 

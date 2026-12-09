@@ -373,23 +373,49 @@ export const MysqlAgentHistorySql = {
    * @param connection MySQL-family connection for this operation.
    * @param table Physical table selected for this Agent state type.
    * @param mode Whether to create missing storage or validate existing storage.
+   * @param customCreate Optional native-table create statement from the configured factory.
    * @returns Completion after the requested storage preparation.
    */
   async prepare(
     connection: PoolConnection,
     table: string,
     mode: StoragePreparationMode,
+    customCreate?: string,
   ): Promise<void> {
     if (mode === "create")
       await connection.query(
-        `CREATE TABLE IF NOT EXISTS \`${table}\` (` +
-          "agent_id BLOB NOT NULL, entry_kind SMALLINT UNSIGNED NOT NULL, record_id BLOB NOT NULL, " +
-          "conversation_id BLOB NULL, when_seconds BIGINT NOT NULL, when_nanos INT NOT NULL, " +
-          "entry_key BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
+        customCreate ??
+          `CREATE TABLE IF NOT EXISTS \`${table}\` (` +
+            "agent_id BLOB NOT NULL, entry_kind SMALLINT UNSIGNED NOT NULL, record_id BLOB NOT NULL, " +
+            "conversation_id BLOB NULL, when_seconds BIGINT NOT NULL, when_nanos INT NOT NULL, " +
+            "entry_key BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
       );
     await this.checkColumns(connection, table);
     await this.checkPrimary(connection, table);
+    await this.checkUnique(connection, table);
     await this.checkIndexes(connection, table, mode);
+  },
+
+  /**
+   * Rejects extra unique keys that would exclude a distinct immutable entry.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after all extra unique keys are compatible.
+   */
+  async checkUnique(connection: PoolConnection, table: string): Promise<void> {
+    const [indexes] = await connection.query<
+      (RowDataPacket & { index_name: string; column_name: string; sub_part: number | null })[]
+    >(
+      "SELECT index_name AS index_name, column_name AS column_name, sub_part AS sub_part " +
+        "FROM information_schema.statistics WHERE table_schema=DATABASE() " +
+        "AND table_name=? AND index_name<>'PRIMARY' AND non_unique=0 ORDER BY index_name, seq_in_index",
+      [table],
+    );
+    const grouped = Map.groupBy(indexes, (index) => index.index_name);
+    for (const columns of grouped.values())
+      if (!columns.some((column) => column.column_name === "entry_key" && column.sub_part === null))
+        throw new Error("MySQL Agent history unique index is incompatible.");
   },
 
   /**

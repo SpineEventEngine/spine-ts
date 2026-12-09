@@ -33,6 +33,21 @@ import {
 } from "../src/mysql/agent-history.js";
 
 describe("MySQL Agent history native boundary", () => {
+  it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
+    let columns: { index_name: string; column_name: string; sub_part: number | null }[] = [
+      { index_name: "unique_time", column_name: "when_seconds", sub_part: null },
+    ];
+    const query = vi.fn(() => Promise.resolve([columns, []]));
+    await expect(MysqlAgentHistorySql.checkUnique({ query } as never, "history")).rejects.toThrow(
+      /unique index is incompatible/,
+    );
+    columns = [{ index_name: "unique_entry", column_name: "entry_key", sub_part: null }];
+    await MysqlAgentHistorySql.checkUnique({ query } as never, "history");
+    columns = [{ index_name: "unique_entry", column_name: "entry_key", sub_part: 16 }];
+    await expect(MysqlAgentHistorySql.checkUnique({ query } as never, "history")).rejects.toThrow(
+      /unique index is incompatible/,
+    );
+  });
   const original = () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));

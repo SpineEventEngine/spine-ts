@@ -33,6 +33,17 @@ import {
 } from "../src/postgres/agent-history.js";
 
 describe("PostgreSQL Agent history native boundary", () => {
+  it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
+    let includesEntryKey = false;
+    const query = vi.fn(() =>
+      Promise.resolve({ rows: [{ includes_entry_key: includesEntryKey }] }),
+    );
+    await expect(
+      PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"'),
+    ).rejects.toThrow(/unique index is incompatible/);
+    includesEntryKey = true;
+    await PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"');
+  });
   it("appends and reads a model request through the retained transaction executor", async () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));

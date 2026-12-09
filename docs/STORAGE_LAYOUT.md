@@ -4701,6 +4701,12 @@ queries use. Renaming a required column only in the SQL would break that
 agreement. Use the table-name setters for naming changes and the stringifier
 registry for supported message-to-string changes.
 
+When an application supplies `useOperationFactory()`, it receives the per-type
+history table's eight columns and its `entry_key` primary key. For example,
+a PostgreSQL callback can place `support_reply_history` in an application
+tablespace. The adapter checks the resulting columns and prepares the three
+history read indexes.
+
 You can also create compatible tables with administrative SQL before startup.
 The startup chapter shows how to check those structures explicitly.
 

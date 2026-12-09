@@ -900,9 +900,28 @@ export class MysqlStorageFactory extends StorageFactory {
     const boundary = this.database(context);
     const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
     const table = this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeUrl));
+    const native: MysqlTableSpec<string, AgentHistoryEntry> = {
+      ...table,
+      columns: [
+        { name: "agent_id", mysqlType: "BLOB", nullable: false },
+        { name: "entry_kind", mysqlType: "SMALLINT UNSIGNED", nullable: false },
+        { name: "record_id", mysqlType: "BLOB", nullable: false },
+        { name: "conversation_id", mysqlType: "BLOB", nullable: true },
+        { name: "when_seconds", mysqlType: "BIGINT", nullable: false },
+        { name: "when_nanos", mysqlType: "INT", nullable: false },
+        { name: "entry_key", mysqlType: "BINARY(32)", nullable: false },
+        { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
+      ],
+      primaryKey: ["entry_key"],
+    };
     return this.prepareRequirement(boundary, table.tableName, "agent-history-sql-v1", mode, () =>
       this.attemptPreparation(boundary, table.tableName, (connection) =>
-        MysqlAgentHistorySql.prepare(connection, table.tableName, mode),
+        MysqlAgentHistorySql.prepare(
+          connection,
+          table.tableName,
+          mode,
+          mode === "create" ? this.createOperation?.(native).sql : undefined,
+        ),
       ),
     );
   }
