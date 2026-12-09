@@ -82,42 +82,47 @@ explicitly instructs the agent to start.
   query because fetching an entire collection just to initiate a paged refresh
   can exceed the response budget.
 
-## Agent history storage proposal
+## Agent history storage by Agent type
 
-The main Codex agent proposed the layout below during the December 7 review.
-The maintainer requested a comparison and performance measurements.
-That request did not approve a schema change. In the review of `adb3c9ebf`,
-comment VII, the maintainer requested a fresh independent comparison.
+In comment II of the December 9 review following `2fe2c55dc`, the maintainer
+identified a shared table for distinct Agent types as a bug and directed one
+history table per registered Agent type. Each table contains many instances
+of that type in the selected tenant storage. Datastore needs a distinct kind
+per registered type. Memory can partition by type and then by instance.
 
-The public history reader offers a full page, a page for one conversation,
-a System Event page, and a domain Event page. An Agent can also retrieve a
-prepared model request by call ID through the primary key. These operations
-motivate a separate SQL layout proposal. The Entity result-limit change
-does not require an Agent history schema change.
+The existing SQL providers use eight columns in a shared table. The December 7
+seven-column selector design was an unimplemented proposal for that same
+shared table. The earlier benchmarks compared those two shared layouts. The
+new per-type decision supersedes the shared-table proposal.
 
-With 8,192 entries per Agent, an ordered MySQL scan without a conversation
-index examined 4,095 older rows to prove that a conversation was absent.
-The existing conversation index yielded zero matching entries. The main Codex
-agent recommends an indexed conversation lookup in any simplification.
+The main Codex agent and a fresh GPT-6.2 Astra/high reviewer propose using
+the registered Entity ID codec for the instance ID and the natural history
+key (instance ID, entry kind, occurrence ID). For example, two Agent types
+can each record request `call-7` for the same ticket. In a single type, two
+tickets can also use `call-7`. A changed retry of the same ticket, kind and
+occurrence still conflicts. The state type and ID Proto type are available
+from registration. Preserve the complete public `AgentHistoryEntry` as payload,
+including its required typed identity and unknown fields. Type URL lookup
+columns are unnecessary.
 
-The proposed SQL table stores `ID`, `bytes`, `agent_key`, `scope_digest`,
-`conversation_key`, `history_selector`, and `order_key`. Full pages use
-`(scope_digest, order_key)`. Filtered pages use
-`(scope_digest, history_selector, order_key)`. A System Event uses the literal
-`system`, a domain Event uses `domain`, and a conversation record uses the
-64-character digest of its conversation ID. Model audit records use SQL
-`NULL` and appear in full history. A conversation read also matches its
-original ID. Immutable slot IDs, the serialized Proto, and cursor ordering
-retain their current definitions. Apply this proposal only through a separate
-storage decision covering SQL schema creation and every SQL writer, including
-atomic Entity commits.
+The proposed SQL columns are instance ID, entry kind, occurrence ID, optional
+conversation ID, timestamp seconds, timestamp nanos, and serialized entry.
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+occurrence ID ascending. Only a conversation exchange projects a conversation
+ID. The per-type Datastore prototype used the existing complete order key
+for its exclusive continuation. Distinct kind names need corresponding indexes.
+Apply the same per-type mapping to preparation, reads, standalone appends
+and atomic Entity commits.
 
-The independent GPT-6.2 Astra reviewer (high reasoning, fresh conversation)
-preferred the seven-column layout for the current public reads and retaining
-the existing adapter in the Entity result-limit task. Both SQL engines used
-the selector for filtered pages. The measured selector indexes took about a
-third less space. Application throughput for a selector-based production
-adapter has not been measured. This is the reviewer's recommendation.
+The per-type SQL prototype exercised two types, two instances and all seven
+entry kinds on PostgreSQL, MySQL and MariaDB. Its MySQL-family identity
+widths fit the fixtures only. A 3,510-byte composite primary-key declaration
+exceeded the 3,072-byte InnoDB limit on both servers. In the Datastore
+emulator, the existing adapter read a 1,501-byte conversation ID, while
+directly indexing that original string failed. Provider key sizing and
+selection of a compact physical representation where required remain design
+work. The maintainer has not approved narrower application IDs, a particular
+fallback, new throughput claims or runtime implementation.
 
 The [query guide](../../../packages/core/README.md) shows the builder API.
 Provider tests exercise 10,002 matches and an ordered limit of 10,001 on
@@ -126,10 +131,13 @@ PostgreSQL, MySQL and Datastore.
 ## Agent history page size
 
 The maintainer questioned the extra SQL row in comment V of the review of
-`adb3c9ebf`. The existing `HistoryPage.nextCursor` contract indicates that
-older retained entries exist. Both SQL providers returned 25 entries and
-reported the end for exactly 25 matches. With 26 matches, both returned
-25 with a continuation and then the remaining entry. The main Codex agent
-recommends preserving that behavior. The first indexed implementation at
-`51590d335` already requested one additional row. The original decision
-maker for that SQL detail and separate human approval are unverified.
+`adb3c9ebf`. With a requested page of 25, both SQL providers returned 25
+entries and reported the end for exactly 25 matches. With 26 matches both
+returned 25 with a cursor after entry 25, then the remaining entry. The first
+indexed implementation at `51590d335` already requested one additional row.
+
+In comments I and VII of the December 9 review following `2fe2c55dc`, the
+maintainer accepted the explanation and explicitly directed that history
+paging be left as implemented. This settles both the exact end-of-history
+cursor and the extra-row read. An ordinary Entity result limit is sent to
+storage as requested.
