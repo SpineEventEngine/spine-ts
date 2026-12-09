@@ -1341,6 +1341,14 @@ describe("Stand", () => {
           sort: [{ field: "version", direction: "asc" }],
         }),
       ).resolves.toEqual([archivedRow, deletedRow]);
+      await expect(
+        stand.queryVersioned(ProjectOverviewStateSchema, {
+          ids: [deleted.id, archived.id],
+          filters: [{ column: "archived", value: true }],
+          sort: [{ field: "version" }],
+          limit: 1,
+        }),
+      ).resolves.toEqual([archivedRow]);
     } finally {
       await stand.close();
     }

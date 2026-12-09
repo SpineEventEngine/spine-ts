@@ -475,9 +475,13 @@ describe("EntityQuery", () => {
   });
 
   it("rejects invalid runtime limits before wire compilation", () => {
-    expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(1).build(),
-    ).toThrow("Entity query limit requires ordering.");
+    const unordered = EntityQuery.select({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      context,
+    }).limit(1);
+    expect(() => unordered.build()).toThrow("Entity query limit requires ordering.");
+    expect(() => unordered.buildPlan()).toThrow("Entity query limit requires ordering.");
     expect(() =>
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(0),
     ).toThrow("positive integer");

@@ -1634,6 +1634,44 @@ describe("Postgres record storage", () => {
     expect(query?.values).toEqual(["one", "two", "two"]);
   });
 
+  it("executes an unlimited report and a union of two ordered ranges in the database", async () => {
+    const storage = await recordStorage();
+    const calls = driver.calls;
+    await storage.queryPlan({});
+    const full = calls.findLast(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(full?.sql).not.toContain("WHERE");
+    expect(full?.sql).not.toContain("LIMIT");
+
+    await storage.queryPlan({
+      predicate: {
+        kind: "either",
+        predicates: [
+          {
+            kind: "all",
+            predicates: [
+              { kind: "comparison", column: "value", operator: "greaterThan", value: "B" },
+              { kind: "comparison", column: "value", operator: "lessThan", value: "D" },
+            ],
+          },
+          {
+            kind: "all",
+            predicates: [
+              { kind: "comparison", column: "value", operator: "greaterOrEqual", value: "M" },
+              { kind: "comparison", column: "value", operator: "lessOrEqual", value: "R" },
+            ],
+          },
+        ],
+      },
+      order: [{ column: "value", direction: "desc" }],
+      limit: 10_000,
+    });
+    const bounded = calls.findLast(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(bounded?.sql).toContain(
+      'WHERE (("value" > $1 AND "value" < $2) OR ("value" >= $3 AND "value" <= $4))',
+    );
+    expect(bounded?.values).toEqual(["B", "D", "M", "R", 10_000]);
+  });
+
   it("executes normalized predicates, ordering, and the exact limit in PostgreSQL", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
@@ -1899,6 +1937,16 @@ describe("Postgres record storage", () => {
         '("assignee" IS NOT DISTINCT FROM $2 AND "ID" > $3))',
     );
     expect(descending?.values).toEqual(["user-2", "user-2", "c", 2]);
+    await storage.query({
+      sort: [{ field: "assignee", direction: "desc" }],
+      after: { values: [{ field: "assignee", value: null }], id: "a" },
+      limit: 2,
+    });
+    const tail = driver.calls.at(-1);
+    expect(tail?.sql).toContain(
+      'WHERE ((FALSE) OR ("assignee" IS NOT DISTINCT FROM $1 AND "ID" > $2))',
+    );
+    expect(tail?.values).toEqual([null, "a", 2]);
   });
 
   it("decodes stable ID-tied query rows in PostgreSQL result order", async () => {

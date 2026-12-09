@@ -305,6 +305,46 @@ describe("MysqlRecordStorage", () => {
     expect(empty?.sql).toContain("WHERE 1=0");
     expect(empty?.values).not.toContain([]);
   });
+  it("executes an unlimited report and a union of two ordered ranges in the database", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = schemaStorage(
+      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
+    );
+    await storage.queryPlan({});
+    const full = calls.findLast(({ sql }) => sql.startsWith("SELECT ID, bytes"));
+    expect(full?.sql).not.toContain("WHERE");
+    expect(full?.sql).not.toContain("LIMIT");
+
+    await storage.queryPlan({
+      predicate: {
+        kind: "either",
+        predicates: [
+          {
+            kind: "all",
+            predicates: [
+              { kind: "comparison", column: "value", operator: "greaterThan", value: "B" },
+              { kind: "comparison", column: "value", operator: "lessThan", value: "D" },
+            ],
+          },
+          {
+            kind: "all",
+            predicates: [
+              { kind: "comparison", column: "value", operator: "greaterOrEqual", value: "M" },
+              { kind: "comparison", column: "value", operator: "lessOrEqual", value: "R" },
+            ],
+          },
+        ],
+      },
+      order: [{ column: "value", direction: "desc" }],
+      limit: 10_000,
+    });
+    const bounded = calls.findLast(({ sql }) => sql.startsWith("SELECT ID, bytes"));
+    expect(bounded?.sql).toContain(
+      "WHERE ((`value` > ? AND `value` < ?) OR (`value` >= ? AND `value` <= ?))",
+    );
+    expect(bounded?.values).toEqual(["B", "D", "M", "R", 10_000]);
+  });
+
   it("pushes an admitted normalized equality plan into bound SQL through production execution", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = schemaStorage(
@@ -1544,6 +1584,14 @@ describe("MysqlRecordStorage", () => {
       "WHERE ((`assignee` < ? OR `assignee` IS NULL) OR `assignee` <=> ? AND ID > ?)",
     );
     expect(descending?.values).toEqual(["user-2", "user-2", "c", 2]);
+    await storage.query({
+      sort: [{ field: "assignee", direction: "desc" }],
+      after: { values: [{ field: "assignee", value: null }], id: "a" },
+      limit: 2,
+    });
+    const tail = calls.at(-1);
+    expect(tail?.sql).toContain("WHERE (1=0 OR `assignee` <=> ? AND ID > ?)");
+    expect(tail?.values).toEqual([null, "a", 2]);
   });
 
   it("uses a conditional insert without session locks", async () => {
