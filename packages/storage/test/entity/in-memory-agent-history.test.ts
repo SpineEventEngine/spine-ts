@@ -226,7 +226,7 @@ describe("in-memory Agent history", () => {
     }
   });
 
-  it("retains independent histories for two state types with the same instance and occurrence IDs", async () => {
+  it("retains independent histories for two state types with the same instance and record IDs", async () => {
     const factory = new InMemoryStorageFactory();
     const secondScope = {
       ...scope,
@@ -236,8 +236,8 @@ describe("in-memory Agent history", () => {
     const first = AgentHistoryStorageFactories.create(factory, scope);
     const second = AgentHistoryStorageFactories.create(factory, secondScope);
     try {
-      const firstEntry = conversation("same-occurrence", "first", occurredAt(1n));
-      const secondEntry = conversation("same-occurrence", "second", occurredAt(1n));
+      const firstEntry = conversation("same-record", "first", occurredAt(1n));
+      const secondEntry = conversation("same-record", "second", occurredAt(1n));
       await first.append("same-instance", firstEntry);
       await second.append("same-instance", secondEntry);
       const read = { entityId: "same-instance", view: { kind: "full" } as const, count: 2 };

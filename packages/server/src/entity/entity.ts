@@ -1650,7 +1650,7 @@ export abstract class Agent<Id, Schema extends DescriptorMessageSchema> extends 
   }
 
   /**
-   * Reads every recorded Agent occurrence, newest first.
+   * Reads the Agent’s history entries, newest first.
    *
    * @param request Page size and continuation from this method.
    * @returns Complete Proto history entries and continuation.

@@ -441,7 +441,7 @@ const Checks = Object.freeze({
       const page = await this.read(storage, "ticket-duplicate", { kind: "full" }, 10);
       this.assert(
         page.entries.length === 1 && page.entries[0]?.whenOccurred?.nanos === 1,
-        "identical duplicate append must retain the original occurrence exactly",
+        "repeating an identical append must preserve the original history entry",
       );
     } finally {
       storage.close();

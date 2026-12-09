@@ -172,8 +172,8 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     try {
       const id = "I".repeat(4096);
       const conversationId = "C".repeat(1501);
-      const left = conversation("same-occurrence", conversationId, occurredAt(1_789_000_001n));
-      const right = response("same-occurrence", conversationId, occurredAt(1_789_000_001n));
+      const left = conversation("same-record", conversationId, occurredAt(1_789_000_001n));
+      const right = response("same-record", conversationId, occurredAt(1_789_000_001n));
       await first.append(id, left);
       await second.append(id, right);
       const request = {

@@ -117,7 +117,7 @@ message ModelSubmissionAttemptRecord {
 
 // One model outcome successfully handled and saved by the Agent.
 message ModelOutcomeHandledRecord {
-  // Stable identity of this handled occurrence.
+  // Stable ID of this handled-outcome record.
   string id = 1 [(required) = true];
 
   // Logical model request whose outcome was handled.
@@ -147,7 +147,7 @@ message ModelOutcomeHandledRecord {
 
 // One explicit decision to stop tracking a pending model request.
 message ModelCallAbandonedRecord {
-  // Stable identity of this abandonment occurrence.
+  // Stable ID of this abandonment record.
   string id = 1 [(required) = true];
 
   // Logical model request no longer tracked as pending.
@@ -214,7 +214,7 @@ message AgentHistoryEntry {
     ModelCallAbandonedRecord abandonment = 8 [(validate) = true];
   }
 
-  // Complete typed identity of the Agent whose history contains this occurrence.
+  // Identifies the Agent whose history contains this entry.
   AgentId agent = 9 [
     (required) = true,
     (validate) = true

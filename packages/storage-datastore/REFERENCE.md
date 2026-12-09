@@ -190,7 +190,7 @@ Deploy three composite indexes for each registered Agent history kind before
 serving reads: (`scope_digest`, `order_key`), (`scope_digest`, `category`,
 `order_key`), and (`scope_digest`, `conversation_digest`, `order_key`). The order
 value encodes full Timestamp seconds/nanoseconds, entry kind, and unsigned
-UTF-8 occurrence ID. An order value longer than Datastore's 1,500-byte indexed
+UTF-8 record ID. An order value longer than Datastore's 1,500-byte indexed
 string limit is rejected before append. Complete Agent and conversation IDs
 remain in the payload, so their original strings are not indexed. Reads use
 native pages and sum serialized entry bytes. A fetched chunk can exceed the

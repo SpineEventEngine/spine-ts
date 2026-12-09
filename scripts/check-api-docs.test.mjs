@@ -31,6 +31,7 @@ const expectedStorageProviderExports = [
   "AgentHistoryPages",
   "AgentHistoryRead",
   "AgentHistoryRecords",
+  "AgentHistorySql",
   "AgentHistoryStorage",
   "AgentHistoryStorageFactories",
   "AgentHistoryStorageFactory",
