@@ -56,14 +56,25 @@ describe("live Agent conditional persistence", () => {
     const id = createAgentId();
     const entered = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<undefined>();
-    const gate = AgentHistoryMutationQueue.bind(backend, TenantBoundary.of(layout.context)).run(
-      id.ticketNumber,
-      async () => {
-        entered.resolve(undefined);
-        await release.promise;
-      },
-    );
+    const queue = AgentHistoryMutationQueue.bind(backend, TenantBoundary.of(layout.context));
+    const gate = queue.run(id.ticketNumber, async () => {
+      entered.resolve(undefined);
+      await release.promise;
+    });
     await entered.promise;
+    const writeQueued = Promise.withResolvers<undefined>();
+    const readQueued = Promise.withResolvers<undefined>();
+    const originalRun = queue.run.bind(queue);
+    let admitted = 0;
+    const observed = vi.spyOn(queue, "run").mockImplementation((key, operation) => {
+      const result = originalRun(key, operation);
+      if (key === id.ticketNumber) {
+        admitted += 1;
+        if (admitted === 1) writeQueued.resolve(undefined);
+        if (admitted === 2) readQueued.resolve(undefined);
+      }
+      return result;
+    });
     const attributes = agentAttributes(id);
     const next = create(EntityRecordSchema, {
       entityId: layout.id.pack(id),
@@ -81,13 +92,13 @@ describe("live Agent conditional persistence", () => {
         attributes,
         entityCommit: { context: layout.context, entity: layout, entityId: id, next },
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await writeQueued.promise;
       let readSettled = false;
       const reading = commits.readAgentCurrent(id).then((image) => {
         readSettled = true;
         return image;
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await readQueued.promise;
       expect(readSettled).toBe(false);
       release.resolve(undefined);
       await gate;
@@ -95,6 +106,7 @@ describe("live Agent conditional persistence", () => {
       expect(await reading).toEqual({ current: next, attributes });
     } finally {
       release.resolve(undefined);
+      observed.mockRestore();
       await commits.close();
       await factory.close();
     }
