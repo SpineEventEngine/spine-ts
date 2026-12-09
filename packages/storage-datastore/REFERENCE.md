@@ -149,7 +149,10 @@ batches.
 The adapter validates the normalized query shape before issuing a provider
 request. Datastore executes supported filters and ordering in the declared
 order, and receives the requested result limit. An ordered `limit(1)` read
-asks Datastore for one row. Ties follow Datastore's returned order; the Entity
+asks Datastore for one row. The native limit field is a signed 32-bit integer.
+For a larger explicit Entity limit, each request uses at most 2,147,483,647 rows
+and the next request continues from the provider cursor until the caller’s limit
+or the end of the result. Ties follow Datastore's returned order; the Entity
 query adds no implicit `__key__` sort. For an unbounded result, the adapter
 follows provider continuations and returns the selected records in provider
 order. `RecordQuery` also uses provider filtering, ordering, offsets, limits,
