@@ -330,363 +330,6 @@ describe("MysqlRecordStorage", () => {
     expect(query?.values).toEqual(["two", 1]);
   });
 
-  it("pushes IDs and every admitted comparison operator into bound MySQL predicates", async () => {
-    const cases: readonly [string, NormalizedQueryPlan<string>, string, readonly unknown[]][] = [
-      [
-        "IDs",
-        { predicate: { kind: "ids", ids: ["one", "two"] } },
-        "WHERE ID IN (?, ?)",
-        ["one", "two", 10_001],
-      ],
-      [
-        "equality",
-        { predicate: { kind: "comparison", column: "value", operator: "equal", value: "two" } },
-        "WHERE `value` = ?",
-        ["two", 10_001],
-      ],
-      [
-        "greater than",
-        {
-          predicate: { kind: "comparison", column: "value", operator: "greaterThan", value: "two" },
-        },
-        "WHERE `value` > ?",
-        ["two", 10_001],
-      ],
-      [
-        "less than",
-        { predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "two" } },
-        "WHERE `value` < ?",
-        ["two", 10_001],
-      ],
-      [
-        "greater or equal",
-        {
-          predicate: {
-            kind: "comparison",
-            column: "value",
-            operator: "greaterOrEqual",
-            value: "two",
-          },
-        },
-        "WHERE `value` >= ?",
-        ["two", 10_001],
-      ],
-      [
-        "less or equal",
-        {
-          predicate: {
-            kind: "comparison",
-            column: "value",
-            operator: "lessOrEqual",
-            value: "two",
-          },
-        },
-        "WHERE `value` <= ?",
-        ["two", 10_001],
-      ],
-    ];
-
-    for (const [name, plan, clause, values] of cases) {
-      const calls: { sql: string; values?: readonly unknown[] }[] = [];
-      const storage = schemaStorage(
-        readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-      );
-
-      await storage.queryPlan(plan);
-
-      const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-      expect(query?.sql, name).toContain(clause);
-      expect(query?.values, name).toEqual(values);
-    }
-  });
-
-  it("pushes flat and nested ALL/EITHER plans into parenthesized SQL", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const storage = schemaStorage(
-      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-    );
-
-    await storage.queryPlan({
-      predicate: {
-        kind: "all",
-        predicates: [
-          { kind: "comparison", column: "value", operator: "greaterOrEqual", value: "b" },
-          {
-            kind: "either",
-            predicates: [
-              { kind: "ids", ids: ["two"] },
-              {
-                kind: "all",
-                predicates: [
-                  { kind: "comparison", column: "value", operator: "lessOrEqual", value: "z" },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      order: [{ column: "value", direction: "desc" }],
-      limit: 8,
-      candidateLimit: 2,
-    });
-
-    const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE (`value` >= ? AND (ID IN (?) OR (`value` <= ?)))");
-    expect(query?.sql).toContain("ORDER BY `value` DESC, ID ASC LIMIT ?");
-    expect(query?.values).toEqual(["b", "two", "z", 3]);
-  });
-
-  it("keeps the candidate budget ahead of a limited variable-byte sort", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [
-        new RecordColumn("raw", ColumnTypes.scalar<Uint8Array>(ScalarType.BYTES), (record) =>
-          new TextEncoder().encode(record.value),
-        ),
-      ],
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(readyConnection(calls, { columns: ["ID", "bytes", "raw"] })),
-      () => undefined,
-    );
-
-    await storage.queryPlan({
-      order: [{ column: "raw", direction: "asc" }],
-      limit: 1,
-      candidateLimit: 2,
-    });
-    const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("ORDER BY `raw` ASC, ID ASC LIMIT ?");
-    expect(query?.values).toEqual([3]);
-  });
-
-  it("keeps fixed-width byte sorting limited and exhaustive byte sorting unchanged", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [new RecordColumn("raw", ColumnTypes.fixedBytes(12), () => new Uint8Array(12))],
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(readyConnection(calls, { columns: ["ID", "bytes", "raw"] })),
-      () => undefined,
-    );
-    const order = [{ column: "raw", direction: "asc" }] as const;
-    await storage.queryPlan({ order, limit: 1, candidateLimit: 2 });
-    expect(calls.find((call) => call.sql.startsWith("SELECT ID, bytes"))?.values).toEqual([1]);
-    calls.length = 0;
-    await storage.queryPlan({ exhaustive: true, order, limit: 1 });
-    expect(calls.find((call) => call.sql.startsWith("SELECT ID, bytes"))?.sql).not.toContain(
-      "LIMIT",
-    );
-  });
-
-  it("runs exhaustive plans without a provider limit and scans for oversized ID sets", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const storage = schemaStorage(
-      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-    );
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: { kind: "comparison", column: "value", operator: "greaterThan", value: "a" },
-      order: [{ column: "value", direction: "asc" }],
-      limit: 1,
-    });
-    let query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).not.toContain("WHERE");
-    expect(query?.sql).toContain("ORDER BY `value` ASC, ID ASC");
-    expect(query?.sql).not.toContain("LIMIT");
-    expect(query?.values).toEqual([]);
-
-    calls.length = 0;
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "ids",
-        ids: Array.from({ length: 1_001 }, (_, index) => String(index)),
-      },
-    });
-    query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).not.toContain("WHERE");
-    expect(query?.sql).not.toContain("LIMIT");
-
-    calls.length = 0;
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "all",
-        predicates: [
-          { kind: "comparison", column: "value", operator: "equal", value: "one" },
-          { kind: "ids", ids: Array.from({ length: 1_001 }, (_, index) => String(index)) },
-        ],
-      },
-    });
-    query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).not.toContain("WHERE");
-
-    calls.length = 0;
-    await storage.queryPlan({ exhaustive: true });
-    query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).not.toContain("LIMIT");
-  });
-
-  it("keeps native no-budget ID predicates while avoiding unsafe SQL limits", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const storage = schemaStorage(
-      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-    );
-    await storage.queryPlan({
-      candidateLimit: null,
-      predicate: { kind: "ids", ids: ["2"] },
-      order: [{ column: "value", direction: "asc" }],
-      limit: 3,
-    });
-    const finite = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(finite?.sql).toContain("WHERE");
-    expect(finite?.sql).not.toContain("LIMIT");
-    calls.length = 0;
-    await storage.queryPlan({ candidateLimit: null, predicate: { kind: "ids", ids: ["2"] } });
-    const all = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(all?.sql).toContain("WHERE");
-    expect(all?.sql).not.toContain("LIMIT");
-  });
-
-  it("returns the shared text-order prefix for a native no-budget limit", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const rows = ["aardvark", "Alpha"].map((value) => ({
-      ID: value,
-      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
-    }));
-    const connection = readyConnection(calls, { columns: ["ID", "bytes", "value"] });
-    const query = connection.query;
-    connection.query = (sql, values) =>
-      sql.startsWith("SELECT ID, bytes")
-        ? Promise.resolve([sql.includes(" LIMIT ") ? rows.slice(0, 1) : rows, []] as never)
-        : query(sql, values);
-    const storage = schemaStorage(connection as never);
-    const order = [{ column: "value", direction: "asc" }] as const;
-
-    const complete = await storage.queryPlanEntries({ candidateLimit: null, order });
-    const prefix = await storage.queryPlanEntries({ candidateLimit: null, order, limit: 1 });
-
-    expect(complete.map((entry) => entry.id)).toEqual(["Alpha", "aardvark"]);
-    expect(prefix).toEqual(complete.slice(0, 1));
-  });
-
-  it("keeps text range candidates outside the provider collation range", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const rows = ["A", "a", "B"].map((value) => ({
-      ID: value,
-      bytes: toBinary(StringValueSchema, create(StringValueSchema, { value })),
-    }));
-    const connection = readyConnection(calls, { columns: ["ID", "bytes", "value"] });
-    const query = connection.query;
-    connection.query = (sql, values) =>
-      sql.startsWith("SELECT ID, bytes")
-        ? Promise.resolve([
-            sql.includes("WHERE `value` >") ? rows.filter(({ ID }) => ID === "B") : rows,
-            [],
-          ] as never)
-        : query(sql, values);
-    const storage = schemaStorage(connection as never);
-    const predicate = {
-      kind: "comparison",
-      column: "value",
-      operator: "greaterThan",
-      value: "A",
-    } as const;
-    const plan = {
-      candidateLimit: null,
-      predicate,
-      order: [{ column: "value", direction: "asc" }],
-    } as const;
-    expect((await storage.queryPlan(plan)).map((row) => row.value)).toEqual(["B", "a"]);
-    expect((await storage.queryPlan({ ...plan, limit: 1 })).map((row) => row.value)).toEqual(["B"]);
-    expect(calls.at(-1)?.sql).not.toContain("WHERE `value` >");
-  });
-
-  it("stops a canceled normalized read before decoding returned SQL rows", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const cancellation = new AbortController();
-    const connection = readyConnection(calls, {
-      columns: ["ID", "bytes", "value"],
-      planRows: [
-        {
-          ID: "bad",
-          get bytes() {
-            throw new Error("row decoded after cancellation");
-          },
-        },
-      ],
-    });
-    const query = connection.query;
-    connection.query = (sql, values) => {
-      const result = query(sql, values);
-      if (sql.startsWith("SELECT ID, bytes")) cancellation.abort();
-      return result;
-    };
-    const storage = schemaStorage(connection as never);
-
-    await expect(
-      storage.queryPlanEntries({ candidateLimit: null }, cancellation.signal),
-    ).rejects.toMatchObject({
-      cause: { name: "AbortError" },
-    });
-  });
-
-  it("evaluates exhaustive text and ID order after fetching all collation-sensitive rows", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const values = ["A", "a", "á", "a ", "\uE000", "😀"];
-    const storage = schemaStorage(
-      readyConnection(calls, {
-        columns: ["ID", "bytes", "value"],
-        planRows: values.map((value) => ({
-          ID: value,
-          bytes: toBinary(
-            StringValueSchema,
-            create(StringValueSchema, {
-              value: value === "\uE000" || value === "😀" ? "tie" : value,
-            }),
-          ),
-        })),
-      }) as never,
-    );
-    for (const value of ["a", "á", "a "]) {
-      expect(
-        await storage.queryPlan({
-          exhaustive: true,
-          predicate: { kind: "comparison", column: "value", operator: "equal", value },
-          order: [{ column: "value", direction: "asc" }],
-          limit: 1,
-        }),
-      ).toEqual([create(StringValueSchema, { value })]);
-    }
-    expect(
-      await storage.queryPlanEntries({
-        exhaustive: true,
-        predicate: { kind: "ids", ids: ["\uE000", "😀"] },
-        order: [{ column: "value", direction: "asc" }],
-        limit: 1,
-      }),
-    ).toMatchObject([{ id: "😀" }]);
-    const queries = calls.filter((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(queries).toHaveLength(4);
-    for (const query of queries) {
-      expect(query.sql).not.toContain("WHERE");
-      expect(query.sql).not.toContain("LIMIT");
-    }
-  });
-
   it("retains exact numeric SQL criteria, order, and application limit", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const spec = new RecordSpec<number, StringValue>({
@@ -707,7 +350,6 @@ describe("MysqlRecordStorage", () => {
       () => undefined,
     );
     await storage.queryPlan({
-      exhaustive: true,
       predicate: { kind: "comparison", column: "number", operator: "greaterThan", value: 2 },
       order: [{ column: "number", direction: "asc" }],
       limit: 1,
@@ -717,7 +359,6 @@ describe("MysqlRecordStorage", () => {
     expect(query?.values).toEqual([2, 1]);
     calls.length = 0;
     await storage.queryPlan({
-      candidateLimit: null,
       predicate: { kind: "comparison", column: "number", operator: "greaterThan", value: 2 },
       order: [{ column: "number", direction: "asc" }],
       limit: 1,
@@ -726,129 +367,6 @@ describe("MysqlRecordStorage", () => {
     expect(native?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC, ID ASC LIMIT ?");
     expect(native?.values).toEqual([2, 1]);
   });
-
-  it("keeps rewritten nested conjunctions and disjunctions safe under text collation", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const spec = new RecordSpec<number, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "int32",
-      extractId: (record) => Number(record.value),
-      columns: [
-        new RecordColumn("number", ColumnTypes.scalar(ScalarType.INT32), (record) =>
-          Number(record.value),
-        ),
-        new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
-      ],
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "nested-records", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
-      lifecycle(readyConnection(calls, { columns: ["ID", "bytes", "number", "value"] })),
-      () => undefined,
-    );
-    const number = { kind: "comparison", column: "number", operator: "equal", value: 2 } as const;
-    const text = { kind: "comparison", column: "value", operator: "equal", value: "a" } as const;
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "all",
-        predicates: [{ kind: "all", predicates: [number, text] }, { ...number }],
-      },
-    });
-    let query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE");
-    expect(query?.sql).not.toContain("`value` =");
-    expect(query?.values).toEqual([2, 2]);
-
-    calls.length = 0;
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "all",
-        predicates: [number, { kind: "either", predicates: [{ ...number }, text] }],
-      },
-    });
-    query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE (`number` = ?)");
-    expect(query?.sql).not.toContain(" OR ");
-    expect(query?.values).toEqual([2]);
-  });
-
-  it("does not narrow or limit logically textual values through custom numeric SQL columns", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [
-        new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
-      ],
-    });
-    const table = new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined);
-    const canonical = resolvedMysqlTableSpec({
-      tableName: table.tableName,
-      sourceType: spec.sourceType,
-      recordType: spec.recordType,
-      idType: spec.idType,
-      declaredColumns: spec.columns,
-    });
-    const storage = new MysqlRecordStorage(
-      { name: "custom-numeric", multitenant: false },
-      spec,
-      table,
-      lifecycle(readyConnection(calls, { columns: ["ID", "bytes", "value"] })),
-      () => undefined,
-      undefined,
-      {
-        ...canonical,
-        columns: canonical.columns.map((column) =>
-          column.name === "ID" || column.name === "value"
-            ? { ...column, mysqlType: "INT" }
-            : column,
-        ),
-      },
-    );
-    await storage.queryPlan({
-      exhaustive: true,
-      predicate: { kind: "comparison", column: "value", operator: "equal", value: "2" },
-      order: [{ column: "value", direction: "asc" }],
-      limit: 1,
-    });
-    const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).not.toContain("WHERE");
-    expect(query?.sql).not.toContain("LIMIT");
-    calls.length = 0;
-    await storage.queryPlan({ exhaustive: true, predicate: { kind: "ids", ids: ["2"] } });
-    expect(calls.find((call) => call.sql.startsWith("SELECT ID, bytes"))?.sql).not.toContain(
-      "WHERE",
-    );
-  });
-
-  it.each([
-    [undefined, undefined, "ORDER BY ID ASC", 10_001],
-    [[{ column: "value", direction: "asc" }], 1, "ORDER BY `value` ASC, ID ASC", 1],
-    [[{ column: "value", direction: "desc" }], 5, "ORDER BY `value` DESC, ID ASC", 3],
-  ] as const)(
-    "bounds an unfiltered plan with order %o and limit %s",
-    async (order, limit, expectedOrder, expectedBound) => {
-      const calls: { sql: string; values?: readonly unknown[] }[] = [];
-      const storage = schemaStorage(
-        readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-      );
-
-      await storage.queryPlan({
-        ...(order === undefined ? {} : { order }),
-        ...(limit === undefined ? {} : { limit }),
-        ...(limit === 5 ? { candidateLimit: 2 } : {}),
-      });
-
-      const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-      expect(query?.sql).not.toContain("WHERE");
-      expect(query?.sql).toContain(expectedOrder);
-      expect(query?.values).toEqual([expectedBound]);
-    },
-  );
 
   it("rejects undeclared normalized columns before issuing a provider query", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
@@ -863,51 +381,16 @@ describe("MysqlRecordStorage", () => {
     ).rejects.toThrow("not declared");
     await expect(
       storage.queryPlan({
-        candidateLimit: null,
         predicate: { kind: "comparison", column: "missing", operator: "lessThan", value: "z" },
       }),
     ).rejects.toThrow("not declared");
     expect(calls.some((call) => call.sql.startsWith("SELECT ID, bytes"))).toBe(false);
   });
 
-  it("rejects an oversized normalized SQL bind budget before acquiring a connection", async () => {
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    let acquires = 0;
-    const storage = schemaStorage(
-      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
-      () => {
-        acquires += 1;
-      },
-    );
-
-    await expect(
-      storage.queryPlan({
-        predicate: { kind: "ids", ids: Array.from({ length: 1_000 }, (_, index) => String(index)) },
-      }),
-    ).rejects.toThrow("bind budget");
-    await expect(
-      storage.queryPlan({
-        candidateLimit: null,
-        predicate: {
-          kind: "all",
-          predicates: Array.from({ length: 1_000 }, () => ({
-            kind: "comparison" as const,
-            column: "value",
-            operator: "lessThan" as const,
-            value: "z",
-          })),
-        },
-      }),
-    ).rejects.toThrow("bind budget");
-    expect(acquires).toBe(0);
-    expect(calls).toEqual([]);
-  });
-
   it("keeps a native current-Entity ID target within the bind budget", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = entitySchemaStorage("tinyint(1)", calls);
     await storage.queryPlan({
-      candidateLimit: null,
       predicate: {
         kind: "all",
         predicates: [
@@ -1266,6 +749,21 @@ describe("MysqlRecordStorage", () => {
     await expect(
       storage.compareAndSet("one", undefined, create(StringValueSchema, { value: "one" })),
     ).rejects.toMatchObject({ cause: duplicate });
+  });
+
+  it("executes normalized IDs and the exact limit in MySQL", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = stringStorage(readyConnection(calls));
+
+    await storage.queryPlan({
+      predicate: { kind: "ids", ids: ["one", "two"] },
+      order: [{ column: "ID", direction: "asc" }],
+      limit: 1,
+    });
+
+    const query = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
+    expect(query?.sql).toContain("WHERE ID IN (?, ?) ORDER BY ID ASC, ID ASC LIMIT ?");
+    expect(query?.values).toEqual(["one", "two", 1]);
   });
 
   it("lazily creates one resolved family table before the first write", async () => {
@@ -2052,92 +1550,6 @@ describe("MysqlRecordStorage", () => {
       "WHERE ((`assignee` < ? OR `assignee` IS NULL) OR `assignee` <=> ? AND ID > ?)",
     );
     expect(descending?.values).toEqual(["user-2", "user-2", "c", 2]);
-  });
-
-  it("keeps Boolean and bigint Entity filters aligned with exhaustive evaluation", async () => {
-    const records = [
-      { id: "a", archived: false, seconds: 1n },
-      { id: "b", archived: true, seconds: 2n },
-      { id: "c", archived: false, seconds: 3n },
-      { id: "d", archived: false, seconds: 4n },
-    ].map(({ id, archived, seconds }) =>
-      create(EntityRecordSchema, {
-        entityId: AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: id })),
-        state: AnyPacker.pack(
-          TaskSchema,
-          create(TaskSchema, {
-            id: create(TaskIdSchema, { value: id }),
-            title: `Task ${id}`,
-            taskListId: create(TaskListIdSchema, { value: "list" }),
-          }),
-        ),
-        lifecycleFlags: { archived, deleted: false },
-        version: create(VersionSchema, {
-          number: Number(seconds),
-          timestamp: create(TimestampSchema, { seconds }),
-        }),
-      }),
-    );
-    const spec = new RecordSpec<string, EntityRecord>({
-      sourceType: TaskSchema,
-      recordType: EntityRecordSchema,
-      idKind: "string",
-      extractId: (record) => {
-        if (record.entityId === undefined) throw new Error("Task Entity ID is required.");
-        return AnyPacker.unpack(record.entityId, TaskIdSchema).value;
-      },
-      columns: [
-        new RecordColumn(
-          "archived",
-          ColumnTypes.scalar(ScalarType.BOOL),
-          (record) => record.lifecycleFlags?.archived,
-        ),
-        new RecordColumn(
-          "created_seconds",
-          ColumnTypes.scalar(ScalarType.INT64),
-          (record) => record.version?.timestamp?.seconds,
-        ),
-      ],
-    });
-    const plan = {
-      exhaustive: true,
-      predicate: {
-        kind: "all",
-        predicates: [
-          { kind: "comparison", column: "archived", operator: "equal", value: false },
-          { kind: "comparison", column: "created_seconds", operator: "greaterOrEqual", value: 2n },
-        ],
-      },
-      order: [{ column: "created_seconds", direction: "asc" }],
-      limit: 1,
-    } as const;
-    const memory = new InMemoryRecordStorage({ name: "tasks", multitenant: false }, spec);
-    await memory.writeAll(records);
-    expect((await memory.queryPlan(plan)).map((record) => spec.idValueIn(record))).toEqual(["c"]);
-
-    const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const storage = new MysqlRecordStorage(
-      { name: "tasks", multitenant: false },
-      spec,
-      new MysqlTableResolver().resolve(TaskSchema.typeName, undefined),
-      lifecycle(
-        readyConnection(calls, {
-          columns: ["ID", "bytes", "archived", "created_seconds"],
-          planRows: records.map((record) => ({
-            ID: spec.idValueIn(record),
-            bytes: toBinary(EntityRecordSchema, record),
-          })),
-        }),
-      ),
-      () => undefined,
-    );
-    expect((await storage.queryPlan(plan)).map((record) => spec.idValueIn(record))).toEqual(["c"]);
-    const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("`archived` = ?");
-    expect(query?.sql).toContain("`created_seconds` >= ?");
-    expect(query?.sql).not.toContain("LIMIT");
-    expect(query?.values).toEqual([false, 2n]);
-    await expect(storage.index()).resolves.toEqual(["a", "b", "c", "d"]);
   });
 
   it("uses a conditional insert without session locks", async () => {

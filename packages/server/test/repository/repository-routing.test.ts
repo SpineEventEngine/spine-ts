@@ -2888,7 +2888,6 @@ describe("repository signal routing", () => {
         ],
       });
       expect(factory.plans.at(-2)).toMatchObject({
-        exhaustive: true,
         order: [{ column: "name", direction: "asc" }],
         limit: 1,
         predicate: {

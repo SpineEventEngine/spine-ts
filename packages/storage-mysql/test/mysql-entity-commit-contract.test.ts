@@ -155,49 +155,15 @@ describe("MysqlEntityStorage independent histories", () => {
         { id: taskId("task"), record: value, columns: new Map([["entity_id", value.entityId]]) },
       ]);
       expect(read).toHaveBeenCalledWith(taskId("task"));
-      expect(queryPlanEntries).toHaveBeenCalledWith({}, undefined);
-      const cancellation = new AbortController();
-      cancellation.abort();
-      await expect(storage.current.query({}, cancellation.signal)).rejects.toMatchObject({
-        name: "AbortError",
+      expect(queryPlanEntries).toHaveBeenCalledWith({
+        predicate: {
+          kind: "all",
+          predicates: [
+            { kind: "comparison", column: "archived", operator: "equal", value: false },
+            { kind: "comparison", column: "deleted", operator: "equal", value: false },
+          ],
+        },
       });
-      expect(queryPlanEntries).toHaveBeenLastCalledWith({}, cancellation.signal);
-    } finally {
-      storage.close();
-    }
-  });
-
-  it("selects a live current prefix when a custom layout has no deleted column", async () => {
-    const deleted = create(EntityRecordSchema, {
-      ...record("deleted", 1, 1n),
-      lifecycleFlags: create(LifecycleFlagsSchema, { deleted: true }),
-    });
-    const live = record("live", 2, 2n);
-    const queryPlanEntries = vi.fn(() =>
-      Promise.resolve([
-        { id: taskId("deleted"), record: deleted },
-        { id: taskId("live"), record: live },
-      ]),
-    );
-    const input = entityInput(false, false);
-    const storage = new MysqlEntityStorage(
-      input,
-      () => ({ ...fakeRecords([]), recordSpec: input.recordSpec, queryPlanEntries }) as never,
-    );
-    try {
-      const entries = await storage.current.query({
-        candidateLimit: null,
-        order: [{ column: "version", direction: "asc" }],
-        limit: 1,
-      });
-      expect(entries.map((entry) => entry.id.value)).toEqual(["live"]);
-      expect(
-        (await storage.current.query({ candidateLimit: null })).map((entry) => entry.id.value),
-      ).toEqual(["live"]);
-      expect(queryPlanEntries).toHaveBeenCalledWith(
-        { candidateLimit: null, order: [{ column: "version", direction: "asc" }] },
-        undefined,
-      );
     } finally {
       storage.close();
     }

@@ -103,7 +103,19 @@ function input(
         if (id === undefined) throw new Error("Entity record has no matching ID.");
         return id;
       },
-      columns,
+      columns: [
+        ...columns,
+        new RecordColumn(
+          "archived",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.archived ?? false,
+        ),
+        new RecordColumn(
+          "deleted",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.deleted ?? false,
+        ),
+      ],
     }),
     sourceType: TaskSchema,
     stateSchema: TaskSchema,
@@ -997,7 +1009,7 @@ describe("Datastore generated Entity records", () => {
     );
   });
 
-  it("selects a live descending current-Entity prefix without a lifecycle index", async () => {
+  it("selects a live descending current-Entity prefix in one provider query", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const priority = new RecordColumn(
@@ -1019,14 +1031,13 @@ describe("Datastore generated Entity records", () => {
       await storage.current.write(current(`lower-${String(value)}`, value));
     const before = client.queryCalls;
     const result = await storage.current.query({
-      candidateLimit: null,
       order: [{ column: "priority", direction: "desc" }],
       limit: 1,
     });
     expect(result.map((entry) => entry.id.value)).toEqual(["live"]);
-    expect(client.queryCalls - before).toBe(2);
-    expect(client.queryLimits.slice(-2)).toEqual([2, 1]);
-    expect(client.queries.slice(-2).every((query) => query.filters.length === 0)).toBe(true);
+    expect(client.queryCalls - before).toBe(1);
+    expect(client.queryLimits.at(-1)).toBe(1);
+    expect(client.queries.at(-1)?.filters).toHaveLength(2);
   });
 
   it("honors layouts for Entity families without using record creators", async () => {

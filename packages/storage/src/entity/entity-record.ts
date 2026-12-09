@@ -12,63 +12,44 @@
  * the License.
  */
 
-import { ScalarType, type Message } from "@bufbuild/protobuf";
+import type { Message } from "@bufbuild/protobuf";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 export type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import type { NormalizedQueryEntry } from "../query/query-execution.js";
-import type {
-  NormalizedQueryPlan,
-  NormalizedQueryPredicate,
-  QueryReadSignal,
-} from "../query/query-policy.js";
-import type { RecordSpec } from "../record/record-spec.js";
+import type { NormalizedQueryPlan, NormalizedQueryPredicate } from "../query/query-policy.js";
 
 /**
  * Supplies lifecycle eligibility for public current-Entity queries.
  */
 export const EntityCurrentPlans = {
   /**
-   * Checks whether a current-record layout can narrow deleted rows in storage.
-   *
-   * @param spec Current Entity record specification.
-   * @returns Whether the system deleted column is a declared boolean.
-   * @typeParam I Entity identifier type.
-   * @typeParam R Stored record type.
-   */
-  canPushDeleted<I, R extends Message>(spec: RecordSpec<I, R>): boolean {
-    return spec.columns.some(
-      (column) =>
-        column.name === "deleted" &&
-        column.type.kind === "scalar" &&
-        column.type.scalar === ScalarType.BOOL,
-    );
-  },
-
-  /**
-   * Returns a plan requiring a live current Entity before sorting and limiting.
+   * Adds active lifecycle predicates when the caller did not select IDs or lifecycle state.
    *
    * @param plan Validated current-Entity query plan.
-   * @returns A plan that excludes deleted records before its result limit.
+   * @returns A plan with the default lifecycle selection, when needed.
    * @typeParam I Entity identifier type.
    */
   visible<I>(plan: NormalizedQueryPlan<I>): NormalizedQueryPlan<I> {
-    if (plan.exhaustive) return plan;
-    const active: NormalizedQueryPredicate<I> = {
-      kind: "comparison",
-      column: "deleted",
-      operator: "equal",
-      value: false,
+    const selected = (predicate: NormalizedQueryPredicate<I>): boolean => {
+      if (predicate.kind === "ids") return predicate.ids.length > 0;
+      if (predicate.kind === "comparison")
+        return predicate.column === "archived" || predicate.column === "deleted";
+      return predicate.predicates.some(selected);
     };
+    if (plan.predicate !== undefined && selected(plan.predicate)) return plan;
+    const active: readonly NormalizedQueryPredicate<I>[] = ["archived", "deleted"].map(
+      (column) => ({ kind: "comparison", column, operator: "equal", value: false }),
+    );
     return {
       ...plan,
       predicate:
         plan.predicate === undefined
-          ? active
+          ? { kind: "all", predicates: active }
           : {
               kind: "all",
               predicates: [
                 ...(plan.predicate.kind === "all" ? plan.predicate.predicates : [plan.predicate]),
-                active,
+                ...active,
               ],
             },
     };
@@ -102,11 +83,7 @@ export interface EntityRecordStorage<I> {
    * Reads normalized current records with provider materialized columns.
    *
    * @param plan The normalized current-record query plan.
-   * @param signal Optional cancellation for a paged read.
    * @returns Matching records and materialized columns.
    */
-  query(
-    plan: NormalizedQueryPlan<I>,
-    signal?: QueryReadSignal,
-  ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
+  query(plan: NormalizedQueryPlan<I>): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
 }

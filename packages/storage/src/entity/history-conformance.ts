@@ -141,7 +141,6 @@ export const EntityHistoryConformance: EntityHistoryConformanceChecks = Object.f
         predicate: { kind: "comparison", column: "title", operator: "equal", value: "task" },
         order: [{ column: "title", direction: "asc" }],
         limit: 1,
-        candidateLimit: 2,
       });
       const current = await storage.current.read("task");
       EntityHistoryFixture.assert(current !== undefined, "current state must round-trip");
@@ -292,6 +291,16 @@ const EntityHistoryFixture: {
     const columns = [
       new RecordColumn("title", ColumnTypes.scalar(ScalarType.STRING), (record: EntityRecord) =>
         adapter.value(EntityHistoryFixture.state(adapter, record)),
+      ),
+      new RecordColumn(
+        "archived",
+        ColumnTypes.scalar(ScalarType.BOOL),
+        (record: EntityRecord) => record.lifecycleFlags?.archived ?? false,
+      ),
+      new RecordColumn(
+        "deleted",
+        ColumnTypes.scalar(ScalarType.BOOL),
+        (record: EntityRecord) => record.lifecycleFlags?.deleted ?? false,
       ),
     ];
     return {

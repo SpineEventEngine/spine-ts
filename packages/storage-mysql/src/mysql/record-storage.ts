@@ -27,7 +27,6 @@ import type {
   ColumnMapping,
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
-  QueryReadSignal,
   RecordEntry,
   RecordFilter,
   RecordOrder,
@@ -35,12 +34,7 @@ import type {
   StorageQueryCapabilities,
   StorageContext,
 } from "@spine-event-engine/storage";
-import {
-  ColumnMappings,
-  defaultQueryCandidateLimit,
-  RecordQuery,
-  RecordStorage,
-} from "@spine-event-engine/storage";
+import { ColumnMappings, RecordQuery, RecordStorage } from "@spine-event-engine/storage";
 
 import type { MysqlResolvedTable, MysqlTableSpec } from "./table-spec.js";
 import { resolvedMysqlTableSpec } from "./table-spec.js";
@@ -53,8 +47,6 @@ import {
 import { MysqlColumnMapping } from "./column-mapping.js";
 import { MysqlIdColumn } from "./id-column.js";
 import type { StoragePreparationMode } from "@spine-event-engine/storage/provider";
-
-const maximumNormalizedPlanBinds = 1_000;
 
 /**
  * Admits a complete public provider operation before its callbacks run.
@@ -307,14 +299,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * Reads normalized entries under the factory admission fence.
    *
    * @param plan Normalized record query plan.
-   * @param signal Optional cancellation for provider reads.
    * @returns Matching record entries.
    */
-  override queryPlanEntries(
-    plan: NormalizedQueryPlan<I>,
-    signal?: QueryReadSignal,
-  ): Promise<readonly RecordEntry<I, R>[]> {
-    return this.admit(() => super.queryPlanEntries(plan, signal));
+  override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => super.queryPlanEntries(plan));
   }
 
   /**
@@ -746,18 +734,14 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * Executes the complete candidate selection in contained, bound MySQL SQL.
    *
    * @param plan The validated normalized query plan.
-   * @param signal Optional cancellation of the read.
    * @returns The selected record entries.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
-    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const compiled = this.planSql(plan);
     return this.using(async (connection) => {
-      signal?.throwIfAborted();
       const [rows] = await connection.query<Row[]>(compiled.sql, compiled.values);
-      signal?.throwIfAborted();
       try {
         return rows.map((row) => ({
           id: this.decodeId(row.ID),
@@ -1275,28 +1259,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private planSql(plan: NormalizedQueryPlan<I>): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
-    if (plan.candidateLimit === null) this.validateNativePlanPredicate(plan.predicate);
-    const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
-    const safePredicate = plan.exhaustive
-      ? this.exhaustivePredicate(plan.predicate)
-      : plan.candidateLimit === null
-        ? this.exhaustivePredicate(plan.predicate, true)
-        : plan.predicate;
-    const scanAll =
-      plan.exhaustive === true && this.planBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
-      safePredicate === undefined || scanAll
-        ? undefined
-        : this.planPredicate(safePredicate, values);
-    if (values.length >= maximumNormalizedPlanBinds) {
-      throw new MysqlStorageOperationError(
-        `MySQL normalized query exceeds the ${String(maximumNormalizedPlanBinds)}-parameter bind budget.`,
-      );
-    }
-    const limit = this.planResultBound(plan);
-    const exactLimit = this.planLimitIsExact(plan, reconciled, safePredicate, scanAll);
-    if (limit !== undefined && exactLimit) values.push(limit);
-    const limitClause = limit !== undefined && exactLimit ? " LIMIT ?" : "";
+      plan.predicate === undefined ? undefined : this.planPredicate(plan.predicate, values);
+    if (plan.limit !== undefined) values.push(plan.limit);
+    const limitClause = plan.limit === undefined ? "" : " LIMIT ?";
     return {
       sql:
         `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` +
@@ -1305,66 +1271,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         limitClause,
       values,
     };
-  }
-
-  /**
-   * Validates original native terms before safe provider narrowing removes any text range.
-   * @param predicate Original native predicate.
-   */
-  private validateNativePlanPredicate(predicate: NormalizedQueryPredicate<I> | undefined): void {
-    if (this.planBindCount(predicate) >= maximumNormalizedPlanBinds)
-      throw new MysqlStorageOperationError(
-        `MySQL normalized query exceeds the ${String(maximumNormalizedPlanBinds)}-parameter bind budget.`,
-      );
-    const visit = (term: NormalizedQueryPredicate<I>): void => {
-      if (term.kind === "comparison") this.planColumn(term.column);
-      if (term.kind === "all" || term.kind === "either")
-        for (const child of term.predicates) visit(child);
-    };
-    if (predicate !== undefined) visit(predicate);
-  }
-
-  /**
-   * Checks whether a provider bound preserves the shared query prefix.
-   * @param plan Normalized query plan.
-   * @param reconciled Whether shared filtering and sorting follow the SQL read.
-   * @param safePredicate Predicate sent to SQL.
-   * @param scanAll Whether SQL predicate pushdown was disabled.
-   * @returns Whether applying SQL LIMIT can leave the result prefix unchanged.
-   */
-  private planLimitIsExact(
-    plan: NormalizedQueryPlan<I>,
-    reconciled: boolean,
-    safePredicate: NormalizedQueryPredicate<I> | undefined,
-    scanAll: boolean,
-  ): boolean {
-    if (!reconciled) return true;
-    const predicateExact = plan.exhaustive
-      ? safePredicate === plan.predicate
-      : this.exhaustivePredicate(plan.predicate) === plan.predicate;
-    return !scanAll && predicateExact && this.exhaustiveOrderMatches(plan);
-  }
-
-  /**
-   * Calculates the SQL bound before full byte ordering by the shared evaluator.
-   *
-   * @param plan Validated normalized query plan.
-   * @returns Exact or candidate-budget SQL bound.
-   */
-  private planResultBound(plan: NormalizedQueryPlan<I>): number | undefined {
-    if (plan.exhaustive) return plan.limit;
-    const variableBytesOrder = (plan.order ?? []).some(({ column }) => {
-      const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-      return (
-        type?.kind === "scalar" && type.scalar === ScalarType.BYTES && type.byteLength === undefined
-      );
-    });
-    if (plan.candidateLimit === null) return variableBytesOrder ? undefined : plan.limit;
-    const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
-    return Math.min(
-      variableBytesOrder ? Number.MAX_SAFE_INTEGER : (plan.limit ?? Number.MAX_SAFE_INTEGER),
-      candidateLimit + 1,
-    );
   }
 
   /**
@@ -1380,144 +1286,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       ),
       "ID ASC",
     ].join(", ");
-  }
-
-  /**
-   * Returns only exhaustive filters with the same truth value in SQL and the evaluator.
-   * Text and nullable comparisons use provider collation or NULL semantics, so an
-   * unsafe branch of a disjunction requires a complete scan.
-   *
-   * @param predicate Predicate to inspect for safe SQL narrowing.
-   * @param native Whether the native predicate may preserve equality and IDs.
-   * @returns A safe necessary condition, or undefined for a complete scan.
-   */
-  private exhaustivePredicate(
-    predicate: NormalizedQueryPredicate<I> | undefined,
-    native = false,
-  ): NormalizedQueryPredicate<I> | undefined {
-    if (predicate === undefined) return undefined;
-    if (predicate.kind === "ids") {
-      if (native) return predicate;
-      const sqlType = this.tableSpec.columns.find((column) => column.name === "ID")?.mysqlType;
-      return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
-        (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
-        ? predicate
-        : undefined;
-    }
-    if (predicate.kind === "comparison") {
-      if (native) return this.nativeComparison(predicate);
-      return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
-    }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child, native));
-    if (predicate.kind === "either")
-      return children.every((child, index) => child === predicate.predicates[index])
-        ? predicate
-        : undefined;
-    const retained = children.filter(
-      (child): child is NormalizedQueryPredicate<I> => child !== undefined,
-    );
-    if (retained.length === 0) return undefined;
-    return children.every((child, index) => child === predicate.predicates[index])
-      ? predicate
-      : { kind: "all", predicates: retained };
-  }
-
-  /**
-   * Removes only text ranges whose provider collation can omit logical matches.
-   * @param predicate Native comparison to narrow.
-   * @returns Original comparison unless it is an unsafe text range.
-   */
-  private nativeComparison(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): NormalizedQueryPredicate<I> | undefined {
-    const type = this.recordSpec.columns.find((item) => item.name === predicate.column)?.type;
-    return type?.kind === "scalar" &&
-      type.scalar === ScalarType.STRING &&
-      predicate.operator !== "equal"
-      ? undefined
-      : predicate;
-  }
-
-  /**
-   * Checks one comparison against both physical and logical column types.
-   *
-   * @param predicate Comparison to consider for SQL narrowing.
-   * @returns Whether MySQL and the evaluator compare its values alike.
-   */
-  private exhaustiveComparisonSafe(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    this.planColumn(predicate.column);
-    const sqlType = this.tableSpec.columns.find(
-      (column) => column.name === predicate.column,
-    )?.mysqlType;
-    const value = predicate.value;
-    return (
-      this.columnSemanticsMatch(predicate.column, sqlType) &&
-      (sqlType === "BOOLEAN"
-        ? predicate.operator === "equal" && typeof value === "boolean"
-        : sqlType === "BIGINT"
-          ? typeof value === "bigint"
-          : typeof value === "number" && Number.isSafeInteger(value))
-    );
-  }
-
-  /**
-   * Checks whether provider ordering can select the same limited prefix as the evaluator.
-   *
-   * @param plan Exhaustive plan with an application limit.
-   * @returns Whether numeric SQL ordering and the ID tie-break are equivalent.
-   */
-  private exhaustiveOrderMatches(plan: NormalizedQueryPlan<I>): boolean {
-    const idType = this.tableSpec.columns.find((column) => column.name === "ID")?.mysqlType;
-    if (!(
-      (idType === "INT" && this.recordSpec.idType === "int32") ||
-      (idType === "BIGINT" && this.recordSpec.idType === "int64")
-    ))
-      return false;
-    return (plan.order ?? []).every((item) => {
-      const sqlType = this.tableSpec.columns.find(
-        (column) => column.name === item.column,
-      )?.mysqlType;
-      return (
-        (sqlType === "INT" || sqlType === "BIGINT") &&
-        this.columnSemanticsMatch(item.column, sqlType)
-      );
-    });
-  }
-
-  /**
-   * Checks that a physical numeric or Boolean column preserves its logical value type.
-   *
-   * @param column Declared query column.
-   * @param sqlType Physical MySQL column type.
-   * @returns Whether SQL comparison can agree with the shared evaluator.
-   */
-  private columnSemanticsMatch(column: string, sqlType: string | undefined): boolean {
-    const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-    if (sqlType === "INT" && type?.kind === "enum") return true;
-    if (type?.kind !== "scalar") return false;
-    if (sqlType === "BOOLEAN") return type.scalar === ScalarType.BOOL;
-    if (sqlType === "INT")
-      return [ScalarType.INT32, ScalarType.SINT32, ScalarType.SFIXED32].includes(type.scalar);
-    return (
-      sqlType === "BIGINT" &&
-      !type.longAsString &&
-      [ScalarType.INT64, ScalarType.SINT64, ScalarType.SFIXED64].includes(type.scalar)
-    );
-  }
-
-  /**
-   * Calculates predicate binds before selecting the complete-scan fallback.
-   *
-   * @param predicate Predicate tree whose leaves contribute bound values.
-   * @returns Number of SQL parameters required by the predicate.
-   */
-  private planBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
-    if (predicate === undefined) return 0;
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return this.systemDeletedFalse(predicate) ? 0 : 1;
-    return predicate.predicates.reduce((count, child) => count + this.planBindCount(child), 0);
   }
 
   /**

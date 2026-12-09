@@ -176,53 +176,29 @@ that needs that guarantee must reject a handle that does not declare it.
 
 ## Query behavior
 
-Native Entity reads use `candidateLimit: null` in the normalized storage plan.
-This lets the provider examine as many rows as the query needs. The query’s
-optional `limit` determines how many matching rows it requests. A provider can
-fetch multiple pages to satisfy one read. A provider can also narrow by some
-filters and leave a text range for the shared evaluator. For example, under a
-case-insensitive SQL collation, pushing `name > "A"` to SQL could discard
-`"a"` even though the Entity query includes it. `queryPlanEntries(plan, signal?)`
-accepts a signal with `throwIfAborted()`. Datastore checks it between pages.
-The SQL adapters allow an in-flight statement to finish. They check cancellation
-before decoding its results.
-Repository reads use `exhaustive: true`
-when the shared evaluator must determine the complete result and its order.
+A normalized Entity query selects matching rows in storage, in the requested
+order, before applying its optional result limit. An omitted limit requests all
+matching rows. The selected storage provider returns its final selection in
+provider order. In-memory storage evaluates the plan with
+`StorageQueryEvaluator`. Durable providers execute predicates, ordering, and
+limits directly. `StorageQueryPolicy` validates plans before provider access.
+
+Current-Entity queries add `archived == false` and `deleted == false` when the
+caller supplies neither a nonempty ID selection nor a lifecycle predicate.
+An explicit ID set or lifecycle predicate, including one nested in a compound
+predicate, stays as written. Outward read policies can remove selected states
+without replenishing the result limit.
 
 Record queries validate positive limits, non-negative offsets, and
-continuations that match the requested sort fields. Query plans are normalized
-and checked against adapter capabilities. If a provider returns more candidates
-than a plan's explicit query budget, or the exported
-`defaultQueryCandidateLimit` of 10,000 when it is omitted,
-`QueryCandidateLimitError` is thrown before
-local materialization can return a partial semantic result.
-A finite row budget must be a positive safe integer no greater
-than 10,000.
+continuations matching the requested sort fields. `RecordQuery.ids` names
+physical storage slots. A normalized plan has no offset; the existing
+`RecordQuery.offset` path is separate.
 
-For a storage plan with a 10,000-row budget, a provider can fetch a 10,001st
-row to detect overflow. A custom Datastore handle configured to scan 1,000
-rows can use a 1,001st row for the same check. With the standard handle, a
-native Entity read can follow cursors past both 1,000 and 10,000 rows.
-
-`StorageQueryPolicy` validates normalized plans and
-`StorageQueryEvaluator` applies the portable query semantics. Provider packages
-can push down supported ID, declared-column, and sort parts of a plan, but must
-preserve these semantics and enforce their documented bounds. `RecordQuery<I>`
-statically types IDs only; filter and sort names are strings and filter values
-are `unknown`. Each provider documents the runtime mapping and validation it
-applies before using those inputs; callers cannot infer shared filter or sort
-name validation from the common query shape.
-
-The normalized-plan matrix is intentionally provider-specific. MySQL admits
-IDs; equality and the five comparisons on mapped orderable columns; nested
-`all` and `either`; declared-column ordering; and positive limits.
-Datastore admits only IDs, equality, one provider-legal inequality column, flat
-`all`, compatible ordering, and limits. Both reject unsupported shapes
-before provider access. Normalized plans never include offset: the existing
-`RecordQuery.offset` path is separate. MySQL uses parameterized SQL to narrow the read where the comparison
-preserves the matching rows. It can apply an Entity result limit in SQL when the
-database also selects the same prefix as the shared evaluator, including the ID
-tie-break. Otherwise the evaluator selects the prefix after the provider read. See each provider reference for mappings and index needs.
+MySQL and PostgreSQL support IDs, all five comparisons, nested `all` and
+`either` predicates, declared-column ordering, and positive limits. Datastore
+supports provider-legal IDs, comparisons, flat conjunctions, ordering, and
+limits. Datastore reports unsupported query shapes. The durable adapters use
+their native comparison and collation rules for text columns.
 
 ## Lifecycle
 

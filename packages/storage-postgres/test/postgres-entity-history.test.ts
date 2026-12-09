@@ -96,6 +96,13 @@ const driver = vi.hoisted(() => {
               column_default: null,
             },
             {
+              column_name: "archived",
+              data_type: "boolean",
+              character_maximum_length: null,
+              is_nullable: "NO",
+              column_default: "false",
+            },
+            {
               column_name: "deleted",
               data_type: "boolean",
               character_maximum_length: null,
@@ -499,7 +506,6 @@ describe("PostgreSQL Entity history", () => {
     ]);
     await expect(
       current.query({
-        candidateLimit: null,
         predicate: {
           kind: "ids",
           ids: [
@@ -510,13 +516,8 @@ describe("PostgreSQL Entity history", () => {
       }),
     ).resolves.toHaveLength(1);
     const bounded = driver.calls.at(-1);
-    expect(bounded?.sql).toContain('"deleted" = FALSE');
+    expect(bounded?.sql).not.toContain('"deleted" = FALSE');
     expect(bounded?.values).toHaveLength(999);
-    const cancellation = new AbortController();
-    cancellation.abort();
-    driver.calls.splice(0);
-    await expect(current.query({}, cancellation.signal)).rejects.toThrow();
-    expect(driver.calls.some(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'))).toBe(false);
     driver.calls.splice(0);
     driver.setHistoryRecords([]);
   });
@@ -866,6 +867,11 @@ function entityInput(stateHistory = false, eventHistory = false): EntityStorageI
         return id;
       },
       columns: [
+        new RecordColumn(
+          "archived",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.archived ?? false,
+        ),
         new RecordColumn(
           "deleted",
           ColumnTypes.scalar(ScalarType.BOOL),

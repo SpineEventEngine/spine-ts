@@ -95,10 +95,9 @@ export const QueryReader: Readonly<QueryReaderAccess> = Object.freeze({
       }
     }
     const options = tenantId === undefined ? {} : { tenantId };
-    const selected = { ...plan, candidateLimit: null };
     return readSide === undefined
-      ? stand.queryPlanVersioned(schema, selected, options)
-      : standAccess.queryPlanVersioned(stand, schema, selected, options, readSide);
+      ? stand.queryPlanVersioned(schema, plan, options)
+      : standAccess.queryPlanVersioned(stand, schema, plan, options, readSide);
   },
 
   /**

@@ -36,6 +36,7 @@ import {
   eventHistorySpec,
   stateHistorySpec,
   EntityCommitSnapshots,
+  EntityCurrentPlans,
   type EntityCommitInput,
   type EntityCommitStorage,
   type EntityEventHistoryPort,
@@ -46,7 +47,6 @@ import {
 import {
   RecordSpec,
   type NormalizedQueryPlan,
-  type QueryReadSignal,
   type RecordStorage,
 } from "@spine-event-engine/storage";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
@@ -998,22 +998,10 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * Returns current Entity records and their configured columns.
    *
    * @param plan Specifies the normalized query.
-   * @param signal Optional cancellation for a paged read.
    * @returns Matching Entity records and column values.
    */
-  async query(plan: NormalizedQueryPlan<I>, signal?: QueryReadSignal) {
-    const { limit, ...unlimited } = plan;
-    const eligible = (entry: { readonly record: EntityRecord }) =>
-      entry.record.lifecycleFlags?.deleted !== true;
-    const selected = plan.exhaustive
-      ? await this.records.queryPlanEntries(plan, signal)
-      : plan.candidateLimit === null && this.records instanceof DatastoreRecordStorage
-        ? await (this.records as DatastoreRecordStorage<I, EntityRecord>).queryEligiblePlanEntries(
-            plan,
-            eligible,
-            signal,
-          )
-        : (await this.records.queryPlanEntries(unlimited, signal)).filter(eligible).slice(0, limit);
+  async query(plan: NormalizedQueryPlan<I>) {
+    const selected = await this.records.queryPlanEntries(EntityCurrentPlans.visible(plan));
     return selected.map((entry) => ({
       ...entry,
       columns: new Map(

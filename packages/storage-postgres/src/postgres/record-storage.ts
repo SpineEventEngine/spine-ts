@@ -23,13 +23,11 @@ import {
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import {
   ColumnMappings,
-  defaultQueryCandidateLimit,
   RecordQuery,
   RecordStorage,
   type ColumnMapping,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
-  type QueryReadSignal,
   type RecordEntry,
   type RecordSpec,
   type StorageContext,
@@ -47,8 +45,6 @@ import {
 import { PostgresIdColumn } from "./id-column.js";
 import type { PostgresParameter } from "./parameter.js";
 import type { PostgresTableSpec } from "./storage-factory.js";
-
-const maximumNormalizedPlanBinds = 1_000;
 
 /**
  * Admits one complete public provider operation before application callbacks run.
@@ -500,14 +496,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * Reads normalized entries under the factory admission fence.
    *
    * @param plan Normalized record query plan.
-   * @param signal Optional cancellation for provider reads.
    * @returns Matching record entries.
    */
-  override queryPlanEntries(
-    plan: NormalizedQueryPlan<I>,
-    signal?: QueryReadSignal,
-  ): Promise<readonly RecordEntry<I, R>[]> {
-    return this.admit(() => super.queryPlanEntries(plan, signal));
+  override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => super.queryPlanEntries(plan));
   }
 
   /**
@@ -753,17 +745,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * Executes a normalized plan as one parameterized statement.
    *
    * @param plan Defines the validated normalized predicate and bounds.
-   * @param signal Optional cancellation of the read.
    * @returns The decoded records admitted by the plan.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
-    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     this.validatePlan(plan);
     return this.using((client) => {
-      signal?.throwIfAborted();
-      return this.entries(client, this.planQuery(plan), signal);
+      return this.entries(client, this.planQuery(plan));
     });
   }
 
@@ -780,10 +769,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
         for (const child of predicate.predicates) visit(child);
     };
     if (plan.predicate !== undefined) visit(plan.predicate);
-    if (!plan.exhaustive && this.predicateBindCount(plan.predicate) >= maximumNormalizedPlanBinds)
-      throw new PostgresStorageOperationError(
-        "PostgreSQL normalized query exceeds the 1000-parameter bind budget.",
-      );
   }
 
   /**
@@ -1063,16 +1048,13 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    *
    * @param client Provides the active client.
    * @param query Supplies the compiled SQL and bind values.
-   * @param signal Optional cancellation before decoding rows.
    * @returns The decoded record entries.
    */
   private async entries(
     client: PoolClient,
     query: Compiled,
-    signal?: QueryReadSignal,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const result = await client.query<Row>(query.sql, [...query.values]);
-    signal?.throwIfAborted();
     try {
       return result.rows.map((row) => ({
         id: this.#idColumn.read(row.ID),
@@ -1214,49 +1196,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private planQuery(plan: NormalizedQueryPlan<I>): Compiled {
     const bind = new Binds();
-    const reconciled = plan.exhaustive === true || plan.candidateLimit === null;
-    const safePredicate = this.planSafePredicate(plan);
-    const scanAll =
-      plan.exhaustive && this.predicateBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
-      safePredicate === undefined || scanAll ? "" : ` WHERE ${this.predicate(safePredicate, bind)}`;
-    if (bind.values.length >= maximumNormalizedPlanBinds)
-      throw new PostgresStorageOperationError(
-        "PostgreSQL normalized query exceeds the 1000-parameter bind budget.",
-      );
+      plan.predicate === undefined ? "" : ` WHERE ${this.predicate(plan.predicate, bind)}`;
     const order = this.planOrder(plan);
-    const limit =
-      plan.exhaustive || plan.candidateLimit === null
-        ? plan.limit
-        : Math.min(
-            plan.limit ?? Number.MAX_SAFE_INTEGER,
-            (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-          );
-    const exactLimit =
-      !reconciled ||
-      (!scanAll &&
-        (plan.exhaustive
-          ? safePredicate === plan.predicate
-          : this.exhaustivePredicate(plan.predicate) === plan.predicate) &&
-        this.exhaustiveOrderMatches(plan));
-    const limitClause = limit !== undefined && exactLimit ? ` LIMIT ${bind.add(limit)}` : "";
+    const limitClause = plan.limit === undefined ? "" : ` LIMIT ${bind.add(plan.limit)}`;
     return bind.done(
       `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate} ORDER BY ${order}` +
         limitClause,
     );
-  }
-
-  /**
-   * Returns safe provider narrowing for exhaustive and native plans.
-   *
-   * @param plan Validated normalized plan.
-   * @returns Predicate safe to evaluate before shared filtering.
-   */
-  private planSafePredicate(plan: NormalizedQueryPlan<I>): NormalizedQueryPredicate<I> | undefined {
-    if (plan.exhaustive) return this.exhaustivePredicate(plan.predicate);
-    return plan.candidateLimit === null
-      ? this.exhaustivePredicate(plan.predicate, true)
-      : plan.predicate;
   }
 
   /**
@@ -1274,143 +1221,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
       ),
       '"ID" ASC',
     ].join(", ");
-  }
-
-  /**
-   * Returns only exhaustive predicates whose PostgreSQL result cannot differ from
-   * the shared evaluator through text collation or NULL comparison semantics.
-   *
-   * @param predicate Predicate to inspect for safe narrowing.
-   * @param native Whether the native predicate may preserve equality and IDs.
-   * @returns A safe necessary condition, or undefined for a complete scan.
-   */
-  private exhaustivePredicate(
-    predicate: NormalizedQueryPredicate<I> | undefined,
-    native = false,
-  ): NormalizedQueryPredicate<I> | undefined {
-    if (predicate === undefined) return undefined;
-    if (predicate.kind === "ids") {
-      if (native) return predicate;
-      const sqlType = this.table.columns.find((column) => column.name === "ID")?.postgresType;
-      return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
-        (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
-        ? predicate
-        : undefined;
-    }
-    if (predicate.kind === "comparison") {
-      if (native) return this.nativeComparison(predicate);
-      return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
-    }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child, native));
-    if (predicate.kind === "either")
-      return children.every((child, index) => child === predicate.predicates[index])
-        ? predicate
-        : undefined;
-    const retained = children.filter(
-      (child): child is NormalizedQueryPredicate<I> => child !== undefined,
-    );
-    if (retained.length === 0) return undefined;
-    return children.every((child, index) => child === predicate.predicates[index])
-      ? predicate
-      : { kind: "all", predicates: retained };
-  }
-
-  /**
-   * Removes only text ranges whose provider collation can omit logical matches.
-   * @param predicate Native comparison to narrow.
-   * @returns Original comparison unless it is an unsafe text range.
-   */
-  private nativeComparison(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): NormalizedQueryPredicate<I> | undefined {
-    const type = this.recordSpec.columns.find((item) => item.name === predicate.column)?.type;
-    return type?.kind === "scalar" &&
-      type.scalar === ScalarType.STRING &&
-      predicate.operator !== "equal"
-      ? undefined
-      : predicate;
-  }
-
-  /**
-   * Checks one comparison against both physical and logical column types.
-   *
-   * @param predicate Comparison to consider for SQL narrowing.
-   * @returns Whether PostgreSQL and the evaluator compare its values alike.
-   */
-  private exhaustiveComparisonSafe(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    this.column(predicate.column);
-    const sqlType = this.table.columns.find(
-      (column) => column.name === predicate.column,
-    )?.postgresType;
-    const value = predicate.value;
-    return (
-      this.columnSemanticsMatch(predicate.column, sqlType) &&
-      (sqlType === "BOOLEAN"
-        ? predicate.operator === "equal" && typeof value === "boolean"
-        : sqlType === "BIGINT"
-          ? typeof value === "bigint"
-          : typeof value === "number" && Number.isSafeInteger(value))
-    );
-  }
-
-  /**
-   * Checks whether numeric SQL ordering and the ID tie-break match the evaluator.
-   *
-   * @param plan Exhaustive plan with an application limit.
-   * @returns Whether SQL may select the final limited prefix.
-   */
-  private exhaustiveOrderMatches(plan: NormalizedQueryPlan<I>): boolean {
-    const idType = this.table.columns.find((column) => column.name === "ID")?.postgresType;
-    if (!(
-      (idType === "INT" && this.recordSpec.idType === "int32") ||
-      (idType === "BIGINT" && this.recordSpec.idType === "int64")
-    ))
-      return false;
-    return (plan.order ?? []).every((item) => {
-      const sqlType = this.table.columns.find(
-        (column) => column.name === item.column,
-      )?.postgresType;
-      return (
-        (sqlType === "INT" || sqlType === "BIGINT") &&
-        this.columnSemanticsMatch(item.column, sqlType)
-      );
-    });
-  }
-
-  /**
-   * Checks that a physical numeric or Boolean column preserves its logical value type.
-   *
-   * @param column Declared query column.
-   * @param sqlType Physical PostgreSQL column type.
-   * @returns Whether SQL comparison can agree with the shared evaluator.
-   */
-  private columnSemanticsMatch(column: string, sqlType: string | undefined): boolean {
-    const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-    if (sqlType === "INT" && type?.kind === "enum") return true;
-    if (type?.kind !== "scalar") return false;
-    if (sqlType === "BOOLEAN") return type.scalar === ScalarType.BOOL;
-    if (sqlType === "INT")
-      return [ScalarType.INT32, ScalarType.SINT32, ScalarType.SFIXED32].includes(type.scalar);
-    return (
-      sqlType === "BIGINT" &&
-      !type.longAsString &&
-      [ScalarType.INT64, ScalarType.SINT64, ScalarType.SFIXED64].includes(type.scalar)
-    );
-  }
-
-  /**
-   * Calculates predicate parameters before selecting a complete scan.
-   *
-   * @param predicate Predicate tree whose leaves contribute bound values.
-   * @returns Number of SQL parameters required by the predicate.
-   */
-  private predicateBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
-    if (predicate === undefined) return 0;
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return this.systemDeletedFalse(predicate) ? 0 : 1;
-    return predicate.predicates.reduce((count, child) => count + this.predicateBindCount(child), 0);
   }
 
   /**

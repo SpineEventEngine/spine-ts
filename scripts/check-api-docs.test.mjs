@@ -57,7 +57,6 @@ const expectedStorageProviderExports = [
   "StoragePreparation",
   "StoragePreparationMode",
   "StoragePreparations",
-  "StorageQueryValues",
   "TenantBoundary",
   "TenantCatalog",
   "TenantCatalogCursor",

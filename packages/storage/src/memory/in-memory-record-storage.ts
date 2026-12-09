@@ -27,7 +27,7 @@ import type { RecordSpec } from "../record/record-spec.js";
 import { RecordStorage } from "../record/record-storage.js";
 import type { StorageContext } from "../storage/storage.js";
 import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
-import { defaultQueryCandidateLimit } from "../query/query-execution.js";
+import { StorageQueryEvaluator } from "./query-evaluator.js";
 import { TenantRecords } from "./tenant-records.js";
 import { TenantBoundary } from "../internal/tenancy.js";
 
@@ -190,23 +190,19 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Returns candidate records for a normalized query plan.
+   * Evaluates the normalized plan against in-memory records.
    * @param plan The normalized query plan.
    * @returns The candidate storage entries.
    */
   protected override queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
-    return Promise.resolve(
-      this.records().queryEntries(
-        this.recordSpec,
-        plan.exhaustive || plan.candidateLimit === null
-          ? {}
-          : {
-              limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-            },
-      ),
-    );
+    const entries = this.records().queryEntries(this.recordSpec, {});
+    const materialized = entries.map(({ id, record }) => {
+      const stored = this.recordSpec.materialize(record);
+      return { id, record: stored.record, columns: stored.columns };
+    });
+    return Promise.resolve(StorageQueryEvaluator.evaluate(materialized, plan));
   }
 
   /**

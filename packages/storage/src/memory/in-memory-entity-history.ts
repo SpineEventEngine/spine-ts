@@ -46,7 +46,8 @@ import { TenantBoundary } from "../internal/tenancy.js";
 import { CanonicalUtf8 } from "./canonical-utf8.js";
 import { InMemoryStorageBackend } from "./in-memory-storage-backend.js";
 import { RecordColumn } from "../record/record-column.js";
-import { StorageQueryEvaluator } from "../query/query-execution.js";
+import { StorageQueryEvaluator } from "./query-evaluator.js";
+import { EntityCurrentPlans } from "../entity/entity-record.js";
 import { StorageQueryPolicy, type NormalizedQueryPlan } from "../query/query-policy.js";
 
 const storageHost = globalThis as typeof globalThis & {
@@ -401,7 +402,7 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
   }
 
   /**
-   * Returns matching current records; exhaustive plans may select deleted records.
+   * Returns matching current records in normalized query order.
    *
    * @param plan Supplies the normalized record-query plan.
    * @returns Resolves to ordered matching current-record entries.
@@ -415,20 +416,7 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
-    const limit =
-      plan.exhaustive || plan.candidateLimit === null
-        ? Number.POSITIVE_INFINITY
-        : (plan.candidateLimit ?? 10_000);
-    const candidates: EntityRecord[] = [];
-    for (const record of this.#records.values()) {
-      if (!plan.exhaustive && record.lifecycleFlags?.deleted) continue;
-      candidates.push(record);
-      if (candidates.length > limit) break;
-    }
-    if (candidates.length > limit) {
-      throw new Error(`Storage query exceeded the candidate limit of ${String(limit)}.`);
-    }
-    const entries = candidates.map((record) => {
+    const entries = [...this.#records.values()].map((record) => {
       const copied = EntitySnapshots.copyCurrent(record);
       const id = copied.entityId === undefined ? undefined : this.#unpackId(copied.entityId);
       if (id === undefined)
@@ -439,7 +427,9 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
         columns: new Map(this.#columns.map((column) => [column.name, column.valueIn(copied)])),
       };
     });
-    return await Promise.resolve(StorageQueryEvaluator.evaluate(entries, plan));
+    return await Promise.resolve(
+      StorageQueryEvaluator.evaluate(entries, EntityCurrentPlans.visible(plan)),
+    );
   }
 }
 

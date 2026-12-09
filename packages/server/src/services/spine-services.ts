@@ -931,7 +931,6 @@ export class SpineServices {
         signal,
       );
     } catch (error) {
-      if (signal?.aborted) throw new ConnectError("Query read canceled.", Code.Canceled);
       if (error instanceof TenantUnknownError) throw TenantStatuses.unknown(error);
       throw ReadRequestStatus.technical(error, "Query read failed.");
     }
@@ -981,7 +980,6 @@ export class SpineServices {
       facts,
     );
     const visible = await this.#visibleStates(route, results, facts);
-    signal?.throwIfAborted();
 
     return create(QueryResponseSchema, {
       response: ServiceValues.okResponse(),
@@ -1002,17 +1000,13 @@ export class SpineServices {
     results: readonly StandReadResult[],
     facts: ReadSideContext,
   ): Promise<readonly StandReadResult[]> {
-    facts.signal?.throwIfAborted();
     const filters = serviceReadFilters.get(this);
     if (filters === undefined) return results;
     const visible: StandReadResult[] = [];
     for (const result of results) {
-      facts.signal?.throwIfAborted();
       const state = await filters.apply(route.schema, result.state, facts);
-      facts.signal?.throwIfAborted();
       if (state !== null) visible.push({ ...result, state });
     }
-    facts.signal?.throwIfAborted();
     return visible;
   }
 

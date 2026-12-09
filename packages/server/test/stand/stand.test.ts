@@ -1218,7 +1218,10 @@ describe("Stand", () => {
       deleted: false,
     });
 
-    await expect(stand.readAllVersioned(ProjectOverviewStateSchema)).resolves.toEqual([
+    await expect(stand.readAllVersioned(ProjectOverviewStateSchema)).resolves.toEqual([]);
+    await expect(
+      stand.queryVersioned(ProjectOverviewStateSchema, { ids: ["task-stale"] }),
+    ).resolves.toEqual([
       {
         state: createState("task-stale", "Current new"),
         version: create(VersionSchema, { number: 9 }),
@@ -1310,6 +1313,35 @@ describe("Stand", () => {
     ).resolves.toEqual({
       state: createState("task-zero-version", "Current"),
     });
+  });
+
+  it("returns explicitly selected deleted and archived states with their saved versions", async () => {
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context: { name: "Tasks", multitenant: false }, storageFactory });
+    stand.register(ProjectOverviewStateSchema);
+    const archived = createState("archived-project", "Archived");
+    const deleted = createState("deleted-project", "Deleted");
+    try {
+      await writeStandCurrent(storageFactory, archived, 3n, { archived: true, deleted: false });
+      await writeStandCurrent(storageFactory, deleted, 7n, { archived: false, deleted: true });
+      const archivedRow = { state: archived, version: create(VersionSchema, { number: 3 }) };
+      const deletedRow = { state: deleted, version: create(VersionSchema, { number: 7 }) };
+      await expect(
+        stand.queryPlanVersioned(ProjectOverviewStateSchema, {
+          predicate: { kind: "comparison", column: "deleted", operator: "equal", value: true },
+          order: [{ column: "version", direction: "desc" }],
+          limit: 1,
+        }),
+      ).resolves.toEqual([deletedRow]);
+      await expect(
+        stand.queryVersioned(ProjectOverviewStateSchema, {
+          ids: [deleted.id, archived.id],
+          sort: [{ field: "version", direction: "asc" }],
+        }),
+      ).resolves.toEqual([archivedRow, deletedRow]);
+    } finally {
+      await stand.close();
+    }
   });
 
   it("keeps deleted durable current records invisible to direct reads", async () => {

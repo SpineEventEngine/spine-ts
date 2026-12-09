@@ -73,13 +73,11 @@ altered. Missing, extra, or incompatible columns, defaults, nullability,
 primary keys, or unique constraints reject with `PostgresStorageSchemaError`.
 
 The adapter uses `$1` parameters, `IS NOT DISTINCT FROM`, PostgreSQL upsert,
-independent bounded history maintenance pages, and a normalized query plan. It preserves
-the common 1,000-bind plan budget and 10,000-row default with one
-overflow lookahead row for plans with a row budget. Native Entity reads
-use `candidateLimit: null`. A requested limit can run in SQL when the database
-can select the same ordered prefix as the Entity query. If the ordering can
-differ, the adapter fetches the rows and the shared evaluator selects the
-prefix. Direct record queries use the database collation for text ordering.
+independent bounded history maintenance pages, and a normalized query plan.
+PostgreSQL executes the complete predicate, ordering, and optional result
+limit in one statement. The returned rows stay in PostgreSQL order, including
+for text columns with provider collation. An omitted result limit has no
+application row cap.
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column

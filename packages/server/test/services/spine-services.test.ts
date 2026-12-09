@@ -2701,13 +2701,6 @@ describe("SpineServices", () => {
       undefined,
       7,
     ]);
-    expect(observedQueries.map((query) => query.exhaustive)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ]);
-    expect(observedQueries.map((query) => query.candidateLimit)).toEqual([null, null, null, null]);
     await stand.close();
   });
 
@@ -2732,42 +2725,6 @@ describe("SpineServices", () => {
         signal: cancellation.signal,
       } as HandlerContext),
     ).rejects.toMatchObject({ code: Code.Canceled });
-    await stand.close();
-  });
-
-  it("stops Server result filtering when the caller cancels during a state policy", async () => {
-    const cancellation = new AbortController();
-    let evaluated = 0;
-    const filterEngine = {
-      apply(_schema: unknown, state: ProjectOverviewState): Promise<ProjectOverviewState> {
-        evaluated += 1;
-        cancellation.abort();
-        return Promise.resolve(state);
-      },
-    } as unknown as ReadSideFilterEngine;
-    const { context, stand } = await createRoutedFakeContext({
-      states: [
-        { state: createState("task-1", "First") },
-        { state: createState("task-2", "Second") },
-      ],
-    });
-    let read: ((query: Query, context: HandlerContext) => Promise<QueryResponse>) | undefined;
-    const services = new SpineServices({ application: applicationFor(context) });
-    spineServicesAccess.installReadFilters(services, filterEngine);
-    services.register({
-      service(schema: unknown, implementation: unknown) {
-        if (schema === QueryService) read = (implementation as { read: typeof read }).read;
-        return this;
-      },
-    } as never);
-
-    await expect(
-      read?.(createIncludeAllQuery(), {
-        requestHeader: new Headers(),
-        signal: cancellation.signal,
-      } as HandlerContext),
-    ).rejects.toMatchObject({ code: Code.Canceled });
-    expect(evaluated).toBe(1);
     await stand.close();
   });
 

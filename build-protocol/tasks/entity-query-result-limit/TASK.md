@@ -5,8 +5,8 @@
 In the review of `adb3c9ebf`, comment I, the project maintainer explicitly
 approved the report contract below as a separate decision. The original
 question concerned reading 10,000 states when the service returned at most
-1,000. Approval covers the behavior. Runtime corrections still await the
-maintainer's explicit start instruction.
+1,000. The maintainer authorized implementation on December 9 after approving the
+per-type SQL table.
 
 An Entity query with no result limit, or zero on the wire, requests every
 matching state. A report can request the first 10,000 states by applying an
@@ -20,8 +20,8 @@ message size and available memory.
 ## Human-imposed requirements ledger
 
 The following decisions describe the required correction to the branch.
-Implementation waits until the document review is settled and the human
-explicitly instructs the agent to start.
+This high-risk milestone changes the public ordering API, Entity query
+selection and immutable Agent history persistence.
 
 - The maintainer directed removal in the cancellation review ("Yes, remove").
   Remove the cancellation plumbing and repeated checks added by this branch.
@@ -129,8 +129,29 @@ emulator, the existing adapter read a 1,501-byte conversation ID, while
 directly indexing that original string failed. Provider key sizing and
 selection of a compact physical representation where required remain design
 work. The maintainer has not approved narrower application IDs or a particular
-physical fallback. Runtime implementation still awaits the explicit start
-instruction.
+physical fallback.
+
+### Physical SQL key decision
+
+The current MySQL and PostgreSQL **history adapters** each stored and retrieved
+a 4,096-byte ticket identifier with a short conversation, and a short ticket
+identifier with a 4,096-byte conversation. This checked the history provider
+API. The SQL current-Entity ID helpers separately limit ID text to 512 UTF-16
+code units. A long conversation does not require a long Entity ID.
+
+The approved literal full-value primary key cannot cover all the existing
+history-provider inputs on InnoDB. PostgreSQL also rejected a 4,096-byte UTF-8
+conversation value in an ordinary B-tree index on a one-byte Agent identity
+and the conversation. The reported index item size was 4,112 bytes, with a
+2,704-byte maximum on the tested instance.
+
+The main agent recommends retaining the seven complete application fields and
+allowing a compact unique index for the immutable tuple. A database prototype
+kept both original identifiers, accepted the wide values on both engines and
+rejected a second insertion of the same tuple. Full identity and original
+payload must be checked on retry. Ordering still uses the original occurrence
+bytes. This changes the approved physical primary key and requires the
+maintainer's decision. No migration or narrower input limit is proposed.
 
 The [query guide](../../../packages/core/README.md) shows the builder API.
 Provider tests exercise 10,002 matches and an ordered limit of 10,001 on

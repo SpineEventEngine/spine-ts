@@ -536,10 +536,8 @@ const expectedStorageExports = [
   "StorageMode",
   "StorageQueryCapabilities",
   "defaultQueryCandidateLimit",
-  "QueryCandidateLimitError",
   "QueryReadSignal",
   "StorageQueryFeature",
-  "StorageQueryEvaluator",
   "StorageQueryPolicy",
 ];
 const expectedStorageProviderDocumentedExports = [
@@ -581,7 +579,6 @@ const expectedStorageProviderDocumentedExports = [
   "StoragePreparation",
   "StoragePreparationMode",
   "StoragePreparations",
-  "StorageQueryValues",
   "TenantBoundary",
   "TenantCatalog",
   "TenantCatalogCursor",

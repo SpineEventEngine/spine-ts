@@ -2917,7 +2917,7 @@ class RepositoryReadScope<
  */
 const RepositoryReadPredicates = {
   /**
-   * Builds an exhaustive normalized plan and validates it before provider access.
+   * Builds a normalized plan and validates it before provider access.
    *
    * @param compiled Storage-neutral query plan from the shared description.
    * @returns Plan with repository lifecycle selection and explicit application bounds.
@@ -2928,7 +2928,6 @@ const RepositoryReadPredicates = {
       predicate,
       ...(compiled.order === undefined ? {} : { order: compiled.order }),
       ...(compiled.limit === undefined ? {} : { limit: compiled.limit }),
-      exhaustive: true,
     };
     StorageQueryPolicy.validate(plan, {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],

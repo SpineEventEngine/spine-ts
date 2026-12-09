@@ -113,31 +113,6 @@ export interface NormalizedQueryPlan<Id> {
    * Limits matching rows after ordering.
    */
   readonly limit?: number;
-
-  /**
-   * Maximum provider rows materialized before semantic evaluation. Values must
-   * be positive safe integers; the default and inclusive maximum are 10,000.
-   * Null selects native provider execution without a candidate budget.
-   */
-  readonly candidateLimit?: number | null;
-
-  /**
-   * Evaluates the complete result without a candidate cap. Providers may push
-   * down predicates, ordering, and limits when they preserve evaluator semantics.
-   * Repository reads use this mode to honor the requested result size while
-   * reconciling provider comparison and ordering differences.
-   */
-  readonly exhaustive?: true;
-}
-
-/**
- * Cancellation view accepted by storage query reads without requiring DOM types.
- */
-export interface QueryReadSignal {
-  /**
-   * Throws the cancellation reason when the query has been aborted.
-   */
-  throwIfAborted(): void;
 }
 
 /**
@@ -172,13 +147,7 @@ const knownComparisons = new Set<NormalizedComparisonOperator>([
   "lessOrEqual",
 ]);
 const knownFeatures = new Set<StorageQueryFeature>(["either", "nested", "order", "limit"]);
-const knownPlanProperties = new Set([
-  "predicate",
-  "order",
-  "limit",
-  "candidateLimit",
-  "exhaustive",
-]);
+const knownPlanProperties = new Set(["predicate", "order", "limit"]);
 
 /**
  * Shared fail-fast validation for normalized plans before provider execution.
@@ -219,11 +188,6 @@ export const StorageQueryPolicy: Readonly<{
     }
     QueryPlanValidator.validateOrder(normalizedPlan.order, requirements);
     QueryPlanValidator.validateLimit(normalizedPlan.limit, normalizedPlan.order, requirements);
-    QueryPlanValidator.validateCandidateLimit(normalizedPlan.candidateLimit);
-    if (normalizedPlan.exhaustive !== undefined && normalizedPlan.exhaustive !== true)
-      throw new TypeError("query exhaustive policy must be true when supplied.");
-    if (normalizedPlan.exhaustive && normalizedPlan.candidateLimit !== undefined)
-      throw new TypeError("exhaustive queries cannot set a candidate limit.");
     QueryCapabilities.admit(requirements, comparisons, features);
   },
 });
@@ -256,19 +220,6 @@ const QueryPlanValidator = {
         throw new TypeError("query plan property must be recognized.");
       }
     }
-  },
-
-  /**
-   * Validates the maximum materialized candidate count.
-   *
-   * @param value The requested candidate bound, when supplied.
-   */
-  validateCandidateLimit(value: unknown): void {
-    if (value === undefined || value === null) return;
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-      throw new TypeError("query candidate limit must be a positive safe integer.");
-    }
-    if (value > 10_000) throw new TypeError("query candidate limit must not exceed 10,000.");
   },
 
   /**

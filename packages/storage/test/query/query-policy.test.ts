@@ -149,35 +149,11 @@ describe("StorageQueryPolicy", () => {
       StorageQueryPolicy.validate({ order: [] }, completeCapabilities);
     }).toThrow(/query order must not be empty/);
     expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 0 }, completeCapabilities);
-    }).toThrow(/candidate limit must be a positive safe integer/);
+      StorageQueryPolicy.validate({ candidateLimit: 1 } as never, completeCapabilities);
+    }).toThrow(/query plan property must be recognized/);
     expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 10_001 }, completeCapabilities);
-    }).toThrow(/candidate limit must not exceed 10,000/);
-    expect(() => {
-      StorageQueryPolicy.validate(
-        { candidateLimit: Number.MAX_SAFE_INTEGER },
-        completeCapabilities,
-      );
-    }).toThrow(/candidate limit must not exceed 10,000/);
-    expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 10_000 }, completeCapabilities);
-    }).not.toThrow();
-    expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: null }, completeCapabilities);
-    }).not.toThrow();
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: false } as never, completeCapabilities);
-    }).toThrow(/exhaustive policy must be true/);
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: true, candidateLimit: 5 }, completeCapabilities);
-    }).toThrow(/cannot set a candidate limit/);
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: true, candidateLimit: null }, completeCapabilities);
-    }).toThrow(/cannot set a candidate limit/);
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: true }, completeCapabilities);
-    }).not.toThrow();
+      StorageQueryPolicy.validate({ exhaustive: true } as never, completeCapabilities);
+    }).toThrow(/query plan property must be recognized/);
   });
 
   it("detects nested groups separately from the top-level group", () => {

@@ -130,32 +130,16 @@ declared materialized column, and maps each filter/continuation value through
 that column's descriptor. Missing materialized columns do not match; dotted
 payload paths are rejected. Large offsets can be expensive.
 
-Normalized projection plans compile IDs, equality, all five comparisons, nested
-`all` / `either`, ordering, and limits to one parameterized SQL statement.
-Normalized plans have no offset; `RecordQuery.offset` remains separate. The selected
-tenant pool is acquired before the resolved family table is accessed; only that
-validated table and declared columns are interpolated, while IDs, operands, and
-limits are bound. Ordering ends with `ID` for a stable tie-break. An omitted
-query budget accepts at most 10,000 rows. Native Entity reads set
-`candidateLimit: null`. If MySQL might order matching rows differently from
-the shared evaluator, the adapter leaves the final result limit to the
-evaluator. For example, a case-insensitive SQL sort can put `aardvark`
-before `Alpha` while the Entity query sorts `Alpha` first.
-For a finite row budget, the provider fetches only the
-smaller safe bound from the exact limit and query budget plus one, so it may
-read one overflow-lookahead row (10,001 raw rows at the default) before
-rejecting an oversized result. The primary
-key serves ID queries; operators must add indexes for workload equality, range,
-and composite filter/order patterns. Without them MySQL may scan or sort despite
-the runtime materialization bound. To keep one normalized statement finite,
-MySQL accepts at most 1,000 bound parameters including its provider limit;
-oversized ID sets or composite predicate bind work reject before a connection is
-acquired.
-
-MySQL may sort unrestricted `BLOB` columns using only a byte prefix. For native
-Entity reads ordered by such a column, the adapter fetches the matching rows
-and applies the requested limit after sorting the full byte values. A finite
-row budget on a storage query can still reject an oversized result.
+Normalized projection plans compile IDs, equality, all five comparisons,
+nested `all` / `either`, ordering, and limits into one parameterized SQL
+statement. The selected tenant pool is acquired before the resolved family
+table is accessed. Only the validated table and declared columns are
+interpolated; IDs, operands, and limits are bound. MySQL executes the complete
+query and returns rows in its order, including for case-insensitive text and
+`BLOB` columns. An omitted result limit requests all matching rows.
+`RecordQuery.offset` remains a separate provider-side pagination feature.
+The primary key serves ID queries; applications can add indexes for their
+filter and ordering patterns.
 
 ## Entity history seam
 

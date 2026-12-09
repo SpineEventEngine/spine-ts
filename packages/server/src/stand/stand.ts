@@ -471,7 +471,7 @@ export class Stand {
       const stored = await storage.current.read(id);
       if (stored === undefined || EntityRecords.unpack(registration.schema, stored).deleted)
         return undefined;
-      return this.#currentResult(registration, stored);
+      return this.#entryResult(registration, stored);
     } finally {
       storage.release();
     }
@@ -518,9 +518,7 @@ export class Stand {
       let results: StandReadResult<Schema>[];
       try {
         const stored = await storage.current.query(Stand.#legacyPlan(copiedQuery));
-        results = stored
-          .map((entry) => this.#entryResult(registration, entry.record))
-          .filter((result): result is StandReadResult<Schema> => result !== undefined);
+        results = stored.map((entry) => this.#entryResult(registration, entry.record));
       } finally {
         storage.release();
       }
@@ -577,12 +575,7 @@ export class Stand {
       const copiedPlan = ReadSideMessages.copy(plan);
       const registration = this.#registration(schema, "read", readSide === undefined);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
-      const results = await this.#queryCurrent(
-        registration,
-        copiedPlan,
-        tenantId,
-        captured.readSide?.signal,
-      );
+      const results = await this.#queryCurrent(registration, copiedPlan, tenantId);
       return await this.#filteredResults(
         registration.schema,
         results,
@@ -604,23 +597,17 @@ export class Stand {
    * @param registration State registration.
    * @param plan Detached normalized query plan.
    * @param tenantId Effective tenant.
-   * @param signal Current request cancellation.
    * @returns Decoded current state records.
    */
   async #queryCurrent<Schema extends MessageSchema>(
     registration: Registration<Schema>,
     plan: NormalizedQueryPlan<unknown>,
     tenantId: TenantId | undefined,
-    signal?: AbortSignal,
   ): Promise<StandReadResult<Schema>[]> {
     const storage = this.#leaseCurrent(registration, tenantId);
     try {
-      signal?.throwIfAborted();
-      const stored = await storage.current.query(plan, signal);
-      signal?.throwIfAborted();
-      return stored
-        .map((entry) => this.#entryResult(registration, entry.record))
-        .filter((result): result is StandReadResult<Schema> => result !== undefined);
+      const stored = await storage.current.query(plan);
+      return stored.map((entry) => this.#entryResult(registration, entry.record));
     } finally {
       storage.release();
     }
@@ -669,7 +656,6 @@ export class Stand {
     options: CapturedStandRead,
     operation: ReadSideOperation,
   ): Promise<StandReadResult<Schema> | undefined> {
-    options.readSide?.signal?.throwIfAborted();
     if (result === undefined) return undefined;
     const filters = standReadFilters.get(this);
     if (filters === undefined) return result;
@@ -681,7 +667,6 @@ export class Stand {
       ...(options.tenantId === undefined ? {} : { effectiveTenant: options.tenantId }),
     };
     const state = await filters.apply(schema, result.state, context);
-    options.readSide?.signal?.throwIfAborted();
     return state === null ? undefined : { ...result, state };
   }
 
@@ -701,15 +686,12 @@ export class Stand {
     options: CapturedStandRead,
     operation: ReadSideOperation,
   ): Promise<readonly StandReadResult<Schema>[]> {
-    options.readSide?.signal?.throwIfAborted();
     if (!standReadFilters.has(this)) return results;
     const visible: StandReadResult<Schema>[] = [];
     for (const result of results) {
-      options.readSide?.signal?.throwIfAborted();
       const next = await this.#filteredResult(schema, result, options, operation);
       if (next !== undefined) visible.push(next);
     }
-    options.readSide?.signal?.throwIfAborted();
     return visible;
   }
 
@@ -732,9 +714,7 @@ export class Stand {
       const tenantId = await this.#checkedTenantId(options.tenantId);
       const storage = this.#leaseCurrent(registration, tenantId);
       try {
-        const entries = await storage.current.query({
-          candidateLimit: 10_000,
-        });
+        const entries = await storage.current.query({});
         const ids = entries.map((entry) => entry.id);
         for (const id of ids) {
           const stored = await storage.current.read(id);
@@ -1295,14 +1275,13 @@ export class Stand {
    * @typeParam Schema The decoded state schema.
    * @param registration State registration.
    * @param current Stored Entity record.
-   * @returns Current state and version unless deleted.
+   * @returns Current state and version.
    */
   #entryResult<Schema extends MessageSchema>(
     registration: Registration<Schema>,
     current: EntityRecord,
-  ): StandReadResult<Schema> | undefined {
+  ): StandReadResult<Schema> {
     const value = EntityRecords.unpack(registration.schema, current);
-    if (value.deleted) return undefined;
     const version =
       value.version === 0n && value.versionMessage.timestamp === undefined
         ? undefined
@@ -1312,21 +1291,6 @@ export class Stand {
       state: clone(registration.schema, value.state as MessageShape<Schema>),
       ...(version === undefined ? {} : { version: clone(VersionSchema, version) }),
     });
-  }
-
-  /**
-   * Decodes a complete current record.
-   *
-   * @typeParam Schema The decoded state schema.
-   * @param registration State registration.
-   * @param current Stored Entity record.
-   * @returns Current state and version unless deleted.
-   */
-  #currentResult<Schema extends MessageSchema>(
-    registration: Registration<Schema>,
-    current: EntityRecord,
-  ): StandReadResult<Schema> | undefined {
-    return this.#entryResult(registration, current);
   }
 
   /**
@@ -1562,7 +1526,6 @@ export class Stand {
               .map(({ field, direction }) => ({ column: field, direction })),
           }),
       ...(query.limit === undefined ? {} : { limit: query.limit }),
-      candidateLimit: 10_000,
     };
   }
 

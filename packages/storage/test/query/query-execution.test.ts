@@ -16,8 +16,8 @@ import { describe, expect, it } from "vitest";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 
-import { StorageQueryEvaluator, type NormalizedQueryEntry } from "../../src/index.js";
-import { StorageQueryValues } from "../../src/query/query-execution.js";
+import type { NormalizedQueryEntry } from "../../src/index.js";
+import { StorageQueryEvaluator, StorageQueryValues } from "../../src/memory/query-evaluator.js";
 
 interface Row {
   readonly id: string;
