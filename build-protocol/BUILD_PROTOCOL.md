@@ -618,10 +618,14 @@ evidence that the supported pagination path loses records.
 
 Write each issue as a numbered section with subsections. Every section and
 subsection, including each rejected alternative, must make sense on its own.
-Name the affected operation, give a concrete input, and show what the reader
-would observe. Explain the decision, the reason, and the resulting behavior
-using that example. For instance, for an ordered query with `limit(1)`, show
-the stored values, the query sent to storage, and the row the caller receives.
+Start with the problem that prompted the review and the specific question or
+concern being answered. For example, a reader choosing a column for
+`orderBy()` needs to know whether Buf already exposes the field and whether
+Spine already generates a registered query column. Explain what each generator
+produces before proposing a new export. Give a concrete input and show what
+the reader observes today and what the decision means for that same input.
+For an ordered query with `limit(1)`, show the stored values, the query sent to
+storage, and the row the caller receives.
 
 Use the real Proto declarations, code, queries, and storage layout where they
 explain the behavior. Distinguish excerpts from proposed code and test
