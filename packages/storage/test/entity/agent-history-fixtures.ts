@@ -73,6 +73,8 @@ import type { AgentHistoryStorageInput } from "../../src/provider.js";
 
 export const scope: AgentHistoryStorageInput<string> = {
   context: { name: "Support", multitenant: false },
+  stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+  idText: (ticketNumber) => JSON.stringify({ ticketNumber }),
   agent: (ticketNumber) => {
     if (!ticketNumber) throw new TypeError("Agent history Entity ID is required.");
     return create(AgentIdSchema, {

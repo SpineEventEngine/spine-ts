@@ -176,19 +176,25 @@ truncate behavior. Timestamp comparisons include seconds and nanoseconds.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
-The provider-only Agent history handle uses the fixed `spine_agent_history`
-kind in each complete tenant namespace. Each row retains the original complete
-`AgentHistoryEntry` and full state type and Agent key. SHA-256 digests provide
-bounded physical IDs and indexed scope/conversation keys; every decoded row is
-checked against the complete requested scope and conversation. A digest
-collision fails the read. `index.yaml` declares three complete composite
-indexes for scope plus full order, scope plus category plus full order, and
-scope plus conversation digest plus full order. The order value encodes full
-Timestamp seconds/nanoseconds, category, and unsigned UTF-8 record ID. Values
-longer than Datastore's 1,500-byte indexed-string limit reject before append;
-original scope strings remain unindexed in the payload. Reads use native pages
-of at most 128 rows and sum serialized entry bytes. A fetched chunk can be
-larger than the returned byte budget.
+Each registered Agent state type uses its own history kind in the selected tenant
+namespace. Ordinary kinds start with `spine_agent_history_` and contain the
+registered state type URL encoded with `encodeURIComponent`, so the Proto state
+type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
+limit, the provider uses `spine_agent_history_` plus its SHA-256 digest instead.
+Each kind contains all instances of that state type. A row retains the complete
+original `AgentHistoryEntry`. SHA-256 digests supply bounded row IDs and indexed
+scope/conversation keys; decoded rows are checked against the complete
+requested Agent and conversation identity. A digest collision fails the read.
+
+Deploy three composite indexes for each registered Agent history kind before
+serving reads: (`scope_digest`, `order_key`), (`scope_digest`, `category`,
+`order_key`), and (`scope_digest`, `conversation_digest`, `order_key`). The order
+value encodes full Timestamp seconds/nanoseconds, entry kind, and unsigned
+UTF-8 occurrence ID. An order value longer than Datastore's 1,500-byte indexed
+string limit is rejected before append. Complete Agent and conversation IDs
+remain in the payload, so their original strings are not indexed. Reads use
+native pages and sum serialized entry bytes. A fetched chunk can exceed the
+returned byte budget.
 
 The same `index.yaml` declares four Inbox composite indexes for shard equality,
 optional status equality, and ascending or descending order by receive

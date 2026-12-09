@@ -704,6 +704,8 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -875,6 +877,8 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -983,6 +987,8 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),

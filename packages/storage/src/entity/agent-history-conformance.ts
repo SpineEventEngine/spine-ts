@@ -458,6 +458,7 @@ const Checks = Object.freeze({
     const first = adapter.open(adapter.scope);
     const otherType = adapter.open({
       ...adapter.scope,
+      stateTypeUrl: `${adapter.scope.stateTypeUrl}.Other`,
       agent: (id) => {
         const agent = adapter.scope.agent(id);
         return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.Other` };

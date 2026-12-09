@@ -17,8 +17,9 @@ For exact query limits, entity-storage behavior, and failure handling, see
 For an application using Agents, this provider keeps Entity state, complete
 attributes, and recorded interactions across restarts. Saved pending calls do
 not restart model execution; an original pending Inbox input may redeliver and
-create a new call. Deploy the supplied `index.yaml` for Agent history and Inbox queries;
-see the [coding-agent reference](REFERENCE.md) for provider requirements.
+create a new call. Deploy `index.yaml` for Inbox queries and add three history indexes for each
+registered Agent state type. See the [provider reference](REFERENCE.md) for the
+kind mapping and required history indexes.
 
 ## 💡 Why use it?
 

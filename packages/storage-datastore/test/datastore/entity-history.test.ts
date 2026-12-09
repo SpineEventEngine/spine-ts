@@ -489,6 +489,8 @@ describe("Datastore generated Entity records", () => {
       const current = provider.createRecordStorage(layout.context, layout.recordSpec);
       const history = AgentHistoryStorageFactories.create(provider, {
         context: layout.context,
+        stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+        idText: layout.id.key,
         agent: (value: typeof id) => AgentAttributes.id(layout, value),
       });
       try {
@@ -584,6 +586,8 @@ describe("Datastore generated Entity records", () => {
     const current = provider.createRecordStorage(layout.context, layout.recordSpec);
     const history = AgentHistoryStorageFactories.create(provider, {
       context: layout.context,
+      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      idText: layout.id.key,
       agent: (value: SupportReplyAgentId) => AgentAttributes.id(layout, value),
     });
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-no-state" });

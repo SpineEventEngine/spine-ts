@@ -2127,7 +2127,12 @@ export const repositoryAccess: RepositoryAccess = Object.freeze({
     }
     await preparation.prepareAgentCommit(input, mode);
     await preparation.prepareAgentHistory(
-      { context, agent: (id) => AgentAttributes.id(input, id) },
+      {
+        context,
+        stateTypeUrl: TypeUrls.derive(input.stateSchema),
+        idText: input.id.key,
+        agent: (id) => AgentAttributes.id(input, id),
+      },
       mode,
     );
   },
@@ -11435,6 +11440,8 @@ const RepositoryStorage = {
     if (existing !== undefined) return existing;
     const history = AgentHistoryStorageFactories.create(factory, {
       context: input.context,
+      stateTypeUrl: TypeUrls.derive(input.stateSchema),
+      idText: input.id.key,
       agent: (id: I) => AgentAttributes.id(input, id),
     });
     bucket.set(key, history);

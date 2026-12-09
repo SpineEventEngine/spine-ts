@@ -51,6 +51,13 @@ function materialized(name: string, entry: ReturnType<typeof event>) {
 }
 
 describe("Agent history provider layout", () => {
+  it("maps each registered state type to a distinct stable physical group", () => {
+    const first = AgentHistoryRecords.groupFor(scope.stateTypeUrl);
+    expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
+    expect(first.name).toContain(scope.stateTypeUrl.split("/").at(-1));
+    expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
+  });
+
   it("stores direct entries with complete typed identity and indexed keys", () => {
     const domain = event("event-id", at, false);
     const record = AgentHistoryRecords.capture(scope.agent("ticket"), domain);

@@ -172,6 +172,8 @@ describe("live Agent conditional persistence", () => {
     const commits = EntityCommitStorageFactories.create(factory, layout);
     const history = AgentHistoryStorageFactories.create(factory, {
       context: layout.context,
+      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      idText: layout.id.key,
       agent: (id: ReturnType<typeof createAgentId>) => AgentAttributes.id(layout, id),
     });
     const entityId = createAgentId();
@@ -238,6 +240,8 @@ describe("live Agent conditional persistence", () => {
     >;
     const history = AgentHistoryStorageFactories.create(firstFactory, {
       context: layout.context,
+      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      idText: layout.id.key,
       agent: (id: ReturnType<typeof createAgentId>) => AgentAttributes.id(layout, id),
     });
     const entityId = createAgentId();

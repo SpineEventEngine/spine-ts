@@ -110,6 +110,19 @@ export interface AgentHistoryStorageInput<Id> {
   readonly context: StorageContext;
 
   /**
+   * Registered Agent state type URL selecting one physical history family.
+   */
+  readonly stateTypeUrl: string;
+
+  /**
+   * Converts the repository identifier to its configured storage text.
+   *
+   * @param id Repository identifier.
+   * @returns Stable ID text for physical lookup.
+   */
+  readonly idText: (id: Id) => string;
+
+  /**
    * Creates the complete typed Agent identity from a repository identifier.
    * @param id Repository identifier.
    * @returns Complete typed Agent identity.

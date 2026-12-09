@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import {
   AgentHistoryEntrySchema,
   AiModelKind,
@@ -201,6 +201,8 @@ describe.skipIf(url === undefined)("Datastore live Agent conditional persistence
       ).resolves.toEqual([preference]);
       const history = AgentHistoryStorageFactories.create(factory, {
         context: layout.context,
+        stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+        idText: layout.id.key,
         agent: (value: typeof id) => AgentAttributes.id(layout, value),
       });
       try {

@@ -42,6 +42,14 @@ interface AgentHistoryLayout {
   readonly group: StorageGroup;
 
   /**
+   * Returns the physical history family for one registered Agent state type.
+   *
+   * @param stateTypeUrl Registered state type URL.
+   * @returns Stable physical group for that type.
+   */
+  groupFor(stateTypeUrl: string): StorageGroup;
+
+  /**
    * Captures and validates one entry for a typed Agent.
    * @param agent Expected Agent identity.
    * @param entry Prepared entry.
@@ -119,6 +127,19 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
    * Physical family shared by Agent state types within one tenant.
    */
   group: agentHistoryGroup,
+
+  /**
+   * Uses the registered Proto state type name as its history group.
+   *
+   * @param stateTypeUrl Registered state type URL.
+   * @returns State-type-specific history group.
+   */
+  groupFor(stateTypeUrl: string): StorageGroup {
+    const separator = stateTypeUrl.indexOf("/");
+    if (separator <= 0 || separator === stateTypeUrl.length - 1)
+      throw new TypeError("Agent history requires a registered state type URL.");
+    return new StorageGroup(encodeURIComponent(stateTypeUrl));
+  },
 
   /**
    * Detaches an entry, stamps an absent Agent identity, and rejects a different identity.

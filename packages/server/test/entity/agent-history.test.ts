@@ -280,6 +280,8 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -527,6 +529,8 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -635,6 +639,8 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),

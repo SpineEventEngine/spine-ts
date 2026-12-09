@@ -374,6 +374,8 @@ async function seedPreparedRequest(
   });
   const history = AgentHistoryStorageFactories.create(factory, {
     context: { name: contextName, multitenant: false },
+    stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+    idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
     agent: (entityId: SupportReplyAgentId) =>
       create(AgentIdSchema, {
         stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),

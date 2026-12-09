@@ -13,6 +13,7 @@
  */
 
 import { clone, toBinary, type Message } from "@bufbuild/protobuf";
+import { TypeUrls } from "@spine-event-engine/core";
 import { EventSchema, type Event, type EventId } from "@spine-event-engine/proto";
 import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { EntityStateKey } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
@@ -157,7 +158,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
         this.backend,
         "entity",
         tenant,
-        "agent-history",
+        `agent-history:${TypeUrls.derive(this.input.stateSchema)}`,
         () => new Map<string, AgentHistoryIndex>(),
       ),
       queue: AgentHistoryMutationQueue.bind(this.backend, tenant),
@@ -233,11 +234,12 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       const history =
         input.historyEntries?.map((entry) => AgentHistoryRecords.capture(key, entry)) ?? [];
       this.validateAgentCommit(entityId, input.expectedVersion, entityCommit);
-      const agentKey = AgentAttributes.text(key);
+      const agentKey = this.input.id.key(entityId);
       const slot = await this.attributesSlot(key);
       return this.agentFamilies().queue.run(agentKey, () =>
         this.commitAgentLocked(
           entityId,
+          agentKey,
           slot,
           input.expectedVersion,
           expected,
@@ -274,6 +276,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   /**
    * Records final audit and preference replacements inside the Entity mutation.
    * @param entityId Captured Agent identifier.
+   * @param agentKey Configured instance key within the state type.
    * @param slot Bounded preference record slot.
    * @param expectedVersion Initial Entity Version.
    * @param expected Initial preference image.
@@ -284,6 +287,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    */
   private commitAgentLocked(
     entityId: unknown,
+    agentKey: string,
     slot: string,
     expectedVersion: number,
     expected: ActiveAgentRecord | undefined,
@@ -291,7 +295,6 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
     entityCommit: EntityCommitInput<unknown, Message> | undefined,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
-    const agentKey = AgentAttributes.text(AgentAttributes.id(this.input, entityId));
     const priorIndex = this.agentFamilies().history.get(agentKey);
     const index = priorIndex ?? new AgentHistoryIndex();
     const staged = index.withEntries(history);

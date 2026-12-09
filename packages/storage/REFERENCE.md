@@ -103,8 +103,10 @@ operation remains available to callers requiring the complete catalog.
 
 ## Agent live persistence and history
 
-Providers retain indexed Agent history separately from Entity state. The
-provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
+Providers retain indexed Agent history separately from Entity state. Memory
+partitions history by registered Agent state type and then by the configured
+instance ID text. Durable providers select a separate physical history family
+for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
 batch; reads use the same scoped indexes and finite cursors as individual
 appends. A complete System audit group is saved before its original Event is
 published. Its failure remains observable and does not create a replacement
