@@ -2114,6 +2114,7 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
         column_name,
         column_type,
         is_nullable,
+        extra: "",
       })),
       [],
     ]);
