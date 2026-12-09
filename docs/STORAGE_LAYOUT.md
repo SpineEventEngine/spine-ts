@@ -26,7 +26,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `spine.example_support_ticket_event`](#ticket-diagnostic-event-history-spineexample_support_ticket_event)
       - [Support domain Events: `spine.support_event`](#support-domain-events-spinesupport_event)
       - [Support System Events: `spine.support_system_event`](#support-system-events-spinesupport_system_event)
-      - [Agent audit: `spine.agent_history_agenthistoryentry`](#agent-audit-spineagent_history_agenthistoryentry)
+      - [Agent audit: `spine.support_reply_history`](#agent-audit-spinesupport_reply_history)
       - [Agent attributes: `spine.spine_agent_attributes_activeagentrecord`](#agent-attributes-spinespine_agent_attributes_activeagentrecord)
       - [Subscription registry: `spine.spine_client_subscriptionrecord`](#subscription-registry-spinespine_client_subscriptionrecord)
       - [Entity Inbox messages: `spine.spine_server_delivery_inboxmessage`](#entity-inbox-messages-spinespine_server_delivery_inboxmessage)
@@ -45,7 +45,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example_support_Ticket_Event`](#ticket-diagnostic-event-history-example_support_ticket_event)
       - [Support domain Events: `Support_Event`](#support-domain-events-support_event)
       - [Support System Events: `Support_System_Event`](#support-system-events-support_system_event)
-      - [Agent audit: `agent_history_AgentHistoryEntry`](#agent-audit-agent_history_agenthistoryentry)
+      - [Agent audit: `support_reply_history`](#agent-audit-support_reply_history)
       - [Agent attributes: `spine_agent_attributes_ActiveAgentRecord`](#agent-attributes-spine_agent_attributes_activeagentrecord)
       - [Subscription registry: `spine_client_SubscriptionRecord`](#subscription-registry-spine_client_subscriptionrecord)
       - [Entity Inbox messages: `spine_server_delivery_InboxMessage`](#entity-inbox-messages-spine_server_delivery_inboxmessage)
@@ -64,7 +64,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event)
-      - [Agent audit: `spine_agent_history`](#agent-audit-spine_agent_history)
+      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage)
@@ -87,7 +87,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `spine.example_support_ticket_event`](#ticket-diagnostic-event-history-spineexample_support_ticket_event-1)
       - [Support domain Events: `spine.support_event`](#support-domain-events-spinesupport_event-1)
       - [Support System Events: `spine.support_system_event`](#support-system-events-spinesupport_system_event-1)
-      - [Agent audit: `spine.agent_history_agenthistoryentry`](#agent-audit-spineagent_history_agenthistoryentry-1)
+      - [Agent audit: `spine.support_reply_history`](#agent-audit-spinesupport_reply_history-1)
       - [Agent attributes: `spine.spine_agent_attributes_activeagentrecord`](#agent-attributes-spinespine_agent_attributes_activeagentrecord-1)
       - [Subscription registry: `spine.spine_client_subscriptionrecord`](#subscription-registry-spinespine_client_subscriptionrecord-1)
       - [Entity Inbox messages: `spine.spine_server_delivery_inboxmessage`](#entity-inbox-messages-spinespine_server_delivery_inboxmessage-1)
@@ -106,7 +106,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example_support_Ticket_Event`](#ticket-diagnostic-event-history-example_support_ticket_event-1)
       - [Support domain Events: `Support_Event`](#support-domain-events-support_event-1)
       - [Support System Events: `Support_System_Event`](#support-system-events-support_system_event-1)
-      - [Agent audit: `agent_history_AgentHistoryEntry`](#agent-audit-agent_history_agenthistoryentry-1)
+      - [Agent audit: `support_reply_history`](#agent-audit-support_reply_history-1)
       - [Agent attributes: `spine_agent_attributes_ActiveAgentRecord`](#agent-attributes-spine_agent_attributes_activeagentrecord-1)
       - [Subscription registry: `spine_client_SubscriptionRecord`](#subscription-registry-spine_client_subscriptionrecord-1)
       - [Entity Inbox messages: `spine_server_delivery_InboxMessage`](#entity-inbox-messages-spine_server_delivery_inboxmessage-1)
@@ -125,7 +125,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event-1)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event-1)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event-1)
-      - [Agent audit: `spine_agent_history`](#agent-audit-spine_agent_history-1)
+      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant-1)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes-1)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord-1)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage-1)
@@ -567,38 +567,45 @@ const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `spine.agent_history_agenthistoryentry`
+##### Agent audit: `spine.support_reply_history`
 
 **Table location:** `support` database, `spine` schema.
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BYTEA NOT NULL          | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | TEXT                    | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | TEXT                    | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | TEXT                    | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | TEXT                    | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type          | Source                                                                              | Example                                             |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
+| `entry_key`       | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot. PostgreSQL indexes `order_key` with binary `C` collation.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `entry_key`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setTableName(
+  ReplyAssistantSchema,
   AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
+  "support_reply_history",
 );
 ```
 
@@ -1101,39 +1108,42 @@ const mysqlBuilder = MysqlStorageFactory.newBuilder();
 mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `agent_history_AgentHistoryEntry`
+##### Agent audit: `support_reply_history`
 
 **Table location:** `support` database.
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BLOB NOT NULL           | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | VARBINARY(64)           | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | VARBINARY(12)           | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | VARBINARY(64)           | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | VARBINARY(2944)         | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type                   | Source                                                                              | Example                                             |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
+| `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BLOB NOT NULL              | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `entry_key`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 
 const mysqlBuilder = MysqlStorageFactory.newBuilder();
-mysqlBuilder.setTableName(
-  AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
-);
+mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "support_reply_history");
 ```
 
 ##### Agent attributes: `spine_agent_attributes_ActiveAgentRecord`
@@ -1553,7 +1563,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history`
+##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
 
 **Kind location:** namespace `support`.
 
@@ -1834,20 +1844,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -1952,9 +1962,9 @@ indexes:
       - name: when_activation_expires
 ```
 
-The repository's [Agent index file](../packages/storage-datastore/index.yaml)
-contains only the three Agent entries. Copying that file alone does not cover
-this example's Ticket history, Inbox and subscription queries. The emulator can
+The [packaged index file](../packages/storage-datastore/index.yaml) supplies the
+Inbox indexes. Deploy the three history indexes above for each Agent state
+type’s actual kind, together with the application’s required query indexes. The emulator can
 help generate index definitions for exercised queries; it cannot prove coverage
 of queries that were never run.
 
@@ -2385,38 +2395,45 @@ const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `spine.agent_history_agenthistoryentry`
+##### Agent audit: `spine.support_reply_history`
 
 **Table locations:** one in `support_acme` and one in `support_globex`, both in the `spine` schema.
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BYTEA NOT NULL          | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | TEXT                    | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | TEXT                    | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | TEXT                    | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | TEXT                    | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type          | Source                                                                              | Example                                             |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
+| `entry_key`       | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot. PostgreSQL indexes `order_key` with binary `C` collation.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `entry_key`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setTableName(
+  ReplyAssistantSchema,
   AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
+  "support_reply_history",
 );
 ```
 
@@ -2937,39 +2954,42 @@ const mysqlBuilder = MysqlStorageFactory.newBuilder();
 mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `agent_history_AgentHistoryEntry`
+##### Agent audit: `support_reply_history`
 
 **Table locations:** one in `support_acme` and one in `support_globex`.
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BLOB NOT NULL           | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | VARBINARY(64)           | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | VARBINARY(12)           | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | VARBINARY(64)           | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | VARBINARY(2944)         | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type                   | Source                                                                              | Example                                             |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
+| `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BLOB NOT NULL              | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `entry_key`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 
 const mysqlBuilder = MysqlStorageFactory.newBuilder();
-mysqlBuilder.setTableName(
-  AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
-);
+mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "support_reply_history");
 ```
 
 ##### Agent attributes: `spine_agent_attributes_ActiveAgentRecord`
@@ -3465,7 +3485,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history`
+##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
 
 **Kind locations:** one in namespace `Vacme` and one in namespace `Vglobex`.
 
@@ -3754,20 +3774,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -3872,9 +3892,9 @@ indexes:
       - name: when_activation_expires
 ```
 
-The repository's [Agent index file](../packages/storage-datastore/index.yaml)
-contains only the three Agent entries. Copying that file alone does not cover
-this example's Ticket history, Inbox and subscription queries. The emulator can
+The [packaged index file](../packages/storage-datastore/index.yaml) supplies the
+Inbox indexes. Deploy the three history indexes above for each Agent state
+type’s actual kind, together with the application’s required query indexes. The emulator can
 help generate index definitions for exercised queries; it cannot prove coverage
 of queries that were never run.
 
@@ -4892,11 +4912,11 @@ rejection, and application code may explicitly save an abandonment entry.
 
 These entries go into the Agent audit records:
 
-| Provider      | Table or kind                           |
-| ------------- | --------------------------------------- |
-| PostgreSQL    | `spine.agent_history_agenthistoryentry` |
-| MySQL/MariaDB | `agent_history_AgentHistoryEntry`       |
-| Datastore     | `spine_agent_history`                   |
+| Provider      | Table or kind                                                              |
+| ------------- | -------------------------------------------------------------------------- |
+| PostgreSQL    | `spine.support_reply_history`                                              |
+| MySQL/MariaDB | `support_reply_history`                                                    |
+| Datastore     | `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant` |
 
 Each row's `bytes` contains one complete AgentHistoryEntry. The framework fills its `agent` field from the typed repository ID before storage. Prepared and attempted
 Command envelopes retain their IDs, actor metadata, causation, and typed payloads.
@@ -4909,8 +4929,7 @@ column or table of token counts in this layout.
 
 The separate query fields help find the right entries. For example, reading
 conversation `conversation-5` for Agent `assistant-7` uses the Agent scope and
-conversation fields to select records, then uses the ordering field to page
-through them. Once selected, each record is decoded from `bytes`.
+conversation fields to select records, then pages through them in full timestamp, kind, and record-ID order. Once selected, each record is decoded from `bytes`.
 
 The audit can contain more than a plain text conversation:
 
@@ -4973,13 +4992,17 @@ tenant destination.
 
 ### How Agent record keys are calculated
 
-Each history entry stores its complete typed AgentId. The provider encodes the
-AgentId as a versioned tuple of state type URL, packed identifier type URL, and
-packed identifier bytes. It combines that tuple with the history category and
-record ID for the immutable slot, then hashes the slot for the physical ID.
-`scope_digest` hashes only the complete typed AgentId tuple, so all entries for
-one Agent share an indexed scope. `conversation_digest` hashes the raw
-conversation ID. Reads verify the complete decoded AgentId after selecting rows.
+In SQL, the state type selects the table. The repository converts the Agent
+instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
+`entry_key` by hashing the four-byte big-endian byte length of that ID, the ID
+bytes, the two-byte big-endian entry kind and the original UTF-8 record ID.
+For example, the same model call ID on two different tickets yields distinct
+entry keys. An identical append on the same ticket addresses the same row.
+
+Datastore selects a separate kind from the registered state type URL. It
+derives the row key from the typed Agent identity, kind and record ID.
+`scope_digest` narrows a read to the Agent and `conversation_digest` narrows
+a conversation lookup. The full values remain in the stored record.
 
 Agent attributes identify the Agent with its state type URL and complete
 packed typed Entity ID. The physical slot hashes a versioned tuple of that type

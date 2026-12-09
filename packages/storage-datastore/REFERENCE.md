@@ -176,7 +176,7 @@ truncate behavior. Timestamp comparisons include seconds and nanoseconds.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
-Each registered Agent state type uses its own history kind in the selected tenant
+Each registered Agent state type uses a separate history kind in the selected tenant
 namespace. Ordinary kinds start with `spine_agent_history_` and contain the
 registered state type URL encoded with `encodeURIComponent`, so the Proto state
 type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
@@ -196,7 +196,7 @@ remain in the payload, so their original strings are not indexed. Reads use
 native pages and sum serialized entry bytes. A fetched chunk can exceed the
 returned byte budget.
 
-The same `index.yaml` declares four Inbox composite indexes for shard equality,
+The packaged `index.yaml` declares four Inbox composite indexes for shard equality,
 optional status equality, and ascending or descending order by receive
 seconds, nanoseconds, inbox version and inbox UUID. The descending indexes include an ascending key tie
 breaker to match the adapter's provider query. If the application maps Inbox

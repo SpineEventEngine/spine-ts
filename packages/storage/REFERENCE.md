@@ -46,13 +46,12 @@ The provider entry point also exports `AgentHistoryStorage`,
 open a handle fails if the supplied factory has not registered the capability.
 Agent repository registration requires this capability. Opening the actual
 tenant handle also checks the selected provider before accepting Agent work.
-Agent history's append-only entries
-retain the original conversation record or Event envelope,
-ID, and occurrence time. The full, conversation, System, and domain views use
-separate indexes. Conversation reads require a `ConversationId`. The complete
-order is occurrence seconds and nanoseconds descending, then conversation,
-System, domain, then unsigned UTF-8 record ID ascending. `AgentHistoryKeys`
-derives a sortable index value from that order; it is not a record identity.
+An Agent history entry stores the original conversation exchange, Event or
+model audit record with its typed Agent identity and full timestamp. All views
+order newer seconds and nanoseconds first. At equal timestamps, the order is
+conversation, System Event, domain Event, model request, submission attempt,
+handled outcome and abandonment, followed by unsigned UTF-8 record ID.
+Conversation reads require a `ConversationId`.
 
 Provider reads require a positive count and accept an optional complete
 ordering-key boundary and positive byte limit. Omitting the byte limit adds no
@@ -65,12 +64,15 @@ is rejected. `AgentHistoryConformance` runs reusable view, order, paging,
 scope, and retention checks for adapter implementations. The memory provider
 retains entries across handles sharing a backend during the process lifetime;
 it does not provide restart durability.
-The PostgreSQL, MySQL, and Datastore providers store complete entries in one
-tenant-scoped `agent_history` record family with native full, category, and
-conversation ordering indexes. Each derives a bounded physical record ID from
-the full state type, Agent key, category, and original record ID, then checks
-immutable payload equality on repeated appends. Their provider references
-specify physical index and payload constraints.
+PostgreSQL and MySQL/MariaDB use one history table per registered Agent state
+type within the tenant. A SQL row stores the full `agent_id`, numeric
+`entry_kind`, original `record_id`, optional `conversation_id`, timestamp
+parts `when_seconds` and `when_nanos`, and the serialized Proto in `bytes`.
+The ordinary `entry_key` column contains 32 bytes of SHA-256 computed by the
+adapter from the instance ID, entry kind and record ID. A repeated append
+with the same key checks the original immutable entry. Datastore stores
+entries in a per-type kind. Its provider reference describes the composite
+indexes to deploy for each kind.
 
 ## Tenant catalog paging
 
