@@ -12,7 +12,11 @@
  * the License.
  */
 
-import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
+import {
+  AgentHistoryKeys,
+  AgentHistoryRecords,
+  AgentHistorySql,
+} from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import {
@@ -22,6 +26,36 @@ import {
 } from "../src/mysql/agent-history.js";
 
 describe("MySQL Agent history native boundary", () => {
+  it.each(["agentId", "recordId", "conversationId", "bytes"] as const)(
+    "rejects an oversized %s before an immutable insert",
+    async (field) => {
+      const agent = scope.agent("ticket-a");
+      const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(1n), true));
+      const original = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+      const row = { ...original, [field]: new Uint8Array(65_536) };
+      const query = vi.fn();
+      await expect(MysqlAgentHistorySql.append({ query } as never, "history", row)).rejects.toThrow(
+        /65535|BLOB|capacity/i,
+      );
+      expect(query).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["agentId", "recordId", "conversationId", "bytes"] as const)(
+    "accepts a %s at the native BLOB capacity",
+    async (field) => {
+      const agent = scope.agent("ticket-a");
+      const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(1n), true));
+      const original = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+      const row = { ...original, [field]: new Uint8Array(65_535) };
+      const query = vi.fn(() => Promise.resolve([{}, []]));
+      await expect(
+        MysqlAgentHistorySql.append({ query } as never, "history", row),
+      ).resolves.toBeUndefined();
+      expect(query).toHaveBeenCalledOnce();
+    },
+  );
+
   it("rejects a generated entry key in an existing table", async () => {
     const names = [
       "agent_id",

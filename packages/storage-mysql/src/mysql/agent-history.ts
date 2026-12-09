@@ -63,6 +63,11 @@ export const AgentHistoryIndexes = [
 ] as const;
 
 /**
+ * Maximum byte length of a native MySQL BLOB column.
+ */
+const AgentHistoryBlobBytes = 65_535;
+
+/**
  * Operates on one Agent state type's native immutable history table.
  *
  * @typeParam Id - Typed identifier of this Agent state.
@@ -71,7 +76,9 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   /**
    * Declares the native BLOB payload capacity.
    */
-  readonly capacity: AgentHistoryCapacity = Object.freeze({ historyRecordBytes: 65_535 });
+  readonly capacity: AgentHistoryCapacity = Object.freeze({
+    historyRecordBytes: AgentHistoryBlobBytes,
+  });
 
   #open = true;
 
@@ -504,6 +511,9 @@ export const MysqlAgentHistorySql = {
     table: string,
     row: ReturnType<typeof AgentHistorySql.row>,
   ): Promise<void> {
+    for (const value of [row.agentId, row.recordId, row.conversationId, row.bytes])
+      if (value !== null && value.byteLength > AgentHistoryBlobBytes)
+        throw new Error("MySQL Agent history BLOB exceeds 65535 bytes.");
     const values = [
       Buffer.from(row.agentId),
       row.entryKind,

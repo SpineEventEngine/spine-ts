@@ -305,21 +305,18 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   #closing: Promise<void> | undefined;
 
   /**
-   * Reuses completed native Agent history schema preparation.
-   */
-  #historyReady: Promise<void> | undefined;
-
-  /**
    * Creates a PostgreSQL Entity commit handle for one Entity storage boundary.
    *
    * @param entity Defines the captured Entity source, state, and tenant scope.
    * @param open Opens current and optional history record-family handles.
    * @param onClose Removes this handle from the factory's live-handle set.
+   * @param prepareHistory Uses factory readiness for the per-type Agent table.
    */
   constructor(
     private readonly entity: EntityStorageInput<I, S>,
     private readonly open: OpenRecords,
     private readonly onClose: () => void,
+    private readonly prepareHistory: () => Promise<void>,
   ) {}
 
   /**
@@ -418,7 +415,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       await records.prepare();
       const historyStorage = records.history;
       if (historyStorage === undefined) throw new Error("Agent history storage is unavailable.");
-      await this.prepareAgentHistory(historyStorage);
+      await this.prepareHistory();
       await this.commitAgentPrepared(
         records,
         id,
@@ -429,26 +426,6 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
         history,
       );
     });
-  }
-
-  /**
-   * Prepares the retained per-type Agent history table once.
-   *
-   * @param storage Retained history connection handle.
-   * @returns Completion after native history preparation.
-   */
-  private prepareAgentHistory(
-    storage: PostgresRecordStorage<string, AgentHistoryEntry>,
-  ): Promise<void> {
-    return (this.#historyReady ??= (async () => {
-      const executor = storage.historyExecutor();
-      await executor.using((client) =>
-        PostgresAgentHistorySql.prepare(client, executor.table(), "create"),
-      );
-    })().catch((error: unknown) => {
-      this.#historyReady = undefined;
-      throw error;
-    }));
   }
 
   /**

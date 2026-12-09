@@ -1083,10 +1083,27 @@ export class PostgresStorageFactory extends StorageFactory {
         ),
       () =>
         this.#commits.delete(registration.handle as PostgresEntityCommitStorage<unknown, Message>),
+      () => this.prepareAgentCommitAudit(input),
     );
     registration.handle = handle;
     if (!admitted) this.#commits.add(handle as PostgresEntityCommitStorage<unknown, Message>);
     return handle;
+  }
+
+  /**
+   * Prepares one atomic Agent audit through the factory's shared readiness cache.
+   *
+   * @typeParam I Typed Agent identifier.
+   * @typeParam S Generated Agent state.
+   * @param input Agent state type and tenant scope.
+   * @returns Completion after native history preparation.
+   */
+  private prepareAgentCommitAudit<I, S extends Message>(
+    input: import("@spine-event-engine/storage/provider").EntityStorageInput<I, S>,
+  ): Promise<void> {
+    const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+    const group = AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema));
+    return this.prepareAudit(input.context, spec, group, "create");
   }
 
   /**

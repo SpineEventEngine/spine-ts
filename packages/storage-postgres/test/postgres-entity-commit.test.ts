@@ -30,6 +30,7 @@ import {
   AgentAttributes,
   AgentHistoryRecords,
   EntityCommitStorageFactories,
+  StoragePreparations,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -259,9 +260,12 @@ describe("PostgreSQL Entity commit", () => {
       ],
     };
     try {
+      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
+      expect(historyPrepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check"]);
       const failure = new Error("final transaction failed");
       driver.failCommit(failure);
       await expect(commits.commitAgent(input)).rejects.toBe(failure);
+      expect(historyPrepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check"]);
       expect(driver.durableWrites()).toBe(0);
       await commits.commitAgent(input);
       expect(driver.durableWrites()).toBe(2);

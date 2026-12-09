@@ -1049,6 +1049,8 @@ export class MysqlStorageFactory extends StorageFactory {
           boundary,
           false,
         ),
+      () =>
+        this.prepareNativeAgentHistory(input.context, TypeUrls.derive(input.stateSchema), "create"),
       new MysqlAgentTransaction(this.connections(boundary)),
       () => this.#commits.delete(handle as MysqlEntityCommitStorage<unknown, Message>),
     );
@@ -1897,8 +1899,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   /**
    * Reuses completed native history table preparation.
    */
-  #historyReady: Promise<void> | undefined;
-
   #attributes: MysqlRecordStorage<string, ActiveAgentRecord> | undefined;
 
   #idleOutcome: { error?: Error } | undefined;
@@ -1918,6 +1918,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    * @param openEvents Opens delivery Event storage.
    * @param openHistory Opens the retained Agent audit family.
    * @param openAttributes Opens the inert Agent attributes family.
+   * @param prepareHistory Uses factory readiness for the per-type Agent table.
    * @param coordinator Coordinates one native InnoDB transaction.
    * @param onClose Removes the handle from factory tracking.
    */
@@ -1930,6 +1931,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     >,
     private readonly openHistory: () => MysqlRecordStorage<string, AgentHistoryEntry>,
     private readonly openAttributes: () => MysqlRecordStorage<string, ActiveAgentRecord>,
+    private readonly prepareHistory: () => Promise<void>,
     private readonly coordinator: MysqlAgentTransaction,
     private readonly onClose: () => void,
   ) {}
@@ -2024,7 +2026,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       const [storage, audit, attributes, events] = this.agentRecords(mutation as never);
       await this.settleAgentPreparations([
         storage.prepare(),
-        this.prepareAgentHistory(audit),
+        this.prepareHistory(),
         attributes.prepare(),
         events?.prepare(),
       ]);
@@ -2041,23 +2043,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
         history,
       );
     });
-  }
-
-  /**
-   * Prepares the retained per-type Agent history table once.
-   *
-   * @param audit Retained history connection handle.
-   * @returns Completion after native history preparation.
-   */
-  private prepareAgentHistory(audit: MysqlRecordStorage<string, AgentHistoryEntry>): Promise<void> {
-    return (this.#historyReady ??= audit
-      .historyUsing((connection) =>
-        MysqlAgentHistorySql.prepare(connection, audit.tableName, "create"),
-      )
-      .catch((error: unknown) => {
-        this.#historyReady = undefined;
-        throw error;
-      }));
   }
 
   /**

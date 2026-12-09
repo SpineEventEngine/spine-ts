@@ -550,7 +550,13 @@ describe("MysqlStorageFactory builder contract", () => {
       historyEntries: [conversation("stale", "support", create(TimestampSchema, { seconds: 1n }))],
     };
     try {
+      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
       await expect(commits.commitAgent(input)).rejects.toThrow("Version");
+      expect(
+        query.mock.calls.filter(([sql]) =>
+          /^(CREATE TABLE|CREATE INDEX).*agent_history_/u.test(sql),
+        ),
+      ).toHaveLength(0);
       expect(execute.mock.calls.some(([sql]) => sql.startsWith("INSERT"))).toBe(true);
       expect(rollback).toHaveBeenCalledTimes(1);
       expect(rows.size).toBe(0);
