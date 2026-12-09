@@ -7564,7 +7564,8 @@ when the transport accepts the message. Closing its channels joins accepted work
 
 A client or handler that omits an Entity query result limit requests all
 matching states visible to it. An explicit positive limit selects an ordered
-prefix. The native read uses the provider's predicates and ordering with a
-null candidate budget so that a storage default cannot silently bound a report.
+prefix. The durable adapter sends the predicates, ordering, and optional result limit
+to the database. The result count on an unlimited report follows from its
+matching rows.
 Applications choose their page sizes. The user approved this change in the
 [Entity query result limit task](tasks/entity-query-result-limit/TASK.md).

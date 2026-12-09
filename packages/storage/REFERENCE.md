@@ -140,8 +140,8 @@ or automatic preparation of indexed specifications requires a provider that
 attests physical index checks. A handle with `prepareOnAccess: false` skips
 that preparation path; provider-local declaration validation still applies.
 `ColumnTypes.fixedBytes(width)` declares an exact-width byte column, validated
-on stored and queried values. The common query evaluator compares its bytes
-in unsigned order.
+on stored and queried values. In-memory storage compares these bytes in
+unsigned order. Durable adapters send the comparison to the database.
 For generated application records, Proto `(column)` declarations determine the
 materialized fields. A field without that declaration remains only in the
 authoritative serialized record; providers do not infer columns from every

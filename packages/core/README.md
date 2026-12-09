@@ -182,8 +182,31 @@ expand `Any` values without manual registry setup.
 ## Query Projection state
 
 Normal `spine-proto generate` emits a `_query.ts` companion for eligible Aggregate, Projection,
-and Process Manager states. For example, Todo can import its generated `TaskListQuery` and build
-a context-free query:
+and Process Manager states. Todo's task-list projection declares the field a report can order by.
+
+```proto
+// Shows the tasks in a list and how many are still open.
+message TaskList {
+  option (entity).kind = PROJECTION;
+
+  reserved 1;
+
+  // Identifies this task list.
+  TaskListId id = 4 [
+    (required) = true,
+    (set_once) = true
+  ];
+
+  // The tasks in this list.
+  repeated Task tasks = 2 [(validate) = true];
+
+  // Counts tasks that are not completed.
+  int32 open_task_count = 3 [(column) = true];
+}
+```
+
+The model generator exports the `openTaskCount` column from this declaration.
+The report can name the column and choose its direction in TypeScript.
 
 <!-- docs-snippet-path: examples/todo/src/index.ts -->
 
