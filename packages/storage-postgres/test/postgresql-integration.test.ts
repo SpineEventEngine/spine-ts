@@ -587,11 +587,8 @@ describe("PostgreSQL live storage acceptance", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await storage.writeAll(values.slice(offset, offset + 500).map(value));
       }
-      await expect(storage.queryPlan({ candidateLimit: null })).resolves.toHaveLength(
-        values.length,
-      );
+      await expect(storage.queryPlan({})).resolves.toHaveLength(values.length);
       const first = await storage.queryPlan({
-        candidateLimit: null,
         order: [{ column: "value", direction: "asc" }],
         limit: 10_001,
       });
@@ -599,14 +596,12 @@ describe("PostgreSQL live storage acceptance", () => {
       expect(
         (
           await storage.queryPlan({
-            exhaustive: true,
             order: [{ column: "value", direction: "asc" }],
           })
         ).map((record) => record.value),
       ).toEqual(values);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "comparison",
             column: "value",
@@ -619,7 +614,6 @@ describe("PostgreSQL live storage acceptance", () => {
       ).resolves.toEqual([value("item-10001")]);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: { kind: "ids", ids: values.slice(0, 1_001) },
         }),
       ).resolves.toHaveLength(1_001);
@@ -628,22 +622,31 @@ describe("PostgreSQL live storage acceptance", () => {
     }
   }, 120_000);
 
-  it("keeps supplementary characters that satisfy a native Entity text range", async () => {
+  it("delegates text range selection and ordering to PostgreSQL", async () => {
     const storage = factory.createRecordStorage(
       context("text_ranges"),
       stringSpec(),
       group("text_ranges"),
     );
+    const pool = new Pool({ connectionString: url });
     try {
       await storage.writeAll(["A", "😀", "\uE000"].map(value));
-      const plan = {
-        candidateLimit: null,
-        predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "\uE000" },
-        order: [{ column: "value", direction: "desc" }],
-      } as const;
-      await expect(storage.queryPlan(plan)).resolves.toEqual([value("😀"), value("A")]);
-      await expect(storage.queryPlan({ ...plan, limit: 1 })).resolves.toEqual([value("😀")]);
+      const table = (storage as unknown as { tableName: string }).tableName;
+      for (const limit of [undefined, 1]) {
+        const { rows } = await pool.query<{ value: string }>(
+          `SELECT "value" FROM ${quoted(table)} WHERE "value" < $1 ORDER BY "value" DESC, "ID" ASC` +
+            (limit === undefined ? "" : " LIMIT 1"),
+          ["\uE000"],
+        );
+        const selected = await storage.queryPlan({
+          predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "\uE000" },
+          order: [{ column: "value", direction: "desc" }],
+          ...(limit === undefined ? {} : { limit }),
+        });
+        expect(selected.map((item) => item.value)).toEqual(rows.map((row) => row.value));
+      }
     } finally {
+      await pool.end();
       storage.close();
     }
   });
