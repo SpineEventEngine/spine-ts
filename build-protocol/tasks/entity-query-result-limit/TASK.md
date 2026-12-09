@@ -19,7 +19,7 @@ message size and available memory.
 
 ## Human-imposed requirements ledger
 
-The following decisions describe the required correction to the branch.
+The following decisions govern the Entity query implementation.
 This high-risk milestone changes the public ordering API, Entity query
 selection and immutable Agent history persistence.
 
@@ -69,7 +69,7 @@ selection and immutable Agent history persistence.
   generated query companion.
   Buf supplies `TaskListSchema.field.openTaskCount`. The Spine generator already
   uses that descriptor to construct `TaskListQueryColumns.openTaskCount`.
-  The approved export reuses that collection. Core will expose
+  The approved export reuses that collection. Core exposes
   `Ordering.ascending` and `Ordering.descending` as constants for the existing
   Protobuf enum values. For example, a report can call
   `orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending).limit(10_000)`.
@@ -101,10 +101,11 @@ entry kind, occurrence ID). For example, two Agent types
 can each record request `call-7` for the same ticket. In a single type, two
 tickets can also use `call-7`. A changed retry of the same ticket, kind and
 occurrence still conflicts. The state type and ID Proto type are available
-from registration. For the test ID `SupportReplyAgentId{ticket_number: "T-proof"}`,
-the existing ID-to-text function produces `{"ticketNumber":"T-proof"}`.
-The SQL history lookup uses the 26 UTF-8 bytes of that text. Applications
-with a custom ID-to-text function use their configured conversion.
+from registration. For `SupportReplyAgentId{ticket_number: "T-proof"}`, the storage prototype
+configured a function that produces `{"ticketNumber":"T-proof"}` and used
+the 26 UTF-8 bytes of that text. The server registration tests use a different
+conversion, base64 of the serialized typed Protobuf Any. In both cases the
+repository must supply the same conversion to writers and readers.
 The maintainer questioned repeating type URLs in physical lookup columns.
 The full serialized `AgentHistoryEntry` in `bytes` was always required.
 
@@ -146,9 +147,10 @@ and the conversation. The reported index item size was 4,112 bytes, with a
 2,704-byte maximum on the tested instance.
 
 The main agent recommends retaining the seven complete application fields and
-allowing a compact unique index for the immutable tuple. A database prototype
-kept both original identifiers, accepted the wide values on both engines and
-rejected a second insertion of the same tuple. Full identity and original
+allowing a compact unique index for the immutable tuple. A uniqueness prototype on PostgreSQL, MySQL and MariaDB
+kept the original identifiers, accepted the wide values and rejected a second
+insertion of the same tuple. PostgreSQL indexed a SHA-256 expression. The
+MySQL-family engines used a generated 32-byte column with a unique index. Full identity and original
 payload must be checked on retry. Ordering still uses the original occurrence
 bytes. This changes the approved physical primary key and requires the
 maintainer's decision. No migration or narrower input limit is proposed.
@@ -162,6 +164,27 @@ native query contract: an ordinary Process Manager query selects active states,
 and an unbounded Datastore record query sends no provider row limit. The
 factory's custom-provider scan argument remains available; the built-in
 Datastore adapter does not apply it to native reads.
+
+## Implementation status
+
+Entity queries execute in native durable storage. The evaluator is private to
+memory. The generated ordering columns, JVM lifecycle default, Stand query
+pass-through, and Fieldnotes exclusive timestamp cursor are in use.
+
+Memory and Datastore partition Agent history by registered state type for
+preparation, appends, atomic commits and reads. Each instance uses the
+repository's ID conversion in memory. Datastore retains the complete Proto,
+indexes bounded selectors, and checks their full identities when reading.
+Two types using the same ticket ID can retain independent histories. Deploy
+the three ordered history indexes for each registered Datastore kind, as
+described in the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
+The SQL adapters still use the existing shared layout pending the physical
+key decision above. No migration is part of this work.
+
+The combined affected-suite run passed 2,337 tests. Separate live runs passed
+61 provider cases and 12 atomic Agent commit cases. Build, tooling typecheck,
+documentation, and TSDoc checks passed. The two requested final review rounds
+and release verification follow completion of the SQL implementation.
 
 ## Agent history page size
 
