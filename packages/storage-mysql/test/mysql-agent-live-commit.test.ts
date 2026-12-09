@@ -59,6 +59,9 @@ describe("MySQL Agent preparation without a database", () => {
     const release = Promise.withResolvers<undefined>();
     const started = Promise.withResolvers<undefined>();
     let calls = 0;
+    const nativeHistory = vi
+      .spyOn(MysqlRecordStorage.prototype, "historyUsing")
+      .mockResolvedValue(undefined);
     const prepare = vi.spyOn(MysqlRecordStorage.prototype, "prepare").mockImplementation(() => {
       calls += 1;
       if (calls === 1) return Promise.reject(new Error("first preparation failed"));
@@ -89,6 +92,7 @@ describe("MySQL Agent preparation without a database", () => {
     } finally {
       release.resolve(undefined);
       prepare.mockRestore();
+      nativeHistory.mockRestore();
       await commits.close();
       await factory.close();
     }

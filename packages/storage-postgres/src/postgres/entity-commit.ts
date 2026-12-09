@@ -24,6 +24,7 @@ import { type RecordSpec, type StorageGroup } from "@spine-event-engine/storage"
 import {
   TenantBoundary,
   AgentHistoryRecords,
+  AgentHistorySql,
   AgentAttributes,
   type ActiveAgentRecord,
   EntityCommitSnapshots,
@@ -37,7 +38,8 @@ import {
   type EntityCommitStorage,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { AgentHistoryHash } from "./agent-history.js";
+import { AgentHistoryHash, PostgresAgentHistorySql } from "./agent-history.js";
+import { TypeUrls } from "@spine-event-engine/core";
 import { PostgresStorageErrors, PostgresStorageOperationError } from "./errors.js";
 import { PostgresRecordStorage } from "./record-storage.js";
 import type { PoolClient } from "pg";
@@ -85,7 +87,10 @@ class PostgresCommitRecords<I, S extends Message> {
    * @param open Opens one record family.
    * @param entity The Entity persistence contract.
    */
-  constructor(entity: EntityStorageInput<I, S>, open: OpenRecords) {
+  constructor(
+    private readonly entity: EntityStorageInput<I, S>,
+    open: OpenRecords,
+  ) {
     this.current = open(entity.recordSpec);
     this.#handles = [this.current as never];
   }
@@ -131,7 +136,7 @@ class PostgresCommitRecords<I, S extends Message> {
         this.history ??
         open(
           AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-          AgentHistoryRecords.group,
+          AgentHistoryRecords.groupFor(TypeUrls.derive(this.entity.stateSchema)),
         );
       if (this.history === undefined) acquired.push(history as never);
       const attributes =
@@ -300,6 +305,11 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   #closing: Promise<void> | undefined;
 
   /**
+   * Reuses completed native Agent history schema preparation.
+   */
+  #historyReady: Promise<void> | undefined;
+
+  /**
    * Creates a PostgreSQL Entity commit handle for one Entity storage boundary.
    *
    * @param entity Defines the captured Entity source, state, and tenant scope.
@@ -406,6 +416,17 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       const records = this.agentRecords();
       if (mutation !== undefined) records.ensure(mutation as never, this.open);
       await records.prepare();
+      const historyStorage = records.history;
+      if (historyStorage === undefined) throw new Error("Agent history storage is unavailable.");
+      await (this.#historyReady ??= (async () => {
+        const executor = historyStorage.historyExecutor();
+        await executor.using((client) =>
+          PostgresAgentHistorySql.prepare(client, executor.table(), "create"),
+        );
+      })().catch((error: unknown) => {
+        this.#historyReady = undefined;
+        throw error;
+      }));
       await this.commitAgentPrepared(
         records,
         id,
@@ -507,7 +528,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
         if ((current?.version?.number ?? 0) !== version)
           throw new Error("Agent initial Entity Version is no longer current.");
       } else await records.applyConditional(client, mutation as never, version);
-      await this.appendAgentHistory(client, historyStorage, history);
+      await this.appendAgentHistory(client, historyStorage, this.entity.id.key(id), key, history);
       await attributes.write(client, next);
     });
   }
@@ -516,16 +537,25 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
    * Adds final Agent audit through the admitted transaction client.
    * @param client Active native transaction.
    * @param storage Retained Agent history family.
+   * @param idText Repository-configured Agent identifier text.
+   * @param agent Complete typed Agent identity.
    * @param history Final audit entries.
    * @returns Completion after final audit rows are appended.
    */
   private async appendAgentHistory(
     client: PoolClient,
     storage: PostgresRecordStorage<string, AgentHistoryEntry>,
+    idText: string,
+    agent: import("@spine-event-engine/proto/agent").AgentId,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
     const executor = storage.historyExecutor();
-    for (const entry of history) await executor.appendImmutable(client, entry);
+    for (const entry of history)
+      await PostgresAgentHistorySql.append(
+        client,
+        executor.table(),
+        AgentHistorySql.row(idText, agent, entry),
+      );
   }
 
   /**

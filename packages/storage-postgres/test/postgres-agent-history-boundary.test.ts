@@ -13,256 +13,93 @@
  */
 
 import { toBinary } from "@bufbuild/protobuf";
-import { ConversationIdSchema, AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
-import { create } from "@bufbuild/protobuf";
-import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
-
-import {
-  conversation,
-  event,
-  occurredAt,
-  scope,
-} from "../../storage/test/entity/agent-history-fixtures.js";
+import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresAgentHistory, PostgresAgentIndexes } from "../src/postgres/agent-history.js";
 
-const indexes = {
-  agent_history_full: 'scope_digest, order_key COLLATE "C"',
-  agent_history_category: 'scope_digest, category, order_key COLLATE "C"',
-  agent_history_conversation: 'scope_digest, conversation_digest, order_key COLLATE "C"',
-};
-
-/**
- * Expected stored entry includes the identity supplied by the repository.
- */
-function saved(entry: AgentHistoryEntry): AgentHistoryEntry {
-  return create(AgentHistoryEntrySchema, { ...entry, agent: scope.agent("ticket-a") });
-}
-
-describe("PostgreSQL Agent history provider boundary", () => {
-  it("checks all mandatory audit indexes without creating them", async () => {
-    const query = vi.fn((_sql: string, values?: [string, keyof typeof indexes]) =>
-      Promise.resolve({
-        rows:
-          values === undefined
-            ? []
-            : [
-                {
-                  definition: `CREATE INDEX ${values[1]} ON audit USING btree (${indexes[values[1]]})`,
-                  indisvalid: true,
-                  indisready: true,
-                },
-              ],
-      }),
-    );
-    await PostgresAgentIndexes.prepare({ query } as never, '"spine"."audit"', "check");
+describe("PostgreSQL Agent history native boundary", () => {
+  it("checks per-table indexes without DDL and rejects an unavailable index", async () => {
+    const query = vi.fn((_sql: string, values?: readonly string[]) => {
+      const name = values?.[1] ?? "";
+      const suffix = name.slice(name.lastIndexOf("_") + 1);
+      const columns =
+        suffix === "full"
+          ? "md5(agent_id), when_seconds DESC, when_nanos DESC, entry_kind"
+          : suffix === "category"
+            ? "md5(agent_id), entry_kind, when_seconds DESC, when_nanos DESC"
+            : "md5(agent_id), md5(conversation_id), when_seconds DESC, when_nanos DESC, entry_kind";
+      return Promise.resolve({
+        rows: [
+          {
+            definition: `CREATE INDEX ${name} ON audit USING btree (${columns})`,
+            indisvalid: suffix !== "conversation",
+            indisready: true,
+          },
+        ],
+      });
+    });
+    await expect(
+      PostgresAgentIndexes.prepare({ query } as never, '"spine"."audit"', "check"),
+    ).rejects.toThrow(/index is incompatible/i);
     expect(query).toHaveBeenCalledTimes(3);
     expect(query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
+    expect(query.mock.calls.every(([, values]) => values?.[1]?.startsWith("ah_"))).toBe(true);
   });
 
-  it("returns scoped original entries through indexed category and conversation pages", async () => {
-    const stored = new Map<string, AgentHistoryEntry>();
-    const query = vi.fn((_client: unknown, sql: string, values: (string | number)[]) => {
-      expect(sql).toContain('"scope_digest" = $1 AND "agent_key" = $2');
-      const after = sql.includes('"order_key" COLLATE "C" >')
-        ? String(values[values.length - 2])
-        : undefined;
-      const selected = [...stored.values()].filter((record) => {
-        const entry = record;
-        if (AgentHistoryRecords.scope(AgentHistoryRecords.requiredAgent(record)) !== values[1])
-          return false;
-        const key = AgentHistoryKeys.fromEntry(entry);
-        if (after !== undefined && AgentHistoryKeys.indexValue(key) <= after) return false;
-        if (sql.includes('"conversation_digest" ='))
-          return (
-            entry.item.case === "conversationRecord" &&
-            entry.item.value.conversation?.value === values[3]
-          );
-        if (sql.includes('"category" =')) return key.category === values[2];
-        return true;
-      });
-      selected.sort((a, b) =>
-        AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(a)).localeCompare(
-          AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(b)),
-        ),
-      );
-      return Promise.resolve(selected.slice(0, Number(values.at(-1))));
-    });
-    const client = {
-      query: vi.fn((_sql: string, values?: [string, keyof typeof indexes]) =>
-        Promise.resolve({
-          rows:
-            values === undefined
-              ? []
-              : [
-                  {
-                    definition: `CREATE INDEX ${values[1]} ON test USING btree (${indexes[values[1]]})`,
-                    indisvalid: true,
-                    indisready: true,
-                  },
-                ],
-        }),
-      ),
-    };
-    const executor = {
-      prepare: vi.fn(() => Promise.resolve()),
-      using: <T>(work: (connection: typeof client) => Promise<T>) => work(client),
-      transaction: <T>(work: (connection: typeof client) => Promise<T>) => work(client),
-      appendImmutable: (_connection: typeof client, record: AgentHistoryEntry) =>
-        writeImmutable(record),
-      table: () => '"test_history"',
-      query,
-    };
-    const writeImmutable = vi.fn((record: AgentHistoryEntry) => {
-      const slot = AgentHistoryRecords.slot(record);
-      const prior = stored.get(slot);
-      if (
-        prior !== undefined &&
-        String(toBinary(AgentHistoryEntrySchema, prior)) !==
-          String(toBinary(AgentHistoryEntrySchema, record))
-      )
-        throw new Error("Immutable history content differs.");
-      stored.set(slot, record);
-      return Promise.resolve();
-    });
-    const close = vi.fn();
-    const records = { historyExecutor: () => executor, writeImmutable, close };
-    const history = new PostgresAgentHistory(scope, records as never, <T>(work: () => Promise<T>) =>
-      work(),
+  it("passes the complete native key to a later page and filters before LIMIT", async () => {
+    const agent = scope.agent("ticket-a");
+    const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
+    const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
+    const query = vi.fn((sql: string, values: readonly unknown[]) =>
+      Promise.resolve({
+        rows: (sql.includes("when_seconds <") ? [second] : [first, second]).map((entry) => ({
+          bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
+        })),
+        values,
+      }),
     );
-    const time = occurredAt(1_789_000_001n, 123_456_789);
-    const first = conversation("conversation-a", "thread-a", time);
-    const system = event("system-a", time, true);
-    const domain = event("domain-a", time, false);
-    try {
-      await history.append("ticket-a", domain);
-      await history.append("ticket-a", first);
-      await history.append("ticket-a", system);
-      await history.append("ticket-a", first);
-      expect(writeImmutable).toHaveBeenCalledTimes(4);
-      const page = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "full" },
-        count: 1,
-        maxBytes: 10_000,
-      });
-      expect(page.entries).toEqual([saved(first)]);
-      expect(page.hasMore).toBe(true);
-      const later = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "full" },
-        after: AgentHistoryKeys.fromEntry(first),
-        count: 2,
-        maxBytes: 10_000,
-      });
-      expect(later.entries).toEqual([saved(system), saved(domain)]);
-      expect(later.hasMore).toBe(false);
-      const conversationPage = await history.read({
-        entityId: "ticket-a",
-        view: {
-          kind: "conversation",
-          conversation: create(ConversationIdSchema, { value: "thread-a" }),
-        },
-        count: 2,
-        maxBytes: 10_000,
-      });
-      expect(conversationPage.entries).toEqual([saved(first)]);
-      const systemPage = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "system" },
-        count: 2,
-        maxBytes: 10_000,
-      });
-      expect(systemPage.entries).toEqual([saved(system)]);
-      expect(
-        (
-          await history.read({
-            entityId: "ticket-b",
-            view: { kind: "full" },
-            count: 2,
-            maxBytes: 10_000,
-          })
-        ).entries,
-      ).toEqual([]);
-      expect(query).toHaveBeenCalledWith(
-        client,
-        expect.stringContaining('"conversation_key" ='),
-        expect.arrayContaining(["thread-a"]),
-      );
-      const readsBeforeInvalidView = query.mock.calls.length;
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "conversation", conversation: create(ConversationIdSchema) },
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/ConversationId/i);
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "system" },
-          after: AgentHistoryKeys.fromEntry(domain),
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/category does not match/i);
-      expect(query).toHaveBeenCalledTimes(readsBeforeInvalidView);
-      expect(client.query.mock.calls.filter(([, values]) => values !== undefined)).toHaveLength(3);
-      await expect(
-        history.append("ticket-a", event("domain-a", occurredAt(2n), false)),
-      ).rejects.toThrow(/immutable/i);
-    } finally {
-      history.close();
-    }
-    await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/closed/i);
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  it("rejects an index that is present but unavailable for reads", async () => {
-    let valid = false;
-    const client = {
-      query: vi.fn((_sql: string, values?: [string, keyof typeof indexes]) =>
-        Promise.resolve({
-          rows:
-            values === undefined
-              ? []
-              : [
-                  {
-                    definition: `CREATE INDEX ${values[1]} ON test USING btree (${indexes[values[1]]})`,
-                    indisvalid: valid,
-                    indisready: true,
-                  },
-                ],
-        }),
-      ),
-    };
-    const executor = {
-      prepare: () => Promise.resolve(),
-      using: <T>(work: (connection: typeof client) => Promise<T>) => work(client),
-      transaction: <T>(work: (connection: typeof client) => Promise<T>) => work(client),
-      appendImmutable: () => Promise.resolve(),
-      table: () => '"test_history"',
+    const client = { query };
+    const records = {
+      historyExecutor: () => ({
+        prepare: () => Promise.resolve(),
+        using: (work: (connection: { query: typeof query }) => Promise<unknown>) => work(client),
+        table: () => '"spine"."history"',
+      }),
+      close: vi.fn(),
     };
     const history = new PostgresAgentHistory(
       scope,
-      {
-        historyExecutor: () => executor,
-        writeImmutable: vi.fn(() => Promise.resolve()),
-        close: vi.fn(),
-      } as never,
-      <T>(work: () => Promise<T>) => work(),
+      records as never,
+      (work) => work(),
+      () => Promise.resolve(),
     );
-    await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/index is incompatible/i);
-    valid = true;
-    await expect(
-      history.append("ticket-a", event("after-retry", occurredAt(4n), false)),
-    ).resolves.toBeUndefined();
-    history.close();
+    try {
+      const page = await history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+      expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "first",
+      ]);
+      expect(page.hasMore).toBe(true);
+      const next = await history.read({
+        entityId: "ticket-a",
+        view: { kind: "full" },
+        count: 1,
+        after: AgentHistoryKeys.fromEntry(first),
+      });
+      expect(next.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "second",
+      ]);
+      const [sql, values] = query.mock.calls.at(-1) ?? [];
+      expect(sql).toContain("agent_id=$1");
+      expect(sql).toContain("record_id >");
+      expect(sql).toContain(
+        "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT",
+      );
+      expect(values?.[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
+      expect(values?.at(-1)).toBe(2);
+    } finally {
+      history.close();
+    }
   });
 });

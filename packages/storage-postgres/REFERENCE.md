@@ -114,23 +114,28 @@ cross-provider limits.
 
 ## Agent history
 
-The provider-only Agent history handle stores `AgentHistoryEntry` in one
-`agent_history` record family per selected tenant database. Its payload retains
-the complete `AgentHistoryEntry` and its encoded typed `AgentId`.
-SHA-256 digests provide bounded physical record IDs and indexed scope keys;
-reads also compare the complete encoded typed `AgentId`. Three validated B-tree
-indexes cover scope plus full order, scope plus category plus full order, and
-scope plus conversation digest plus full order. Conversation reads also compare
-the complete conversation key. `order_key` encodes original seconds,
-nanoseconds, category, and unsigned UTF-8 record ID under PostgreSQL `C`
-collation. The handle rejects incompatible existing same-name indexes; native
-B-tree entry limits still apply to exceptionally long record IDs. Pages use
-bounded SQL chunks and sum serialized entry bytes; a fetched chunk can be
-larger than the returned byte budget.
+Each registered Agent state type has a separate history table in the selected tenant
+schema. The default table name starts with `agent_history_`, the final state
+message name, and a digest of its complete state type URL. A configured
+`setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
+table. Existing shared-table entries are outside this reader's scope.
+
+The table stores `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
+`entry_key`, and the complete serialized entry in `bytes`. A primary key on
+`entry_key` enforces immutable identity. A retry compares the original Agent ID,
+kind, record ID, conversation ID, timestamp, and payload. Three per-table
+B-tree indexes support full, kind-filtered, and conversation pages. Their
+selector expressions use digests so wide original identifiers remain available;
+queries compare the complete original bytes before applying `LIMIT`.
+
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+record ID ascending. A page continuation compares those original fields.
+The provider returns a page of entries plus a cursor when more entries exist.
 
 ## Agent live persistence
 
-Agent audit entries use the indexed tenant-scoped `agent_history` family above.
+Agent history entries use the per-type tenant table above.
 `appendAll()` writes the complete immutable group in one PostgreSQL transaction.
 Agent saves use `EntityCommitStorage.commitAgent()` to compare the
 exact Entity state and Agent attributes, then commit state, attributes,

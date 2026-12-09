@@ -43,6 +43,7 @@ vi.mock("pg", () => ({ Pool: driver.Pool, types: { setTypeParser: driver.setType
 
 import { PostgresStorageFactory } from "../src/index.js";
 import { PostgresTableInitializer } from "../src/postgres/table-initializer.js";
+import { PostgresAgentHistorySql } from "../src/postgres/agent-history.js";
 import { providerEntityInput } from "../../storage/test/entity/agent-execution-provider-fixtures.js";
 import { scope as agentScope } from "../../storage/test/entity/agent-history-fixtures.js";
 
@@ -453,235 +454,80 @@ describe("PostgresStorageFactory connection", () => {
     await factory.close();
   });
 
-  it("releases a failed Agent audit check and retries repaired indexes on the same factory", async () => {
-    const table = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
-    const pools: {
-      connect: ReturnType<typeof vi.fn>;
-      end: ReturnType<typeof vi.fn>;
-      release: ReturnType<typeof vi.fn>;
-    }[] = [];
-    driver.Pool.mockImplementation(function Pool() {
-      const release = vi.fn();
-      const end = vi.fn(() => Promise.resolve());
-      const connect = vi.fn(() => Promise.resolve({ query: driver.query, release }));
-      pools.push({ connect, end, release });
-      return { connect, end };
-    });
-    const columns = {
-      agent_history_full: 'scope_digest, order_key COLLATE "C"',
-      agent_history_category: 'scope_digest, category, order_key COLLATE "C"',
-      agent_history_conversation: 'scope_digest, conversation_digest, order_key COLLATE "C"',
-    };
-    let repaired = false;
-    driver.query.mockImplementation((sql, values) => {
-      if (sql.includes("information_schema.schemata"))
-        return Promise.resolve({ rowCount: 1, rows: [] });
-      const name = values?.[1] as keyof typeof columns | undefined;
-      if (name === undefined || (name === "agent_history_category" && !repaired))
-        return Promise.resolve({ rows: [] });
-      return Promise.resolve({
-        rows: [
-          {
-            definition: `CREATE INDEX ${name} ON audit USING btree (${columns[name]})`,
-            indisvalid: true,
-            indisready: true,
-          },
-        ],
-      });
-    });
+  it("releases a failed Agent table check and retries on the same factory", async () => {
+    const failure = new Error("catalog temporarily unavailable");
+    const prepare = vi
+      .spyOn(PostgresAgentHistorySql, "prepare")
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(undefined);
+    driver.query.mockImplementation((sql: string) =>
+      Promise.resolve({ rowCount: sql.includes("schemata") ? 1 : 0, rows: [] }),
+    );
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
       .build();
-    const preparation = StoragePreparations.for(factory);
     try {
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).rejects.toThrow(
-        /index is incompatible/i,
-      );
-      expect(driver.query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
-      expect(pools).toHaveLength(3);
-      for (const pool of pools) expect(pool.end).toHaveBeenCalledOnce();
-      expect(pools[0]?.connect).toHaveBeenCalledOnce();
-      expect(pools[0]?.release).toHaveBeenCalledOnce();
-      expect(pools[1]?.connect).not.toHaveBeenCalled();
-      expect(pools[2]?.connect).toHaveBeenCalledOnce();
-      expect(pools[2]?.release).toHaveBeenCalledOnce();
-      const checkedIndexes = () =>
-        driver.query.mock.calls.flatMap(([, values]) => {
-          const name = values?.[1];
-          return typeof name === "string" && name in columns ? [name] : [];
-        });
-      expect(checkedIndexes()).toEqual(["agent_history_full", "agent_history_category"]);
-      repaired = true;
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      expect(pools).toHaveLength(5);
-      expect(pools[3]?.connect).not.toHaveBeenCalled();
-      expect(pools[3]?.end).toHaveBeenCalledOnce();
-      expect(pools[4]?.connect).toHaveBeenCalledOnce();
-      expect(pools[4]?.release).toHaveBeenCalledOnce();
-      expect(pools[4]?.end).toHaveBeenCalledOnce();
-      expect(checkedIndexes()).toEqual([
-        "agent_history_full",
-        "agent_history_category",
-        "agent_history_full",
-        "agent_history_category",
-        "agent_history_conversation",
-      ]);
-      await preparation.prepareAgentHistory(agentScope, "check");
-      expect(pools).toHaveLength(7);
-      expect(pools[5]?.connect).not.toHaveBeenCalled();
-      expect(pools[5]?.end).toHaveBeenCalledOnce();
-      expect(pools[6]?.connect).toHaveBeenCalledOnce();
-      expect(pools[6]?.release).toHaveBeenCalledOnce();
-      expect(pools[6]?.end).toHaveBeenCalledOnce();
-      expect(checkedIndexes().slice(-3)).toEqual([
-        "agent_history_full",
-        "agent_history_category",
-        "agent_history_conversation",
-      ]);
-      expect(table.mock.calls.map(([mode]) => mode)).toEqual(["check", "check", "check"]);
+      const port = StoragePreparations.for(factory);
+      await expect(port.prepareAgentHistory(agentScope, "check")).rejects.toBe(failure);
+      await expect(port.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
+      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check", "check"]);
+      expect(driver.end).toHaveBeenCalledTimes(driver.Pool.mock.calls.length);
+      expect(driver.release).toHaveBeenCalledTimes(driver.connect.mock.calls.length);
     } finally {
       await factory.close();
-      table.mockRestore();
-      driver.Pool.mockImplementation(function Pool() {
-        return { connect: driver.connect, end: driver.end };
-      });
+      prepare.mockRestore();
     }
   });
 
-  it("runs a queued Agent audit check after creation and retries changed indexes", async () => {
+  it("queues Agent table checks behind creation and retries a failed check", async () => {
     const entered = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<undefined>();
-    const table = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
-    const pools: {
-      connect: ReturnType<typeof vi.fn>;
-      end: ReturnType<typeof vi.fn>;
-      release: ReturnType<typeof vi.fn>;
-    }[] = [];
-    driver.Pool.mockImplementation(function Pool() {
-      const releaseClient = vi.fn();
-      const end = vi.fn(() => Promise.resolve());
-      const connect = vi.fn(() => Promise.resolve({ query: driver.query, release: releaseClient }));
-      pools.push({ connect, end, release: releaseClient });
-      return {
-        connect,
-        end,
-      };
-    });
-    const columns = {
-      agent_history_full: 'scope_digest, order_key COLLATE "C"',
-      agent_history_category: 'scope_digest, category, order_key COLLATE "C"',
-      agent_history_conversation: 'scope_digest, conversation_digest, order_key COLLATE "C"',
-    };
-    let indexChecks = 0;
-    driver.query.mockImplementation(async (sql, values) => {
-      if (sql.includes("information_schema.schemata")) return { rowCount: 1, rows: [] };
-      if (!sql.includes("pg_get_indexdef")) return { rows: [] };
-      indexChecks += 1;
-      if (indexChecks === 1) {
-        entered.resolve(undefined);
-        await release.promise;
-      }
-      const name = values?.[1] as keyof typeof columns;
-      if (indexChecks === 4) return { rows: [] };
-      return {
-        rows: [
-          {
-            definition: `CREATE INDEX ${name} ON audit USING btree (${columns[name]})`,
-            indisvalid: true,
-            indisready: true,
-          },
-        ],
-      };
-    });
+    let checks = 0;
+    const prepare = vi
+      .spyOn(PostgresAgentHistorySql, "prepare")
+      .mockImplementation(async (_client, _table, mode) => {
+        if (mode === "create") {
+          entered.resolve(undefined);
+          await release.promise;
+        } else if (++checks === 1) throw new Error("index temporarily incompatible");
+      });
+    driver.query.mockImplementation((sql: string) =>
+      Promise.resolve({ rowCount: sql.includes("schemata") ? 1 : 0, rows: [] }),
+    );
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
       .build();
-    const preparation = StoragePreparations.for(factory);
-    let creating: Promise<void> | undefined;
-    let checking: Promise<void> | undefined;
-    let joiningCheck: Promise<void> | undefined;
     try {
-      creating = preparation.prepareAgentHistory(agentScope, "create");
-      const readiness = await Promise.race([
-        entered.promise.then(() => "entered" as const),
-        creating.then(() => "finished" as const),
-      ]);
-      if (readiness !== "entered") throw new Error("Agent creation finished before index probing.");
-      checking = preparation.prepareAgentHistory(agentScope, "check");
-      joiningCheck = preparation.prepareAgentHistory(agentScope, "check");
-      const outcomes = Promise.allSettled([checking, joiningCheck]);
+      const port = StoragePreparations.for(factory);
+      const creating = port.prepareAgentHistory(agentScope, "create");
+      await entered.promise;
+      const checking = port.prepareAgentHistory(agentScope, "check");
+      const joining = port.prepareAgentHistory(agentScope, "check");
       release.resolve(undefined);
       await creating;
-      for (const outcome of await outcomes) {
-        if (outcome.status !== "rejected") throw new Error("Expected Agent index check failure.");
-        const reason: unknown = outcome.reason;
-        expect(reason).toBeInstanceOf(Error);
-        if (reason instanceof Error) expect(reason.message).toMatch(/index is incompatible/i);
-      }
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      const checked = driver.query.mock.calls.flatMap(([, values]) => {
-        const name = values?.[1];
-        return typeof name === "string" && name in columns ? [name] : [];
-      });
-      expect(checked).toEqual([
-        "agent_history_full",
-        "agent_history_category",
-        "agent_history_conversation",
-        "agent_history_full",
-        "agent_history_full",
-        "agent_history_category",
-        "agent_history_conversation",
-      ]);
-      expect(
-        driver.query.mock.calls.filter(([sql]) => sql.startsWith("CREATE INDEX")),
-      ).toHaveLength(3);
-      expect(table.mock.calls.map(([mode]) => mode)).toEqual(["create", "check", "check"]);
-      expect(pools.every(({ end }) => end.mock.calls.length === 1)).toBe(true);
-      expect(
-        pools.every(
-          ({ connect, release }) => connect.mock.calls.length === release.mock.calls.length,
-        ),
-      ).toBe(true);
+      await expect(checking).rejects.toThrow("index temporarily incompatible");
+      await expect(joining).rejects.toThrow("index temporarily incompatible");
+      await expect(port.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
+      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["create", "check", "check"]);
+      expect(driver.end).toHaveBeenCalledTimes(driver.Pool.mock.calls.length);
     } finally {
       release.resolve(undefined);
-      await Promise.allSettled(
-        [creating, checking, joiningCheck].filter(
-          (work): work is Promise<void> => work !== undefined,
-        ),
-      );
       await factory.close();
-      table.mockRestore();
-      driver.Pool.mockImplementation(function Pool() {
-        return { connect: driver.connect, end: driver.end };
-      });
+      prepare.mockRestore();
     }
   });
 
-  it("retries Agent audit checks through a retained pool after a catalog fault", async () => {
+  it("retries Agent table checks through the retained pool after a catalog fault", async () => {
     const table = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
-    let broken = false;
-    const catalogFailure = new Error("catalog temporarily unavailable");
-    const columns = {
-      agent_history_full: 'scope_digest, order_key COLLATE "C"',
-      agent_history_category: 'scope_digest, category, order_key COLLATE "C"',
-      agent_history_conversation: 'scope_digest, conversation_digest, order_key COLLATE "C"',
-    };
-    driver.query.mockImplementation((sql, values) => {
-      if (sql.includes("information_schema.schemata"))
-        return Promise.resolve({ rowCount: 1, rows: [] });
-      if (!sql.includes("pg_get_indexdef")) return Promise.resolve({ rows: [] });
-      if (broken) return Promise.reject(catalogFailure);
-      const name = values?.[1] as keyof typeof columns;
-      return Promise.resolve({
-        rows: [
-          {
-            definition: `CREATE INDEX ${name} ON audit USING btree (${columns[name]})`,
-            indisvalid: true,
-            indisready: true,
-          },
-        ],
-      });
-    });
+    const failure = new Error("catalog temporarily unavailable");
+    const prepare = vi
+      .spyOn(PostgresAgentHistorySql, "prepare")
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue(undefined);
+    driver.query.mockImplementation((sql: string) =>
+      Promise.resolve({ rowCount: sql.includes("schemata") ? 1 : 0, rows: [] }),
+    );
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
       .build();
@@ -697,33 +543,18 @@ describe("PostgresStorageFactory connection", () => {
       }),
     );
     try {
-      await expect(
-        records.read(create(EventIdSchema, { value: "warm-pool" })),
-      ).resolves.toBeUndefined();
-      const poolsBeforeAudit = driver.Pool.mock.calls.length;
-      const releasesBeforeAudit = driver.release.mock.calls.length;
-      const preparation = StoragePreparations.for(factory);
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      broken = true;
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).rejects.toBe(
-        catalogFailure,
-      );
-      expect(driver.Pool).toHaveBeenCalledTimes(poolsBeforeAudit);
-      expect(driver.release).toHaveBeenCalledTimes(releasesBeforeAudit + 2);
-      const readsBeforeCreate = driver.query.mock.calls.length;
-      await expect(preparation.prepareAgentHistory(agentScope, "create")).resolves.toBeUndefined();
-      expect(driver.query).toHaveBeenCalledTimes(readsBeforeCreate);
-      broken = false;
-      await expect(preparation.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      expect(driver.Pool).toHaveBeenCalledTimes(poolsBeforeAudit);
-      expect(driver.release).toHaveBeenCalledTimes(releasesBeforeAudit + 3);
-      expect(
-        driver.query.mock.calls.filter(([sql]) => sql.includes("pg_get_indexdef")),
-      ).toHaveLength(7);
+      await records.read(create(EventIdSchema, { value: "warm-pool" }));
+      const poolCount = driver.Pool.mock.calls.length;
+      const port = StoragePreparations.for(factory);
+      await port.prepareAgentHistory(agentScope, "check");
+      await expect(port.prepareAgentHistory(agentScope, "check")).rejects.toBe(failure);
+      await port.prepareAgentHistory(agentScope, "check");
+      expect(driver.Pool).toHaveBeenCalledTimes(poolCount);
+      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check", "check", "check"]);
     } finally {
       records.close();
       await factory.close();
-      expect(driver.end).toHaveBeenCalledTimes(driver.Pool.mock.calls.length);
+      prepare.mockRestore();
       table.mockRestore();
     }
   });

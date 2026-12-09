@@ -12,6 +12,9 @@
  * the License.
  */
 
+import { createHash } from "node:crypto";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+
 /**
  * Resolves PostgreSQL physical names for record families.
  */
@@ -88,12 +91,18 @@ export class PostgresTableResolver {
       (group === undefined
         ? sourceType
         : `${sourceType}\u0000${recordType ?? sourceType}\u0000${group}`);
+    const agentState =
+      group === undefined ? undefined : PostgresNames.agentState(group, recordType);
+    const registered =
+      group === undefined
+        ? this.#names.get(`record:${sourceType}`)
+        : agentState === undefined
+          ? this.#names.get(`group:${sourceType}\u0000${recordType ?? sourceType}`)
+          : this.#names.get(`group:${agentState}\u0000${recordType ?? sourceType}`);
     const readable =
       (eventStoreIdentity === undefined ? undefined : this.#eventNames.get(eventStoreIdentity)) ??
       name ??
-      (group === undefined
-        ? this.#names.get(`record:${sourceType}`)
-        : this.#names.get(`group:${sourceType}\u0000${recordType ?? sourceType}`)) ??
+      registered ??
       (eventStoreIdentity !== undefined && group !== undefined
         ? `${group.replace(/[^A-Za-z0-9_]/gu, "_")}_Event`
         : PostgresNames.default(sourceType, group, recordType));
@@ -133,8 +142,30 @@ const PostgresNames = Object.freeze({
    */
   default(sourceType: string, group: string | undefined, recordType: string | undefined): string {
     if (group === undefined) return sourceType.replaceAll(".", "_");
+    const state = this.agentState(group, recordType);
+    if (state !== undefined) {
+      const readable = state
+        .slice(state.lastIndexOf(".") + 1)
+        .replace(/[^A-Za-z0-9_]/g, "_")
+        .slice(0, 32);
+      const digest = createHash("sha256").update(group).digest("hex").slice(0, 16);
+      return `agent_history_${readable}_${digest}`;
+    }
     const type = recordType ?? sourceType;
     return `${group.replaceAll(".", "_")}_${type.slice(type.lastIndexOf(".") + 1)}`;
+  },
+
+  /**
+   * Returns the registered Agent state type represented by a per-type history group.
+   *
+   * @param group Physical history group.
+   * @param recordType Stored record type, if supplied.
+   * @returns Registered state type name or absence for another group.
+   */
+  agentState(group: string, recordType: string | undefined): string | undefined {
+    if (recordType !== AgentHistoryEntrySchema.typeName || !group.includes("%2F")) return undefined;
+    const url = decodeURIComponent(group);
+    return url.slice(url.indexOf("/") + 1);
   },
 
   /**

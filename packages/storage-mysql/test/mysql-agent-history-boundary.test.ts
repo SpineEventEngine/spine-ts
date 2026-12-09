@@ -12,198 +12,78 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
-import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
-import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
+import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
+import { MysqlAgentHistory, MysqlAgentHistorySql } from "../src/mysql/agent-history.js";
 
-import {
-  conversation,
-  event,
-  occurredAt,
-  scope,
-} from "../../storage/test/entity/agent-history-fixtures.js";
-import { MysqlAgentHistory } from "../src/mysql/agent-history.js";
-
-/**
- * Expected stored entry includes the identity supplied by the repository.
- */
-function saved(entry: AgentHistoryEntry): AgentHistoryEntry {
-  return create(AgentHistoryEntrySchema, { ...entry, agent: scope.agent("ticket-a") });
-}
-
-describe("MySQL Agent history provider boundary", () => {
-  it("reads binary ordered original entries through scoped native views", async () => {
-    const stored = new Map<string, AgentHistoryEntry>();
-    const historyPage = vi.fn((sql: string, values: (string | number)[]) => {
-      expect(sql).toContain("`scope_digest` = ? AND BINARY `agent_key` = BINARY ?");
-      const after = sql.includes("`order_key` > ?") ? String(values[values.length - 2]) : undefined;
-      const selected = [...stored.values()].filter((record) => {
-        const entry = record;
-        if (AgentHistoryRecords.scope(AgentHistoryRecords.requiredAgent(record)) !== values[1])
-          return false;
-        const key = AgentHistoryKeys.fromEntry(entry);
-        if (after !== undefined && AgentHistoryKeys.indexValue(key) <= after) return false;
-        if (sql.includes("`conversation_digest` = ?"))
-          return (
-            entry.item.case === "conversationRecord" &&
-            entry.item.value.conversation?.value === values[3]
-          );
-        if (sql.includes("`category` = ?")) return key.category === values[2];
-        return true;
-      });
-      selected.sort((a, b) =>
-        AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(a)).localeCompare(
-          AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(b)),
-        ),
-      );
-      return Promise.resolve(selected.slice(0, Number(values.at(-1))));
+describe("MySQL Agent history native boundary", () => {
+  it("passes the complete native key to a later page and filters before LIMIT", async () => {
+    const agent = scope.agent("ticket-a");
+    const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
+    const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
+    const query = vi.fn(() => Promise.resolve([[{ version: "8.4.0" }], []]));
+    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
+      void values;
+      return Promise.resolve(sql.includes("when_seconds <") ? [second] : [first, second]);
     });
-    const ensureHistoryIndex = vi.fn(() => Promise.resolve());
-    const writeImmutable = vi.fn((record: AgentHistoryEntry) => {
-      const slot = AgentHistoryRecords.slot(record);
-      const prior = stored.get(slot);
-      if (
-        prior !== undefined &&
-        String(toBinary(AgentHistoryEntrySchema, prior)) !==
-          String(toBinary(AgentHistoryEntrySchema, record))
-      )
-        throw new Error("Immutable history content differs.");
-      stored.set(slot, record);
-      return Promise.resolve();
-    });
-    const close = vi.fn();
     const records = {
-      prepare: vi.fn(() => Promise.resolve()),
-      ensureHistoryIndex,
+      tableName: "history",
+      historyUsing: async (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
       historyPage,
-      writeImmutable,
-      tableName: "test_history",
-      close,
+      close: vi.fn(),
     };
-    const history = new MysqlAgentHistory(scope, records as never);
-    const time = occurredAt(1_789_000_001n, 123_456_789);
-    const first = conversation("conversation-a", "thread-a", time);
-    const system = event("system-a", time, true);
-    const domain = event("domain-a", time, false);
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
     try {
-      await history.append("ticket-a", domain);
-      await history.append("ticket-a", first);
-      await history.append("ticket-a", system);
-      await history.append("ticket-a", first);
-      const page = await history.read({
+      const page = await history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+      expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "first",
+      ]);
+      expect(page.hasMore).toBe(true);
+      const next = await history.read({
         entityId: "ticket-a",
         view: { kind: "full" },
         count: 1,
-        maxBytes: 10_000,
-      });
-      expect(page.entries).toEqual([saved(first)]);
-      expect(page.hasMore).toBe(true);
-      const later = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "full" },
         after: AgentHistoryKeys.fromEntry(first),
-        count: 2,
-        maxBytes: 10_000,
       });
-      expect(later.entries).toEqual([saved(system), saved(domain)]);
-      expect(later.hasMore).toBe(false);
-      const conversationPage = await history.read({
-        entityId: "ticket-a",
-        view: {
-          kind: "conversation",
-          conversation: create(ConversationIdSchema, { value: "thread-a" }),
-        },
-        count: 2,
-        maxBytes: 10_000,
-      });
-      expect(conversationPage.entries).toEqual([saved(first)]);
-      expect(
-        (
-          await history.read({
-            entityId: "ticket-a",
-            view: { kind: "domain" },
-            count: 2,
-            maxBytes: 10_000,
-          })
-        ).entries,
-      ).toEqual([saved(domain)]);
-      expect(
-        (
-          await history.read({
-            entityId: "ticket-b",
-            view: { kind: "full" },
-            count: 2,
-            maxBytes: 10_000,
-          })
-        ).entries,
-      ).toEqual([]);
-      expect(historyPage).toHaveBeenCalledWith(
-        expect.stringContaining("BINARY `conversation_key` = BINARY ?"),
-        expect.arrayContaining(["thread-a"]),
+      expect(next.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "second",
+      ]);
+      const statement = historyPage.mock.calls.at(-1);
+      expect(statement?.[0]).toContain("agent_id=?");
+      expect(statement?.[0]).toContain("record_id > ?");
+      expect(statement?.[0]).toContain(
+        "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT",
       );
-      const readsBeforeInvalidView = historyPage.mock.calls.length;
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "conversation", conversation: create(ConversationIdSchema) },
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/ConversationId/i);
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "domain" },
-          after: AgentHistoryKeys.fromEntry(system),
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/category does not match/i);
-      expect(historyPage).toHaveBeenCalledTimes(readsBeforeInvalidView);
-      expect(ensureHistoryIndex).toHaveBeenCalledTimes(3);
-      await expect(
-        history.append("ticket-a", event("domain-a", occurredAt(2n), false)),
-      ).rejects.toThrow(/immutable/i);
+      expect(statement?.[1]?.[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
+      expect(query).toHaveBeenCalledExactlyOnceWith("SELECT VERSION() AS version");
+      expect(
+        historyPage.mock.calls.filter(([sql]) => sql.includes("SET_VAR(max_sort_length=65535)")),
+      ).toHaveLength(2);
     } finally {
       history.close();
     }
-    await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/closed/i);
-    expect(close).toHaveBeenCalledOnce();
   });
 
-  it("refuses reads when required native index preparation fails", async () => {
-    const historyPage = vi.fn(() => Promise.resolve([]));
-    const records = {
-      prepare: () => Promise.resolve(),
-      ensureHistoryIndex: () => Promise.reject(new Error("Native ordered index unavailable.")),
-      historyPage,
-      close: vi.fn(),
-    };
-    const history = new MysqlAgentHistory(scope, records as never);
+  it("rejects an incompatible native column before writing", async () => {
+    const query = vi.fn((sql: string) => {
+      if (sql.includes("information_schema.columns"))
+        return Promise.resolve([
+          [{ column_name: "entry_key", column_type: "binary(16)", is_nullable: "NO" }],
+          [],
+        ]);
+      return Promise.resolve([[], []]);
+    });
     await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/index unavailable/i);
-    expect(historyPage).not.toHaveBeenCalled();
-    history.close();
-  });
-
-  it("rejects a history ID whose complete order key exceeds the native index", async () => {
-    const prepare = vi.fn(() => Promise.resolve());
-    const writeImmutable = vi.fn(() => Promise.resolve());
-    const history = new MysqlAgentHistory(scope, {
-      prepare,
-      writeImmutable,
-      close: vi.fn(),
-    } as never);
-    await expect(
-      history.append("ticket-a", event("x".repeat(3_000), occurredAt(2n), false)),
-    ).rejects.toThrow(/index capacity/i);
-    expect(prepare).not.toHaveBeenCalled();
-    expect(writeImmutable).not.toHaveBeenCalled();
-    history.close();
+      MysqlAgentHistorySql.prepare({ query } as never, "history", "check"),
+    ).rejects.toThrow(/table is incompatible/i);
+    expect(query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
   });
 });

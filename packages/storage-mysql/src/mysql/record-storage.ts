@@ -155,6 +155,19 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
+   * Executes native Agent history SQL on this handle's selected tenant connection.
+   *
+   * @param work Uses the acquired connection.
+   * @returns The result of the connection work.
+   * @typeParam T The result type of the connection work.
+   */
+  historyUsing<T>(
+    work: (connection: import("mysql2/promise").PoolConnection) => Promise<T>,
+  ): Promise<T> {
+    return this.using(work);
+  }
+
+  /**
    * Reads a bounded package-local native history page.
    *
    * @param sql Parameterized SQL assembled by the Agent history provider.

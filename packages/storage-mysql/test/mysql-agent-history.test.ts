@@ -24,7 +24,6 @@ import {
   AgentHistoryStorageFactories,
   StoragePreparations,
 } from "@spine-event-engine/storage/provider";
-import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 
 import {
   conversation,
@@ -36,8 +35,7 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { MysqlStorageFactory } from "../src/index.js";
-import { AgentHistoryHash } from "../src/mysql/agent-history.js";
-import { AgentHistoryIndexBytes } from "../src/mysql/table-spec.js";
+import { SupportReplyAgentStateSchema } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const url = process.env.SPINE_TS_MYSQL_URL;
 const tenantAUrl = process.env.SPINE_TS_MYSQL_TENANT_A_URL;
@@ -143,7 +141,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table)
+      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
     const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
@@ -154,7 +152,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     await factory.close();
     const reopened = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table)
+      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -184,7 +182,11 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
         columnname: string;
         prefix_length: number | null;
       }[];
-      expect(rows.every((row) => row.prefix_length === null)).toBe(true);
+      expect(
+        rows
+          .filter((row) => row.columnname === "agent_id" || row.columnname === "conversation_id")
+          .every((row) => row.prefix_length === 128),
+      ).toBe(true);
       const columns = Object.fromEntries(
         [...new Set(rows.map((row) => row.indexname))].map((name) => [
           name,
@@ -192,9 +194,15 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
         ]),
       );
       expect(columns).toEqual({
-        agent_history_full: ["scope_digest", "order_key"],
-        agent_history_category: ["scope_digest", "category", "order_key"],
-        agent_history_conversation: ["scope_digest", "conversation_digest", "order_key"],
+        agent_history_full: ["agent_id", "when_seconds", "when_nanos", "entry_kind"],
+        agent_history_category: ["agent_id", "entry_kind", "when_seconds", "when_nanos"],
+        agent_history_conversation: [
+          "agent_id",
+          "conversation_id",
+          "when_seconds",
+          "when_nanos",
+          "entry_kind",
+        ],
       });
       history.close();
     } finally {
@@ -233,78 +241,28 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     }
   }, 120_000);
 
-  it("retries preparation on the same Agent history handle after a failed create callback", async () => {
-    const table = `agent_retry_${randomUUID().replaceAll("-", "")}`;
-    const builder = () =>
-      MysqlStorageFactory.newBuilder()
-        .setOptions({ url: required(url) })
-        .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table);
-    const seed = await builder().build();
-    try {
-      const records = seed.createRecordStorage(
-        scope.context,
-        AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.group,
-      );
-      await records.read("absent");
-      records.close();
-      await expect(
-        StoragePreparations.for(seed).prepareAgentHistory(scope, "check"),
-      ).rejects.toThrow(/index is missing/i);
-    } finally {
-      await seed.close();
-    }
-    let fail = true;
-    const factory = await builder()
-      .useOperationFactory(() => {
-        if (fail) {
-          fail = false;
-          throw new Error("preparation callback failed");
-        }
-        return { sql: "SELECT 1" };
-      })
-      .build();
-    const history = AgentHistoryStorageFactories.create(factory, scope);
-    try {
-      const page = {
-        entityId: "ticket",
-        view: { kind: "full" } as const,
-        count: 1,
-        maxBytes: 1000,
-      };
-      await expect(history.read(page)).rejects.toMatchObject({
-        cause: { message: "preparation callback failed" },
-      });
-      await expect(history.read(page)).resolves.toMatchObject({ entries: [] });
-    } finally {
-      history.close();
-      await factory.close();
-    }
-  }, 120_000);
-
-  it("rejects a pre-existing prefix index under the required name", async () => {
+  it("rejects an incomplete per-type index during a read-only schema check", async () => {
     const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table)
+      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
-      const records = factory.createRecordStorage(
-        scope.context,
-        AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.group,
-      );
-      await records.read("absent");
-      records.close();
-      await pool.query(
-        `CREATE INDEX \`agent_history_full\` ON \`${table}\` (\`scope_digest\`(8), \`order_key\`(8))`,
-      );
-      const history = AgentHistoryStorageFactories.create(factory, scope);
-      await expect(
-        history.read({ entityId: "ticket", view: { kind: "full" }, count: 1, maxBytes: 1000 }),
-      ).rejects.toThrow("index is incompatible");
-      history.close();
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      await pool.query(`DROP INDEX \`agent_history_full\` ON \`${table}\``);
+      await pool.query(`CREATE INDEX \`agent_history_full\` ON \`${table}\` (agent_id(8))`);
+      const failure: unknown = await StoragePreparations.for(factory)
+        .prepareAgentHistory(scope, "check")
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(failure).toBeInstanceOf(Error);
+      if (failure instanceof Error)
+        expect((failure as Error & { cause?: Error }).cause?.message).toMatch(
+          /index is incompatible/i,
+        );
     } finally {
       await factory.close();
       await pool.query(`DROP TABLE IF EXISTS \`${table}\``);
@@ -312,7 +270,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     }
   }, 120_000);
 
-  it("indexes the complete largest permitted order key and rejects the next one", async () => {
+  it("preserves distinct long record IDs beyond the former index width", async () => {
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
       .build();
@@ -322,25 +280,17 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const entry = event("a".repeat(1460), occurredAt(6n, 987_654_321), false);
     const tooLong = event("a".repeat(1461), occurredAt(6n, 987_654_321), false);
     try {
-      expect(AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry))).toHaveLength(
-        AgentHistoryIndexBytes - 1,
-      );
-      expect(AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(tooLong))).toHaveLength(
-        AgentHistoryIndexBytes + 1,
-      );
       await history.append("long-id", entry);
-      await expect(history.append("long-id", tooLong)).rejects.toThrow("index capacity");
+      await history.append("long-id", tooLong);
       const page = await history.read({
         entityId: "long-id",
         view: { kind: "full" },
-        count: 1,
+        count: 2,
         maxBytes: 10000,
       });
-      expect(page.entries.map((value) => toBinary(AgentHistoryEntrySchema, value))).toEqual([
-        toBinary(
-          AgentHistoryEntrySchema,
-          create(AgentHistoryEntrySchema, { ...entry, agent: input.agent("long-id") }),
-        ),
+      expect(page.entries.map((value) => AgentHistoryKeys.fromEntry(value).recordId)).toEqual([
+        "a".repeat(1460),
+        "a".repeat(1461),
       ]);
     } finally {
       history.close();

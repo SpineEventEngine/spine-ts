@@ -192,20 +192,25 @@ applies. The Bounded Context-wide Event Store serves a separate purpose.
 
 ## Agent history
 
-The provider-only Agent history handle stores original complete
-`AgentHistoryEntry` bytes and full repository scope in one `agent_history`
-record family per tenant database. SHA-256 digests provide bounded physical
-record IDs and indexed scope/conversation keys; reads also compare the full
-state type, Agent key, and selected conversation key with binary equality.
-Three validated InnoDB B-tree indexes cover scope plus full order, scope plus
-category plus full order, and scope plus conversation digest plus full order.
-The `VARBINARY(2944)` order column fits the 3,072-byte InnoDB composite-index
-budget with two 64-byte digests; category uses 12 bytes. Its value encodes the
-complete Timestamp, category, and unsigned UTF-8 record ID. Longer values
-reject before storage rather than using a prefix index. Existing prefix,
-misordered, or otherwise incompatible same-name indexes reject when the handle
-opens. Pages use bounded native SQL chunks and sum serialized entry bytes; a
-fetched chunk can be larger than the returned byte budget.
+Each registered Agent state type has a separate history table in the selected
+tenant database. The default table name starts with `agent_history_`, the final
+state message name, and a digest of its complete state type URL. A configured
+`setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
+table. Existing shared-table entries are outside this reader's scope.
+
+The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
+`entry_key`, and the complete serialized entry in `bytes`. A primary key on
+`entry_key` enforces immutable identity. A retry compares the original Agent ID,
+kind, record ID, conversation ID, timestamp, and payload. Three per-table
+indexes support full, kind-filtered, and conversation pages. Selector indexes
+use a 128-byte prefix and SQL compares the complete original bytes before
+applying `LIMIT`. The prefix affects index selectivity, not accepted ID length.
+
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+record ID ascending. A statement-local sort setting uses the native BLOB maximum, so MySQL and
+MariaDB compare complete IDs without changing a pooled connection.
+A page continuation compares those original fields.
 
 ## Agent live persistence
 

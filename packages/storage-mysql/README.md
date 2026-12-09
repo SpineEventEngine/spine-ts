@@ -15,7 +15,8 @@ For database requirements, query limits, lifecycle, and error details, see
 [REFERENCE documentation for agents](REFERENCE.md).
 
 For an application using Agents, this provider retains Entity state, complete
-attributes, and recorded interactions across restarts. Saved pending calls do
+attributes, and recorded interactions across restarts. Each registered Agent
+state type has its own history table within the selected tenant database. Saved pending calls do
 not restart model execution; an original pending Inbox input may redeliver and
 create a new call. Use InnoDB for Agent repositories;
 see the [coding-agent reference](REFERENCE.md) for database requirements.
@@ -161,7 +162,7 @@ the group name with dots replaced by underscores, followed by the record type's
 short name. Tables include native declared columns, but the adapter never adds
 user-column indexes automatically.
 
-The table contains exactly `ID`, the serialized `bytes`, the framework columns
+An ordinary record-family table contains exactly `ID`, the serialized `bytes`, the framework columns
 for that record family, and fields explicitly marked `(column)` in the Proto
 model. It does not get a separate SQL column for every Proto field. `ID` is the
 primary key. A Bounded Context name is useful in diagnostics, but it is never

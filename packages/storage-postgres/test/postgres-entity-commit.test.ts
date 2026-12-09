@@ -52,6 +52,7 @@ import { conversation } from "../../storage/test/entity/agent-history-fixtures.j
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import { PostgresTableInitializer } from "../src/postgres/table-initializer.js";
 import { PostgresEntityCommitStorage } from "../src/postgres/entity-commit.js";
+import { PostgresAgentHistorySql } from "../src/postgres/agent-history.js";
 
 const driver = vi.hoisted(() => {
   let commitFailure: Error | undefined;
@@ -119,7 +120,9 @@ const driver = vi.hoisted(() => {
     if (sql.startsWith("INSERT")) {
       const isImmutable = sql.includes("DO NOTHING");
       if (isImmutable && immutableConflict) return Promise.resolve({ rowCount: 0, rows: [] });
-      const bytes = values[1] as Uint8Array;
+      const bytes = (
+        sql.includes("(agent_id,entry_kind,record_id,") ? values[7] : values[1]
+      ) as Uint8Array;
       const write = () => {
         durableWrites += 1;
         if (
@@ -244,6 +247,7 @@ describe("PostgreSQL Entity commit", () => {
     const layout = supportAgentInput();
     const commits = EntityCommitStorageFactories.create(factory, layout);
     const prepare = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
+    const historyPrepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-rollback" });
     const input = {
       entityId: id,
@@ -263,11 +267,11 @@ describe("PostgreSQL Entity commit", () => {
       expect(driver.durableWrites()).toBe(2);
       expect(driver.query.mock.calls.map(([sql]) => sql)).toContain("ROLLBACK");
       const writes = driver.query.mock.calls.filter(([sql]) => sql.startsWith("INSERT")).slice(-2);
-      const auditBytes = writes[0]?.[1]?.[1];
+      const auditBytes = writes[0]?.[1]?.[7];
       const preferenceBytes = writes[1]?.[1]?.[1];
       if (!(auditBytes instanceof Uint8Array) || !(preferenceBytes instanceof Uint8Array))
         throw new Error("Final Agent transaction must persist audit and preference rows.");
-      const audit = fromBinary(AgentHistoryEntrySchema, auditBytes);
+      const audit = fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes));
       const preferences = fromBinary(ActiveAgentRecordSchema, preferenceBytes);
       expect(audit.agent).toEqual(AgentAttributes.id(layout, id));
       const historyEntry = input.historyEntries[0];
@@ -310,13 +314,19 @@ describe("PostgreSQL Entity commit", () => {
       ).resolves.toBeUndefined();
       expect(driver.durableWrites()).toBe(5);
       const committedCurrent = driver.query.mock.calls
-        .filter(([sql]) => sql.startsWith("INSERT") && sql.includes("supportreplyagentstate"))
+        .filter(
+          ([sql]) =>
+            sql.startsWith("INSERT") &&
+            sql.includes("supportreplyagentstate") &&
+            !sql.includes("agent_history_"),
+        )
         .at(-1)?.[1]?.[1];
       expect(committedCurrent).toBeInstanceOf(Uint8Array);
       if (!(committedCurrent instanceof Uint8Array))
         throw new Error("Agent current row is missing.");
       expect(fromBinary(EntityRecordSchema, committedCurrent)).toEqual(next);
     } finally {
+      historyPrepare.mockRestore();
       prepare.mockRestore();
       await commits.close();
       await factory.close();

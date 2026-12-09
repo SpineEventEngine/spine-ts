@@ -12,7 +12,8 @@ This is an experimental snapshot package. Use Node 24 or newer. For the precise
 public API and operational rules, see the [coding-agent reference](REFERENCE.md).
 
 Agent repositories use this factory to retain state, complete attributes, and
-Agent history across restarts. Atomic Agent commits save state, attributes, and
+Agent history across restarts. Each registered Agent state type has its own
+history table in the selected tenant schema. Atomic Agent commits save state, attributes, and
 request history together. A separate submission-attempt append precedes model
 Command posting. Saved pending calls are not automatically resubmitted after
 restart; an original Inbox input still pending may redeliver and create a new

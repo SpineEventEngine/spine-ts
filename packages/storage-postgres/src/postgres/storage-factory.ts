@@ -14,7 +14,11 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import {
+  defaultStringifierRegistry,
+  StringifierRegistry,
+  TypeUrls,
+} from "@spine-event-engine/core";
 import type { TenantId } from "@spine-event-engine/proto";
 import {
   StorageFactory,
@@ -57,7 +61,11 @@ import {
   type PostgresRecordLifecycle,
 } from "./record-storage.js";
 import { PostgresEntityStorage } from "./entity-history.js";
-import { PostgresAgentHistory, AgentHistoryHash, PostgresAgentIndexes } from "./agent-history.js";
+import {
+  PostgresAgentHistory,
+  AgentHistoryHash,
+  PostgresAgentHistorySql,
+} from "./agent-history.js";
 import { PostgresEntityCommitStorage } from "./entity-commit.js";
 import { PostgresTableResolver } from "./table-resolver.js";
 import { PostgresTableSpecs } from "./table-spec.js";
@@ -454,9 +462,22 @@ export class PostgresStorageFactory extends StorageFactory {
         const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
         return new PostgresAgentHistory(
           input,
-          this.createPostgresRecordStorage(input.context, spec, AgentHistoryRecords.group),
+          this.createPostgresRecordStorage(
+            input.context,
+            spec,
+            AgentHistoryRecords.groupFor(input.stateTypeUrl),
+            true,
+            false,
+            false,
+          ),
           (work) => this.admitPublic(work),
-          (mode) => this.prepareAudit(input.context, spec, mode),
+          (mode) =>
+            this.prepareAudit(
+              input.context,
+              spec,
+              AgentHistoryRecords.groupFor(input.stateTypeUrl),
+              mode,
+            ),
         );
       },
     });
@@ -584,8 +605,12 @@ export class PostgresStorageFactory extends StorageFactory {
     return this.admitPublic(async () => {
       TenantBoundary.of(input.context);
       const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
-      await this.prepareRecordAdmitted(input.context, spec, AgentHistoryRecords.group, mode);
-      await this.prepareAudit(input.context, spec, mode);
+      await this.prepareAudit(
+        input.context,
+        spec,
+        AgentHistoryRecords.groupFor(input.stateTypeUrl),
+        mode,
+      );
     });
   }
 
@@ -622,8 +647,12 @@ export class PostgresStorageFactory extends StorageFactory {
         mode,
       );
       const audit = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
-      await this.prepareRecordAdmitted(input.context, audit, AgentHistoryRecords.group, mode);
-      await this.prepareAudit(input.context, audit, mode);
+      await this.prepareAudit(
+        input.context,
+        audit,
+        AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
+        mode,
+      );
       await this.prepareRecordAdmitted(
         input.context,
         AgentAttributes.spec((value) => AgentHistoryHash.value(value)),
@@ -640,19 +669,21 @@ export class PostgresStorageFactory extends StorageFactory {
    * @typeParam R Audit record type.
    * @param context Captured Agent tenant scope.
    * @param spec Audit record declaration.
+   * @param group Per-type Agent history group.
    * @param mode Creation or read-only check.
    * @returns Completion after all indexes match.
    */
   private async prepareAudit<I, R extends Message>(
     context: StorageContext,
     spec: RecordSpec<I, R>,
+    group: StorageGroup,
     mode: StoragePreparationMode,
   ): Promise<void> {
     const boundary = this.database(context);
     const binding = await this.resolveBinding(boundary);
     const name = this.resolver.resolve(
       spec.sourceType.typeName,
-      AgentHistoryRecords.group.name,
+      group.name,
       undefined,
       spec.recordType.typeName,
     ).tableName;
@@ -663,7 +694,7 @@ export class PostgresStorageFactory extends StorageFactory {
     if (mode === "create" && current?.ready) return;
     if (current?.pending !== undefined) {
       if (current.pendingMode === mode) return current.pending;
-      const retry = () => this.prepareAudit(context, spec, mode);
+      const retry = () => this.prepareAudit(context, spec, group, mode);
       return current.pending.then(retry, retry);
     }
     return this.startAudit(entries, key, boundary, binding, name, mode, current);
@@ -735,7 +766,7 @@ export class PostgresStorageFactory extends StorageFactory {
     try {
       const client = await pool.connect();
       try {
-        await PostgresAgentIndexes.prepare(client, qualified, mode);
+        await PostgresAgentHistorySql.prepare(client, qualified, mode);
       } finally {
         client.release();
       }
@@ -1014,7 +1045,19 @@ export class PostgresStorageFactory extends StorageFactory {
     const registration = {} as { handle: PostgresEntityCommitStorage<I, S> };
     const handle = new PostgresEntityCommitStorage(
       input,
-      (spec, group) => this.createPostgresRecordStorage(input.context, spec, group, false),
+      (spec, group) =>
+        this.createPostgresRecordStorage(
+          input.context,
+          spec,
+          group,
+          false,
+          false,
+          !(
+            spec.recordType.typeName ===
+              AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)).recordType
+                .typeName && group?.name.includes("%2F")
+          ),
+        ),
       () =>
         this.#commits.delete(registration.handle as PostgresEntityCommitStorage<unknown, Message>),
     );
