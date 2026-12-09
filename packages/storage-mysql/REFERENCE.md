@@ -108,8 +108,11 @@ primitive `string`, `int32`, and `int64` kinds. Primitive IDs use native MySQL
 values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
-Every family table has `ID`, serialized `bytes`, and only the columns declared
-by its framework record and Proto model, with primary key `(ID)`. Current Entity
+Ordinary record tables use `ID` as the primary key and store serialized Protos in
+`bytes LONGBLOB`. Each per-type Agent history table uses `entry_key` as its primary
+key. See [Agent history](#agent-history) for the full layout.
+
+Current Entity
 tables declare `archived`, `deleted`, and Entity `version` in addition to model
 `(column)` fields. Those three framework columns are non-null and default to
 `false`, `false`, and `0`, respectively; Entity `version` is not a provider

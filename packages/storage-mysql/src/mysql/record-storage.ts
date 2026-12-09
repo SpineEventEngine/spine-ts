@@ -99,15 +99,6 @@ export interface MysqlRecordLifecycle {
    * @returns Completion after shared physical readiness.
    */
   prepare?(): Promise<void>;
-
-  /**
-   * Prepares a required complete history index across handles.
-   *
-   * @param name Fixed index name.
-   * @param columns Ordered complete index columns.
-   * @returns Completion after compatibility.
-   */
-  prepareIndex?(name: string, columns: readonly string[]): Promise<void>;
 }
 
 /**
@@ -183,25 +174,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         throw mysqlError(MysqlStorageDataError, "Stored MySQL history data is invalid.", error);
       }
     });
-  }
-
-  /**
-   * Creates one required complete Agent history index when absent.
-   *
-   * @param name Fixed provider index name.
-   * @param columns Fixed complete index columns.
-   * @returns Completion after the native index definition is checked.
-   */
-  async ensureHistoryIndex(name: string, columns: readonly string[]): Promise<void> {
-    if (this.lifecycle.prepareIndex !== undefined)
-      return this.lifecycle.prepareIndex(name, columns);
-    await this.using((connection) =>
-      new MysqlTableInitializer(
-        this.table,
-        this.tableSpec,
-        this.createOperation,
-      ).ensureHistoryIndex(connection, name, columns, "create"),
-    );
   }
 
   /**
@@ -1698,39 +1670,6 @@ export class MysqlTableInitializer<I, R extends Message> {
       )
     )
       throw new MysqlStorageSchemaError("MySQL record index is incompatible.");
-  }
-
-  /**
-   * Creates or checks one complete native Agent history index.
-   *
-   * @param connection Active preparation connection.
-   * @param name Fixed provider index name.
-   * @param columns Ordered complete index columns.
-   * @param mode Creation or read-only inspection.
-   * @returns Completion after exact compatibility.
-   */
-  async ensureHistoryIndex(
-    connection: import("mysql2/promise").PoolConnection,
-    name: string,
-    columns: readonly string[],
-    mode: StoragePreparationMode,
-  ): Promise<void> {
-    const existing = await this.historyIndex(connection, name);
-    if (existing.length !== 0) {
-      this.assertHistoryIndex(existing, columns);
-      return;
-    }
-    if (mode === "check")
-      throw new MysqlStorageSchemaError("MySQL Agent history index is missing.");
-    if (!/^[a-z_]+$/u.test(name) || columns.some((column) => !/^[a-z_]+$/u.test(column)))
-      throw new MysqlStorageSchemaError("MySQL Agent history index name is invalid.");
-    const quoted = columns.map((column) => `\`${column}\``).join(", ");
-    try {
-      await connection.query(`CREATE INDEX \`${name}\` ON \`${this.table.tableName}\` (${quoted})`);
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
-    }
-    this.assertHistoryIndex(await this.historyIndex(connection, name), columns);
   }
 
   /**

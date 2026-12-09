@@ -475,13 +475,19 @@ export const MysqlAgentHistorySql = {
     );
     if (tables[0]?.engine.toLowerCase() !== "innodb")
       throw new Error("MySQL Agent history requires InnoDB.");
-    const [primary] = await connection.query<(RowDataPacket & { column_name: string })[]>(
-      "SELECT column_name AS column_name FROM information_schema.statistics " +
+    const [primary] = await connection.query<
+      (RowDataPacket & { column_name: string; sub_part: number | null })[]
+    >(
+      "SELECT column_name AS column_name, sub_part AS sub_part FROM information_schema.statistics " +
         "WHERE table_schema=DATABASE() AND table_name=? AND index_name='PRIMARY' " +
         "ORDER BY seq_in_index",
       [table],
     );
-    if (primary.length !== 1 || primary[0]?.column_name !== "entry_key")
+    if (
+      primary.length !== 1 ||
+      primary[0]?.column_name !== "entry_key" ||
+      primary[0].sub_part !== null
+    )
       throw new Error("MySQL Agent history primary key is incompatible.");
   },
 

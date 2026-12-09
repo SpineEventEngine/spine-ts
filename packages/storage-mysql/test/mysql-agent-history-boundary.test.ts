@@ -424,7 +424,9 @@ describe("MySQL Agent history native boundary", () => {
 
   it("rejects an incompatible engine or primary key during native preparation", async () => {
     let engine = "MyISAM";
-    let primary: { column_name: string }[] = [{ column_name: "entry_key" }];
+    let primary: { column_name: string; sub_part: number | null }[] = [
+      { column_name: "entry_key", sub_part: null },
+    ];
     const query = vi.fn((sql: string) =>
       Promise.resolve(
         sql.includes("information_schema.tables") ? [[{ engine }], []] : [primary, []],
@@ -434,11 +436,15 @@ describe("MySQL Agent history native boundary", () => {
       /requires InnoDB/,
     );
     engine = "InnoDB";
-    primary = [{ column_name: "record_id" }];
+    primary = [{ column_name: "record_id", sub_part: null }];
     await expect(MysqlAgentHistorySql.checkPrimary({ query } as never, "history")).rejects.toThrow(
       /primary key is incompatible/,
     );
-    primary = [{ column_name: "entry_key" }];
+    primary = [{ column_name: "entry_key", sub_part: 1 }];
+    await expect(MysqlAgentHistorySql.checkPrimary({ query } as never, "history")).rejects.toThrow(
+      /primary key is incompatible/,
+    );
+    primary = [{ column_name: "entry_key", sub_part: null }];
     await MysqlAgentHistorySql.checkPrimary({ query } as never, "history");
   });
 

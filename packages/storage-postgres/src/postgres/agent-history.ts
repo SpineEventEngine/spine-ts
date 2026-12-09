@@ -359,14 +359,26 @@ export const PostgresAgentHistorySql = {
    * @returns Completion after all extra unique keys are compatible.
    */
   async checkUnique(client: PoolClient, table: string): Promise<void> {
-    const indexes = await client.query<{ includes_entry_key: boolean }>(
+    const indexes = await client.query<{
+      includes_entry_key: boolean;
+      indimmediate: boolean;
+      key_count: number;
+      partial: boolean;
+    }>(
       "SELECT EXISTS (SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) AS position(n) " +
         "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[position.n] " +
-        "WHERE a.attname='entry_key') AS includes_entry_key FROM pg_index i " +
+        "WHERE a.attname='entry_key') AS includes_entry_key, i.indimmediate, " +
+        "i.indnkeyatts AS key_count, i.indpred IS NOT NULL AS partial FROM pg_index i " +
         "WHERE i.indrelid=to_regclass($1) AND i.indisunique AND NOT i.indisprimary",
       [table],
     );
-    if (indexes.rows.some((index) => !index.includes_entry_key))
+    if (
+      indexes.rows.some(
+        (index) =>
+          !index.includes_entry_key ||
+          (!index.indimmediate && index.key_count === 1 && !index.partial),
+      )
+    )
       throw new Error("PostgreSQL Agent history unique index is incompatible.");
   },
 
@@ -425,8 +437,9 @@ export const PostgresAgentHistorySql = {
       column_name: string;
       indisvalid: boolean;
       indisready: boolean;
+      indimmediate: boolean;
     }>(
-      "SELECT a.attname AS column_name, i.indisvalid, i.indisready FROM pg_index i " +
+      "SELECT a.attname AS column_name, i.indisvalid, i.indisready, i.indimmediate FROM pg_index i " +
         "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] " +
         "WHERE i.indrelid=to_regclass($1) AND i.indisprimary AND i.indnkeyatts=1",
       [table],
@@ -435,7 +448,8 @@ export const PostgresAgentHistorySql = {
       primary.rows.length !== 1 ||
       primary.rows[0]?.column_name !== "entry_key" ||
       !primary.rows[0].indisvalid ||
-      !primary.rows[0].indisready
+      !primary.rows[0].indisready ||
+      !primary.rows[0].indimmediate
     )
       throw new Error("PostgreSQL Agent history primary key is incompatible.");
   },

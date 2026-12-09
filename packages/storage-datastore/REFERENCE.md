@@ -93,8 +93,11 @@ closing the native tenant catalog.
 
 ## Physical layout
 
-Every record family uses the source Proto full name as its default kind. A
-grouped family uses `<group>_<record-simple-name>`. A layout registration can
+Ordinary record families use the source Proto full name as the default kind. An
+ordinary grouped family uses `<group>_<record-simple-name>`. Agent history uses
+a separate kind per registered Agent state type. See [Agent history kinds](#agent-history-kinds).
+
+For ordinary record families, a layout registration can
 replace only the kind. Rows contain unindexed Protobuf `bytes` and the declared
 indexed columns. Current Entity rows declare `archived`, `deleted`, and Entity
 `version` in addition to model `(column)` fields; Entity `version` is not a
@@ -180,8 +183,10 @@ truncate behavior. Timestamp comparisons include seconds and nanoseconds.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
+## Agent history kinds
+
 Each registered Agent state type uses a separate history kind in the selected tenant
-namespace. Ordinary kinds start with `spine_agent_history_` and contain the
+namespace. The default names start with `spine_agent_history_` and contain the
 registered state type URL encoded with `encodeURIComponent`, so the Proto state
 type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
 limit, the provider uses `spine_agent_history_` plus its SHA-256 digest instead.

@@ -35,13 +35,30 @@ import {
 describe("PostgreSQL Agent history native boundary", () => {
   it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
     let includesEntryKey = false;
+    let immediate = true;
+    let keyCount = 1;
     const query = vi.fn(() =>
-      Promise.resolve({ rows: [{ includes_entry_key: includesEntryKey }] }),
+      Promise.resolve({
+        rows: [
+          {
+            includes_entry_key: includesEntryKey,
+            indimmediate: immediate,
+            key_count: keyCount,
+            partial: false,
+          },
+        ],
+      }),
     );
     await expect(
       PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"'),
     ).rejects.toThrow(/unique index is incompatible/);
     includesEntryKey = true;
+    await PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"');
+    immediate = false;
+    await expect(
+      PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"'),
+    ).rejects.toThrow(/unique index is incompatible/);
+    keyCount = 2;
     await PostgresAgentHistorySql.checkUnique({ query } as never, '"spine"."history"');
   });
   it("appends and reads a model request through the retained transaction executor", async () => {
@@ -264,6 +281,24 @@ describe("PostgreSQL Agent history native boundary", () => {
     );
     await expect(
       PostgresAgentHistorySql.checkPrimary({ query: primaryQuery } as never, '"spine"."history"'),
+    ).rejects.toThrow(/primary key is incompatible/);
+  });
+
+  it("rejects a deferrable primary key as an ON CONFLICT arbiter", async () => {
+    const query = vi.fn(() =>
+      Promise.resolve({
+        rows: [
+          {
+            column_name: "entry_key",
+            indisvalid: true,
+            indisready: true,
+            indimmediate: false,
+          },
+        ],
+      }),
+    );
+    await expect(
+      PostgresAgentHistorySql.checkPrimary({ query } as never, '"spine"."history"'),
     ).rejects.toThrow(/primary key is incompatible/);
   });
 

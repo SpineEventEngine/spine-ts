@@ -2166,7 +2166,7 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
     ]);
   }
   if (nativeHistory && sql.includes("index_name='PRIMARY'"))
-    return Promise.resolve([[{ column_name: "entry_key" }], []]);
+    return Promise.resolve([[{ column_name: "entry_key", sub_part: null }], []]);
   if (nativeHistory && sql.includes("AND index_name=?"))
     return Promise.resolve([repaired ? completeHistoryIndexMetadata(String(values[1])) : [], []]);
   if (repaired && sql.includes("information_schema.columns") && typeof table === "string") {

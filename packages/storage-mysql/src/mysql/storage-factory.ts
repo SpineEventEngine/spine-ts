@@ -1119,10 +1119,6 @@ export class MysqlStorageFactory extends StorageFactory {
               await this.resolveDatabase(boundary);
               await this.prepareTable(boundary, table, "create");
             },
-            prepareIndex: (name: string, columns: readonly string[]) =>
-              this.resolveDatabase(boundary).then(() =>
-                this.prepareAuditIndex(boundary, table, name, columns, "create"),
-              ),
           }),
       track: (work) => this.track(work),
       publicOpen: () => this.isOpen(),
@@ -1160,42 +1156,6 @@ export class MysqlStorageFactory extends StorageFactory {
             table,
             create === undefined ? undefined : () => create(table).sql,
           ).prepare(connection, mode),
-        ),
-    );
-  }
-
-  /**
-   * Prepares one complete Agent audit index requirement.
-   *
-   * @typeParam I Typed record identifier.
-   * @typeParam R Stored record message.
-   * @param boundary Captured tenant scope.
-   * @param table Canonical audit table declaration.
-   * @param name Fixed native index name.
-   * @param columns Ordered index columns.
-   * @param mode Creation or read-only check.
-   * @returns Shared readiness or retryable failure.
-   */
-  private prepareAuditIndex<I, R extends Message>(
-    boundary: TenantBoundary,
-    table: MysqlTableSpec<I, R>,
-    name: string,
-    columns: readonly string[],
-    mode: StoragePreparationMode,
-  ): Promise<void> {
-    return this.prepareRequirement(
-      boundary,
-      `${table.tableName}\0${name}`,
-      JSON.stringify(columns),
-      mode,
-      () =>
-        this.attemptPreparation(boundary, table.tableName, (connection) =>
-          new MysqlTableInitializer({ tableName: table.tableName }, table).ensureHistoryIndex(
-            connection,
-            name,
-            columns,
-            mode,
-          ),
         ),
     );
   }

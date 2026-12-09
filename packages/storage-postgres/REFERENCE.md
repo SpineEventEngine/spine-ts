@@ -64,8 +64,11 @@ table and metadata statement.
 
 ## Physical layout and queries
 
-Family tables contain `ID`, `bytes`, declared native columns, and the Entity
-framework columns where applicable. `ID` is the primary key. Payloads and byte
+Ordinary record tables contain `ID`, `bytes`, declared native columns, and the Entity
+framework columns where applicable. `ID` is their primary key. Per-type Agent history
+tables use `entry_key` as described in [Agent history](#agent-history).
+
+Payloads and byte
 columns use `BYTEA`; text IDs use `VARCHAR(512)`; ordinary text uses `TEXT`;
 integer, boolean, timestamp, version, `REAL`, and `DOUBLE PRECISION` values use
 their PostgreSQL-native mappings. Existing tables are inspected and never
