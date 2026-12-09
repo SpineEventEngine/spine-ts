@@ -26,13 +26,11 @@ export const placePageSize = 1_000;
  *
  * @param cursor Exclusive creation-time cursor for continuation.
  * @param signal Abort signal for this scan.
- * @param atBoundary Select every active place at this exact timestamp after a full page.
- * @returns The selected projected Place views.
+ * @returns One bounded page of projected Place views.
  */
 export type PlacePageReader = (
   cursor: Timestamp | undefined,
   signal: AbortSignal,
-  atBoundary?: boolean,
 ) => Promise<readonly PlaceView[]>;
 
 /**
@@ -306,33 +304,6 @@ export class FieldnotesPlaceCollection {
         this.put(snapshot, id, view);
       }
       cursor = previous === undefined ? undefined : clone(TimestampSchema, previous);
-      if (cursor !== undefined && page.length === placePageSize) {
-        await this.completeBoundary(snapshot, cursor, signal);
-      }
-    }
-  }
-
-  /**
-   * Merges places that share the last timestamp of a full page.
-   *
-   * @param snapshot Active places already seen in this scan.
-   * @param cursor The timestamp about to become the exclusive cursor.
-   * @param signal Current scan cancellation.
-   * @returns Completion after merging all matching IDs.
-   */
-  private async completeBoundary(
-    snapshot: Map<string, PlaceView>,
-    cursor: Timestamp,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const ties = await this.read(cursor, signal, true);
-    signal.throwIfAborted();
-    for (const view of ties) {
-      const id = this.valid(view);
-      if (view.removed || this.compareCreated(this.creationTime(view), cursor) !== 0) {
-        throw new Error("Place did not match the active page boundary.");
-      }
-      this.put(snapshot, id, view);
     }
   }
 

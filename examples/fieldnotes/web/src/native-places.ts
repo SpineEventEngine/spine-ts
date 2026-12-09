@@ -15,12 +15,15 @@
 import { create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Client, type ClientRequest, type Subscription } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { Ordering, AnyPacker } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { PlaceIdSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import {
@@ -68,7 +71,7 @@ export class FieldnotesNativePlaces {
     this.#request = this.#client.onBehalfOf(principalId);
     this.#collection = new FieldnotesPlaceCollection(
       principalId,
-      (cursor, signal, atBoundary) => this.page(cursor, signal, atBoundary),
+      (cursor, signal) => this.page(cursor, signal),
       () => {
         this.onChange(this.#collection.places());
       },
@@ -89,7 +92,7 @@ export class FieldnotesNativePlaces {
           value: this.principalId,
         }),
       )
-      .orderBy("whenCreated", "desc")
+      .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
       .limit(placePageSize)
       .build();
     const target = query.build().target;
@@ -146,21 +149,19 @@ export class FieldnotesNativePlaces {
    *
    * @param cursor Detached creation-time continuation value.
    * @param signal Current scan cancellation.
-   * @param atBoundary Read all active places at the exact cursor timestamp.
-   * @returns Decoded native PlaceView states.
+   * @returns Decoded native PlaceView page.
    */
-  private async page(
-    cursor: Timestamp | undefined,
-    signal: AbortSignal,
-    atBoundary = false,
-  ): Promise<PlaceView[]> {
+  private async page(cursor: Timestamp | undefined, signal: AbortSignal): Promise<PlaceView[]> {
     const author = create(UserIdSchema, { value: this.principalId });
     let query = PlaceViewQuery.create().author().is(author).removed().is(false);
-    if (cursor !== undefined) {
-      query = atBoundary ? query.whenCreated().is(cursor) : query.whenCreated().isLessThan(cursor);
-    }
-    const selected = atBoundary ? query : query.orderBy("whenCreated", "desc").limit(placePageSize);
-    const response = await this.#request.send(selected.build(), { abortOn: signal });
+    if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
+    const response = await this.#request.send(
+      query
+        .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
+        .limit(placePageSize)
+        .build(),
+      { abortOn: signal },
+    );
     return response.message.map((entry) => {
       const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
       if (state === undefined) throw new Error("Place page returned a non-PlaceView state.");

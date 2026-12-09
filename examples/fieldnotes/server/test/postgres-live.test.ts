@@ -18,7 +18,7 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { Ordering, AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -26,7 +26,10 @@ import {
   PlaceViewSchema,
   type PlaceView,
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import {
   CoordinatesSchema,
   PlaceIdSchema,
@@ -481,7 +484,12 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
             if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
             const response = await client
               .onBehalfOf(author.value)
-              .send(query.orderBy("whenCreated", "desc").limit(limit).build());
+              .send(
+                query
+                  .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
+                  .limit(limit)
+                  .build(),
+              );
             return response.message.map((entry) => {
               const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
               if (state === undefined) throw new Error("Page returned a non-PlaceView state.");
@@ -553,7 +561,7 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
               PlaceViewQuery.create()
                 .author()
                 .is(author)
-                .orderBy("whenCreated", "desc")
+                .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
                 .limit(pageSize)
                 .build(),
             );
@@ -585,26 +593,6 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
           expect(found).toHaveLength(active.length);
           expect(new Set(found).size).toBe(found.length);
           expect(found).toEqual(active);
-          const tied = pages[0]?.at(-1)?.whenCreated;
-          if (tied === undefined) throw new Error("Missing first page boundary.");
-          await storage.current.write(placeViewFixture("same-time", author, false, tied.nanos));
-          const boundary = await client
-            .onBehalfOf(author.value)
-            .send(
-              PlaceViewQuery.create()
-                .author()
-                .is(author)
-                .removed()
-                .is(false)
-                .whenCreated()
-                .is(tied)
-                .build(),
-            );
-          expect(
-            boundary.message
-              .map((entry) => AnyPacker.tryUnpack(entry.state, PlaceViewSchema)?.id?.value)
-              .sort(),
-          ).toEqual([pages[0]?.at(-1)?.id?.value, "same-time"].sort());
           expect(pages).toHaveLength(3);
           expect(pages[1]?.at(-1)?.whenCreated?.nanos).toBeGreaterThan(
             pages[2]?.[0]?.whenCreated?.nanos ?? 0,

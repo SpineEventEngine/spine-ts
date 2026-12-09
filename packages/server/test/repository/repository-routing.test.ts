@@ -29,6 +29,7 @@ import {
   timestampFromDate,
 } from "@bufbuild/protobuf/wkt";
 import {
+  Ordering,
   TypeUrls,
   AnyPacker,
   Identifiers,
@@ -183,6 +184,7 @@ import {
   ProjectOverviewStateQuery,
   ProjectQueueStateQuery,
   ProjectStateQuery,
+  ProjectStateQueryColumns,
   RegisteredProjectStateQuery,
 } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import {
@@ -2741,7 +2743,12 @@ describe("repository signal routing", () => {
       });
       expect(await reads.findIds(compound)).toEqual(["active"]);
       expect(
-        await reads.findIds(ProjectStateQuery.create().orderBy("name", "asc").limit(1).build()),
+        await reads.findIds(
+          ProjectStateQuery.create()
+            .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
+            .limit(1)
+            .build(),
+        ),
       ).toEqual(["active"]);
       const states = await reads.findStates(all);
       expect(states).toMatchObject([{ id: "active", name: "Ready" }]);
@@ -2845,7 +2852,7 @@ describe("repository signal routing", () => {
       const late = ProjectStateQuery.create()
         .name()
         .is("late")
-        .orderBy("name", "asc")
+        .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
         .limit(1)
         .build();
       expect(late.buildPlan()).toMatchObject({

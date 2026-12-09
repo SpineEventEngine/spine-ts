@@ -126,6 +126,7 @@ export {
 export {
   EntityQuery,
   EntityQueryBuilder,
+  Ordering,
   type EntityComparisonPredicate,
   type EntityGroup,
   type EntityQueryIdentifier,

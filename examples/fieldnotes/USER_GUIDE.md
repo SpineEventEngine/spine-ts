@@ -656,7 +656,7 @@ can also carry identifiers.
 
 ### Complete collection reads
 
-Fieldnotes requests 1,000 places per ordinary page.
+Fieldnotes requests 1,000 places per page to keep each browser response small.
 It continues until an empty page confirms the end of the collection.
 
 Each `PlaceView` includes `when_created`, its trusted immutable creation time.
@@ -675,7 +675,11 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Client } from "@spine-event-engine/client-web";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { QueryResponse } from "@spine-event-engine/proto/client";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import { Ordering } from "@spine-event-engine/core";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 
 /**
  * Reads one active-place page for the authenticated principal.
@@ -697,7 +701,9 @@ async function readPlacePage(
   }
   return client
     .onBehalfOf(principalId)
-    .send(query.orderBy("whenCreated", "desc").limit(1_000).build());
+    .send(
+      query.orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending).limit(1_000).build(),
+    );
 }
 ```
 
@@ -708,12 +714,7 @@ the session by the gateway, so changing `principalId` cannot select someone
 else's collection.
 
 The browser retains a detached Timestamp cursor from the raw returned page and
-checks descending order with both seconds and nanos. After a full page, it
-reads all active places at the last timestamp with `whenCreated().is(cursor)`
-before requesting older ones. This includes a place tied with the last result
-even if its ID was absent from the page. That timestamp group must fit one
-response. Ordinary page reads and the reconnect query keep their 1,000-row limit.
-Every read still has the
+checks descending order with both seconds and nanos. Every page still has the
 verified author predicate; a cursor never grants access to another collection.
 
 The author-only live subscription includes removal markers. During an initial

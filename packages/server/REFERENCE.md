@@ -548,7 +548,7 @@ resource cleanup.
 ```ts
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { EntityQuery, type EntityColumn } from "@spine-event-engine/core";
+import { EntityQuery, Ordering, type EntityColumn } from "@spine-event-engine/core";
 import { ProcessManager } from "@spine-event-engine/server";
 
 type RequestView = Message<"RequestView"> & {
@@ -572,7 +572,7 @@ abstract class RequestCoordinator extends ProcessManager<string, typeof RequestV
   protected async pendingRequests(requestId: string): Promise<void> {
     const matching = await this.select(RequestViewSchema, RequestViewColumns)
       .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, "asc")
+      .orderBy(RequestViewColumns.createdAt, Ordering.ascending)
       .limit(10)
       .read();
     const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);

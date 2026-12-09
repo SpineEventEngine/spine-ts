@@ -188,13 +188,17 @@ a context-free query:
 <!-- docs-snippet-path: examples/todo/src/index.ts -->
 
 ```ts
-import { TaskListQuery } from "../generated/spine/examples/todo/task_list_query.js";
+import { Ordering } from "@spine-event-engine/core";
+import {
+  TaskListQuery,
+  TaskListQueryColumns,
+} from "../generated/spine/examples/todo/task_list_query.js";
 
 // Find nonempty lists, starting with the most open tasks.
 const query = TaskListQuery.create()
   .openTaskCount()
   .isAtLeast(1)
-  .orderBy("openTaskCount", "desc")
+  .orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending)
   .limit(10)
   .build();
 ```

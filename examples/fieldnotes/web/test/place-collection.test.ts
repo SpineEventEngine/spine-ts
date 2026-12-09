@@ -70,37 +70,20 @@ it("traverses descending creation-time pages and detaches each precise cursor", 
   const cursors: (ReturnType<typeof place>["whenCreated"] | undefined)[] = [];
   const collection = new FieldnotesPlaceCollection(
     "author",
-    async (cursor, _signal, atBoundary) => {
+    async (cursor) => {
       await Promise.resolve();
-      if (atBoundary) return [place("boundary-extra", 1, false, 100n, 1)];
       cursors.push(cursor);
       return pages.shift() ?? [];
     },
     () => undefined,
   );
   await collection.scan();
-  expect(collection.places()).toHaveLength(placePageSize + 3);
-  expect(collection.places().some((view) => view.id?.value === "boundary-extra")).toBe(true);
+  expect(collection.places()).toHaveLength(placePageSize + 2);
   expect(cursors).toHaveLength(3);
   expect(cursors[0]).toBeUndefined();
   expect(cursors[1]).toEqual(first.at(-1)?.whenCreated);
   expect(cursors[1]).not.toBe(first.at(-1)?.whenCreated);
   expect(cursors[2]).toEqual(second.at(-1)?.whenCreated);
-});
-
-it("rejects a boundary response that includes a removed place or another timestamp", async () => {
-  const page = Array.from({ length: placePageSize }, (_, index) =>
-    place(String(index), 1, false, 10n),
-  );
-  for (const invalid of [place("removed", 2, true), place("older", 1, false, 9n)]) {
-    const collection = new FieldnotesPlaceCollection(
-      "author",
-      (_cursor, _signal, atBoundary) => Promise.resolve(atBoundary ? [invalid] : page),
-      () => undefined,
-    );
-    await expect(collection.scan()).rejects.toThrow("active page boundary");
-    expect(collection.places()).toEqual([]);
-  }
 });
 
 it("keeps a live insertion before the cursor and a terminal deletion across a full scan", async () => {

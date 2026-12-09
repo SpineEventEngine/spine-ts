@@ -116,10 +116,8 @@ and deletion results. The typed `PlaceId` remains the entity identity.
 
 Generated queries support full-precision Protobuf Timestamp ranges and ordering. The browser requests 1,000 places per page.
 It traverses author+active queries with an optional
-`whenCreated < cursor` predicate and `orderBy("whenCreated", "desc")` until an
-empty page. After a full page it also requests all active places at the last
-timestamp, merging repeated IDs by revision. This exact-time read must fit one
-response. The author-only reconnect query uses the ordinary page size. Preserve exact canonical
+`whenCreated < cursor` predicate and `orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)` until an
+empty page. Reconnect also requests one page before starting the refresh. Preserve exact canonical
 Target checks and the author-only live subscription.
 
 Retain both seconds and nanos in the detached cursor from the raw returned

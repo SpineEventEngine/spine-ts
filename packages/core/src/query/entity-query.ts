@@ -68,6 +68,29 @@ import {
 import { EntityFieldClassification } from "./entity-field-classification.js";
 
 /**
+ * Provides named directions for ordering Entity query results.
+ */
+export const Ordering: Readonly<{
+  /**
+   * Orders lower values first.
+   */
+  ascending: OrderBy_Direction.ASCENDING;
+
+  /**
+   * Orders higher values first.
+   */
+  descending: OrderBy_Direction.DESCENDING;
+}> = Object.freeze({
+  ascending: OrderBy_Direction.ASCENDING,
+  descending: OrderBy_Direction.DESCENDING,
+});
+
+/**
+ * A direction accepted by an Entity query builder.
+ */
+export type Ordering = (typeof Ordering)[keyof typeof Ordering];
+
+/**
  * Registered Entity columns available to a query for one state schema.
  *
  * @typeParam Schema Generated state schema that declares the columns.
@@ -293,7 +316,7 @@ export class EntityQueryBuilder<
 
   readonly #predicates: EntityPredicate[] = [];
 
-  readonly #order: { readonly column: EntityColumn; readonly direction: "asc" | "desc" }[] = [];
+  readonly #order: { readonly column: EntityColumn; readonly direction: Ordering }[] = [];
 
   #limit: number | undefined;
 
@@ -355,9 +378,11 @@ export class EntityQueryBuilder<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     EntityQueryWire.requireOwnedColumn(this.#schema, this.#columns, column);
+    if (!Object.values(Ordering).includes(direction))
+      throw new TypeError("Unknown Entity query ordering direction.");
     this.#order.push({ column, direction });
     return this;
   }
@@ -434,7 +459,10 @@ export class EntityQueryBuilder<
         : {
             order: Object.freeze(
               this.#order.map(({ column, direction }) =>
-                Object.freeze({ column: column.name, direction }),
+                Object.freeze({
+                  column: column.name,
+                  direction: direction === Ordering.descending ? "desc" : "asc",
+                }),
               ),
             ),
           }),
@@ -476,8 +504,7 @@ export class EntityQueryBuilder<
       orderBy: this.#order.map(({ column, direction }) =>
         create(OrderBySchema, {
           column: column.name,
-          direction:
-            direction === "desc" ? OrderBy_Direction.DESCENDING : OrderBy_Direction.ASCENDING,
+          direction,
         }),
       ),
       limit: this.#limit ?? 0,
@@ -618,7 +645,7 @@ export class EntityQueryDraft<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     this.#builder.orderBy(column, direction);
     return this;

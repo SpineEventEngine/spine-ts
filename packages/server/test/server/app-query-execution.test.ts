@@ -64,7 +64,10 @@ import {
   ProjectQueueStateSchema,
   type ProjectOverviewState,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
+import {
+  ProjectOverviewStateQuery,
+  ProjectOverviewStateQueryColumns,
+} from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
@@ -1035,10 +1038,20 @@ describe("Server App Query execution", () => {
       async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
         const states = await context.select(ProjectOverviewStateQuery.create().build()).read();
         const explicit = await context
-          .select(ProjectOverviewStateQuery.create().orderBy("priority").limit(10_001).build())
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(10_001)
+              .build(),
+          )
           .read();
         const smaller = await context
-          .select(ProjectOverviewStateQuery.create().orderBy("priority").limit(3).build())
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(3)
+              .build(),
+          )
           .read();
         observedLengths.push(states.length, explicit.length, smaller.length);
         return create(GetProjectOverview_ResponseSchema, {

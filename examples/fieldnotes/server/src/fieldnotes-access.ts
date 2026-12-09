@@ -26,7 +26,7 @@ import type {
 import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
-import { Filter_Operator, TargetSchema } from "@spine-event-engine/proto/client";
+import { TargetSchema } from "@spine-event-engine/proto/client";
 import {
   AddPlaceSchema,
   DeletePlaceSchema,
@@ -197,18 +197,18 @@ export class FieldnotesAccess implements AuthorizationPolicy {
   private cursorTarget(principalId: string, target: Target): boolean {
     if (target.criterion.case !== "filters" || target.criterion.value.filter.length !== 3)
       return false;
-    const term = target.criterion.value.filter[2]?.filter[0];
-    const cursor = AnyPacker.tryUnpack(term?.value, TimestampSchema);
+    const encoded = target.criterion.value.filter[2]?.filter[0]?.value;
+    const cursor = AnyPacker.tryUnpack(encoded, TimestampSchema);
     if (cursor === undefined) return false;
-    const active = PlaceViewQuery.create()
+    const expected = PlaceViewQuery.create()
       .author()
       .is(create(UserIdSchema, { value: principalId }))
       .removed()
-      .is(false);
-    const column = active.whenCreated();
-    const query =
-      term?.operator === Filter_Operator.EQUAL ? column.is(cursor) : column.isLessThan(cursor);
-    const expected = query.build().build().target;
+      .is(false)
+      .whenCreated()
+      .isLessThan(cursor)
+      .build()
+      .build().target;
     return expected !== undefined && equals(TargetSchema, target, expected);
   }
 

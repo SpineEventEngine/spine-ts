@@ -24,7 +24,7 @@ import {
 } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker, EntityColumn, EntityQuery } from "../../src/index.js";
+import { AnyPacker, EntityColumn, EntityQuery, Ordering } from "../../src/index.js";
 import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
 import {
   ProjectStatus,
@@ -93,6 +93,15 @@ const scalarColumns = EntityColumn.register(
 const selectedColumns: Pick<typeof columns, "priority" | "status"> = columns;
 
 describe("EntityQuery", () => {
+  it("rejects an unknown direction before the query reaches storage", () => {
+    const builder = EntityQuery.describe({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      idField: "id",
+    });
+    expect(() => builder.orderBy(columns.priority, "foobar" as never)).toThrow(/direction/i);
+  });
+
   it("builds nested generated-style conditions with typed ordered and lifecycle columns", () => {
     const generated = GeneratedEntityQueries.define({
       schema: ProjectOverviewStateSchema,
@@ -116,7 +125,7 @@ describe("EntityQuery", () => {
       )
       .version()
       .isAtLeast(create(VersionSchema, { number: 2 }))
-      .orderBy("priority", "desc")
+      .orderBy(columns.priority, Ordering.descending)
       .limit(4)
       .build();
 
@@ -167,7 +176,7 @@ describe("EntityQuery", () => {
           branch.priority().isAtMost(5);
         },
       )
-      .orderBy("priority")
+      .orderBy(columns.priority)
       .limit(3)
       .build();
     expect(query.buildPlan()).toMatchObject({
@@ -322,7 +331,7 @@ describe("EntityQuery", () => {
     const plan = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
       .byId("task-1")
       .where(EntityQuery.eq(columns.title, "Awaiting"))
-      .orderBy(columns.priority, "desc")
+      .orderBy(columns.priority, Ordering.descending)
       .limit(10)
       .buildPlan();
 
@@ -351,8 +360,8 @@ describe("EntityQuery", () => {
           ),
         ),
       )
-      .orderBy(columns.priority, "desc")
-      .orderBy(columns.title, "asc")
+      .orderBy(columns.priority, Ordering.descending)
+      .orderBy(columns.title, Ordering.ascending)
       .limit(10)
       .build();
 

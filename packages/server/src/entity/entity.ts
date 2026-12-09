@@ -23,6 +23,7 @@ import {
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   EntityQuery,
+  Ordering,
   type EntityColumn,
   type EntityColumnOperator,
   type EntityQueryIdentifier,
@@ -358,7 +359,7 @@ export class ProcessManagerQuery<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     this.#builder.orderBy(column, direction);
     return this;

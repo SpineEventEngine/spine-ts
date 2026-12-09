@@ -176,7 +176,7 @@ the generated `select(query).read()` form with the current actor and tenant. Agg
 For Process Manager's schema-and-columns query form:
 
 ```ts
-import { EntityQuery, type EntityColumn } from "@spine-event-engine/core";
+import { EntityQuery, Ordering, type EntityColumn } from "@spine-event-engine/core";
 import { ProcessManager } from "@spine-event-engine/server";
 
 type RequestView = import("@bufbuild/protobuf").Message<"RequestView"> & {
@@ -198,7 +198,7 @@ abstract class RequestCoordinator extends ProcessManager<string, typeof RequestV
   protected async handleRequest(requestId: string): Promise<void> {
     const pending = await this.select(RequestViewSchema, RequestViewColumns)
       .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, "asc")
+      .orderBy(RequestViewColumns.createdAt, Ordering.ascending)
       .limit(10)
       .read();
     const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);

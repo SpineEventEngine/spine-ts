@@ -16,6 +16,7 @@ import { Time } from "@spine-event-engine/core/time";
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
+  Ordering,
   AnyPacker,
   EntityColumn,
   EntityQuery,
@@ -94,6 +95,7 @@ import {
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ProjectOverviewStateQuery,
+  ProjectOverviewStateQueryColumns,
   ProjectPortfolioStateQuery,
 } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
@@ -188,7 +190,7 @@ const selectedProjectionColumns: Pick<typeof projectionColumns, "priority"> = pr
 const sharedQuery = ProjectOverviewStateQuery.create()
   .name()
   .is("ready")
-  .orderBy("priority", "desc")
+  .orderBy(ProjectOverviewStateQueryColumns.priority, Ordering.descending)
   .limit(1)
   .build();
 const aggregateColumns = EntityColumn.register(
@@ -357,7 +359,7 @@ class ProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSch
               EntityQuery.gt(projectionColumns.priority, 0),
             ),
           )
-          .orderBy(projectionColumns.priority, "desc")
+          .orderBy(projectionColumns.priority, Ordering.descending)
           .limit(1)
           .all();
       } else if (command.name === "shared") {

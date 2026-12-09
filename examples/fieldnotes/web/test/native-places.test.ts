@@ -17,7 +17,6 @@
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/core";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { PlaceViewSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
 import {
   PlaceIdSchema,
@@ -201,61 +200,6 @@ it("scans the verified author's active places and removes ID-only stream departu
   await native.close();
   expect(cancel).toHaveBeenCalledOnce();
   expect(client.close).toHaveBeenCalledOnce();
-});
-
-it("retrieves a place tied with the last result of a full page", async () => {
-  const idle = {
-    async *[Symbol.asyncIterator]() {
-      await new Promise(() => undefined);
-      yield* [];
-    },
-  };
-  connect({
-    updates: idle,
-    lifecycle: idle,
-    activate: () => Promise.resolve(),
-    cancel: () => Promise.resolve(),
-  });
-  const author = create(UserIdSchema, { value: "author" });
-  const cursor = create(TimestampSchema, { seconds: 1n, nanos: 1 });
-  const row = (id: string, nanos: number) => ({
-    state: AnyPacker.pack(
-      PlaceViewSchema,
-      create(PlaceViewSchema, {
-        id: { value: id },
-        author,
-        revision: 1,
-        whenCreated: { seconds: 1n, nanos },
-      }),
-    ),
-  });
-  const first = Array.from({ length: placePageSize }, (_, i) => row(String(i), placePageSize - i));
-  client.send
-    .mockResolvedValueOnce({ message: first })
-    .mockResolvedValueOnce({ message: [first.at(-1), row("tied", 1)] })
-    .mockResolvedValueOnce({ message: [] });
-  const native = new FieldnotesNativePlaces(
-    author.value,
-    () => undefined,
-    () => undefined,
-  );
-  try {
-    await native.start();
-    expect(native.places()).toHaveLength(placePageSize + 1);
-    expect(native.places().some((place) => place.id?.value === "tied")).toBe(true);
-    const boundary = client.send.mock.calls[1]?.[0] as { build(): Query };
-    const expected = PlaceViewQuery.create()
-      .author()
-      .is(author)
-      .removed()
-      .is(false)
-      .whenCreated()
-      .is(cursor)
-      .build();
-    expect(boundary.build().target).toEqual(expected.build().target);
-  } finally {
-    await native.close();
-  }
 });
 
 it("rescans after a gap notice and reports a failed private stream", async () => {

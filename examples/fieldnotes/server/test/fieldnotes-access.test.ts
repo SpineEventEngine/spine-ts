@@ -127,13 +127,6 @@ describe("Fieldnotes gateway access", () => {
           PlaceViewQuery.create().author().is(author).removed().is(false).whenCreated().is(cursor),
         ),
       ),
-    ).toBe(true);
-    expect(
-      await admitted(
-        target(
-          PlaceViewQuery.create().author().is(foreign).removed().is(false).whenCreated().is(cursor),
-        ),
-      ),
     ).toBe(false);
     expect(
       await admitted(
