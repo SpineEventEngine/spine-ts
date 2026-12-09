@@ -18,12 +18,24 @@ import { SubscriptionRecordSchema } from "@spine-event-engine/proto/client";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn } from "@spine-event-engine/storage";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 
 import { MysqlTableResolver } from "../src/mysql/table-resolver.js";
 import { mysqlColumnType, resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 
 describe("MysqlTableResolver", () => {
+  it("resolves the configured Agent table with a path in the type URL prefix", () => {
+    const resolver = new MysqlTableResolver();
+    const state = "example.support.ReplyAssistant";
+    const history = AgentHistoryEntrySchema.typeName;
+    resolver.setGroupName(state, history, "support_reply_history");
+    const group = encodeURIComponent(`types.example.org/models/${state}`);
+    expect(resolver.resolve(history, group, undefined, history).tableName).toBe(
+      "support_reply_history",
+    );
+  });
+
   it("uses readable Event Store names and rejects case-insensitive role collisions", () => {
     const resolver = new MysqlTableResolver();
     const domain = JSON.stringify(["EventStore", "domain", "Support_System"]);

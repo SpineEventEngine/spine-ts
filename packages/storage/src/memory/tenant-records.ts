@@ -18,6 +18,8 @@ import type { RecordContinuation, RecordFilter, RecordOrder } from "../record/re
 import { RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { RecordEntry } from "../record/record-storage.js";
+import type { NormalizedQueryPlan } from "../query/query-policy.js";
+import { StorageQueryEvaluator } from "./query-evaluator.js";
 import { CanonicalUtf8 } from "./canonical-utf8.js";
 
 /**
@@ -77,6 +79,21 @@ export class TenantRecords<I, R extends Message> {
    */
   queryEntries(spec: RecordSpec<I, R>, query: RecordQuery<I>): readonly RecordEntry<I, R>[] {
     return TenantRecordQuery.entries(this.#records.values(), spec, query);
+  }
+
+  /**
+   * Selects tenant records using the column values captured at write time.
+   *
+   * @param plan Normalized predicates, ordering and optional result limit.
+   * @returns Selected records with their storage slot identifiers.
+   */
+  queryPlanEntries(plan: NormalizedQueryPlan<I>): readonly RecordEntry<I, R>[] {
+    const entries = Array.from(this.#records.values(), ({ slotId, stored }) => ({
+      id: slotId,
+      record: stored.record,
+      columns: stored.columns,
+    }));
+    return StorageQueryEvaluator.evaluate(entries, plan);
   }
 
   /**

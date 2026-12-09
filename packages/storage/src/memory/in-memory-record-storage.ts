@@ -27,7 +27,6 @@ import type { RecordSpec } from "../record/record-spec.js";
 import { RecordStorage } from "../record/record-storage.js";
 import type { StorageContext } from "../storage/storage.js";
 import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
-import { StorageQueryEvaluator } from "./query-evaluator.js";
 import { TenantRecords } from "./tenant-records.js";
 import { TenantBoundary } from "../internal/tenancy.js";
 
@@ -197,12 +196,7 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   protected override queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
-    const entries = this.records().queryEntries(this.recordSpec, {});
-    const materialized = entries.map(({ id, record }) => {
-      const stored = this.recordSpec.materialize(record);
-      return { id, record: stored.record, columns: stored.columns };
-    });
-    return Promise.resolve(StorageQueryEvaluator.evaluate(materialized, plan));
+    return Promise.resolve(this.records().queryPlanEntries(plan));
   }
 
   /**

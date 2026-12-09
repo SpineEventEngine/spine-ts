@@ -172,7 +172,7 @@ export class MysqlTableResolver {
   private agentState(group: string, recordType: string | undefined): string | undefined {
     if (recordType !== AgentHistoryEntrySchema.typeName || !group.includes("%2F")) return undefined;
     const url = decodeURIComponent(group);
-    return url.slice(url.indexOf("/") + 1);
+    return url.slice(url.lastIndexOf("/") + 1);
   }
 
   /**

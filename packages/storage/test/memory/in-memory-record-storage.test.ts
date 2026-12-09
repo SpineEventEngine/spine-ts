@@ -1111,7 +1111,7 @@ describe("InMemoryRecordStorage", () => {
     });
 
     expect(result.map((event) => event.id?.value)).toEqual(["event-10001"]);
-    expect(records.queries).toEqual([{}]);
+    expect(records.queries).toEqual([]);
   });
 });
 
