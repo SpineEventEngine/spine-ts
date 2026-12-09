@@ -633,6 +633,16 @@ fixtures from application use. Cite the source and put enough of the example
 in the text that the reader can follow it without opening the link. Include a
 diagram when the sequence of calls or data transformations needs one.
 
+Attribute every decision, including every rejection, to the person or agent
+who made it. For a human decision, identify the review, date or commit when
+known, the concrete question, and the instruction that settled it. For an
+agent recommendation, identify the agent and its role, the alternatives it
+compared, the evidence it used, and whether the human has approved it. For
+example, approval to remove an Entity query limit does not establish approval
+of a proposed SQL index. When the evidence establishes only existing behavior,
+cite the implementation or test and record that the original decision maker
+is unknown. A Git author line alone does not establish human approval.
+
 Identify decisions the human has settled, changes already implemented, and
 proposals awaiting implementation. Before sending a revision, recheck every
 comment, section, and subsection for context, technical accuracy, examples,
