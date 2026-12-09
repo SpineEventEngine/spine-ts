@@ -12,11 +12,20 @@
  * the License.
  */
 
-import { toBinary } from "@bufbuild/protobuf";
-import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
-import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
+import { create, toBinary } from "@bufbuild/protobuf";
+import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
+import {
+  AgentHistoryKeys,
+  AgentHistoryRecords,
+  AgentHistorySql,
+} from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
-import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
+import {
+  event,
+  modelRequest,
+  occurredAt,
+  scope,
+} from "../../storage/test/entity/agent-history-fixtures.js";
 import {
   PostgresAgentHistory,
   PostgresAgentHistorySql,
@@ -24,6 +33,229 @@ import {
 } from "../src/postgres/agent-history.js";
 
 describe("PostgreSQL Agent history native boundary", () => {
+  it("appends and reads a model request through the retained transaction executor", async () => {
+    const agent = scope.agent("ticket-a");
+    const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));
+    let found = true;
+    const query = vi.fn((sql: string) =>
+      Promise.resolve(
+        sql.startsWith("INSERT")
+          ? { rowCount: 1, rows: [] }
+          : {
+              rows: found ? [{ bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)) }] : [],
+            },
+      ),
+    );
+    const prepare = vi.fn(() => Promise.resolve());
+    const transaction = vi.fn(async (work: (client: { query: typeof query }) => Promise<unknown>) =>
+      work({ query }),
+    );
+    const executor = {
+      prepare,
+      transaction,
+      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
+      table: () => '"spine"."history"',
+    };
+    const records = { historyExecutor: () => executor, close: vi.fn() };
+    const onPrepare = vi.fn(() => Promise.resolve());
+    const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
+    await history.appendAll("ticket-a", [entry]);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0]?.[0]).toContain("ON CONFLICT (entry_key) DO NOTHING");
+    expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
+    const request = query.mock.calls[1];
+    expect(request?.[0]).toContain(
+      "entry_key=$1 AND agent_id=$2 AND entry_kind=$3 AND record_id=$4",
+    );
+    found = false;
+    expect(await history.readModelRequest("ticket-a", "call-a")).toBeUndefined();
+    await expect(history.readModelRequest("ticket-a", "")).rejects.toThrow(/call identity/);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(onPrepare).toHaveBeenCalledOnce();
+    history.close();
+    history.close();
+    expect(records.close).toHaveBeenCalledOnce();
+    await expect(history.append("ticket-a", entry)).rejects.toThrow(/closed/);
+  });
+
+  it("retries failed per-type preparation and rejects mismatched view boundaries", async () => {
+    let fail = true;
+    const prepare = vi.fn(() => Promise.resolve());
+    const query = vi.fn(() => Promise.resolve({ rows: [] }));
+    const executor = {
+      prepare,
+      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
+      table: () => '"spine"."history"',
+    };
+    const records = { historyExecutor: () => executor, close: vi.fn() };
+    const onPrepare = vi.fn(() =>
+      fail ? Promise.reject(new Error("prepare failed")) : Promise.resolve(),
+    );
+    const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
+    const read = () => history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+    await expect(read()).rejects.toThrow("prepare failed");
+    fail = false;
+    await read();
+    expect(onPrepare).toHaveBeenCalledTimes(2);
+    const after = AgentHistoryKeys.fromEntry(
+      AgentHistoryRecords.capture(scope.agent("ticket-a"), event("first", occurredAt(1n), true)),
+    );
+    await expect(
+      history.read({ entityId: "ticket-a", view: { kind: "domain" }, after, count: 1 }),
+    ).rejects.toThrow(/boundary category/);
+    await expect(
+      history.read({
+        entityId: "ticket-a",
+        view: { kind: "conversation", conversation: create(ConversationIdSchema) },
+        count: 1,
+      }),
+    ).rejects.toThrow(/ConversationId/);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    history.close();
+  });
+
+  it("skips empty groups and rejects a different registered state type", async () => {
+    const prepare = vi.fn(() => Promise.resolve());
+    const records = { historyExecutor: () => ({ prepare }), close: vi.fn() };
+    const history = new PostgresAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      () => Promise.resolve(),
+    );
+    await history.appendAll("ticket-a", []);
+    expect(prepare).not.toHaveBeenCalled();
+    const wrong = new PostgresAgentHistory(
+      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
+      records as never,
+      (work) => work(),
+      () => Promise.resolve(),
+    );
+    await expect(wrong.append("ticket-a", event("first", occurredAt(1n), true))).rejects.toThrow(
+      /state type differs/,
+    );
+    history.close();
+    wrong.close();
+  });
+
+  it("keeps PostgreSQL conversation and kind selectors inside native SQL", async () => {
+    const query = vi.fn((sql: string, values: readonly unknown[]) => {
+      void sql;
+      void values;
+      return Promise.resolve({ rows: [] });
+    });
+    const executor = {
+      prepare: () => Promise.resolve(),
+      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
+      table: () => '"spine"."history"',
+    };
+    const history = new PostgresAgentHistory(
+      scope,
+      { historyExecutor: () => executor, close: vi.fn() } as never,
+      (work) => work(),
+      () => Promise.resolve(),
+    );
+    await history.read({
+      entityId: "ticket-a",
+      view: {
+        kind: "conversation",
+        conversation: create(ConversationIdSchema, { value: "support" }),
+      },
+      count: 1,
+    });
+    expect(query.mock.calls[0]?.[0]).toContain("md5(conversation_id)=md5($2::bytea)");
+    expect(query.mock.calls[0]?.[0]).toContain("conversation_id=$2");
+    await history.read({ entityId: "ticket-a", view: { kind: "system" }, count: 1 });
+    expect(query.mock.calls[1]?.[0]).toContain("entry_kind=$2");
+    history.close();
+  });
+
+  it("confirms a duplicate only when the original nullable tuple and bytes match", async () => {
+    const agent = scope.agent("ticket-a");
+    const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
+    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+    const original = {
+      agent_id: Buffer.from(row.agentId),
+      entry_kind: row.entryKind,
+      record_id: Buffer.from(row.recordId),
+      conversation_id: null,
+      when_seconds: row.whenSeconds.toString(),
+      when_nanos: row.whenNanos,
+      bytes: Buffer.from(row.bytes),
+    };
+    let prior = original;
+    const query = vi.fn((sql: string) =>
+      Promise.resolve(sql.startsWith("INSERT") ? { rowCount: 0, rows: [] } : { rows: [prior] }),
+    );
+    await PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row);
+    expect(query.mock.calls[1]?.[0]).toContain("WHERE entry_key=$1");
+    prior = { ...original, bytes: Buffer.from("different") };
+    await expect(
+      PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row),
+    ).rejects.toThrow(/immutable identity or payload conflict/);
+    query.mockImplementation((sql: string) =>
+      Promise.resolve(sql.startsWith("INSERT") ? { rowCount: 0, rows: [] } : { rows: [] }),
+    );
+    await expect(
+      PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row),
+    ).rejects.toThrow(/immutable identity or payload conflict/);
+  });
+
+  it("does not read back a newly inserted PostgreSQL row", async () => {
+    const agent = scope.agent("ticket-a");
+    const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
+    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+    const query = vi.fn((sql: string) => {
+      void sql;
+      return Promise.resolve({ rowCount: 1, rows: [] });
+    });
+    await PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row);
+    expect(query).toHaveBeenCalledOnce();
+    expect(query.mock.calls[0]?.[0]).toContain("ON CONFLICT (entry_key) DO NOTHING");
+  });
+
+  it("rejects an identity column and an unusable primary key", async () => {
+    const names = [
+      "agent_id",
+      "entry_kind",
+      "record_id",
+      "conversation_id",
+      "when_seconds",
+      "when_nanos",
+      "entry_key",
+      "bytes",
+    ];
+    const types = ["bytea", "smallint", "bytea", "bytea", "bigint", "integer", "bytea", "bytea"];
+    const query = vi.fn(() =>
+      Promise.resolve({
+        rows: names.map((column_name, index) => ({
+          column_name,
+          data_type: types[index],
+          is_nullable: column_name === "conversation_id" ? "YES" : "NO",
+          generated: "",
+          identity: column_name === "entry_key" ? "a" : "",
+        })),
+      }),
+    );
+    await expect(
+      PostgresAgentHistorySql.checkColumns({ query } as never, '"spine"."history"'),
+    ).rejects.toThrow(/table is incompatible/);
+    const primaryQuery = vi.fn(() =>
+      Promise.resolve({
+        rows: [
+          {
+            column_name: "entry_key",
+            indisvalid: false,
+            indisready: true,
+          },
+        ],
+      }),
+    );
+    await expect(
+      PostgresAgentHistorySql.checkPrimary({ query: primaryQuery } as never, '"spine"."history"'),
+    ).rejects.toThrow(/primary key is incompatible/);
+  });
+
   it("rejects a generated entry key in an existing table", async () => {
     const names = [
       "agent_id",
@@ -74,6 +306,92 @@ describe("PostgreSQL Agent history native boundary", () => {
         "check",
       ),
     ).rejects.toThrow(/index is incompatible/i);
+  });
+
+  it.each([
+    ["not ready", { indisvalid: true, indisready: false }],
+    [
+      "partial",
+      {
+        indisvalid: true,
+        indisready: true,
+        definition:
+          "CREATE INDEX ah_full ON history USING btree (md5(agent_id)) WHERE agent_id IS NOT NULL",
+      },
+    ],
+    [
+      "wrong method",
+      {
+        indisvalid: true,
+        indisready: true,
+        definition: "CREATE INDEX ah_full ON history USING hash (md5(agent_id))",
+      },
+    ],
+    [
+      "wrong columns",
+      {
+        indisvalid: true,
+        indisready: true,
+        definition: "CREATE INDEX ah_full ON history USING btree (entry_kind)",
+      },
+    ],
+  ] as const)("rejects a %s secondary index", async (_condition, change) => {
+    const query = vi.fn(() =>
+      Promise.resolve({
+        rows: [
+          {
+            definition: "CREATE INDEX ah_full ON history USING btree (md5(agent_id))",
+            indisunique: false,
+            ...change,
+          },
+        ],
+      }),
+    );
+    await expect(
+      PostgresAgentIndexes.ensure(
+        { query } as never,
+        '"spine"."history"',
+        "ah_full",
+        "md5(agent_id)",
+        "check",
+      ),
+    ).rejects.toThrow(/index is incompatible/);
+  });
+
+  it("creates a missing valid secondary index only in create mode", async () => {
+    const query = vi.fn((sql: string) =>
+      Promise.resolve(
+        sql.startsWith("CREATE")
+          ? { rows: [] }
+          : {
+              rows: [
+                {
+                  definition: "CREATE INDEX ah_full ON history USING btree (md5(agent_id))",
+                  indisvalid: true,
+                  indisready: true,
+                  indisunique: false,
+                },
+              ],
+            },
+      ),
+    );
+    await PostgresAgentIndexes.ensure(
+      { query } as never,
+      '"spine"."history"',
+      "ah_full",
+      "md5(agent_id)",
+      "create",
+    );
+    expect(query.mock.calls[0]?.[0]).toContain("CREATE INDEX IF NOT EXISTS");
+    query.mockClear();
+    await PostgresAgentIndexes.ensure(
+      { query } as never,
+      '"spine"."history"',
+      "ah_full",
+      "md5(agent_id)",
+      "check",
+    );
+    expect(query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
   });
 
   it("checks per-table indexes without DDL and rejects an unavailable index", async () => {

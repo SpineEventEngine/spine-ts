@@ -56,6 +56,8 @@ describe("Agent history provider layout", () => {
     expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
     expect(first.name).toContain(scope.stateTypeUrl.split("/").at(-1));
     expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
+    expect(() => AgentHistoryRecords.groupFor("invalid")).toThrow("state type URL");
+    expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type URL");
   });
 
   it("stores direct entries with complete typed identity and indexed keys", () => {
@@ -103,6 +105,9 @@ describe("Agent history provider layout", () => {
       "identity conflict",
     );
     expect(() => AgentHistoryRecords.slot({ ...valid, agent: undefined })).toThrow();
+    expect(() => AgentHistoryRecords.requiredAgent({ ...valid, agent: undefined })).toThrow(
+      "requires identity",
+    );
     expect(() =>
       AgentHistoryRecords.requireIdentity({ ...valid, agent: undefined }, scope.agent("ticket")),
     ).toThrow();

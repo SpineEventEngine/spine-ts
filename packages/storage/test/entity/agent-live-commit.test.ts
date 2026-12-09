@@ -196,14 +196,40 @@ describe("live Agent conditional persistence", () => {
       version: create(VersionSchema, { number: 1 }),
     });
     try {
-      await commits.commitAgent({
+      const proposed = {
         entityId,
         expectedVersion: 0,
         expectedAttributes: undefined,
         attributes: agentAttributes(entityId),
         entityCommit: { context: layout.context, entity: layout, entityId, next, states: [next] },
         historyEntries: [first],
-      });
+      };
+      for (const expectedVersion of [-1, 0.5])
+        await expect(commits.commitAgent({ ...proposed, expectedVersion })).rejects.toThrow(
+          "valid initial Entity Version",
+        );
+      await expect(
+        commits.commitAgent({
+          ...proposed,
+          entityCommit: {
+            ...proposed.entityCommit,
+            entityId: create(SupportReplyAgentIdSchema, { ticketNumber: "other" }),
+          },
+        }),
+      ).rejects.toThrow("same Entity ID and one new Version");
+      await expect(
+        commits.commitAgent({
+          ...proposed,
+          entityCommit: {
+            ...proposed.entityCommit,
+            next: { ...next, version: create(VersionSchema, { number: 2 }) },
+          },
+        }),
+      ).rejects.toThrow("same Entity ID and one new Version");
+      expect((await history.read({ entityId, view: { kind: "full" }, count: 10 })).entries).toEqual(
+        [],
+      );
+      await commits.commitAgent(proposed);
       const page = await history.read({ entityId, view: { kind: "full" }, count: 10 });
       expect(page.entries).toEqual([
         AgentHistoryRecords.capture(AgentAttributes.id(layout, entityId), first),
@@ -221,6 +247,72 @@ describe("live Agent conditional persistence", () => {
         [AgentHistoryRecords.capture(AgentAttributes.id(layout, entityId), first)],
       );
     } finally {
+      history.close();
+      await commits.close();
+      await factory.close();
+    }
+  });
+
+  it("leaves current state and audit absent when a retained Version has different content", async () => {
+    const factory = new InMemoryStorageFactory();
+    const layout = { ...sourceEntityInput(), stateHistory: true };
+    const commits = EntityCommitStorageFactories.create(factory, layout);
+    const states = factory.createEntityStorage(layout) as InMemoryEntityStorage<
+      SupportReplyAgentId,
+      SupportReplyAgentState
+    >;
+    const history = AgentHistoryStorageFactories.create(factory, {
+      context: layout.context,
+      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      idText: layout.id.key,
+      agent: (id: SupportReplyAgentId) => AgentAttributes.id(layout, id),
+    });
+    const entityId = createAgentId();
+    const state = (reply: string) =>
+      create(EntityRecordSchema, {
+        entityId: layout.id.pack(entityId),
+        state: AnyPacker.pack(
+          SupportReplyAgentStateSchema,
+          create(SupportReplyAgentStateSchema, { id: entityId, proposedReply: reply }),
+        ),
+        version: create(VersionSchema, {
+          number: 1,
+          timestamp: create(TimestampSchema, { seconds: 1n }),
+        }),
+      });
+    const retained = state("retained");
+    const proposed = state("proposed");
+    const audit = conversation(
+      "conflicting-state",
+      "draft-reply",
+      create(TimestampSchema, { seconds: 1n }),
+    );
+    try {
+      await states.states.append(retained);
+      await expect(
+        commits.commitAgent({
+          entityId,
+          expectedVersion: 0,
+          expectedAttributes: undefined,
+          attributes: agentAttributes(entityId),
+          entityCommit: {
+            context: layout.context,
+            entity: layout,
+            entityId,
+            next: proposed,
+            states: [proposed],
+          },
+          historyEntries: [audit],
+        }),
+      ).rejects.toThrow("state history collides with another Version");
+      expect(await states.current.read(entityId)).toBeUndefined();
+      expect(await states.states.backward(entityId, 10)).toEqual([retained]);
+      expect((await history.read({ entityId, view: { kind: "full" }, count: 10 })).entries).toEqual(
+        [],
+      );
+      expect((await commits.readAgentCurrent(entityId)).attributes).toBeUndefined();
+    } finally {
+      states.close();
       history.close();
       await commits.close();
       await factory.close();

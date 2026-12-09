@@ -367,6 +367,15 @@ describe("Agent history binding", () => {
     await expect(
       agent.readDomain({ pageSize: 1, cursor: create(AgentHistoryCursorSchema, { value: "e30" }) }),
     ).rejects.toThrow("Invalid Agent history cursor");
+    const parsed = JSON.parse(
+      Buffer.from(first.nextCursor.value, "base64url").toString("utf8"),
+    ) as Record<string, unknown>;
+    for (const payload of [null, { ...parsed, category: "system" }, { ...parsed, seconds: 2 }]) {
+      const value = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+      await expect(
+        agent.readDomain({ pageSize: 1, cursor: create(AgentHistoryCursorSchema, { value }) }),
+      ).rejects.toThrow("Invalid Agent history cursor");
+    }
     const oversized = create(AgentHistoryCursorSchema, { value: "A".repeat(9_000_000) });
     const decoder = vi.spyOn(Buffer, "from");
     try {
@@ -547,6 +556,7 @@ describe("Agent history binding", () => {
     AgentHistoryReads.bind(agent, {
       storage,
       entityId: id,
+      maxBytes: 10000,
       scope: {
         context: "Support",
         tenant: "null",
@@ -622,6 +632,25 @@ describe("Agent history binding", () => {
     expect(third.nextCursor).toBeUndefined();
     const conversationPage = await agent.readConversation(conversationOne);
     expect(conversationPage.items.map((record) => record.id?.value)).toEqual(["r-1"]);
+    const stored = await storage.read({
+      entityId: id,
+      view: { kind: "conversation", conversation: conversationOne },
+      count: 1,
+    });
+    const storedEntry = stored.entries[0];
+    if (storedEntry === undefined) throw new Error("Expected a stored conversation.");
+    const repeated = clone(AgentHistoryEntrySchema, storedEntry);
+    if (repeated.item.case !== "conversationRecord") throw new Error("Expected conversation.");
+    repeated.item.value.id = create(ConversationRecordIdSchema, { value: "r-3" });
+    await storage.append(id, repeated);
+    const conversationFirst = await agent.readConversation(conversationOne, { pageSize: 1 });
+    if (conversationFirst.nextCursor === undefined)
+      throw new Error("Expected conversation continuation.");
+    const conversationSecond = await agent.readConversation(conversationOne, {
+      pageSize: 1,
+      cursor: conversationFirst.nextCursor,
+    });
+    expect(conversationSecond.items.map((record) => record.id?.value)).toEqual(["r-3"]);
     await expect(
       agent.readConversation(conversationTwo, { pageSize: 1, cursor: first.nextCursor }),
     ).rejects.toThrow("Invalid Agent history cursor");
@@ -691,6 +720,13 @@ describe("Agent history binding", () => {
     });
     await AgentHistoryReads.appendSystem(agent, audit);
     expect((await agent.readSystem({ pageSize: 1 })).items).toEqual([audit]);
+    const secondAudit = clone(EventSchema, audit);
+    secondAudit.id = create(EventIdSchema, { value: "audit-2" });
+    await AgentHistoryReads.appendSystem(agent, secondAudit);
+    const systemFirst = await agent.readSystem({ pageSize: 1 });
+    if (systemFirst.nextCursor === undefined) throw new Error("Expected System continuation.");
+    const systemSecond = await agent.readSystem({ pageSize: 1, cursor: systemFirst.nextCursor });
+    expect(systemSecond.items).toEqual([secondAudit]);
     await expect(agent.readFull({ pageSize: 0 })).rejects.toThrow(
       "pageSize must be a positive safe integer",
     );

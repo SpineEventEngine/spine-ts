@@ -236,6 +236,83 @@ describe("DatastoreRecordStorage", () => {
     expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
   });
 
+  it("keeps legacy offsets on the first provider page and honors descending ID continuations", async () => {
+    const client = new PagingFlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie", "delta"].map(message));
+
+    const page = await records.queryEntries({
+      sort: [{ field: "id", direction: "desc" }],
+      after: { values: [{ field: "id", value: "delta" }], id: "delta" },
+      offset: 1,
+      limit: 2,
+    });
+
+    expect(page.map(({ id }) => id)).toEqual(["bravo", "alpha"]);
+    expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: "<" });
+    expect(client.lastQuery?.offsetValue).toBe(1);
+    expect(client.lastQuery?.orders).toEqual([{ field: "__key__", descending: true }]);
+  });
+
+  it("returns empty legacy selections before creating a provider query", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.write(message("alpha"));
+
+    await expect(records.queryEntries({ ids: [] })).resolves.toEqual([]);
+    await expect(
+      records.queryEntries({ filters: [{ column: "value", value: [] }] }),
+    ).resolves.toEqual([]);
+    expect(client.queries).toEqual([]);
+  });
+
+  it.each([
+    ["equal", "=", ["bravo"]],
+    ["lessThan", "<", ["alpha"]],
+    ["lessOrEqual", "<=", ["alpha", "bravo"]],
+    ["greaterOrEqual", ">=", ["bravo", "charlie"]],
+  ] as const)(
+    "pushes normalized %s comparisons to Datastore",
+    async (operator, symbol, expected) => {
+      const client = new FlatDatastore();
+      const records = storage(client);
+      await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+      const selected = await records.queryPlan({
+        predicate: { kind: "comparison", column: "value", operator, value: "bravo" },
+        order: [{ column: "value", direction: "asc" }],
+      });
+
+      expect(selected.map((record) => record.value)).toEqual(expected);
+      expect(client.lastQuery?.filters).toEqual([{ name: "value", op: symbol, value: "bravo" }]);
+    },
+  );
+
+  it("pushes flat normalized ID and column conjunctions without local materialization", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+    const selected = await records.queryPlan({
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "ids", ids: ["alpha", "bravo"] },
+          { kind: "comparison", column: "initial", operator: "equal", value: "b" },
+        ],
+      },
+      order: [{ column: "value", direction: "asc" }],
+      limit: 1,
+    });
+
+    expect(selected.map((record) => record.value)).toEqual(["bravo"]);
+    expect(client.lastQuery?.filters).toMatchObject([
+      { name: "__key__", op: "IN" },
+      { name: "initial", op: "=", value: "b" },
+    ]);
+    expect(client.lastQuery?.limitValue).toBe(1);
+  });
+
   it.each([false, true])(
     "accepts a full exact provider keyset page with equality=%s",
     async (filtered) => {

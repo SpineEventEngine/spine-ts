@@ -163,6 +163,9 @@ describe("in-memory Agent history", () => {
       );
       await expect(storage.readModelRequest("other", "call-1")).resolves.toBeUndefined();
       await expect(storage.readModelRequest("T-history", "missing")).resolves.toBeUndefined();
+      await expect(storage.readModelRequest("T-history", "")).rejects.toThrow(
+        "Model call ID is required.",
+      );
       const page = await storage.read({
         entityId: "T-history",
         view: { kind: "full" },
