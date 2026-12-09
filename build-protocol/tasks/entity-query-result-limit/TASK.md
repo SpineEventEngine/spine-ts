@@ -97,10 +97,10 @@ new per-type decision supersedes the shared-table proposal.
 
 In comment II of the December 9 review following `3cf06cac4`, the maintainer
 approved the complete per-type SQL table. Its primary key is (instance ID,
-entry kind, occurrence ID). For example, two Agent types
+entry kind, record ID). For example, two Agent types
 can each record request `call-7` for the same ticket. In a single type, two
 tickets can also use `call-7`. A changed retry of the same ticket, kind and
-occurrence still conflicts. The state type and ID Proto type are available
+record ID still conflicts. The state type and ID Proto type are available
 from registration. For `SupportReplyAgentId{ticket_number: "T-proof"}`, the storage prototype
 configured a function that produces `{"ticketNumber":"T-proof"}` and used
 the 26 UTF-8 bytes of that text. The server registration tests use a different
@@ -109,14 +109,14 @@ repository must supply the same conversion to writers and readers.
 The maintainer questioned repeating type URLs in physical lookup columns.
 The full serialized `AgentHistoryEntry` in `bytes` was always required.
 
-The approved SQL columns are `agent_id`, `entry_kind`, `occurrence_id`,
+The approved SQL columns are `agent_id`, `entry_kind`, `record_id`,
 nullable `conversation_id`, `when_seconds`, `when_nanos`, and `bytes`.
 The three secondary indexes serve the full, kind-filtered and conversation
 pages. Implement the per-type layout directly. The maintainer explicitly
 reaffirmed the project rule against data migration. Existing shared-table
 rows are outside the new readers' scope.
 SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
-occurrence ID ascending. Only a conversation exchange projects a conversation
+record ID ascending. Only a conversation exchange projects a conversation
 ID. The per-type Datastore prototype used the existing complete order key
 for its exclusive continuation. Distinct kind names need corresponding indexes.
 Apply the same per-type mapping to preparation, reads, standalone appends
@@ -146,14 +146,17 @@ conversation value in an ordinary B-tree index on a one-byte Agent identity
 and the conversation. The reported index item size was 4,112 bytes, with a
 2,704-byte maximum on the tested instance.
 
-The main agent recommends retaining the seven complete application fields and
-allowing a compact unique index for the immutable tuple. A uniqueness prototype on PostgreSQL, MySQL and MariaDB
-kept the original identifiers, accepted the wide values and rejected a second
-insertion of the same tuple. PostgreSQL indexed a SHA-256 expression. The
-MySQL-family engines used a generated 32-byte column with a unique index. Full identity and original
-payload must be checked on retry. Ordering still uses the original occurrence
-bytes. This changes the approved physical primary key and requires the
-maintainer's decision. No migration or narrower input limit is proposed.
+On December 9 the maintainer approved an ordinary `entry_key` column
+computed by Spine. Use 32 bytes of SHA-256 over an unambiguous encoding of
+the repository's instance ID text, numeric entry kind, and complete record
+ID. Enforce uniqueness in the database. Keep `agent_id`, `entry_kind`,
+`record_id`, nullable `conversation_id`, `when_seconds`, `when_nanos` and
+the full serialized `bytes`. Compare the original identity and content on
+retry. Use one table per registered Agent state type within the tenant, for
+preparation, direct request lookup, history views, appends, and atomic Agent
+commits. Full ID and conversation comparisons must precede the page limit.
+Use original timestamp, kind and record ID for paging. No migration.
+Use “history entry” for a recorded item and retain `when_occurred` for time.
 
 The [query guide](../../../packages/core/README.md) shows the builder API.
 Provider tests exercise 10,002 matches and an ordered limit of 10,001 on
@@ -178,8 +181,7 @@ indexes bounded selectors, and checks their full identities when reading.
 Two types using the same ticket ID can retain independent histories. Deploy
 the three ordered history indexes for each registered Datastore kind, as
 described in the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
-The SQL adapters still use the existing shared layout pending the physical
-key decision above. No migration is part of this work.
+The SQL adapters are being updated to use the approved per-type layout. No migration is part of this work.
 
 The combined affected-suite run passed 2,337 tests. Separate live runs passed
 61 provider cases and 12 atomic Agent commit cases. Build, tooling typecheck,
