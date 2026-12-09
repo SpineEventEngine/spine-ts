@@ -196,12 +196,12 @@ The default current-state table is conceptually:
 ```sql
 CREATE TABLE spine_examples_messageboard_MessageView (
   ID VARCHAR(512) NOT NULL,
-  bytes BLOB NOT NULL,
+  bytes LONGBLOB NOT NULL,
   archived BOOLEAN NOT NULL DEFAULT false,
   deleted BOOLEAN NOT NULL DEFAULT false,
   version INT NOT NULL DEFAULT 0,
-  board TEXT NULL,
-  author TEXT NULL,
+  board LONGTEXT NULL,
+  author LONGTEXT NULL,
   PRIMARY KEY (ID)
 );
 ```
@@ -228,11 +228,13 @@ MySQL compares the materialized column, then Spine decodes each matching
 authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 
-MySQL can sort an unrestricted `BLOB` using only a byte prefix. For an Entity
-query ordered by that column, Spine reads the matching rows, sorts their complete
-byte values, and then applies the requested result limit. A storage query with a
-finite row budget raises an error if too many rows match. Fixed-width `VARBINARY` avoids the prefix-sort issue. Native Entity queries
-ordered by bytes still select their final prefix in the shared evaluator.
+Record tables and Agent history tables store the complete serialized Proto in
+`LONGBLOB`. A message containing 1 MiB of text has room for its envelope.
+Size `max_allowed_packet` for the largest statement or result row.
+
+MySQL executes ordering and limits on materialized columns. For an ordered
+`limit(1)` query, the adapter returns the row MySQL selects under its column
+comparison and sort settings.
 
 ## 🧪 Verify with a disposable database
 

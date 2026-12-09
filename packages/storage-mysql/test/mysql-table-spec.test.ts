@@ -163,7 +163,17 @@ describe("MysqlTableResolver", () => {
         ColumnTypes.message(TimestampSchema),
         ColumnTypes.message(VersionSchema),
       ].map(mysqlColumnType),
-    ).toEqual(["BOOLEAN", "INT", "BIGINT", "BLOB", "TEXT", "INT", "TEXT", "BIGINT", "INT"]);
+    ).toEqual([
+      "BOOLEAN",
+      "INT",
+      "BIGINT",
+      "LONGBLOB",
+      "LONGTEXT",
+      "INT",
+      "LONGTEXT",
+      "BIGINT",
+      "INT",
+    ]);
   });
 
   it("contains only the JVM record columns and keys by ID", () => {
@@ -177,6 +187,7 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns.map(({ name }) => name)).toEqual(["ID", "bytes"]);
     expect(table.columns[0]?.mysqlType).toBe("VARCHAR(512)");
+    expect(table.columns[1]?.mysqlType).toBe("LONGBLOB");
     expect(table.primaryKey).toEqual(["ID"]);
   });
 
@@ -217,12 +228,12 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns).toEqual([
       { name: "ID", mysqlType: "VARCHAR(512)", nullable: false },
-      { name: "bytes", mysqlType: "BLOB", nullable: false },
+      { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
       { name: "archived", mysqlType: "BOOLEAN", nullable: false, defaultSql: "false" },
       { name: "deleted", mysqlType: "BOOLEAN", nullable: false, defaultSql: "false" },
       { name: "version", mysqlType: "INT", nullable: false, defaultSql: "0" },
-      { name: "board", mysqlType: "TEXT", nullable: true },
-      { name: "author", mysqlType: "TEXT", nullable: true },
+      { name: "board", mysqlType: "LONGTEXT", nullable: true },
+      { name: "author", mysqlType: "LONGTEXT", nullable: true },
     ]);
   });
 
@@ -241,7 +252,7 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns.slice(2)).toEqual([
       { name: "archived", mysqlType: "BOOLEAN", nullable: true },
-      { name: "deleted", mysqlType: "TEXT", nullable: true },
+      { name: "deleted", mysqlType: "LONGTEXT", nullable: true },
       { name: "version", mysqlType: "INT", nullable: true },
     ]);
   });

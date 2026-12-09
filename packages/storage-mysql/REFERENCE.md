@@ -200,7 +200,7 @@ table. Existing shared-table entries are outside this reader's scope.
 
 The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`entry_key`, and the complete serialized entry in `bytes`. A primary key on
+`entry_key`, and the complete serialized entry in `bytes LONGBLOB`. A primary key on
 `entry_key` enforces immutable identity. A retry compares the original Agent ID,
 kind, record ID, conversation ID, timestamp, and payload. Three per-table
 indexes support full, kind-filtered, and conversation pages. Selector indexes

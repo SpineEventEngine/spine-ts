@@ -36,6 +36,8 @@ import {
 import { PostgresStorageFactory } from "../src/index.js";
 import * as States from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
+import { checkLargeReply } from "../../storage/test/entity/agent-live-fixtures.js";
+
 const url = process.env.SPINE_TS_POSTGRESQL_URL;
 const tenantAUrl = process.env.SPINE_TS_POSTGRESQL_TENANT_A_URL;
 const tenantBUrl = process.env.SPINE_TS_POSTGRESQL_TENANT_B_URL;
@@ -46,6 +48,16 @@ function required(value: string | undefined): string {
 }
 
 describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
+  it("round-trips an Entity state and Agent history entry larger than one MiB", async () => {
+    if (url === undefined) throw new Error("Relational provider URL is required.");
+    const factory = await PostgresStorageFactory.newBuilder().setOptions({ url }).build();
+    try {
+      await checkLargeReply(factory, `large-${randomUUID()}`);
+    } finally {
+      await factory.close();
+    }
+  });
+
   it("reopens exact prepared requests and preserves their complete envelopes", async () => {
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url) })

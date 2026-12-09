@@ -864,8 +864,8 @@ describe("MysqlStorageFactory builder contract", () => {
         return Promise.resolve([
           [
             { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-            { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
-            { column_name: "title", column_type: "text", is_nullable: "YES" },
+            { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
+            { column_name: "title", column_type: "longtext", is_nullable: "YES" },
             { column_name: "completed", column_type: "tinyint(1)", is_nullable: "YES" },
           ],
           [],
@@ -1611,8 +1611,8 @@ describe("MysqlStorageFactory builder contract", () => {
         return Promise.resolve([
           [
             { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-            { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
-            { column_name: "owner", column_type: "text", is_nullable: "YES" },
+            { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
+            { column_name: "owner", column_type: "longtext", is_nullable: "YES" },
           ],
           [],
         ]);
@@ -2048,7 +2048,7 @@ function mysqlQuery(sql: string) {
     return Promise.resolve([
       [
         { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-        { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
+        { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
       ],
       [],
     ]);
@@ -2112,7 +2112,7 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
           ["when_seconds", "bigint", "NO"],
           ["when_nanos", "int", "NO"],
           ["entry_key", "binary(32)", "NO"],
-          ["bytes", "blob", "NO"],
+          ["bytes", "longblob", "NO"],
         ]
       : [["entry_key", "binary(32)", "NO"]];
     return Promise.resolve([

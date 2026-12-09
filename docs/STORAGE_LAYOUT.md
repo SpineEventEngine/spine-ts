@@ -927,15 +927,15 @@ Copy the settings you need into your application's factory builder before callin
 | Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
 | ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
 | `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
 | `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -960,7 +960,7 @@ mysqlBuilder.setTableName(TicketSchema, "support_ticket");
 | Physical field     | Database type                  | Exact source                                                            | Example value                                 |
 | ------------------ | ------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | TicketList.id: TicketListId, encoded with the configured key conversion | `{"value":"billing-open"}`                    |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                 | `false`                                       |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                  | `false`                                       |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                           | `1`                                           |
@@ -988,7 +988,7 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 | Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
 | ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
@@ -1018,8 +1018,8 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
+| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -1047,8 +1047,8 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
+| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 
@@ -1065,9 +1065,9 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 | Physical field     | Database type           | Exact source                                                  | Example value                                      |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -1091,9 +1091,9 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | Physical field     | Database type           | Exact source                                                  | Example value                                       |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -1123,7 +1123,7 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
 | `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | BLOB NOT NULL              | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `entry_key`. A retry uses the complete
@@ -1155,7 +1155,7 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "suppor
 | Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
 | ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -1184,7 +1184,7 @@ mysqlBuilder.setTableName(
 | Physical field            | Database type           | Exact source                                                                      | Example value                                 |
 | ------------------------- | ----------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key)        | `VARCHAR(512) NOT NULL` | SubscriptionRecord.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`                   | BLOB NOT NULL           | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
+| `bytes`                   | LONGBLOB NOT NULL       | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
 | `status`                  | INT                     | `SubscriptionRecord.status`                                                       | `1 (PENDING)`                                 |
 | `when_activation_expires` | BIGINT                  | `SubscriptionRecord.when_activation_expires; absent uses Number.MAX_SAFE_INTEGER` | `1,800,000,000,000 epoch ms`                  |
 
@@ -1211,7 +1211,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BLOB NOT NULL           | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
 | `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
 | `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
@@ -1220,7 +1220,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
 | `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
 | `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -1291,7 +1291,7 @@ mysqlBuilder.setTableName(InboxMessageSchema, "support_inbox_messages");
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ShardSessionRecord.index: ShardIndex, encoded with the configured key conversion | `{"index":2,"ofTotal":16}`                    |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
 
 The index, when_last_picked and worker are in bytes. There is no materialized expiry column.
 
@@ -1316,7 +1316,7 @@ mysqlBuilder.setTableName(ShardSessionRecordSchema, "support_shard_sessions");
 | Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | GatewayAuthenticatedSubscription.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
 | `when_expires`     | BIGINT                  | `GatewayAuthenticatedSubscription.when_expires`                                                 | `1,800,000,000,000 epoch ms`                  |
 
 The approved subscription with Actor/Tenant context remains in bytes. Live network streams do not.
@@ -1342,7 +1342,7 @@ mysqlBuilder.setTableName(GatewayAuthenticatedSubscriptionSchema, "support_gatew
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ApplicationNodeLease.node_id: NodeId, encoded with the configured key conversion | `{"value":"node-2"}`                          |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
 
 The endpoint origin, optional TLS server name, expiry and registration ID remain in bytes; expiry is checked by application logic.
 
@@ -2773,15 +2773,15 @@ Copy the settings you need into your application's factory builder before callin
 | Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
 | ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
 | `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
 | `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -2806,7 +2806,7 @@ mysqlBuilder.setTableName(TicketSchema, "support_ticket");
 | Physical field     | Database type                  | Exact source                                                            | Example value                                 |
 | ------------------ | ------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | TicketList.id: TicketListId, encoded with the configured key conversion | `{"value":"billing-open"}`                    |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                 | `false`                                       |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                  | `false`                                       |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                           | `1`                                           |
@@ -2834,7 +2834,7 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 | Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
 | ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
@@ -2864,8 +2864,8 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
+| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -2893,8 +2893,8 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
+| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 
@@ -2911,9 +2911,9 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 | Physical field     | Database type           | Exact source                                                  | Example value                                      |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -2937,9 +2937,9 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | Physical field     | Database type           | Exact source                                                  | Example value                                       |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -2969,7 +2969,7 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
 | `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
-| `bytes`           | BLOB NOT NULL              | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
 database enforces uniqueness of `entry_key`. A retry uses the complete
@@ -3001,7 +3001,7 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "suppor
 | Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
 | ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -3030,7 +3030,7 @@ mysqlBuilder.setTableName(
 | Physical field            | Database type           | Exact source                                                                      | Example value                                 |
 | ------------------------- | ----------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key)        | `VARCHAR(512) NOT NULL` | SubscriptionRecord.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`                   | BLOB NOT NULL           | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
+| `bytes`                   | LONGBLOB NOT NULL       | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
 | `status`                  | INT                     | `SubscriptionRecord.status`                                                       | `1 (PENDING)`                                 |
 | `when_activation_expires` | BIGINT                  | `SubscriptionRecord.when_activation_expires; absent uses Number.MAX_SAFE_INTEGER` | `1,800,000,000,000 epoch ms`                  |
 
@@ -3057,7 +3057,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BLOB NOT NULL           | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
 | `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
 | `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
@@ -3066,7 +3066,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
 | `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
 | `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -3137,7 +3137,7 @@ mysqlBuilder.setTableName(InboxMessageSchema, "support_inbox_messages");
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ShardSessionRecord.index: ShardIndex, encoded with the configured key conversion | `{"index":2,"ofTotal":16}`                    |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
 
 The index, when_last_picked and worker are in bytes. There is no materialized expiry column.
 
@@ -3162,7 +3162,7 @@ mysqlBuilder.setTableName(ShardSessionRecordSchema, "support_shard_sessions");
 | Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | GatewayAuthenticatedSubscription.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
 | `when_expires`     | BIGINT                  | `GatewayAuthenticatedSubscription.when_expires`                                                 | `1,800,000,000,000 epoch ms`                  |
 
 The approved subscription with Actor/Tenant context remains in bytes. Live network streams do not.
@@ -3188,7 +3188,7 @@ mysqlBuilder.setTableName(GatewayAuthenticatedSubscriptionSchema, "support_gatew
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ApplicationNodeLease.node_id: NodeId, encoded with the configured key conversion | `{"value":"node-2"}`                          |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
 
 The endpoint origin, optional TLS server name, expiry and registration ID remain in bytes; expiry is checked by application logic.
 
@@ -3263,16 +3263,9 @@ retain the required privileges for those components.
       `float`/`double` as separate materialized record columns here. They can still
       occur in the full serialized message. Check signed numeric ranges, 512-character
       SQL keys and configured collation; register packed application types and any
-      custom stringifiers consistently. The default `bytes BLOB` holds at most
-      65,535 bytes. For an ordinary Entity record, administrators can precreate
-      a wider `bytes` column or use `useOperationFactory()` to declare
-      `MEDIUMBLOB` or `LONGBLOB`. The per-type Agent history table uses a
-      separate native schema. Each complete serialized `AgentHistoryEntry`, including
-      its typed Agent ID and enclosed record, must fit in its 65,535-byte `BLOB`.
-      Configure strict SQL mode so oversized values fail instead of being silently
-      truncated. Size `max_allowed_packet` for the intended writes too. See
-      [MySQL BLOB/TEXT sizes](https://dev.mysql.com/doc/refman/26.10/en/string-type-syntax.html)
-      and [overflow behavior](https://dev.mysql.com/doc/refman/26.10/en/blob.html).
+      custom stringifiers consistently. The default `bytes LONGBLOB` holds the complete serialized record,
+      including the Entity state or Agent history envelope. Size `max_allowed_packet`
+      for the complete statement or batch. [MySQL packet sizes](https://dev.mysql.com/doc/refman/8.4/en/packet-too-large.html)
 - [ ] **5. Configure and prepare the application.** Supply the factory setup above to
       the environment; complete setup, then build Support with the stated Entity
       and history features. Default preparation creates and checks missing tables.
@@ -4210,7 +4203,7 @@ in `bytes`:
 | Provider      | Where the complete record goes                |
 | ------------- | --------------------------------------------- |
 | PostgreSQL    | The row's `bytes BYTEA` column.               |
-| MySQL/MariaDB | The row's `bytes BLOB` column.                |
+| MySQL/MariaDB | The row's `bytes LONGBLOB` column.            |
 | Datastore     | The entity's unindexed `bytes` Blob property. |
 
 Every field in the Ticket above is in that value. This includes `tags`,
@@ -4349,17 +4342,17 @@ Here is the complete reference for a declared query column:
 
 | Protobuf field                            | PostgreSQL                             | MySQL/MariaDB                 | Datastore                                   |
 | ----------------------------------------- | -------------------------------------- | ----------------------------- | ------------------------------------------- |
-| `string`                                  | `TEXT`                                 | `TEXT`                        | String                                      |
+| `string`                                  | `TEXT`                                 | `LONGTEXT`                    | String                                      |
 | 32-bit integer                            | `INTEGER`                              | `INT`                         | Integer                                     |
 | Enum                                      | Integer enum number                    | Integer enum number           | Integer enum number                         |
 | 64-bit integer                            | `BIGINT`                               | `BIGINT`                      | Integer, using the SDK's integer conversion |
 | `bool`                                    | `BOOLEAN`                              | `BOOLEAN`                     | Boolean                                     |
-| `bytes`                                   | `BYTEA`                                | `BLOB`                        | Blob                                        |
+| `bytes`                                   | `BYTEA`                                | `LONGBLOB`                    | Blob                                        |
 | `float`                                   | `REAL`                                 | Unsupported as a query column | Double                                      |
 | `double`                                  | `DOUBLE PRECISION`                     | Unsupported as a query column | Double                                      |
 | `google.protobuf.Timestamp`               | Nanoseconds in `BIGINT`                | Nanoseconds in `BIGINT`       | Native timestamp                            |
 | `spine.core.Version`                      | Version number in `INTEGER`            | Version number in `INT`       | Integer version number                      |
-| Another singular message, including `Any` | String in `TEXT`                       | String in `TEXT`              | String                                      |
+| Another singular message, including `Any` | String in `TEXT`                       | String in `LONGTEXT`          | String                                      |
 | Repeated field or map                     | Unsupported as a singular query column | Same                          | Same                                        |
 
 "Unsupported as a query column" does not prohibit a field inside the state.
@@ -4739,38 +4732,19 @@ server setting. MySQL table names are limited to 64 bytes.
 
 #### MySQL/MariaDB: larger binary records
 
-The default `bytes BLOB` column can hold at most 65,535 bytes. An ordinary
-Entity state can exceed that size. The application can precreate its record
-table with a wider payload column or use the following creation SQL for
-ordinary record tables. Native per-type Agent history tables use a separate
-schema with a `BLOB` for the complete history entry.
+An Agent can store a reply containing 1 MiB of text. The serialized `EntityRecord`
+includes that text, the typed state, the identifier and the version. An
+`AgentHistoryEntry` can also contain the complete reply with its conversation
+metadata. Ordinary record tables and per-type history tables both use
+`bytes LONGBLOB NOT NULL` on MySQL and MariaDB. PostgreSQL uses `bytea`.
+Both layouts accommodate the envelope as well as the content. On MySQL and
+MariaDB, an unbounded materialized bytes field uses `LONGBLOB`. A string or
+stringified message field uses `LONGTEXT`, so its query column can store the
+same value as the serialized record.
 
-<!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
-
-```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
-
-const mysqlBuilder = MysqlStorageFactory.newBuilder()
-  .setOptions({ url: "mysql://localhost/support" })
-  .useOperationFactory((table) => {
-    const quote = (name: string) => "`" + name.replaceAll("`", "``") + "`";
-    const columns = table.columns.map((column) => {
-      const type = column.name === "bytes" ? "LONGBLOB" : column.mysqlType;
-      const required = column.nullable ? "" : " NOT NULL";
-      const fallback = column.defaultSql === undefined ? "" : ` DEFAULT ${column.defaultSql}`;
-      return `${quote(column.name)} ${type}${required}${fallback}`;
-    });
-    const primaryKey = table.primaryKey.map(quote).join(", ");
-    return {
-      sql: `CREATE TABLE IF NOT EXISTS ${quote(table.tableName)}
-        (${columns.join(", ")}, PRIMARY KEY (${primaryKey})) ENGINE=InnoDB`,
-    };
-  });
-```
-
-This changes the capacity of `bytes`; it keeps binary Protobuf encoding and the
-other required columns. `CREATE TABLE IF NOT EXISTS` does not alter an existing
-table. Keep InnoDB for the transactional operations used by Agent storage.
+MySQL and MariaDB use `max_allowed_packet` for the whole statement or returned
+row. Allow room for the largest complete statement, including any batch, when
+configuring the database. [MySQL packet sizes](https://dev.mysql.com/doc/refman/8.4/en/packet-too-large.html)
 
 MySQL/MariaDB do not support separate `float` or `double` query columns through
 this adapter. Changing the creation SQL alone cannot add the missing conversion

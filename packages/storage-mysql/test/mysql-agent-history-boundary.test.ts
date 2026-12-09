@@ -306,7 +306,7 @@ describe("MySQL Agent history native boundary", () => {
     wrong.close();
   });
 
-  it.each(["agentId", "recordId", "conversationId", "bytes"] as const)(
+  it.each(["agentId", "recordId", "conversationId"] as const)(
     "rejects an oversized %s before an immutable insert",
     async (field) => {
       const agent = scope.agent("ticket-a");
@@ -320,6 +320,13 @@ describe("MySQL Agent history native boundary", () => {
       expect(query).not.toHaveBeenCalled();
     },
   );
+
+  it("accepts a one MiB native history payload without narrowing identifier guards", async () => {
+    const row = { ...original(), bytes: new Uint8Array(1_048_576) };
+    const query = vi.fn(() => Promise.resolve([{}, []]));
+    await MysqlAgentHistorySql.append({ query } as never, "history", row);
+    expect(query).toHaveBeenCalledOnce();
+  });
 
   it.each(["agentId", "recordId", "conversationId", "bytes"] as const)(
     "accepts a %s at the native BLOB capacity",
@@ -355,7 +362,7 @@ describe("MySQL Agent history native boundary", () => {
       "bigint",
       "int",
       "binary(32)",
-      "blob",
+      "longblob",
     ];
     const query = vi.fn(() =>
       Promise.resolve([
@@ -370,6 +377,33 @@ describe("MySQL Agent history native boundary", () => {
     );
     await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
       /table is incompatible/i,
+    );
+  });
+
+  it("rejects an existing native history payload backed by a narrow BLOB", async () => {
+    const columns = [
+      ["agent_id", "blob", "NO"],
+      ["entry_kind", "smallint unsigned", "NO"],
+      ["record_id", "blob", "NO"],
+      ["conversation_id", "blob", "YES"],
+      ["when_seconds", "bigint", "NO"],
+      ["when_nanos", "int", "NO"],
+      ["entry_key", "binary(32)", "NO"],
+      ["bytes", "blob", "NO"],
+    ];
+    const query = vi.fn(() =>
+      Promise.resolve([
+        columns.map(([column_name, column_type, is_nullable]) => ({
+          column_name,
+          column_type,
+          is_nullable,
+          extra: "",
+        })),
+        [],
+      ]),
+    );
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/,
     );
   });
 

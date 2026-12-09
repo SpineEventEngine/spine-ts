@@ -139,9 +139,14 @@ signed 32-bit wire field and for unbounded reads.
 
 Atomic and standalone Agent history writes share per-type preparation.
 An administrator can prepare the tables and have the runtime check them on
-startup. Its first atomic write reuses that check. MySQL validates each
-native `BLOB` field before inserting to preserve original IDs and payloads
-even under permissive SQL mode.
+startup. Its first atomic write reuses that check. MySQL validates its native binary identifier fields before insertion
+to preserve the original IDs even under permissive SQL mode.
+
+The maintainer requires relational storage to hold at least 1 MiB for every
+serialized Proto. MySQL and MariaDB use `LONGBLOB` for the complete record
+and Agent history entry. PostgreSQL uses `bytea`. A 1 MiB reply must survive
+an atomic write and a read through both the Entity state and conversation
+history, including their serialized envelopes.
 
 This branch changes shared runtime and provider contracts. Its release
 profile is `pnpm verify:release`.

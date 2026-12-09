@@ -729,7 +729,7 @@ live("MySQL-family record layout", () => {
       );
       await pool.query(
         `ALTER TABLE \`${mysqlRecordTableName(spec, group)}\` MODIFY COLUMN \`value\` ` +
-          "TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
+          "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
       );
       const table = mysqlRecordTableName(spec, group);
       for (const [operator, sqlOperator] of [

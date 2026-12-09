@@ -459,6 +459,24 @@ describe("MysqlRecordStorage", () => {
       /bytes type/i,
     ],
     [
+      "narrow BLOB payload",
+      { primary: primaryKey(), columns: canonicalColumns({ bytes: { column_type: "blob" } }) },
+      /bytes type/i,
+    ],
+    [
+      "narrow MEDIUMBLOB payload",
+      {
+        primary: primaryKey(),
+        columns: canonicalColumns({ bytes: { column_type: "mediumblob" } }),
+      },
+      /bytes type/i,
+    ],
+    [
+      "narrow TEXT mirror",
+      { primary: primaryKey(), columns: canonicalColumns({ value: { column_type: "text" } }) },
+      /value type/i,
+    ],
+    [
       "nullable required column",
       { primary: primaryKey(), columns: canonicalColumns({ ID: { is_nullable: "YES" } }) },
       /nullable ID/i,
@@ -513,12 +531,11 @@ describe("MysqlRecordStorage", () => {
 
   it.each([
     [
-      "wider binary capacity",
+      "wider ID capacity",
       {
         primary: primaryKey(),
         columns: canonicalColumns({
           ID: { column_type: "varchar(768)" },
-          bytes: { column_type: "mediumblob" },
         }),
       },
     ],
@@ -567,7 +584,7 @@ describe("MysqlRecordStorage", () => {
           return Promise.resolve([
             [
               { column_name: "ID", column_type: "varchar(512)" },
-              { column_name: "bytes", column_type: "blob" },
+              { column_name: "bytes", column_type: "longblob" },
             ],
             [],
           ] as never);
@@ -918,7 +935,7 @@ describe("MysqlRecordStorage", () => {
 
     await storage.queryEntries({ filters: [{ column: "value", value: "one" }], limit: 1 });
 
-    expect(calls[0]).toMatch(/`value` TEXT NULL/);
+    expect(calls[0]).toMatch(/`value` LONGTEXT NULL/);
     expect(calls.at(-1)).toMatch(/WHERE `value` <=> \?/);
   });
 
@@ -963,7 +980,7 @@ describe("MysqlRecordStorage", () => {
           return Promise.resolve([
             [
               { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-              { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
+              { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
             ],
             [],
           ] as never);
@@ -1108,10 +1125,43 @@ describe("MysqlRecordStorage", () => {
     expect(calls[0]?.sql).toContain("`flag` BOOLEAN NULL");
     expect(calls[0]?.sql).toContain("`number` INT NULL");
     expect(calls[0]?.sql).toContain("`count` BIGINT NULL");
-    expect(calls[0]?.sql).toContain("`raw` BLOB NULL");
+    expect(calls[0]?.sql).toContain("`raw` LONGBLOB NULL");
     expect(calls[0]?.sql).toContain("`object` INT NULL");
     const insert = calls.find((call) => call.sql.startsWith("INSERT"));
     expect(insert?.values).toEqual(expect.arrayContaining([true, 1, 1n, raw, 7]));
+  });
+
+  it("keeps a one MiB serialized record and its text mirror intact at the SQL boundary", async () => {
+    const calls: { sql: string; values: readonly unknown[] }[] = [];
+    const base = schemaConnection([], { primary: primaryKey(), columns: canonicalColumns() });
+    const connection = {
+      ...base,
+      execute: (sql: string, values: readonly unknown[] = []) => {
+        calls.push({ sql, values });
+        return Promise.resolve([{ affectedRows: 1 }, []] as never);
+      },
+    };
+    const spec = new RecordSpec<string, StringValue>({
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: () => "large",
+      columns: [
+        new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
+      ],
+    });
+    const storage = new MysqlRecordStorage(
+      { name: "records", multitenant: false },
+      spec,
+      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
+      lifecycle(connection),
+      () => undefined,
+    );
+    const value = "x".repeat(1_048_576);
+    await storage.write(create(StringValueSchema, { value }));
+    const insert = calls.find(({ sql }) => sql.startsWith("INSERT"));
+    expect(insert?.values[0]).toBe("large");
+    expect((insert?.values[1] as Uint8Array).byteLength).toBeGreaterThan(1_048_576);
+    expect(insert?.values[2]).toBe(value);
   });
 
   it("keeps a completed batch prefix without beginning a transaction", async () => {
@@ -1898,14 +1948,14 @@ function canonicalColumns(overrides: Record<string, Partial<SchemaColumn>> = {})
     },
     {
       column_name: "bytes",
-      column_type: "blob",
+      column_type: "longblob",
       is_nullable: "NO",
       column_default: null,
       extra: "",
     },
     {
       column_name: "value",
-      column_type: "text",
+      column_type: "longtext",
       is_nullable: "YES",
       column_default: null,
       extra: "",

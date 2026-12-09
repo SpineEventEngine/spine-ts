@@ -135,10 +135,15 @@ export function conversation(
   return conversationRecord(id, conversationId, time, request, GenerationRequestSchema);
 }
 
-export function response(id: string, conversationId: string, time: Timestamp): AgentHistoryEntry {
-  const reply = create(ProposedSupportReplySchema, { replyText: "Review this reply." });
+export function response(
+  id: string,
+  conversationId: string,
+  time: Timestamp,
+  replyText = "Review this reply.",
+): AgentHistoryEntry {
+  const reply = create(ProposedSupportReplySchema, { replyText });
   const result = create(GenerationResponseSchema, {
-    rawOutput: "Review this reply.",
+    rawOutput: replyText,
     outcome: AiOutcome.ADMITTED,
     admittedOutput: packed(ProposedSupportReplySchema, reply),
   });

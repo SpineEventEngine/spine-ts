@@ -68,16 +68,21 @@ export const AgentHistoryIndexes = [
 const AgentHistoryBlobBytes = 65_535;
 
 /**
+ * Maximum byte length of a native MySQL LONGBLOB column.
+ */
+const AgentHistoryPayloadBytes = 4_294_967_295;
+
+/**
  * Operates on one Agent state type's native immutable history table.
  *
  * @typeParam Id - Typed identifier of this Agent state.
  */
 export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   /**
-   * Declares the native BLOB payload capacity.
+   * Declares the native LONGBLOB payload capacity.
    */
   readonly capacity: AgentHistoryCapacity = Object.freeze({
-    historyRecordBytes: AgentHistoryBlobBytes,
+    historyRecordBytes: AgentHistoryPayloadBytes,
   });
 
   #open = true;
@@ -380,7 +385,7 @@ export const MysqlAgentHistorySql = {
         `CREATE TABLE IF NOT EXISTS \`${table}\` (` +
           "agent_id BLOB NOT NULL, entry_kind SMALLINT UNSIGNED NOT NULL, record_id BLOB NOT NULL, " +
           "conversation_id BLOB NULL, when_seconds BIGINT NOT NULL, when_nanos INT NOT NULL, " +
-          "entry_key BINARY(32) NOT NULL PRIMARY KEY, bytes BLOB NOT NULL) ENGINE=InnoDB",
+          "entry_key BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
       );
     await this.checkColumns(connection, table);
     await this.checkPrimary(connection, table);
@@ -416,7 +421,7 @@ export const MysqlAgentHistorySql = {
       ["when_seconds", "bigint:NO"],
       ["when_nanos", "int:NO"],
       ["entry_key", "binary(32):NO"],
-      ["bytes", "blob:NO"],
+      ["bytes", "longblob:NO"],
     ]);
     if (
       columns.length !== expected.size ||
@@ -511,7 +516,7 @@ export const MysqlAgentHistorySql = {
     table: string,
     row: ReturnType<typeof AgentHistorySql.row>,
   ): Promise<void> {
-    for (const value of [row.agentId, row.recordId, row.conversationId, row.bytes])
+    for (const value of [row.agentId, row.recordId, row.conversationId])
       if (value !== null && value.byteLength > AgentHistoryBlobBytes)
         throw new Error("MySQL Agent history BLOB exceeds 65535 bytes.");
     const values = [

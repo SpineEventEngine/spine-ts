@@ -1190,8 +1190,9 @@ retains failed listener cleanup for retry even if the Server builder is discarde
 storage remains available until that cleanup succeeds.
 
 Native QueryService accepts `BytesValue` equality and range operands for annotated scalar `bytes`
-columns and permits ascending or descending byte ordering. The shared evaluator uses unsigned
-lexicographic comparison, including shorter equal prefixes first. This TypeScript query capability
+columns and permits ascending or descending byte ordering. In-memory storage uses unsigned
+lexicographic comparison, including shorter equal prefixes first. Durable storage executes the
+ordering in the database. This TypeScript query capability
 does not assert JVM JDBC byte-range compatibility. Client and App Query handler Entity reads
 evaluate every match unless the query supplies a limit. Read-side filters can remove
 states from the selected results.
