@@ -418,15 +418,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       await records.prepare();
       const historyStorage = records.history;
       if (historyStorage === undefined) throw new Error("Agent history storage is unavailable.");
-      await (this.#historyReady ??= (async () => {
-        const executor = historyStorage.historyExecutor();
-        await executor.using((client) =>
-          PostgresAgentHistorySql.prepare(client, executor.table(), "create"),
-        );
-      })().catch((error: unknown) => {
-        this.#historyReady = undefined;
-        throw error;
-      }));
+      await this.prepareAgentHistory(historyStorage);
       await this.commitAgentPrepared(
         records,
         id,
@@ -437,6 +429,26 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
         history,
       );
     });
+  }
+
+  /**
+   * Prepares the retained per-type Agent history table once.
+   *
+   * @param storage Retained history connection handle.
+   * @returns Completion after native history preparation.
+   */
+  private prepareAgentHistory(
+    storage: PostgresRecordStorage<string, AgentHistoryEntry>,
+  ): Promise<void> {
+    return (this.#historyReady ??= (async () => {
+      const executor = storage.historyExecutor();
+      await executor.using((client) =>
+        PostgresAgentHistorySql.prepare(client, executor.table(), "create"),
+      );
+    })().catch((error: unknown) => {
+      this.#historyReady = undefined;
+      throw error;
+    }));
   }
 
   /**

@@ -17,9 +17,65 @@ import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
-import { PostgresAgentHistory, PostgresAgentIndexes } from "../src/postgres/agent-history.js";
+import {
+  PostgresAgentHistory,
+  PostgresAgentHistorySql,
+  PostgresAgentIndexes,
+} from "../src/postgres/agent-history.js";
 
 describe("PostgreSQL Agent history native boundary", () => {
+  it("rejects a generated entry key in an existing table", async () => {
+    const names = [
+      "agent_id",
+      "entry_kind",
+      "record_id",
+      "conversation_id",
+      "when_seconds",
+      "when_nanos",
+      "entry_key",
+      "bytes",
+    ];
+    const types = ["bytea", "smallint", "bytea", "bytea", "bigint", "integer", "bytea", "bytea"];
+    const query = vi.fn(() =>
+      Promise.resolve({
+        rows: names.map((column_name, index) => ({
+          column_name,
+          data_type: types[index],
+          is_nullable: column_name === "conversation_id" ? "YES" : "NO",
+          generated: column_name === "entry_key" ? "s" : "",
+          identity: "",
+        })),
+      }),
+    );
+    await expect(
+      PostgresAgentHistorySql.checkColumns({ query } as never, '"spine"."history"'),
+    ).rejects.toThrow(/table is incompatible/i);
+  });
+
+  it("rejects a unique secondary index even when its columns match", async () => {
+    const query = vi.fn(() =>
+      Promise.resolve({
+        rows: [
+          {
+            definition: "CREATE UNIQUE INDEX ah_full ON history USING btree (md5(agent_id))",
+            indisvalid: true,
+            indisready: true,
+            indisunique: true,
+          },
+        ],
+      }),
+    );
+    await expect(
+      PostgresAgentIndexes.ensure(
+        { query } as never,
+        '"spine"."history"',
+        "ah_full",
+        "md5(agent_id)",
+        "check",
+      ),
+    ).rejects.toThrow(/index is incompatible/i);
+  });
+
   it("checks per-table indexes without DDL and rejects an unavailable index", async () => {
     const query = vi.fn((_sql: string, values?: readonly string[]) => {
       const name = values?.[1] ?? "";

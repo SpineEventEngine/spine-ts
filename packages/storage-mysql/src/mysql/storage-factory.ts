@@ -2024,14 +2024,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       const [storage, audit, attributes, events] = this.agentRecords(mutation as never);
       await this.settleAgentPreparations([
         storage.prepare(),
-        (this.#historyReady ??= audit
-          .historyUsing((connection) =>
-            MysqlAgentHistorySql.prepare(connection, audit.tableName, "create"),
-          )
-          .catch((error: unknown) => {
-            this.#historyReady = undefined;
-            throw error;
-          })),
+        this.prepareAgentHistory(audit),
         attributes.prepare(),
         events?.prepare(),
       ]);
@@ -2048,6 +2041,23 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
         history,
       );
     });
+  }
+
+  /**
+   * Prepares the retained per-type Agent history table once.
+   *
+   * @param audit Retained history connection handle.
+   * @returns Completion after native history preparation.
+   */
+  private prepareAgentHistory(audit: MysqlRecordStorage<string, AgentHistoryEntry>): Promise<void> {
+    return (this.#historyReady ??= audit
+      .historyUsing((connection) =>
+        MysqlAgentHistorySql.prepare(connection, audit.tableName, "create"),
+      )
+      .catch((error: unknown) => {
+        this.#historyReady = undefined;
+        throw error;
+      }));
   }
 
   /**

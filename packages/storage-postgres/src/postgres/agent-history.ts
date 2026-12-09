@@ -223,40 +223,65 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
     const executor = this.records.historyExecutor();
     const values: unknown[] = [Buffer.from(idText)];
     const clauses = ["md5(agent_id)=md5($1::bytea)", "agent_id=$1"];
-    if (request.view.kind === "conversation") {
-      values.push(Buffer.from(request.view.conversation.value));
-      clauses.push(
-        `md5(conversation_id)=md5($${String(values.length)}::bytea)`,
-        `conversation_id=$${String(values.length)}`,
-      );
-    } else if (request.view.kind !== "full") {
-      values.push(AgentHistorySql.kind(request.view.kind));
-      clauses.push(`entry_kind=$${String(values.length)}`);
-    }
-    if (after !== undefined) {
-      values.push(
-        after.occurredAt.seconds.toString(),
-        after.occurredAt.nanos,
-        AgentHistorySql.kind(after.category),
-        Buffer.from(after.recordId),
-      );
-      const n = values.length;
-      clauses.push(
-        `(when_seconds < $${String(n - 3)} OR (when_seconds = $${String(n - 3)} AND when_nanos < $${String(n - 2)}) OR ` +
-          `(when_seconds = $${String(n - 3)} AND when_nanos = $${String(n - 2)} AND entry_kind > $${String(n - 1)}) OR ` +
-          `(when_seconds = $${String(n - 3)} AND when_nanos = $${String(n - 2)} AND entry_kind = $${String(n - 1)} AND record_id > $${String(n)}))`,
-      );
-    }
+    this.viewPredicate(request, values, clauses);
+    if (after !== undefined) this.cursorPredicate(after, values, clauses);
     values.push(limit);
+    const limitParameter = `$${String(values.length)}`;
     const sql =
       `SELECT bytes FROM ${executor.table()} WHERE ${clauses.join(" AND ")} ` +
-      `ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT $${String(values.length)}`;
+      "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC " +
+      `LIMIT ${limitParameter}`;
     return executor.using(async (client) => {
       const result = await client.query<{ bytes: Buffer }>(sql, values);
       return result.rows.map((row) =>
         fromBinary(AgentHistoryEntrySchema, Uint8Array.from(row.bytes)),
       );
     });
+  }
+
+  /**
+   * Adds the exact view selector before the native limit.
+   *
+   * @param request Selected history view.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
+   */
+  private viewPredicate(request: AgentHistoryRead<Id>, values: unknown[], clauses: string[]): void {
+    if (request.view.kind === "conversation") {
+      values.push(Buffer.from(request.view.conversation.value));
+      const parameter = `$${String(values.length)}`;
+      clauses.push(`md5(conversation_id)=md5(${parameter}::bytea)`, `conversation_id=${parameter}`);
+    } else if (request.view.kind !== "full") {
+      values.push(AgentHistorySql.kind(request.view.kind));
+      clauses.push(`entry_kind=$${String(values.length)}`);
+    }
+  }
+
+  /**
+   * Adds the exclusive native order boundary.
+   *
+   * @param after Original key of the previous entry.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
+   */
+  private cursorPredicate(after: AgentHistoryOrderKey, values: unknown[], clauses: string[]): void {
+    values.push(
+      after.occurredAt.seconds.toString(),
+      after.occurredAt.nanos,
+      AgentHistorySql.kind(after.category),
+      Buffer.from(after.recordId),
+    );
+    const n = values.length;
+    const seconds = `$${String(n - 3)}`;
+    const nanos = `$${String(n - 2)}`;
+    const kind = `$${String(n - 1)}`;
+    const record = `$${String(n)}`;
+    clauses.push(
+      `(when_seconds < ${seconds} OR (when_seconds = ${seconds} AND when_nanos < ${nanos}) OR ` +
+        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind > ${kind}) OR ` +
+        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind = ${kind} ` +
+        `AND record_id > ${record}))`,
+    );
   }
 
   /**
@@ -313,13 +338,29 @@ export const PostgresAgentHistorySql = {
           `conversation_id bytea, when_seconds bigint NOT NULL, when_nanos integer NOT NULL, ` +
           `entry_key bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
       );
+    await this.checkColumns(client, table);
+    await this.checkPrimary(client, table);
+    await PostgresAgentIndexes.prepare(client, table, mode);
+  },
+
+  /**
+   * Checks the exact native column types and nullability.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after column validation.
+   */
+  async checkColumns(client: PoolClient, table: string): Promise<void> {
     const columns = await client.query<{
       column_name: string;
       data_type: string;
       is_nullable: string;
+      generated: string;
+      identity: string;
     }>(
       `SELECT attname AS column_name, format_type(atttypid, atttypmod) AS data_type, ` +
-        `CASE WHEN attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable ` +
+        `CASE WHEN attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable, ` +
+        `attgenerated AS generated, attidentity AS identity ` +
         `FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped`,
       [table],
     );
@@ -336,10 +377,23 @@ export const PostgresAgentHistorySql = {
     if (
       columns.rows.length !== expected.size ||
       columns.rows.some(
-        (row) => expected.get(row.column_name) !== `${row.data_type}:${row.is_nullable}`,
+        (row) =>
+          expected.get(row.column_name) !== `${row.data_type}:${row.is_nullable}` ||
+          row.generated !== "" ||
+          row.identity !== "",
       )
     )
       throw new Error("PostgreSQL Agent history table is incompatible.");
+  },
+
+  /**
+   * Checks the unique entry key used for immutable retries.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after primary-key validation.
+   */
+  async checkPrimary(client: PoolClient, table: string): Promise<void> {
     const primary = await client.query<{
       column_name: string;
       indisvalid: boolean;
@@ -357,7 +411,6 @@ export const PostgresAgentHistorySql = {
       !primary.rows[0].indisready
     )
       throw new Error("PostgreSQL Agent history primary key is incompatible.");
-    await PostgresAgentIndexes.prepare(client, table, mode);
   },
 
   /**
@@ -384,10 +437,28 @@ export const PostgresAgentHistorySql = {
       Buffer.from(row.bytes),
     ];
     const inserted = await client.query(
-      `INSERT INTO ${table} (agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,entry_key,bytes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (entry_key) DO NOTHING RETURNING entry_key`,
+      `INSERT INTO ${table} ` +
+        "(agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,entry_key,bytes) " +
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (entry_key) DO NOTHING RETURNING entry_key",
       values,
     );
     if (inserted.rowCount) return;
+    await this.verifyRetry(client, table, row);
+  },
+
+  /**
+   * Compares a duplicate key with its complete original identity and payload.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @param row Candidate immutable entry.
+   * @returns Completion when the retry is byte-identical.
+   */
+  async verifyRetry(
+    client: PoolClient,
+    table: string,
+    row: ReturnType<typeof AgentHistorySql.row>,
+  ): Promise<void> {
     const existing = await client.query<{
       agent_id: Buffer;
       entry_kind: number;
@@ -397,23 +468,45 @@ export const PostgresAgentHistorySql = {
       when_nanos: number;
       bytes: Buffer;
     }>(
-      `SELECT agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,bytes FROM ${table} WHERE entry_key=$1`,
+      "SELECT agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,bytes " +
+        `FROM ${table} WHERE entry_key=$1`,
       [Buffer.from(row.entryKey)],
     );
     const prior = existing.rows[0];
-    if (
-      prior === undefined ||
-      !prior.agent_id.equals(row.agentId) ||
-      prior.entry_kind !== row.entryKind ||
-      !prior.record_id.equals(row.recordId) ||
-      (row.conversationId === null
-        ? prior.conversation_id !== null
-        : !prior.conversation_id?.equals(row.conversationId)) ||
-      BigInt(prior.when_seconds) !== row.whenSeconds ||
-      prior.when_nanos !== row.whenNanos ||
-      !prior.bytes.equals(row.bytes)
-    )
+    if (prior === undefined || !this.sameRow(prior, row))
       throw new Error("Agent history immutable identity or payload conflict.");
+  },
+
+  /**
+   * Compares every original SQL field on a duplicate retry.
+   *
+   * @param prior Existing native row.
+   * @param row Candidate immutable entry.
+   * @returns Whether the original identity and payload match.
+   */
+  sameRow(
+    prior: {
+      agent_id: Buffer;
+      entry_kind: number;
+      record_id: Buffer;
+      conversation_id: Buffer | null;
+      when_seconds: string;
+      when_nanos: number;
+      bytes: Buffer;
+    },
+    row: ReturnType<typeof AgentHistorySql.row>,
+  ): boolean {
+    return (
+      prior.agent_id.equals(row.agentId) &&
+      prior.entry_kind === row.entryKind &&
+      prior.record_id.equals(row.recordId) &&
+      (row.conversationId === null
+        ? prior.conversation_id === null
+        : prior.conversation_id?.equals(row.conversationId) === true) &&
+      BigInt(prior.when_seconds) === row.whenSeconds &&
+      prior.when_nanos === row.whenNanos &&
+      prior.bytes.equals(row.bytes)
+    );
   },
 };
 
@@ -466,14 +559,19 @@ export const PostgresAgentIndexes = {
       definition: string;
       indisvalid: boolean;
       indisready: boolean;
+      indisunique: boolean;
     }>(
-      "SELECT pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid, i.indisready FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=to_regclass($1) AND c.relname=$2",
+      "SELECT pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid, " +
+        "i.indisready, i.indisunique " +
+        "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+        "WHERE i.indrelid=to_regclass($1) AND c.relname=$2",
       [table, name],
     );
     const index = result.rows[0];
     if (
       !index?.indisvalid ||
       !index.indisready ||
+      index.indisunique ||
       !index.definition.includes(" USING btree ") ||
       !index.definition.includes(`(${columns})`) ||
       index.definition.includes(" WHERE ")

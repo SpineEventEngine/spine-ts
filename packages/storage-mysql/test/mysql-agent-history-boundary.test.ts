@@ -15,9 +15,70 @@
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import { event, occurredAt, scope } from "../../storage/test/entity/agent-history-fixtures.js";
-import { MysqlAgentHistory, MysqlAgentHistorySql } from "../src/mysql/agent-history.js";
+import {
+  AgentHistoryIndexes,
+  MysqlAgentHistory,
+  MysqlAgentHistorySql,
+} from "../src/mysql/agent-history.js";
 
 describe("MySQL Agent history native boundary", () => {
+  it("rejects a generated entry key in an existing table", async () => {
+    const names = [
+      "agent_id",
+      "entry_kind",
+      "record_id",
+      "conversation_id",
+      "when_seconds",
+      "when_nanos",
+      "entry_key",
+      "bytes",
+    ];
+    const types = [
+      "blob",
+      "smallint unsigned",
+      "blob",
+      "blob",
+      "bigint",
+      "int",
+      "binary(32)",
+      "blob",
+    ];
+    const query = vi.fn(() =>
+      Promise.resolve([
+        names.map((column_name, index) => ({
+          column_name,
+          column_type: types[index],
+          is_nullable: column_name === "conversation_id" ? "YES" : "NO",
+          extra: column_name === "entry_key" ? "VIRTUAL GENERATED" : "",
+        })),
+        [],
+      ]),
+    );
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/i,
+    );
+  });
+
+  it("rejects a unique secondary index even when its columns match", async () => {
+    const query = vi.fn((_sql: string, values?: readonly unknown[]) => {
+      const columns = AgentHistoryIndexes.find(([name]) => name === values?.[1])?.[1] ?? [];
+      return Promise.resolve([
+        columns.map((column) => {
+          const match = /^(\w+)(?:\((\d+)\))?$/.exec(column);
+          return {
+            column_name: match?.[1],
+            sub_part: match?.[2] ? Number(match[2]) : null,
+            non_unique: 0,
+          };
+        }),
+        [],
+      ]);
+    });
+    await expect(
+      MysqlAgentHistorySql.checkIndexes({ query } as never, "history", "check"),
+    ).rejects.toThrow(/index is incompatible/i);
+  });
+
   it("passes the complete native key to a later page and filters before LIMIT", async () => {
     const agent = scope.agent("ticket-a");
     const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));

@@ -35,7 +35,7 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { MysqlStorageFactory } from "../src/index.js";
-import { SupportReplyAgentStateSchema } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+import * as States from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const url = process.env.SPINE_TS_MYSQL_URL;
 const tenantAUrl = process.env.SPINE_TS_MYSQL_TENANT_A_URL;
@@ -117,7 +117,11 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
       try {
         const run = randomUUID();
         await AgentHistoryConformance.check({
-          scope: { ...scope, agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`) },
+          scope: {
+            ...scope,
+            idText: (id) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+            agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+          },
           open: (input) =>
             AgentHistoryStorageFactories.create(
               input.context.multitenant ? tenants : factory,
@@ -141,10 +145,14 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
-    const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
+    const input = {
+      ...scope,
+      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+    };
     const entry = event("reopen-mysql", occurredAt(1_789_000_001n, 123_456_789), false);
     const first = AgentHistoryStorageFactories.create(factory, input);
     await first.append("ticket-mysql", entry);
@@ -152,7 +160,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     await factory.close();
     const reopened = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -217,7 +225,11 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
       .setOptions({ url: required(url) })
       .build();
     const run = randomUUID();
-    const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
+    const input = {
+      ...scope,
+      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+    };
     const history = AgentHistoryStorageFactories.create(factory, input);
     const first = event("batch-first", occurredAt(1_789_100_001n), false);
     const original = conversation("batch-conflict", "dialog", occurredAt(1_789_100_002n));
@@ -245,7 +257,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -275,7 +287,11 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
       .setOptions({ url: required(url) })
       .build();
     const run = randomUUID();
-    const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
+    const input = {
+      ...scope,
+      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+    };
     const history = AgentHistoryStorageFactories.create(factory, input);
     const entry = event("a".repeat(1460), occurredAt(6n, 987_654_321), false);
     const tooLong = event("a".repeat(1461), occurredAt(6n, 987_654_321), false);

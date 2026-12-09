@@ -34,7 +34,7 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresStorageFactory } from "../src/index.js";
-import { SupportReplyAgentStateSchema } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+import * as States from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const url = process.env.SPINE_TS_POSTGRESQL_URL;
 const tenantAUrl = process.env.SPINE_TS_POSTGRESQL_TENANT_A_URL;
@@ -147,7 +147,11 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
       try {
         const run = randomUUID();
         await AgentHistoryConformance.check({
-          scope: { ...scope, agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`) },
+          scope: {
+            ...scope,
+            idText: (id) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+            agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+          },
           open: (input) =>
             AgentHistoryStorageFactories.create(
               input.context.multitenant ? tenants : factory,
@@ -174,10 +178,14 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
-    const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
+    const input = {
+      ...scope,
+      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+    };
     const entry = event("reopen-pg", occurredAt(1_789_000_001n, 123_456_789), false);
     const first = AgentHistoryStorageFactories.create(factory, input);
     await first.append("ticket-pg", entry);
@@ -185,7 +193,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await factory.close();
     const reopened = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       const history = AgentHistoryStorageFactories.create(reopened, input);
@@ -229,7 +237,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");

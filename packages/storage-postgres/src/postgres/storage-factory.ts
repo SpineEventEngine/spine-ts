@@ -456,6 +456,13 @@ export class PostgresStorageFactory extends StorageFactory {
     EntityCommitStorageFactories.register(this, {
       createEntityCommitStorage: (input) => this.createEntityCommitStorage(input),
     });
+    this.registerAgentHistory();
+  }
+
+  /**
+   * Registers the per-type native Agent history handle.
+   */
+  private registerAgentHistory(): void {
     AgentHistoryStorageFactories.register(this, {
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
@@ -632,14 +639,7 @@ export class PostgresStorageFactory extends StorageFactory {
           "Entity query columns differ from current records.",
         );
       await this.prepareRecordAdmitted(input.context, input.recordSpec, undefined, mode);
-      if (input.stateHistory) {
-        const layout = stateHistorySpec(input.stateSchema);
-        await this.prepareRecordAdmitted(input.context, layout.spec, layout.group, mode);
-      }
-      if (input.eventHistory) {
-        const layout = eventHistorySpec(input.stateSchema);
-        await this.prepareRecordAdmitted(input.context, layout.spec, layout.group, mode);
-      }
+      await this.prepareEnabledAgentHistories(input, mode);
       await this.prepareRecordAdmitted(
         input.context,
         eventStoreRecordSpec,
@@ -660,6 +660,29 @@ export class PostgresStorageFactory extends StorageFactory {
         mode,
       );
     });
+  }
+
+  /**
+   * Prepares enabled state and diagnostic Event histories for an Agent type.
+   *
+   * @param input Declarative Agent Entity layout.
+   * @param mode Creation or read-only compatibility check.
+   * @returns Completion after enabled histories are ready.
+   * @typeParam I Typed Agent identifier.
+   * @typeParam S Generated Agent state.
+   */
+  private async prepareEnabledAgentHistories<I, S extends Message>(
+    input: EntityStoragePreparationInput<I, S>,
+    mode: StoragePreparationMode,
+  ): Promise<void> {
+    if (input.stateHistory) {
+      const layout = stateHistorySpec(input.stateSchema);
+      await this.prepareRecordAdmitted(input.context, layout.spec, layout.group, mode);
+    }
+    if (input.eventHistory) {
+      const layout = eventHistorySpec(input.stateSchema);
+      await this.prepareRecordAdmitted(input.context, layout.spec, layout.group, mode);
+    }
   }
 
   /**

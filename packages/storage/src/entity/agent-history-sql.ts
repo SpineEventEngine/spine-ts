@@ -91,7 +91,7 @@ export const AgentHistorySql: Readonly<{
    */
   row(idText: string, agent: AgentId, entry: AgentHistoryEntry): SqlHistoryRow;
 }> = Object.freeze({
-  kind: AgentHistoryKeys.kind,
+  kind: (category) => AgentHistoryKeys.kind(category),
 
   /**
    * Hashes the UTF-8 byte length of the instance ID, the ID, the entry kind and the record ID.

@@ -1241,7 +1241,7 @@ describe("Stand", () => {
     });
     await stand.update(ProjectOverviewStateSchema, createState("task-2", "Second"), {
       version: create(VersionSchema, { number: 2 }),
-      archived: true,
+      lifecycle: { archived: true, deleted: false },
     });
 
     await expect(stand.clear(ProjectOverviewStateSchema)).resolves.toBe(2);
