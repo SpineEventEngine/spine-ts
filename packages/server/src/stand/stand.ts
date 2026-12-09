@@ -714,7 +714,9 @@ export class Stand {
       const tenantId = await this.#checkedTenantId(options.tenantId);
       const storage = this.#leaseCurrent(registration, tenantId);
       try {
-        const entries = await storage.current.query({});
+        const entries = await storage.current.query({
+          predicate: { kind: "comparison", column: "deleted", operator: "equal", value: false },
+        });
         const ids = entries.map((entry) => entry.id);
         for (const id of ids) {
           const stored = await storage.current.read(id);

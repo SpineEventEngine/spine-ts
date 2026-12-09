@@ -21,12 +21,7 @@ import {
 } from "@spine-event-engine/proto/agent";
 
 import { AgentHistoryRecords } from "./agent-history-record-spec.js";
-import {
-  AgentHistoryKeys,
-  historyEntryKind,
-  validateHistoryKey,
-  type AgentHistoryOrderKey,
-} from "./agent-history.js";
+import { AgentHistoryKeys, type AgentHistoryOrderKey } from "./agent-history.js";
 
 /**
  * One immutable SQL history entry, including the original Proto and all query columns.
@@ -96,7 +91,7 @@ export const AgentHistorySql: Readonly<{
    */
   row(idText: string, agent: AgentId, entry: AgentHistoryEntry): SqlHistoryRow;
 }> = Object.freeze({
-  kind: historyEntryKind,
+  kind: AgentHistoryKeys.kind,
 
   /**
    * Hashes the UTF-8 byte length of the instance ID, the ID, the entry kind and the record ID.
@@ -115,7 +110,7 @@ export const AgentHistorySql: Readonly<{
     const length = Buffer.alloc(4);
     length.writeUInt32BE(Buffer.byteLength(idText));
     const kind = Buffer.alloc(2);
-    kind.writeUInt16BE(historyEntryKind(category));
+    kind.writeUInt16BE(AgentHistoryKeys.kind(category));
     return createHash("sha256")
       .update(length)
       .update(idText)
@@ -135,12 +130,12 @@ export const AgentHistorySql: Readonly<{
   row(idText: string, agent: AgentId, entry: AgentHistoryEntry): SqlHistoryRow {
     const captured = AgentHistoryRecords.capture(agent, entry);
     const key = AgentHistoryKeys.fromEntry(captured);
-    validateHistoryKey(key);
+    AgentHistoryKeys.validate(key);
     const conversation =
       captured.item.case === "conversationRecord" ? captured.item.value.conversation : undefined;
     return {
       agentId: Buffer.from(idText),
-      entryKind: historyEntryKind(key.category),
+      entryKind: AgentHistoryKeys.kind(key.category),
       recordId: Buffer.from(key.recordId),
       conversationId: conversation === undefined ? null : Buffer.from(conversation.value),
       whenSeconds: key.occurredAt.seconds,

@@ -257,33 +257,24 @@ const categoryRank: Readonly<Record<AgentHistoryOrderKey["category"], number>> =
 };
 
 /**
- * Returns the numeric category used to order entries with equal timestamps.
- *
- * @param category Entry category recorded by the history Proto.
- * @returns Stable ordering rank of that category.
- */
-export function historyEntryKind(category: AgentHistoryOrderKey["category"]): number {
-  const rank = categoryRank[category];
-  if (typeof rank !== "number") throw new TypeError("Agent history category is required.");
-  return rank;
-}
-
-/**
- * Validates the timestamp and immutable ID used for native history paging.
- *
- * @param key Entry identity and timestamp, or a cursor with those same fields.
- */
-export function validateHistoryKey(key: AgentHistoryOrderKey): void {
-  HistoryValidation.timestamp(key.occurredAt);
-  if (!key.recordId.length) throw new TypeError("Agent history record ID is required.");
-  if (!key.recordId.isWellFormed())
-    throw new URIError("Agent history record ID requires valid Unicode.");
-}
-
-/**
  * Operations on the complete, provider-independent ordering key.
  */
 export interface AgentHistoryKeyOperations {
+  /**
+   * Returns the numeric category used to order entries with equal timestamps.
+   *
+   * @param category Entry category recorded by the history Proto.
+   * @returns Stable ordering rank of that category.
+   */
+  kind(category: AgentHistoryOrderKey["category"]): number;
+
+  /**
+   * Validates the timestamp and immutable ID used for native history paging.
+   *
+   * @param key Entry identity and timestamp, or a cursor with those same fields.
+   */
+  validate(key: AgentHistoryOrderKey): void;
+
   /**
    * Reads the original ordering key from a history entry.
    *
@@ -314,6 +305,30 @@ export interface AgentHistoryKeyOperations {
  * Builds and compares the provider-independent complete Agent history key.
  */
 export const AgentHistoryKeys: AgentHistoryKeyOperations = Object.freeze({
+  /**
+   * Returns the numeric category used to order entries with equal timestamps.
+   *
+   * @param category Entry category recorded by the history Proto.
+   * @returns Stable ordering rank of that category.
+   */
+  kind(category: AgentHistoryOrderKey["category"]): number {
+    const rank = categoryRank[category];
+    if (typeof rank !== "number") throw new TypeError("Agent history category is required.");
+    return rank;
+  },
+
+  /**
+   * Validates the timestamp and immutable ID used for native history paging.
+   *
+   * @param key Entry identity and timestamp, or a cursor with those same fields.
+   */
+  validate(key: AgentHistoryOrderKey): void {
+    HistoryValidation.timestamp(key.occurredAt);
+    if (!key.recordId.length) throw new TypeError("Agent history record ID is required.");
+    if (!key.recordId.isWellFormed())
+      throw new URIError("Agent history record ID requires valid Unicode.");
+  },
+
   /**
    * Validates enclosed time and identity while reading the complete key.
    *
@@ -352,10 +367,10 @@ export const AgentHistoryKeys: AgentHistoryKeyOperations = Object.freeze({
    * @returns Fixed-width reverse time, category rank, and prefix-safe UTF-8 hex ID.
    */
   indexValue(key: AgentHistoryOrderKey): string {
-    validateHistoryKey(key);
+    AgentHistoryKeys.validate(key);
     const seconds = (maxSeconds - key.occurredAt.seconds).toString().padStart(12, "0");
     const nanos = (999999999 - key.occurredAt.nanos).toString().padStart(9, "0");
-    const rank = historyEntryKind(key.category);
+    const rank = AgentHistoryKeys.kind(key.category);
     const id = Utf8Ids.hex(key.recordId);
     return `${seconds}${nanos}${String(rank)}${id}!`;
   },

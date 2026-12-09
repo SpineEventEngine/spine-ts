@@ -292,15 +292,13 @@ const EntityHistoryFixture: {
       new RecordColumn("title", ColumnTypes.scalar(ScalarType.STRING), (record: EntityRecord) =>
         adapter.value(EntityHistoryFixture.state(adapter, record)),
       ),
-      new RecordColumn(
-        "archived",
-        ColumnTypes.scalar(ScalarType.BOOL),
-        (record: EntityRecord) => record.lifecycleFlags?.archived ?? false,
-      ),
-      new RecordColumn(
-        "deleted",
-        ColumnTypes.scalar(ScalarType.BOOL),
-        (record: EntityRecord) => record.lifecycleFlags?.deleted ?? false,
+      ...(["archived", "deleted"] as const).map(
+        (flag) =>
+          new RecordColumn(
+            flag,
+            ColumnTypes.scalar(ScalarType.BOOL),
+            (record: EntityRecord) => record.lifecycleFlags?.[flag] ?? false,
+          ),
       ),
     ];
     return {

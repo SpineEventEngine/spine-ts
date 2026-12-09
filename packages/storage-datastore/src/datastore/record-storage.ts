@@ -52,6 +52,8 @@ import {
   type NamespaceConverter,
 } from "./namespace.js";
 const payloadProperty = "bytes";
+// google.datastore.v1.Query.limit is a google.protobuf.Int32Value.
+const maximumNativeQueryLimit = 0x7fff_ffff;
 const maxMutationsPerBatch = 500;
 const maxCasAttempts = 3;
 const casRetryDelayMs = 100;
@@ -740,7 +742,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       (id) => this.transactionKey(id),
       (name) => this.#codec.columnProperty(name),
       (name, value) => this.#codec.columnValue(name, value),
-      true,
     );
     if (request.limit === undefined) throw new TypeError("An inbox page needs a page size.");
     query.limit(request.limit);
@@ -800,38 +801,15 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       request.filters?.some((filter) => Array.isArray(filter.value) && filter.value.length === 0)
     )
       return [];
-    const entries: RecordEntry<I, R>[] = [];
-    let cursor: Buffer | string | undefined;
-    const seen = new Set<string>();
-    for (;;) {
-      const query = this.#codec.createQuery(this.client);
+    return this.queryPages(request.limit, request.offset, (query) => {
       DatastoreQueryPushdown.translate(
         query,
         request,
         (id) => this.#codec.key(this.client, id),
         (column) => this.#codec.columnProperty(column),
         (column, value) => this.#codec.columnValue(column, value),
-        true,
       );
-      if (request.offset !== undefined && cursor === undefined) query.offset(request.offset);
-      if (request.limit !== undefined) query.limit(request.limit - entries.length);
-      if (cursor !== undefined) query.start(cursor);
-      const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
-      entries.push(
-        ...DatastoreResults.entities(response).map((entity) => ({
-          id: this.#codec.id(entity, this.client),
-          record: this.#codec.decode(entity),
-        })),
-      );
-      if (request.limit !== undefined && entries.length >= request.limit) return entries;
-      const info = DatastoreResults.queryInfo(response);
-      if (!info.more) return entries;
-      const next = info.cursor;
-      const key = typeof next === "string" ? next : next.toString("base64");
-      if (seen.has(key)) throw new Error("Datastore query continuation did not advance.");
-      seen.add(key);
-      cursor = next;
-    }
+    });
   }
 
   /**
@@ -860,11 +838,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         "Datastore normalized query has an illegal predicate or inequality ordering.",
       );
     for (const order of plan.order ?? []) this.#codec.columnProperty(order.column);
-    const entries: RecordEntry<I, R>[] = [];
-    let cursor: Buffer | string | undefined;
-    const seen = new Set<string>();
-    for (;;) {
-      const query = this.#codec.createQuery(this.client);
+    return this.queryPages(plan.limit, undefined, (query) => {
       DatastoreQueryPushdown.plan(
         query,
         plan,
@@ -872,17 +846,40 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         (column) => this.#codec.columnProperty(column),
         (column, value) => this.#codec.columnValue(column, value),
       );
-      if (plan.limit !== undefined) query.limit(plan.limit - entries.length);
+    });
+  }
+
+  /**
+   * Reads consecutive Datastore pages and applies the remaining limit to each request.
+   *
+   * @param limit Maximum result count supplied by the caller.
+   * @param offset Number of initial results to skip on the first request.
+   * @param onConfigure Adds the native predicates and requested ordering to each query.
+   * @returns Decoded records in the order received from Datastore.
+   */
+  private async queryPages(
+    limit: number | undefined,
+    offset: number | undefined,
+    onConfigure: (query: ReturnType<Datastore["createQuery"]>) => void,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    const entries: RecordEntry<I, R>[] = [];
+    let cursor: Buffer | string | undefined;
+    const seen = new Set<string>();
+    for (;;) {
+      const query = this.#codec.createQuery(this.client);
+      onConfigure(query);
+      if (offset !== undefined && cursor === undefined) query.offset(offset);
+      if (limit !== undefined)
+        query.limit(Math.min(limit - entries.length, maximumNativeQueryLimit));
       if (cursor !== undefined) query.start(cursor);
       const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
-      const page = DatastoreResults.entities(response);
-      entries.push(
-        ...page.map((entity) => ({
+      for (const entity of DatastoreResults.entities(response)) {
+        entries.push({
           id: this.#codec.id(entity, this.client),
           record: this.#codec.decode(entity),
-        })),
-      );
-      if (plan.limit !== undefined && entries.length >= plan.limit) return entries;
+        });
+      }
+      if (limit !== undefined && entries.length >= limit) return entries;
       const info = DatastoreResults.queryInfo(response);
       if (!info.more) return entries;
       const next = info.cursor;
@@ -1106,7 +1103,6 @@ class DatastoreQueryPushdownHelper {
    * @param keyFor Converts a record ID to a Datastore key.
    * @param columnProperty Resolves a declared column to a property name.
    * @param columnValue Converts a column value for the provider.
-   * @param exactPage Whether the requested keyset page is fully pushed down.
    */
   translate<I>(
       query: ReturnType<Datastore["createQuery"]>,
@@ -1114,7 +1110,6 @@ class DatastoreQueryPushdownHelper {
       keyFor: (id: I) => ReturnType<Datastore["key"]>,
       columnProperty: (column: string) => string,
       columnValue: (column: string, value: unknown) => unknown,
-      exactPage: boolean,
     ): void {
       this.translateFilters(query, recordQuery, keyFor, columnProperty, columnValue);
       for (const order of recordQuery.sort ?? []) {
@@ -1123,7 +1118,7 @@ class DatastoreQueryPushdownHelper {
         });
       }
       if (!(recordQuery.sort ?? []).some((order) => order.field === "id")) query.order("__key__");
-      if (recordQuery.after !== undefined && exactPage) {
+      if (recordQuery.after !== undefined) {
         const fields = (recordQuery.sort ?? []).map((item) => ({
           property: item.field === "id" ? "__key__" : columnProperty(item.field),
           direction: item.direction ?? "asc",
@@ -1243,36 +1238,6 @@ class DatastoreQueryPushdownHelper {
       return undefined;
     }
     return predicate;
-  }
-
-  /**
-   * Finds a mandatory ID set too wide for one Datastore IN filter.
-   *
-   * @typeParam I Identifier type in the predicate.
-   * @param predicate Predicate checked for a mandatory large ID set.
-   * @param order Ordering checked against any inequality comparison.
-   * @returns A required large ID set, or undefined for other shapes.
-   */
-  largeIdSet<I>(
-    predicate: NormalizedQueryPredicate<I>,
-    order: NormalizedQueryPlan<I>["order"],
-  ): readonly I[] | undefined {
-    const leaves = predicate.kind === "all" ? predicate.predicates : [predicate];
-    if (leaves.some((leaf) => leaf.kind !== "ids" && leaf.kind !== "comparison")) return undefined;
-    const large = leaves.find((leaf) => leaf.kind === "ids" && leaf.ids.length > 30);
-    if (large?.kind !== "ids") return undefined;
-    const narrowed = leaves.map((leaf) =>
-      leaf.kind === "ids" && leaf.ids.length > 30 ? { ...leaf, ids: leaf.ids.slice(0, 1) } : leaf,
-    );
-    const representative: NormalizedQueryPredicate<I> =
-      predicate.kind === "all"
-        ? { kind: "all", predicates: narrowed }
-        : { kind: "ids", ids: large.ids.slice(0, 1) };
-    const legal = this.legal({
-      predicate: representative,
-      ...(order === undefined ? {} : { order }),
-    });
-    return legal === undefined ? undefined : large.ids;
   }
 
   /**

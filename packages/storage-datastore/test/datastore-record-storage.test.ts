@@ -405,6 +405,27 @@ describe("DatastoreRecordStorage", () => {
     expect(client.lastQuery?.limitValue).toBe(1);
   });
 
+  it("decodes a single SDK response larger than the JavaScript argument limit", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const row = records.transactionEntity(message("result"));
+    const entity = { ...row.data, [client.KEY]: row.key };
+    client.queryResponse = [Array(150_000).fill(entity), { moreResults: "NO_MORE_RESULTS" }];
+    await expect(records.queryPlan({})).resolves.toHaveLength(150_000);
+  });
+
+  it("represents a uint32 Entity limit in Datastore's signed limit field", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.write(message("only"));
+    const selected = await records.queryPlan({
+      order: [{ column: "value", direction: "asc" }],
+      limit: 0xffff_ffff,
+    });
+    expect(client.lastQuery?.limitValue).toBe(0x7fff_ffff);
+    expect(selected.map((row) => row.value)).toEqual(["only"]);
+  });
+
   it("uses the smaller exact plan limit for a normalized provider fetch", async () => {
     const client = new FlatDatastore();
     const records = storage(client);

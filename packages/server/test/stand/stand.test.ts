@@ -1241,11 +1241,13 @@ describe("Stand", () => {
     });
     await stand.update(ProjectOverviewStateSchema, createState("task-2", "Second"), {
       version: create(VersionSchema, { number: 2 }),
+      archived: true,
     });
 
     await expect(stand.clear(ProjectOverviewStateSchema)).resolves.toBe(2);
     await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toBeUndefined();
     await expect(stand.read(ProjectOverviewStateSchema, "task-2")).resolves.toBeUndefined();
+    await expect(stand.clear(ProjectOverviewStateSchema)).resolves.toBe(0);
     await expect(stand.readAllVersioned(ProjectOverviewStateSchema)).resolves.toEqual([]);
   });
 

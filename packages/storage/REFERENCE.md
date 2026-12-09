@@ -16,13 +16,15 @@ types, and entity history interfaces.
 
 Storage-adapter implementers import the complete provider-only contract set from
 `@spine-event-engine/storage/provider`: Event Store record access, Entity
-history and Entity commit contracts, query values, tenant boundaries/catalogs,
+history and Entity commit contracts, tenant boundaries/catalogs,
 and record access. The storage root intentionally does not export
 these provider seams; application code uses its root storage contracts instead.
 
-SQL adapters use `EntityCurrentPlans.canPushDeleted(spec)` to check for a
-Boolean `deleted` column. When one is present, `EntityCurrentPlans.visible(plan)`
-adds the lifecycle filter to a current-Entity query before SQL selects a prefix.
+Current-Entity adapters use `EntityCurrentPlans.visible(plan)` before querying storage.
+An ordinary collection query selects `archived == false AND deleted == false`.
+Explicit IDs or a lifecycle predicate anywhere in the query suppress both defaults.
+For example, an ordered `archived == true` query with a limit of one selects one archived
+record in database order.
 
 `StorageFactory.close()` synchronously rejects new handles and returns a Promise
 for admitted provider work and cleanup. Await it to observe cleanup failures;

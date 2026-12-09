@@ -96,6 +96,7 @@ import type {
 import type { EntityCommitStorage } from "@spine-event-engine/storage/provider";
 import {
   AgentAttributes,
+  EntityCurrentPlans,
   EntityCommitStorageFactories,
 } from "@spine-event-engine/storage/provider";
 // prettier-ignore
@@ -2928,37 +2929,16 @@ const RepositoryReadPredicates = {
    * @returns Plan with repository lifecycle selection and explicit application bounds.
    */
   plan(compiled: EntityQueryPlan): NormalizedQueryPlan<unknown> {
-    const predicate = this.flattenConjunctions(this.withLifecycleDefault(compiled.predicate));
-    const plan: NormalizedQueryPlan<unknown> = {
-      predicate,
-      ...(compiled.order === undefined ? {} : { order: compiled.order }),
-      ...(compiled.limit === undefined ? {} : { limit: compiled.limit }),
-    };
+    const selected = EntityCurrentPlans.visible<unknown>(compiled);
+    const plan =
+      selected.predicate === undefined
+        ? selected
+        : { ...selected, predicate: this.flattenConjunctions(selected.predicate) };
     StorageQueryPolicy.validate(plan, {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
     return plan;
-  },
-
-  /**
-   * Adds active-record filters when no ID or lifecycle clause occurs in the tree.
-   *
-   * @param predicate Compiled query predicate, when present.
-   * @returns Predicate selected for repository reads.
-   */
-  withLifecycleDefault(
-    predicate: EntityQueryPlan["predicate"],
-  ): NonNullable<NormalizedQueryPlan<unknown>["predicate"]> {
-    if (predicate !== undefined && this.explicitSelection(predicate)) return predicate;
-    const active = [
-      { kind: "comparison", column: "archived", operator: "equal", value: false },
-      { kind: "comparison", column: "deleted", operator: "equal", value: false },
-    ] as const;
-    return {
-      kind: "all",
-      predicates: predicate === undefined ? active : [predicate, ...active],
-    };
   },
 
   /**
@@ -2979,19 +2959,6 @@ const RepositoryReadPredicates = {
           ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
           : children,
     };
-  },
-
-  /**
-   * Checks for an explicit ID or lifecycle clause at any predicate depth.
-   *
-   * @param predicate Compiled predicate to inspect.
-   * @returns Whether the application selected IDs or lifecycle state explicitly.
-   */
-  explicitSelection(predicate: NonNullable<EntityQueryPlan["predicate"]>): boolean {
-    if (predicate.kind === "ids") return true;
-    if (predicate.kind === "comparison")
-      return predicate.column === "archived" || predicate.column === "deleted";
-    return predicate.predicates.some((child) => this.explicitSelection(child));
   },
 };
 

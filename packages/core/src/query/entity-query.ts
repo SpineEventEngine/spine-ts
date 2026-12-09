@@ -435,23 +435,7 @@ export class EntityQueryBuilder<
     if (this.#limit !== undefined && this.#order.length === 0) {
       throw new TypeError("Entity query limit requires ordering.");
     }
-    const predicates = EntityQueryCompiler.compilePlanGroups(
-      this.#predicates,
-      this.#schema,
-      this.#columns,
-    );
-    const all = [
-      ...(this.#ids.length === 0
-        ? []
-        : [Object.freeze({ kind: "ids" as const, ids: Object.freeze([...this.#ids]) })]),
-      ...predicates,
-    ];
-    const predicate =
-      all.length === 0
-        ? undefined
-        : all.length === 1
-          ? all[0]
-          : Object.freeze({ kind: "all" as const, predicates: Object.freeze(all) });
+    const predicate = this.#planPredicate();
     return Object.freeze({
       ...(predicate === undefined ? {} : { predicate }),
       ...(this.#order.length === 0
@@ -468,6 +452,27 @@ export class EntityQueryBuilder<
           }),
       ...(this.#limit === undefined ? {} : { limit: this.#limit }),
     });
+  }
+
+  /**
+   * Combines explicit IDs and column conditions into a single storage predicate.
+   *
+   * @returns The predicate, or undefined when every state matches.
+   */
+  #planPredicate(): EntityQueryPlanPredicate | undefined {
+    const predicates = EntityQueryCompiler.compilePlanGroups(
+      this.#predicates,
+      this.#schema,
+      this.#columns,
+    );
+    const all = [
+      ...(this.#ids.length === 0
+        ? []
+        : [Object.freeze({ kind: "ids" as const, ids: Object.freeze([...this.#ids]) })]),
+      ...predicates,
+    ];
+    if (all.length < 2) return all[0];
+    return Object.freeze({ kind: "all", predicates: Object.freeze(all) });
   }
 
   #filters() {
