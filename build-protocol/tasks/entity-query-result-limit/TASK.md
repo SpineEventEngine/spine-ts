@@ -95,18 +95,25 @@ seven-column selector design was an unimplemented proposal for that same
 shared table. The earlier benchmarks compared those two shared layouts. The
 new per-type decision supersedes the shared-table proposal.
 
-The main Codex agent and a fresh GPT-6.2 Astra/high reviewer propose using
-the registered Entity ID codec for the instance ID and the natural history
-key (instance ID, entry kind, occurrence ID). For example, two Agent types
+In comment II of the December 9 review following `3cf06cac4`, the maintainer
+approved the complete per-type SQL table. Its primary key is (instance ID,
+entry kind, occurrence ID). For example, two Agent types
 can each record request `call-7` for the same ticket. In a single type, two
 tickets can also use `call-7`. A changed retry of the same ticket, kind and
 occurrence still conflicts. The state type and ID Proto type are available
-from registration. Preserve the complete public `AgentHistoryEntry` as payload,
-including its required typed identity and unknown fields. Type URL lookup
-columns are unnecessary.
+from registration. For the test ID `SupportReplyAgentId{ticket_number: "T-proof"}`,
+the existing ID-to-text function produces `{"ticketNumber":"T-proof"}`.
+The SQL history lookup uses the 26 UTF-8 bytes of that text. Applications
+with a custom ID-to-text function use their configured conversion.
+The maintainer questioned repeating type URLs in physical lookup columns.
+The full serialized `AgentHistoryEntry` in `bytes` was always required.
 
-The proposed SQL columns are instance ID, entry kind, occurrence ID, optional
-conversation ID, timestamp seconds, timestamp nanos, and serialized entry.
+The approved SQL columns are `agent_id`, `entry_kind`, `occurrence_id`,
+nullable `conversation_id`, `when_seconds`, `when_nanos`, and `bytes`.
+The three secondary indexes serve the full, kind-filtered and conversation
+pages. Implement the per-type layout directly. The maintainer explicitly
+reaffirmed the project rule against data migration. Existing shared-table
+rows are outside the new readers' scope.
 SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
 occurrence ID ascending. Only a conversation exchange projects a conversation
 ID. The per-type Datastore prototype used the existing complete order key
@@ -121,8 +128,9 @@ exceeded the 3,072-byte InnoDB limit on both servers. In the Datastore
 emulator, the existing adapter read a 1,501-byte conversation ID, while
 directly indexing that original string failed. Provider key sizing and
 selection of a compact physical representation where required remain design
-work. The maintainer has not approved narrower application IDs, a particular
-fallback, new throughput claims or runtime implementation.
+work. The maintainer has not approved narrower application IDs or a particular
+physical fallback. Runtime implementation still awaits the explicit start
+instruction.
 
 The [query guide](../../../packages/core/README.md) shows the builder API.
 Provider tests exercise 10,002 matches and an ordered limit of 10,001 on
