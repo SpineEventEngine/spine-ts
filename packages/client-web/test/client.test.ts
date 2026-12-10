@@ -3192,6 +3192,80 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("delivers an oversized recovery snapshot directly to a waiting raw consumer", async () => {
+    const target = create(TargetSchema, {
+      type: "type.googleapis.com/entity_metadata.ProjectOverviewState",
+      criterion: { case: "includeAll", value: true },
+    });
+    const response = create(QueryResponseSchema, {
+      response: create(ResponseSchema, {
+        status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+      }),
+      message: [
+        create(EntityStateWithVersionSchema, {
+          state: AnyPacker.pack(
+            ProjectOverviewStateSchema,
+            create(ProjectOverviewStateSchema, { id: "large", name: "x".repeat(1_100_000) }),
+          ),
+        }),
+      ],
+    });
+    expect(toBinary(QueryResponseSchema, response).byteLength).toBeGreaterThan(1_048_576);
+    let active = 0;
+    let releaseRead!: () => void;
+    const pendingRead = new Promise<Message>((resolve) => {
+      releaseRead = () => {
+        resolve(response);
+      };
+    });
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, { value: "large-recovery" }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema),
+          () => pendingRead,
+          () => {
+            active++;
+            if (active === 1) return emptyUpdates();
+            return (async function* () {
+              yield* [];
+              await never<undefined>();
+            })();
+          },
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: immediateScheduler(),
+        },
+      },
+    );
+    const subscription = await client
+      .asGuest()
+      .createSubscription(create(TopicSchema, { target: [target] }), {
+        kind: "entity",
+        queryOnReconnect: () => create(QuerySchema, { target }),
+      });
+    const updates = subscription.updates[Symbol.asyncIterator]();
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(active).toBe(2);
+    });
+    const waiting = updates.next();
+
+    releaseRead();
+
+    await expect(waiting).resolves.toMatchObject({ value: { kind: "resynchronization" } });
+    await subscription.cancel();
+    await client.close();
+  });
+
   it("treats Entity recovery query contract failures as terminal without retrying or rereading", async () => {
     const target = create(TargetSchema, {
       type: "type.example/Entity",

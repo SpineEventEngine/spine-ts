@@ -707,15 +707,17 @@ The author-only live subscription includes removal markers. During an initial
 load or reconnect, the application merges live updates with the read by
 revision and keeps terminal removal IDs. An older read cannot restore a deleted
 place. The client's complete reconnect response replaces the active collection
-after reconciliation with concurrent updates. Omitted places are removed.
+after reconciliation with concurrent updates. Previously visible places omitted
+from that authoritative response are treated as terminal removals, which also
+completes a pending DeletePlace result wait.
 An initial scan becomes complete after its one response and reconciliation.
 This is a live collection maintained from one read and subscription updates.
 
 The browser keeps each observed deleted-place ID until that private workspace
 closes, including across reconnect scans. It retains the ID, not the deleted
 note. Memory therefore grows with observed deletions during that workspace
-lifetime, as well as with active places. Clearing the ID after an empty query
-would be unsafe: an older buffered stream update could still arrive afterward.
+lifetime, as well as with active places. Clearing an observed terminal ID after
+an empty query would be unsafe: an older buffered stream update could still arrive afterward.
 Logout or workspace disposal clears this collection state.
 
 The map uses keyless OpenFreeMap tiles through MapLibre. Map rendering requires

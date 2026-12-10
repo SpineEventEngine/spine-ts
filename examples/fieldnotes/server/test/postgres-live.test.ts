@@ -578,10 +578,13 @@ it("reads more than 1000 places without a limit through the private PostgreSQL g
                 .author()
                 .is(author)
                 .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
-                .limit(pageSize)
                 .build(),
             );
-          expect(recovery.message).toEqual([]);
+          expect(
+            recovery.message.map(
+              (entry) => AnyPacker.tryUnpack(entry.state, PlaceViewSchema)?.id?.value,
+            ),
+          ).toEqual(active);
           const found: string[] = [];
           const pages: PlaceView[][] = [];
           let cursor: Timestamp | undefined;

@@ -252,7 +252,7 @@ it("keeps a newer live revision and a terminal removal across recovery", () => {
   collection.receive(place("kept", 3));
   collection.remove("removed");
 
-  collection.recover([place("kept", 2), place("removed", 2)]);
+  collection.recover([place("kept", 2)]);
 
   expect(collection.places().map((view) => [view.id?.value, view.revision])).toEqual([["kept", 3]]);
   collection.close();
@@ -280,6 +280,30 @@ it("does not reuse a completed scan overlay when a later recovery omits that pla
   collection.close();
 });
 
+it("completes a pending deletion when recovery omits a previously visible place", async () => {
+  let resolve!: (views: PlaceView[]) => void;
+  const pending = new Promise<PlaceView[]>((done) => {
+    resolve = done;
+  });
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => pending,
+    () => undefined,
+  );
+  const scanning = collection.scan();
+  collection.receive(place("offline-deleted", 2));
+  const deleted = collection.waitFor("offline-deleted", 3, true);
+
+  collection.recover([]);
+  resolve([place("offline-deleted", 2)]);
+  await scanning;
+
+  await expect(deleted).resolves.toBeUndefined();
+  collection.receive(place("offline-deleted", 2));
+  expect(collection.places()).toEqual([]);
+  collection.close();
+});
+
 it("leaves the visible collection unchanged after an invalid recovery response", () => {
   const collection = new FieldnotesPlaceCollection(
     "author",
@@ -291,7 +315,7 @@ it("leaves the visible collection unchanged after an invalid recovery response",
   foreign.author = create(UserIdSchema, { value: "other" });
 
   expect(() => {
-    collection.recover([place("removed", 2, true), foreign]);
+    collection.recover([place("removed", 2), foreign]);
   }).toThrow("invalid author");
   expect(collection.places().map((view) => view.id?.value)).toEqual(["current"]);
   collection.receive(place("removed", 3));

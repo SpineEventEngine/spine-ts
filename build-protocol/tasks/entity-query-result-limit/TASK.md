@@ -85,8 +85,11 @@ selection and immutable Agent history persistence.
   the same timestamp to two Places and established no failure in normal use.
   Comment IV on December 10 also supersedes the earlier recommendation to
   request 1,000 Places per browser query. The map requests all active Places
-  for its author, including on recovery after disconnection. For example, 1,001
-  visible Places fit in one result if the response fits the transport.
+  for its author. Recovery uses the full author-scoped subscription query.
+  The outward filter hides removed Places. For example, a Place deleted
+  while disconnected is absent from the returned collection. A waiting
+  browser consumer receives a snapshot directly. Queue capacities apply
+  when a delivery must be buffered.
 - In comments I and II on December 10, the maintainer requested current
   example Proto definitions without reserved tags or names and asked whether
   TypeScript enforces `(set_once)`. Number the affected example messages in

@@ -3721,16 +3721,16 @@ const BrowserClientValues = Object.freeze({
     push(value: Value, bytes = 0): ClientProtocolError | undefined {
       if (this.#closed || this.#error !== undefined)
         return new ClientProtocolError(`${this.#name} stream is closed.`);
+      if (this.#pending !== undefined) {
+        this.#pending.resolve({ done: false, value });
+        this.#pending = undefined;
+        return undefined;
+      }
       if (
         this.#values.length >= this.#capacity ||
         this.#bytes + bytes > (this.#byteCapacity ?? Infinity)
       ) {
         return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
-      }
-      if (this.#pending !== undefined) {
-        this.#pending.resolve({ done: false, value });
-        this.#pending = undefined;
-        return undefined;
       }
       this.#values.push({ value, bytes });
       this.#bytes += bytes;

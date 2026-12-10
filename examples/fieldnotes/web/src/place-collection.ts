@@ -132,20 +132,20 @@ export class FieldnotesPlaceCollection {
   recover(views: readonly PlaceView[]): void {
     if (this.#closed) return;
     const snapshot = new Map<string, PlaceView>();
-    const seen = new Set<string>();
-    const removed = new Set<string>();
     for (const view of views) {
       const id = this.valid(view);
-      if (seen.has(id)) throw new Error("Place recovery repeats a typed ID.");
-      seen.add(id);
-      if (view.removed) removed.add(id);
-      else snapshot.set(id, view);
+      if (view.removed) throw new Error("Place recovery contains a removed state.");
+      if (snapshot.has(id)) throw new Error("Place recovery repeats a typed ID.");
+      snapshot.set(id, view);
     }
+    const omitted = new Set<string>();
+    for (const id of this.#active.keys()) if (!snapshot.has(id)) omitted.add(id);
+    for (const id of this.#overlay.keys()) if (!snapshot.has(id)) omitted.add(id);
     this.#generation++;
     this.#abort?.abort();
     this.#latestScan = Promise.resolve();
     this.#scanning = false;
-    for (const id of removed) this.#terminal.add(id);
+    for (const id of omitted) this.#terminal.add(id);
     this.publish(snapshot);
   }
 
@@ -167,7 +167,7 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
-   * Installs one complete response after merging live revisions and removals.
+   * Publishes the complete collection after merging live revisions and removals.
    *
    * @param snapshot Validated active states from the response.
    */

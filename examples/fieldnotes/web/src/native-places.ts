@@ -34,7 +34,7 @@ import { FieldnotesPlaceCollection } from "./place-collection";
 import { FieldnotesPlaceCommands } from "./place-commands";
 
 /**
- * Connects the browser's fixed principal to native author-only paging and updates.
+ * Connects the browser's fixed principal to author-only reads and updates.
  */
 export class FieldnotesNativePlaces {
   readonly #client: Client;
