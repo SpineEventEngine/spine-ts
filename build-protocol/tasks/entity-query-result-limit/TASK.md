@@ -113,8 +113,12 @@ selection and immutable Agent history persistence.
   of the reconnect query the browser records the visible IDs and pending
   deletion confirmations. A newer Place first seen by an independent scan
   cannot be marked deleted by that older response. A waiting browser
-  consumer receives a snapshot directly. Queue capacities apply
-  when a delivery must be buffered.
+  consumer receives a snapshot directly. On December 10 the maintainer removed
+  both implicit browser update queue limits. The client queues the full
+  reconnect response even when the map has yet to request its next update.
+  Applications can explicitly limit the number of queued deliveries, their
+  total encoded bytes, or both. Exceeding a configured limit terminates the
+  subscription with `ClientProtocolError`.
 - In comments I and II on December 10, the maintainer requested current
   example Proto definitions without reserved tags or names and asked whether
   TypeScript enforces `(set_once)`. Number the affected example messages in

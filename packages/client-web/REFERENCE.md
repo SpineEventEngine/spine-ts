@@ -7,7 +7,7 @@ Start with the [browser client overview](README.md) for a first connection.
 
 `Client.forGrpcWeb(baseUrl, options)` always uses gRPC-Web. `Client.forConnect` always uses binary Connect (`application/proto`). Connect is optional only when the selected gateway already supports it; neither factory probes or falls back to the other protocol. `Client.usingTransport(source, options)` accepts an application or platform `ClientTransport` containing a Connect transport and an optional close hook. Each `post()` creates its Command through the core signal-envelope helper, which assigns a fresh secure UUID-based Command ID.
 
-`ClientOptions` select tenant, zone, bounded subscription settings, and an optional `onReauthenticateBeforeReconnect` callback. `BrowserClientOptions` also accept per-call synchronous metadata and Fetch credential mode. The application supplies metadata; the client does not log it. `asGuest()` and `onBehalfOf(user)` return immutable request scopes. An empty actor is rejected.
+`ClientOptions` select tenant, zone, subscription settings, and an optional `onReauthenticateBeforeReconnect` callback. `BrowserClientOptions` also accept per-call synchronous metadata and Fetch credential mode. The application supplies metadata; the client does not log it. `asGuest()` and `onBehalfOf(user)` return immutable request scopes. An empty actor is rejected.
 
 `post(schema, value, options)` returns `CommandAcknowledgement`: `ok` for acceptance, `error` with an admission error, or `rejection` with a rejection message. Acceptance does not mean that Command processing has finished; Events and rejections observed after processing are its outcomes. Command-envelope packing deliberately skips client-side Proto validation so the authoritative server can return its configured validation details. Commands are never retried. `send(query, options)` returns the raw `QueryResponse` for admitted reads, including an empty message list when nothing matches. Invalid Query requests reject with `INVALID_ARGUMENT`; the `ConnectError` carries a typed `spine.base.Error` detail and declared constraint violations when available. Unexpected read failures reject with sanitized `INTERNAL`. Caller cancellation and `client.close()` abort admitted work; transport, deadline, and wire-contract failures remain errors.
 
@@ -68,7 +68,41 @@ An unrelated `NotFound`, `TENANT_UNKNOWN`, invalid input, or denied or
 unauthenticated access ends the subscription without recreation. Transient
 transport failures retain the configured retry behavior.
 
-The defaults are 64 queued updates, 1,048,576 queued update bytes, 32 lifecycle notices, five retry attempts, and 30,000 milliseconds of elapsed recovery. Every capacity, retry value, scheduler value, and custom delay is a positive safe integer. The update count and byte limits apply to values waiting in the queue; an update delivered directly to a waiting consumer uses no queue capacity. The default retry delay starts at 250 milliseconds with bounded jitter, caps at 5,000 milliseconds, and never falls below one millisecond. A stream connected for at least the configured elapsed-recovery window starts a fresh finite retry episode when it later fails; rapid failures remain in one episode and exhaust its limits. Overflow is terminal and never silently drops an update. `connecting`, `connected`, `resynchronizing`, `gapPossible`, `notificationFailed`, `failed`, and `closed` lifecycle notices describe that local subscription state.
+### Optional limits on queued updates
+
+By default, the browser client places no count or byte limit on waiting updates.
+You can set either or both of these options in `ClientOptions.subscriptions`.
+Each accepts a positive safe integer. Omitting an option leaves that dimension
+unlimited.
+
+| Option                     | What the client counts                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `updateBufferCapacity`     | Deliveries waiting in one update queue. An entire reconnect response counts as one delivery.                             |
+| `updateBufferByteCapacity` | Sum of the encoded Protobuf sizes of the deliveries currently waiting in that queue. Reading a delivery frees its space. |
+
+For example, this client allows two updates to wait. If both are still queued
+when a third arrives, the subscription ends and clears the queued updates. The
+next read rejects with `ClientProtocolError` reporting `subscription update buffer overflow`.
+An update that fits exactly is accepted.
+A delivery passed straight to a waiting reader uses no queue capacity.
+
+<!-- docs-snippet-path: packages/client-web/test/client.test.ts -->
+
+```ts
+import { Client } from "@spine-event-engine/client-web";
+
+const client = Client.forConnect("https://api.example.test", {
+  subscriptions: { updateBufferCapacity: 2 },
+});
+```
+
+With only `updateBufferByteCapacity` set, the same error occurs if adding a
+delivery would take the total queued bytes above that value. With both options
+set, exceeding either one ends the subscription.
+
+### Lifecycle and reconnect settings
+
+The defaults are 32 queued lifecycle notices, five retry attempts, and 30,000 milliseconds of elapsed recovery. Retry counts, delays, and the elapsed-time limit take positive safe integers. The default retry delay starts at 250 milliseconds with bounded jitter, caps at 5,000 milliseconds, and never falls below one millisecond. A stream connected for at least the configured elapsed-recovery window starts a fresh finite retry episode when it later fails; rapid failures remain in one episode and exhaust its limits. Overflow is terminal and never silently drops an update. `connecting`, `connected`, `resynchronizing`, `gapPossible`, `notificationFailed`, `failed`, and `closed` lifecycle notices describe that local subscription state.
 
 ## Several Event types and Command outcomes
 

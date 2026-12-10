@@ -147,10 +147,14 @@ means attachment was acknowledged, not that every future update is delivered.
 `cancel()` immediately stops local delivery and coalesces concurrent remote
 cleanup. A failed remote Cancel remains retryable from the same handle; a
 successful Cancel is terminal and idempotent. Each remote attempt is bounded to
-1,000 ms. `updates` and `lifecycle` are separate bounded single-consumer
-streams, with no cross-stream order guarantee. Defaults are 64 update
-deliveries, 1,048,576 update bytes, 32 lifecycle notices, five retries after
-the initial attempt, and 30,000 ms total retry elapsed time. The default delay
+1,000 ms. `updates` and `lifecycle` are separate single-consumer streams,
+with no cross-stream order guarantee. By default the browser client places
+no count or byte limit on waiting updates. Applications can set
+`subscriptions.updateBufferCapacity` for the number of waiting deliveries and
+`subscriptions.updateBufferByteCapacity` for their total encoded bytes. Each is
+optional. Exceeding either configured limit terminates the subscription with
+`ClientProtocolError`. The client defaults to 32 queued lifecycle
+notices, five retries after the initial attempt, and 30,000 ms total retry elapsed time. The default delay
 uses a 250 ms exponential base, ±20% jitter, and a 5,000 ms cap (minimum 1 ms).
 Capacities, retry counts, elapsed time, and returned custom delay values are
 positive safe integers; the scheduler clock is a non-negative safe integer.
