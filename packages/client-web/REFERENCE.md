@@ -82,7 +82,8 @@ unlimited.
 
 For example, this client allows two updates to wait. If both are still queued
 when a third arrives, the subscription ends and clears the queued updates. The
-next read rejects with `ClientProtocolError` reporting `subscription update buffer overflow`.
+next read rejects with `ClientProtocolError`. Its message is
+`Client protocol error: subscription update buffer overflow.`
 An update that fits exactly is accepted.
 A delivery passed straight to a waiting reader uses no queue capacity.
 

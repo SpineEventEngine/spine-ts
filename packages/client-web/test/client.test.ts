@@ -2728,7 +2728,7 @@ describe("Client", () => {
     }
   });
 
-  it("queues more than 64 updates when no update limit is configured", async () => {
+  it("queues more than 64 updates when only the byte limit is configured", async () => {
     let topic: Topic | undefined;
     let queued = false;
     const client = Client.usingTransport(
