@@ -1760,15 +1760,19 @@ export class SpineServices {
    * @returns Completion after the operation settles.
    */
   async #deleteUnknownSubscription(id: string): Promise<void> {
-    await Promise.all(
-      ServiceValues.uniqueContexts(this.#contexts).map((context) =>
-        this.#registryOperation(context, async () => {
-          await boundedContextAccess
-            .subscriptionRegistry(context)
-            .delete(create(SubscriptionIdSchema, { value: id }));
-        }),
-      ),
+    const operations = ServiceValues.uniqueContexts(this.#contexts).map((context) =>
+      this.#registryOperation(context, async () => {
+        await boundedContextAccess
+          .subscriptionRegistry(context)
+          .delete(create(SubscriptionIdSchema, { value: id }));
+      }),
     );
+    try {
+      await Promise.all(operations);
+    } catch (error) {
+      await Promise.allSettled(operations);
+      throw error;
+    }
   }
 
   /**

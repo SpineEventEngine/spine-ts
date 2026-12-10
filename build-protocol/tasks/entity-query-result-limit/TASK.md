@@ -11,7 +11,10 @@ An explicit value remains a positive safe integer. Orders retains an explicit
 A public `Cancel` checks the shared registry and returns OK for an unknown ID.
 The local pool instead tracks detached-stream cleanup when a limit is configured.
 Keeping this limit optional avoids an unapproved framework cap while preserving
-an application choice to bound that work.
+an application choice to bound that work. Cleanup checks every Bounded Context
+registry concurrently and retains an admitted ID until all checks settle. If
+one check fails, the first failure still reaches the cleanup caller after the
+other checks finish.
 
 ## Approved result-limit contract
 

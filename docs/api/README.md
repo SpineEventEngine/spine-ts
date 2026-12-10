@@ -550,7 +550,7 @@ terminal.
 The built-in registry has no global quota for retained definitions, and active
 definitions have no framework TTL. Application or ingress admission must bound
 acceptable use. Separately,
-`SpineServices.subscriptionLimit` bounds concurrent cleanup for subscription IDs
+`SpineServicesOptions.subscriptionLimit` bounds concurrent cleanup for subscription IDs
 missing from the local service. Omit it to leave that work uncapped. An explicit
 value must be a positive safe integer. Public `Cancel` checks the shared registry
 and returns OK for an unknown ID. This setting is local to one service instance.
