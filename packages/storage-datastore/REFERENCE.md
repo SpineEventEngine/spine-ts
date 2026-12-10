@@ -149,8 +149,9 @@ read.
 
 ### By-ID queries on Datastore
 
-When using Datastore, supply at most 30 distinct IDs to a single
-`byId(...ids)` query. For example, with 31 distinct task-list IDs,
+When using Datastore, supply at most 30 ID values to a single
+`byId(...ids)` query. The adapter counts every supplied value, including
+repetitions. For example, with 31 task-list IDs,
 `TaskListQuery.create().byId(...ids).build()` produces a query that the
 adapter rejects before contacting Datastore, even if only one list exists.
 The application must choose an ID selection its database supports. The
