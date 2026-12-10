@@ -24,6 +24,12 @@ handler rejection at 1,001 IDs and the QueryService rejection at 101 IDs
 prevented valid queries from reaching storage. Remove both under the same
 instruction. Native database support for the requested predicate still applies.
 
+On December 10 the maintainer accepted removal of both ID-count checks and
+asked to document Datastore's native limit. The application must keep its
+by-ID query within the database's supported selection. For example, 31
+distinct IDs exceed Datastore's 30-value key filter. The adapter reports the
+unsupported query. See the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md#by-id-queries-on-datastore).
+
 ## Human-imposed requirements ledger
 
 The following decisions govern the Entity query implementation.

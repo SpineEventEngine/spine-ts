@@ -140,12 +140,27 @@ histories allocate no record handle or Datastore row.
 
 ## Queries and commits
 
-Queries run inside the selected native namespace. Normalized plans admit only
-IDs (up to Datastore's legal key filter bound), equality, one inequality column,
+Queries run inside the selected native namespace. Normalized plans support
+IDs, equality, one inequality column,
 flat conjunction, inequality-compatible ordering, and limit. Nested or
 disjunctive predicates, oversized key sets, and illegal inequality/order shapes
 reject before provider access; they never trigger an unfiltered reconciliation
 read.
+
+### By-ID queries on Datastore
+
+When using Datastore, supply at most 30 distinct IDs to a single
+`byId(...ids)` query. For example, with 31 distinct task-list IDs,
+`TaskListQuery.create().byId(...ids).build()` produces a query that the
+adapter rejects before contacting Datastore, even if only one list exists.
+The application must choose an ID selection its database supports. The
+adapter does not split an oversized selection into independent queries.
+The limit counts values in the native key filter. A query without that
+filter can return every matching task list, including 10,000 or more.
+See [Datastore’s native `IN` operator](https://docs.cloud.google.com/datastore/docs/concepts/queries#in).
+
+### Native reads and writes
+
 `writeAll()` uses batches of at most 500 mutations and is not atomic across
 batches.
 
