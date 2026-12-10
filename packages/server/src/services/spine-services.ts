@@ -248,11 +248,9 @@ export class SpineServices {
 
   readonly #removals = new Map<string, SubscriptionRemoval>();
 
-  readonly #unknownRemovals = new Set<string>();
+  readonly #unknownCleanup: { readonly limit: number; readonly ids: Set<string> } | undefined;
 
   readonly #queueCapacity: number;
-
-  readonly #subscriptionLimit: number;
 
   readonly #readerAdmission: SpineServicesOptions["readerAdmission"];
 
@@ -287,9 +285,10 @@ export class SpineServices {
     this.#queueCapacity = applicationAccess.environment(
       options.application,
     ).subscriptionQueueCapacity;
-    this.#subscriptionLimit = ServiceValues.subscriptionLimit(
-      options.subscriptionLimit ?? ServiceValues.defaultSubscriptionLimit,
-    );
+    this.#unknownCleanup =
+      options.subscriptionLimit === undefined
+        ? undefined
+        : { limit: ServiceValues.subscriptionLimit(options.subscriptionLimit), ids: new Set() };
     this.#readerAdmission = options.readerAdmission;
     this.#readMaxBytes = options.readMaxBytes ?? 4_194_304;
     this.#registerSignalRoutes();
@@ -1597,7 +1596,11 @@ export class SpineServices {
     const record = this.#subscriptions.get(id);
     const unknown = record === undefined;
     if (reader !== undefined && unknown) return Promise.resolve();
-    if (unknown && this.#unknownRemovals.size >= this.#subscriptionLimit) {
+    if (
+      unknown &&
+      this.#unknownCleanup !== undefined &&
+      this.#unknownCleanup.ids.size >= this.#unknownCleanup.limit
+    ) {
       return Promise.reject(
         new ConnectError(
           "Subscription cancellation capacity is exhausted.",
@@ -1606,7 +1609,7 @@ export class SpineServices {
       );
     }
     if (unknown) {
-      this.#unknownRemovals.add(id);
+      this.#unknownCleanup?.ids.add(id);
     } else if (reader === undefined) {
       record.delivery.close();
       this.#subscriptions.delete(id);
@@ -1701,7 +1704,7 @@ export class SpineServices {
       removal.reject(error);
     } finally {
       if (unknown) {
-        this.#unknownRemovals.delete(id);
+        this.#unknownCleanup?.ids.delete(id);
       }
       if (this.#removals.get(id) === removal) {
         this.#removals.delete(id);
@@ -2035,12 +2038,12 @@ export interface SpineServicesOptions {
       }>;
 
   /**
-   * Maximum concurrent unknown-ID cancellation operations for this
-   * `SpineServices` instance.
+   * Maximum concurrent cleanup operations for subscription IDs missing from
+   * this `SpineServices` instance.
    *
-   * It defaults to 100 and must be a positive safe integer. Each instance has an
-   * independent limit; this is neither a registry, process-wide, nor distributed
-   * quota.
+   * Omit this option to leave that cleanup work uncapped. An explicit limit must
+   * be a positive safe integer. Each instance has an independent limit; this is
+   * neither a registry, process-wide, nor distributed quota.
    */
   readonly subscriptionLimit?: number;
 }
@@ -2940,8 +2943,6 @@ function createReadPlan(
     message: "QueryService.Read requires filters or include_all = true.",
   };
 }
-
-const DEFAULT_SUBSCRIPTION_LIMIT = 100;
 
 /**
  * Holds bounded request limits for QueryService.
@@ -3955,7 +3956,6 @@ const ServiceValues = Object.freeze({
   },
   createSubscriptionRemoval,
   createSubscriptionShape,
-  defaultSubscriptionLimit: DEFAULT_SUBSCRIPTION_LIMIT,
   errorStatus,
   okResponse,
   okStatus,

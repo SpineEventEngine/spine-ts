@@ -550,9 +550,11 @@ terminal.
 The built-in registry has no global quota for retained definitions, and active
 definitions have no framework TTL. Application or ingress admission must bound
 acceptable use. Separately,
-`SpineServices.subscriptionLimit` defaults to 100 per service instance and
-bounds concurrent unknown-ID cancellation work; it is not a registry or
-distributed quota. The environment's `subscriptionQueueCapacity` defaults to
+`SpineServices.subscriptionLimit` bounds concurrent cleanup for subscription IDs
+missing from the local service. Omit it to leave that work uncapped. An explicit
+value must be a positive safe integer. Public `Cancel` checks the shared registry
+and returns OK for an unknown ID. This setting is local to one service instance.
+The environment's `subscriptionQueueCapacity` defaults to
 100 waiting updates beyond one active update per local stream and closes slow
 delivery when exhausted.
 `Subscribe` accepts an ordered list of targets. The service validates every

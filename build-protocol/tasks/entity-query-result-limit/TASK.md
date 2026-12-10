@@ -1,5 +1,18 @@
 # Entity query result limits
 
+## Concurrent subscription cleanup limit
+
+The December 10 directive removes the framework's default 100-operation bound
+for concurrent cleanup of subscription IDs missing from a local service.
+Omitting `SpineServicesOptions.subscriptionLimit` leaves this work uncapped.
+An explicit value remains a positive safe integer. Orders retains an explicit
+`1_000` to demonstrate the setting.
+
+A public `Cancel` checks the shared registry and returns OK for an unknown ID.
+The local pool instead tracks detached-stream cleanup when a limit is configured.
+Keeping this limit optional avoids an unapproved framework cap while preserving
+an application choice to bound that work.
+
 ## Approved result-limit contract
 
 In the review of `adb3c9ebf`, comment I, the project maintainer explicitly
