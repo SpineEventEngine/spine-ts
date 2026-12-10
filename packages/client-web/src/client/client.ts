@@ -1961,7 +1961,7 @@ class TopicSubscription implements Subscription {
   #firstUpdateExpired = false;
 
   /**
-   * Creates bounded update and lifecycle queues and registers the inactive stream.
+   * Creates an optionally limited update queue and a limited lifecycle queue.
    *
    * @param owner The client lifecycle coordinator for this scope.
    * @param topic The requested topic with its target.
@@ -2833,7 +2833,7 @@ class TopicSubscription implements Subscription {
   }
 
   /**
-   * Rejects an update when the bounded delivery queue overflows.
+   * Rejects an update when a configured delivery queue limit is exceeded.
    *
    * @param value The live update or authoritative recovery delivery.
    * @param measure Returns the serialized byte charge when the queue needs it.
@@ -3004,7 +3004,7 @@ class CallbackHandle implements ObservationHandle {
 }
 
 /**
- * Combines several Event topics into one bounded logical subscription.
+ * Combines several Event topics into one logical subscription.
  */
 class GroupSubscription implements Subscription {
   readonly #members: readonly TopicSubscription[];
@@ -3075,7 +3075,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Exposes one bounded stream of selected Event deliveries.
+   * Exposes one stream of selected Event deliveries.
    *
    * @returns Deliveries from every selected Event member.
    */
@@ -3193,7 +3193,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Reads one member's deliveries into the bounded logical output.
+   * Reads one member's deliveries into the logical output.
    *
    * @param member The activated Event member.
    * @returns Completion when that member ends.
@@ -3292,7 +3292,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Admits a lifecycle notice or fails the group on bounded overflow.
+   * Admits a lifecycle notice or fails the group when its queue overflows.
    *
    * @param value The logical lifecycle notice.
    */
@@ -3626,9 +3626,9 @@ const BrowserClientValues = Object.freeze({
    * @returns The positive safe integer limit or undefined.
    */
   optionalPositiveSubscriptionOption(value: number | undefined, name: string): number | undefined {
-    return value === undefined
-      ? undefined
-      : BrowserClientValues.positiveSubscriptionOption(value, value, name);
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))
+      throw new TypeError(`Client subscription ${name} must be a positive safe integer.`);
+    return value;
   },
 
   /**
@@ -3697,7 +3697,9 @@ const BrowserClientValues = Object.freeze({
 
     readonly #byteCapacity: number | undefined;
 
-    readonly #values: Readonly<{ value: Value; bytes: number }>[] = [];
+    readonly #incoming: Readonly<{ value: Value; bytes: number }>[] = [];
+
+    readonly #outgoing: Readonly<{ value: Value; bytes: number }>[] = [];
 
     #bytes = 0;
 
@@ -3739,14 +3741,16 @@ const BrowserClientValues = Object.freeze({
         this.#pending = undefined;
         return undefined;
       }
-      const bytes = this.#byteCapacity === undefined ? 0 : (measure?.() ?? 0);
       if (
-        (this.#capacity !== undefined && this.#values.length >= this.#capacity) ||
-        (this.#byteCapacity !== undefined && this.#bytes + bytes > this.#byteCapacity)
-      ) {
+        this.#capacity !== undefined &&
+        this.#incoming.length + this.#outgoing.length >= this.#capacity
+      )
+        return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
+      const bytes = this.#byteCapacity === undefined ? 0 : (measure?.() ?? 0);
+      if (this.#byteCapacity !== undefined && this.#bytes + bytes > this.#byteCapacity) {
         return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
       }
-      this.#values.push({ value, bytes });
+      this.#incoming.push({ value, bytes });
       this.#bytes += bytes;
       return undefined;
     }
@@ -3763,7 +3767,7 @@ const BrowserClientValues = Object.freeze({
         this.#pending.resolve({ done: false, value });
         this.#pending = undefined;
       } else {
-        this.#values.push({ value, bytes: 0 });
+        this.#incoming.push({ value, bytes: 0 });
       }
     }
 
@@ -3772,7 +3776,7 @@ const BrowserClientValues = Object.freeze({
      */
     close(): void {
       this.#closed = true;
-      if (this.#values.length === 0 && this.#error === undefined) {
+      if (this.#incoming.length + this.#outgoing.length === 0 && this.#error === undefined) {
         this.#pending?.resolve({ done: true, value: undefined });
         this.#pending = undefined;
       }
@@ -3783,7 +3787,8 @@ const BrowserClientValues = Object.freeze({
      */
     discard(): void {
       this.#closed = true;
-      this.#values.length = 0;
+      this.#incoming.length = 0;
+      this.#outgoing.length = 0;
       this.#bytes = 0;
       if (this.#error === undefined) {
         this.#pending?.resolve({ done: true, value: undefined });
@@ -3805,7 +3810,7 @@ const BrowserClientValues = Object.freeze({
         this.#pending = undefined;
         return;
       }
-      this.#values.push({ value, bytes: 0 });
+      this.#incoming.push({ value, bytes: 0 });
     }
 
     /**
@@ -3816,7 +3821,9 @@ const BrowserClientValues = Object.freeze({
     fail(error: Error): void {
       if (this.#error !== undefined) return;
       this.#error = error;
-      this.#values.length = 0;
+      this.#incoming.length = 0;
+      this.#outgoing.length = 0;
+      this.#bytes = 0;
       this.#pending?.reject(error);
       this.#pending = undefined;
     }
@@ -3840,7 +3847,10 @@ const BrowserClientValues = Object.freeze({
      */
     next(): Promise<IteratorResult<Value>> {
       if (this.#error !== undefined) return Promise.reject(this.#error);
-      const entry = this.#values.shift();
+      if (this.#outgoing.length === 0)
+        for (let entry = this.#incoming.pop(); entry !== undefined; entry = this.#incoming.pop())
+          this.#outgoing.push(entry);
+      const entry = this.#outgoing.pop();
       if (entry !== undefined) {
         this.#bytes -= entry.bytes;
         return Promise.resolve({ done: false, value: entry.value });

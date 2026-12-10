@@ -158,8 +158,10 @@ notices, five retries after the initial attempt, and 30,000 ms total retry elaps
 uses a 250 ms exponential base, ±20% jitter, and a 5,000 ms cap (minimum 1 ms).
 Capacities, retry counts, elapsed time, and returned custom delay values are
 positive safe integers; the scheduler clock is a non-negative safe integer.
-Overflow is terminal, never a silent drop, and directly fails both streams with
-the same error rather than enqueueing `failed`.
+On update queue overflow, the client clears the pending updates and the next
+read of `updates` rejects. For a raw Topic subscription, reading `lifecycle`
+also rejects with the same error. A grouped Event subscription reports that
+error in its final `failed` lifecycle notice.
 
 Each reconnect increments the lifecycle generation. Event recovery reports
 `connecting`, `gapPossible`, then `connected` and continues; it does not replay

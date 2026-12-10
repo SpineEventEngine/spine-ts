@@ -2731,46 +2731,49 @@ describe("Client", () => {
   it("queues more than 64 updates when no update limit is configured", async () => {
     let topic: Topic | undefined;
     let queued = false;
-    const client = Client.usingTransport({
-      transport: unaryTransport(
-        (method, input) => {
-          if (method.name !== "Subscribe") return create(ResponseSchema);
-          topic = input as Topic;
-          return create(SubscriptionSchema, {
-            id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
-            topic,
-          });
-        },
-        undefined,
-        () =>
-          (async function* () {
-            for (let index = 0; index < 65; index++) {
-              yield create(SubscriptionUpdateSchema, {
-                subscription: create(SubscriptionSchema, {
-                  id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
-                  topic: requireValue(topic, "subscription topic"),
-                }),
-                update: {
-                  case: "eventUpdates",
-                  value: create(EventUpdatesSchema, {
-                    event: [
-                      create(EventSchema, {
-                        id: create(EventIdSchema, { value: `event-${String(index)}` }),
-                        message: AnyPacker.pack(
-                          ProjectCreatedSchema,
-                          create(ProjectCreatedSchema, { id: `project-${String(index)}` }),
-                        ),
-                      }),
-                    ],
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            topic = input as Topic;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
+              topic,
+            });
+          },
+          undefined,
+          () =>
+            (async function* () {
+              for (let index = 0; index < 65; index++) {
+                yield create(SubscriptionUpdateSchema, {
+                  subscription: create(SubscriptionSchema, {
+                    id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
+                    topic: requireValue(topic, "subscription topic"),
                   }),
-                },
-              });
-            }
-            queued = true;
-            await never<undefined>();
-          })(),
-      ),
-    });
+                  update: {
+                    case: "eventUpdates",
+                    value: create(EventUpdatesSchema, {
+                      event: [
+                        create(EventSchema, {
+                          id: create(EventIdSchema, { value: `event-${String(index)}` }),
+                          message: AnyPacker.pack(
+                            ProjectCreatedSchema,
+                            create(ProjectCreatedSchema, { id: `project-${String(index)}` }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  },
+                });
+              }
+              queued = true;
+              await never<undefined>();
+            })(),
+        ),
+      },
+      { subscriptions: { updateBufferByteCapacity: 1_000_000 } },
+    );
     const subscription = await client.asGuest().createSubscription(eventTopic(), eventSubscription);
     const updates = subscription.updates[Symbol.asyncIterator]();
     await subscription.activate();
@@ -2789,6 +2792,80 @@ describe("Client", () => {
         `project-${String(index)}`,
       );
     }
+    await subscription.cancel();
+    await client.close();
+  });
+
+  it("keeps FIFO order and the count boundary across interleaved reads and writes", async () => {
+    let topic: Topic | undefined;
+    let releaseThird!: () => void;
+    const third = new Promise<void>((resolve) => {
+      releaseThird = resolve;
+    });
+    let queued = 0;
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            topic = input as Topic;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: "interleaved" }),
+              topic,
+            });
+          },
+          undefined,
+          () =>
+            (async function* () {
+              for (let index = 0; index < 3; index++) {
+                if (index === 2) await third;
+                yield create(SubscriptionUpdateSchema, {
+                  subscription: create(SubscriptionSchema, {
+                    id: create(SubscriptionIdSchema, { value: "interleaved" }),
+                    topic: requireValue(topic, "subscription topic"),
+                  }),
+                  update: {
+                    case: "eventUpdates",
+                    value: create(EventUpdatesSchema, {
+                      event: [
+                        create(EventSchema, {
+                          id: create(EventIdSchema, { value: `event-${String(index)}` }),
+                          message: AnyPacker.pack(
+                            ProjectCreatedSchema,
+                            create(ProjectCreatedSchema, { id: `project-${String(index)}` }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  },
+                });
+                queued++;
+              }
+              await never<undefined>();
+            })(),
+        ),
+      },
+      { subscriptions: { updateBufferCapacity: 2 } },
+    );
+    const subscription = await client.asGuest().createSubscription(eventTopic(), eventSubscription);
+    const updates = subscription.updates[Symbol.asyncIterator]();
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(queued).toBe(2);
+    });
+    const nextId = async (): Promise<string | undefined> => {
+      const delivery = await updates.next();
+      if (delivery.done || delivery.value.kind !== "update") return undefined;
+      const update = delivery.value.update.update;
+      return update.case === "eventUpdates" ? update.value.event[0]?.id?.value : undefined;
+    };
+    expect(await nextId()).toBe("event-0");
+    releaseThird();
+    await vi.waitFor(() => {
+      expect(queued).toBe(3);
+    });
+    expect(await nextId()).toBe("event-1");
+    expect(await nextId()).toBe("event-2");
     await subscription.cancel();
     await client.close();
   });
@@ -3310,7 +3387,9 @@ describe("Client", () => {
         },
         {
           subscriptions: {
-            ...(deliveryMode === "direct with byte limit" ? { updateBufferByteCapacity: 1 } : {}),
+            ...(deliveryMode === "direct with byte limit"
+              ? { updateBufferByteCapacity: 1 }
+              : { updateBufferCapacity: 1 }),
             retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
             scheduler: immediateScheduler(),
           },
