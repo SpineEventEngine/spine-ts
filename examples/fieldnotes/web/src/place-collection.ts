@@ -125,11 +125,25 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
+   * Captures previously observed IDs and confirmed deletion waits before reconnect reads.
+   *
+   * @returns IDs eligible for terminal reconciliation against the reconnect response.
+   */
+  recoveryBaseline(): ReadonlySet<string> {
+    return new Set([
+      ...this.#active.keys(),
+      ...this.#overlay.keys(),
+      ...[...this.#waiters].filter((waiter) => waiter.removed).map((waiter) => waiter.id),
+    ]);
+  }
+
+  /**
    * Replaces the collection from one complete author-scoped reconnect response.
    *
    * @param views Authoritative recovered Place views.
+   * @param baseline IDs observed when the reconnect query started.
    */
-  recover(views: readonly PlaceView[]): void {
+  recover(views: readonly PlaceView[], baseline: ReadonlySet<string>): void {
     if (this.#closed) return;
     const snapshot = new Map<string, PlaceView>();
     for (const view of views) {
@@ -139,8 +153,7 @@ export class FieldnotesPlaceCollection {
       snapshot.set(id, view);
     }
     const omitted = new Set<string>();
-    for (const id of this.#active.keys()) if (!snapshot.has(id)) omitted.add(id);
-    for (const id of this.#overlay.keys()) if (!snapshot.has(id)) omitted.add(id);
+    for (const id of baseline) if (!snapshot.has(id)) omitted.add(id);
     this.#generation++;
     this.#abort?.abort();
     this.#latestScan = Promise.resolve();

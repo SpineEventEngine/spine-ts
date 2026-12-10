@@ -707,9 +707,11 @@ The author-only live subscription includes removal markers. During an initial
 load or reconnect, the application merges live updates with the read by
 revision and keeps terminal removal IDs. An older read cannot restore a deleted
 place. The client's complete reconnect response replaces the active collection
-after reconciliation with concurrent updates. Previously visible places omitted
-from that authoritative response are treated as terminal removals, which also
-completes a pending DeletePlace result wait.
+after reconciliation with concurrent updates. The browser records visible IDs
+and pending confirmed DeletePlace waits when the reconnect read starts. An ID
+in that record but absent from the authoritative response becomes terminal, even
+if a separate gap read already removed it from the map. A place first observed
+after the reconnect read started remains eligible for resumed updates.
 An initial scan becomes complete after its one response and reconciliation.
 This is a live collection maintained from one read and subscription updates.
 

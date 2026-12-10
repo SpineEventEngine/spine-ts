@@ -129,10 +129,11 @@ terminal removal IDs, and principal/generation fences govern reconciliation.
 Terminal IDs are retained for the lifetime of that authenticated collection,
 including across rescans, and cleared on collection close. Memory therefore
 includes IDs removed during that lifetime as well as active records. A complete
-author-only reconnect response confirms that a previously observed ID omitted
-from that response is no longer visible. The collection retains that ID so a
-stale buffered state cannot restore it. An ordinary initial read does not infer
-removals from omitted IDs.
+author-only reconnect response confirms that an ID visible or awaiting a
+confirmed deletion when that read started is no longer visible if omitted from
+the response. The collection retains that ID so a stale buffered state cannot
+restore it. IDs first observed from separate later reads stay eligible for
+resumed updates. An ordinary initial read does not infer removals from omitted IDs.
 
 The large-collection PostgreSQL proof reads more than 2,000 places without a
 limit through the private gateway. It also checks caller-selected paging with

@@ -87,8 +87,11 @@ selection and immutable Agent history persistence.
   request 1,000 Places per browser query. The map requests all active Places
   for its author. Recovery uses the full author-scoped subscription query.
   The outward filter hides removed Places. For example, a Place deleted
-  while disconnected is absent from the returned collection. A waiting
-  browser consumer receives a snapshot directly. Queue capacities apply
+  while disconnected is absent from the returned collection. At the start
+  of the reconnect query the browser records the visible IDs and pending
+  deletion confirmations. A newer Place first seen by an independent scan
+  cannot be marked deleted by that older response. A waiting browser
+  consumer receives a snapshot directly. Queue capacities apply
   when a delivery must be buffered.
 - In comments I and II on December 10, the maintainer requested current
   example Proto definitions without reserved tags or names and asked whether

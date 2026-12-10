@@ -47,6 +47,8 @@ export class FieldnotesNativePlaces {
 
   #subscription: Subscription | undefined;
 
+  #recoveryBaseline: ReadonlySet<string> | undefined;
+
   #closed = false;
 
   #failed = false;
@@ -100,7 +102,13 @@ export class FieldnotesNativePlaces {
         id: create(TopicIdSchema, { value: `t-${crypto.randomUUID()}` }),
         target: [target],
       }),
-      { kind: "entity", queryOnReconnect: () => query },
+      {
+        kind: "entity",
+        queryOnReconnect: () => {
+          this.#recoveryBaseline = this.#collection.recoveryBaseline();
+          return query;
+        },
+      },
     );
     this.#subscription = subscription;
     void this.updates(subscription);
@@ -173,6 +181,8 @@ export class FieldnotesNativePlaces {
       for await (const delivery of subscription.updates) {
         if (this.#closed) return;
         if (delivery.kind === "resynchronization") {
+          const baseline = this.#recoveryBaseline;
+          if (baseline === undefined) throw new Error("Place recovery has no query baseline.");
           this.#collection.recover(
             delivery.response.message.map((entry) => {
               const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
@@ -180,7 +190,9 @@ export class FieldnotesNativePlaces {
                 throw new Error("Place recovery returned a non-PlaceView state.");
               return state;
             }),
+            baseline,
           );
+          this.#recoveryBaseline = undefined;
           continue;
         }
         if (delivery.update.update.case !== "entityUpdates") continue;
