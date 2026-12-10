@@ -32,10 +32,7 @@ import {
   type EntityQueryBuilder,
 } from "@spine-event-engine/core";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
-import type {
-  EntityQueryPlan,
-  EntityQueryPlanPredicate,
-} from "@spine-event-engine/core/spi/entity-query-plan";
+import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-plan";
 import {
   type ConstraintViolation,
   type Event,
@@ -140,34 +137,6 @@ interface ProcessManagerQueryCapability {
 const processManagerQueries = new WeakMap<object, ProcessManagerQueryCapability>();
 
 /**
- * Keeps handler query ID limits at the read boundary.
- */
-const ProcessManagerQueryLimits = Object.freeze({
-  /**
-   * Rejects plans that exceed the Entity query explicit-ID limit.
-   *
-   * @param plan Compiled query plan to execute.
-   */
-  check(plan: EntityQueryPlan): void {
-    if (plan.predicate !== undefined && this.ids(plan.predicate) > 1_000) {
-      throw new TypeError("Entity query ID filter may contain at most 1000 IDs.");
-    }
-  },
-
-  /**
-   * Returns the number of explicit IDs in a compiled predicate tree.
-   *
-   * @param predicate Compiled filter node.
-   * @returns Number of explicit IDs in that node.
-   */
-  ids(predicate: EntityQueryPlanPredicate): number {
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 0;
-    return predicate.predicates.reduce((total, child) => total + this.ids(child), 0);
-  },
-});
-
-/**
  * Binds detached generated queries to a currently executing Entity handler.
  */
 const EntityQueryReads = Object.freeze({
@@ -194,7 +163,6 @@ const EntityQueryReads = Object.freeze({
       async read(): Promise<readonly MessageShape<Schema>[]> {
         const active = processManagerQueryAccess.require(entity);
         const plan = query.buildPlan();
-        ProcessManagerQueryLimits.check(plan);
         const wire = query.build();
         wire.context = clone(ActorContextSchema, active.actorContext);
         const states = await active.execute(plan, query.schema, wire);
@@ -384,7 +352,6 @@ export class ProcessManagerQuery<
   async read(): Promise<readonly MessageShape<Schema>[]> {
     const capability = processManagerQueryAccess.require(this.#entity);
     const plan = this.#builder.buildPlan();
-    ProcessManagerQueryLimits.check(plan);
     const states = await capability.execute(plan, this.#schema, this.#builder.build());
     return Object.freeze([...states]);
   }

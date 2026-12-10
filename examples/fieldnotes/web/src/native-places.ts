@@ -13,7 +13,6 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Client, type ClientRequest, type Subscription } from "@spine-event-engine/client-web";
 import { Ordering, AnyPacker } from "@spine-event-engine/core";
 import {
@@ -31,7 +30,7 @@ import {
   TopicSchema,
   type EntityStateUpdate,
 } from "@spine-event-engine/proto/client";
-import { FieldnotesPlaceCollection, placePageSize } from "./place-collection";
+import { FieldnotesPlaceCollection } from "./place-collection";
 import { FieldnotesPlaceCommands } from "./place-commands";
 
 /**
@@ -71,7 +70,7 @@ export class FieldnotesNativePlaces {
     this.#request = this.#client.onBehalfOf(principalId);
     this.#collection = new FieldnotesPlaceCollection(
       principalId,
-      (cursor, signal) => this.page(cursor, signal),
+      (signal) => this.read(signal),
       () => {
         this.onChange(this.#collection.places());
       },
@@ -80,7 +79,7 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Activates the author-only stream before the full active-page scan.
+   * Activates the author-only stream before the full active-place read.
    *
    * @returns Completion after initial collection traversal.
    */
@@ -93,7 +92,6 @@ export class FieldnotesNativePlaces {
         }),
       )
       .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
-      .limit(placePageSize)
       .build();
     const target = query.build().target;
     if (target === undefined) throw new Error("Author-only topic target is missing.");
@@ -145,26 +143,21 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Sends one canonical active page with the browser’s requested page size.
+   * Reads all active places for the authenticated principal.
    *
-   * @param cursor Detached creation-time continuation value.
    * @param signal Current scan cancellation.
-   * @returns Decoded native PlaceView page.
+   * @returns Decoded PlaceView states.
    */
-  private async page(cursor: Timestamp | undefined, signal: AbortSignal): Promise<PlaceView[]> {
+  private async read(signal: AbortSignal): Promise<PlaceView[]> {
     const author = create(UserIdSchema, { value: this.principalId });
-    let query = PlaceViewQuery.create().author().is(author).removed().is(false);
-    if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
+    const query = PlaceViewQuery.create().author().is(author).removed().is(false);
     const response = await this.#request.send(
-      query
-        .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
-        .limit(placePageSize)
-        .build(),
+      query.orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending).build(),
       { abortOn: signal },
     );
     return response.message.map((entry) => {
       const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
-      if (state === undefined) throw new Error("Place page returned a non-PlaceView state.");
+      if (state === undefined) throw new Error("Place read returned a non-PlaceView state.");
       return state;
     });
   }
@@ -180,7 +173,14 @@ export class FieldnotesNativePlaces {
       for await (const delivery of subscription.updates) {
         if (this.#closed) return;
         if (delivery.kind === "resynchronization") {
-          void this.rescan();
+          this.#collection.recover(
+            delivery.response.message.map((entry) => {
+              const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
+              if (state === undefined)
+                throw new Error("Place recovery returned a non-PlaceView state.");
+              return state;
+            }),
+          );
           continue;
         }
         if (delivery.update.update.case !== "entityUpdates") continue;
@@ -211,7 +211,7 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Starts again from the first page instead of treating recovery fragments as a snapshot.
+   * Starts a complete read after a gap notice.
    *
    * @returns Completion after a full replacement or generic error notice.
    */

@@ -2914,6 +2914,25 @@ describe("SpineServices", () => {
     expect(observedQuery).toBeUndefined();
   });
 
+  it("passes more than 1000 distinct query IDs through to storage", async () => {
+    const repository = new Repository({
+      entityType: TaskProjection,
+      schema: ProjectOverviewStateSchema,
+    });
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("ManyQueryIds").add(repository),
+    );
+    await context.stand().update(ProjectOverviewStateSchema, createState("task-1000", "Last", 1));
+    const ids = Array.from({ length: 1_001 }, (_, index) => packStringId(`task-${String(index)}`));
+
+    const response = await registeredQueryHandlers(context).read(createQueryWithIds(ids));
+
+    expect(response.response?.status?.status.case).toBe("ok");
+    expect(
+      response.message.map((message) => unpackProjectOverviewState(message.state)?.id),
+    ).toEqual(["task-1000"]);
+  });
+
   it("executes EITHER, nested, and range column filters", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
@@ -2978,9 +2997,6 @@ describe("SpineServices", () => {
     const context = await createRejectingReadContext();
     const handlers = registeredQueryHandlers(context);
 
-    const tooManyIds = await queryFailure(
-      handlers.read(createQueryWithIds(Array.from({ length: 101 }, () => packStringId("x")))),
-    );
     const tooManyFilters = await queryFailure(
       handlers.read(createColumnFilterQueryWithFilters(17)),
     );
@@ -3005,9 +3021,6 @@ describe("SpineServices", () => {
       ),
     );
 
-    expect(responseErrorMessage(tooManyIds)).toBe(
-      "QueryService.Read id_filter may contain at most 100 IDs.",
-    );
     expect(responseErrorMessage(tooManyFilters)).toBe(
       "QueryService.Read may contain at most 16 simple column filters.",
     );

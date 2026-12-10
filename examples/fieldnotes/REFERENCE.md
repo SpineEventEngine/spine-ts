@@ -50,7 +50,7 @@ state messages or generic framework payloads in fixtures.
 | `web/src/browser-lifecycle.ts`          | Identity lifecycle and suppression of work from a previous sign-in                   |
 | `web/src/firebase-browser.ts`           | Official Firebase popup login with in-memory provider state                          |
 | `web/src/place-collection.ts`           | Complete creation-time Timestamp traversal, live revision merge and removal tracking |
-| `web/src/native-places.ts`              | Authenticated Connect client, canonical author topic and query page adapter          |
+| `web/src/native-places.ts`              | Authenticated Connect client, canonical author topic and query adapter               |
 | `web/src/place-commands.ts`             | Distinct Commands, selected outcomes, resulting-view wait and subscription cleanup   |
 | `web/src/workspace-state.ts`            | Committed selection, independent drafts and explicit save/conflict states            |
 | `web/src/place-workspace.tsx`           | Signed-in screen and lifecycle of the private client and workspace state             |
@@ -101,29 +101,29 @@ foreign handles. Native service calls require the configured reader proof.
 
 State/outcome filters use the verified principal, not a caller-supplied actor.
 The gateway requires an author predicate before it forwards a Place query.
-The requested page therefore selects places for the verified author.
+The requested collection therefore selects places for the verified author.
 
 Entity subscription targets must retain the author predicate but allow its
 removal markers. Do not substitute a broad target with a UI-side filter:
 raw controls may contain identifiers even when message content is hidden.
 Privacy tests must inspect the wire updates and controls.
 
-## Collection cursor
+## Complete collection read
 
 `PlaceView.when_created` is the trusted creation time inherited from the first
 complete domain Event. The Projection preserves it across rename, move, note
 and deletion results. The typed `PlaceId` remains the entity identity.
 
-Generated queries support full-precision Protobuf Timestamp ranges and ordering. The browser requests 1,000 places per page.
-It traverses author+active queries with an optional
-`whenCreated < cursor` predicate and `orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)` until an
-empty page. Reconnect also requests one page before starting the refresh. Preserve exact canonical
+Generated queries support full-precision Protobuf Timestamp ranges and ordering. The browser sets no result limit.
+It reads author+active places with
+`orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)` in one query.
+Reconnect consumes one complete authoritative response. Preserve exact canonical
 Target checks and the author-only live subscription.
 
-Retain both seconds and nanos in the detached cursor from the raw returned
-page before merging live updates. The browser sorts the merged collection by
-the same creation time, newest first. An empty bounded reconnect
-response is a scan trigger, not a complete empty collection. Revision merging,
+Retain both seconds and nanos when checking the read order and merging live updates.
+The browser sorts the merged collection by
+the same creation time, newest first. An empty reconnect response
+replaces the collection with no active places. Revision merging,
 terminal removal IDs, and principal/generation fences govern reconciliation.
 
 Terminal IDs are retained for the lifetime of that authenticated collection,
@@ -132,9 +132,9 @@ includes IDs removed during that lifetime as well as active records. An empty
 query is not a stream watermark: it cannot prove that an older buffered state
 will never arrive. Do not reclaim these IDs merely because a scan omits them.
 
-The large-collection PostgreSQL proof traverses more than two pages with
-creation times in the same second but distinct nanos. It checks descending
-order and the exclusive Timestamp cursor across page boundaries.
+The large-collection PostgreSQL proof reads more than 2,000 places without a
+limit through the private gateway. It also checks caller-selected paging with
+creation times in the same second but distinct nanos.
 
 ## Persistence
 
@@ -227,8 +227,7 @@ cached data or draft after another signs in.
 
 The initial query and live subscription can race. Revision reconciliation and
 terminal removal tracking must prevent old query results from restoring a
-removed place. Complete the keyset scan through its final empty page; the
-QueryResponse wire has no continuation token.
+removed place. The initial read requests every active place in one query.
 
 Use MapLibre/OpenFreeMap without a map API key. Preserve attribution, dispose
 map resources, and keep private Markdown out of map-provider requests. Use

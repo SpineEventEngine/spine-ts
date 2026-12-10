@@ -207,7 +207,7 @@ interface SpineServicesAccess {
  * scalar column, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
  * or `DESCENDING`. An absent response format or zero limit leaves the result
  * unbounded. A positive wire limit requires at least one ordering directive.
- * Queries allow at most 100 IDs, 16 simple filters, 8 composites, and 8 orderings.
+ * Queries allow at most 16 simple filters, 8 composites, and 8 orderings.
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
  * reject with structured `INVALID_ARGUMENT` and `INVALID_QUERY` details before
@@ -2455,9 +2455,6 @@ function okStatus(): Status {
  * @returns The validated target filters.
  */ function validateFilters(filters: TargetFilters, route: StateRoute): ContractError | undefined {
   const idCount = filters.idFilter?.id.length ?? 0;
-  if (idCount > QueryLimits.idCount) {
-    return invalidQueryError("QueryService.Read id_filter may contain at most 100 IDs.");
-  }
   const idEntries = filters.idFilter?.id as readonly (Any | undefined)[] | undefined;
   if (idEntries?.some((id) => id === undefined) === true) {
     return invalidQueryError("QueryService.Read id_filter entries are required.");
@@ -2950,7 +2947,6 @@ const DEFAULT_SUBSCRIPTION_LIMIT = 100;
  * Holds bounded request limits for QueryService.
  */
 const QueryLimits = Object.freeze({
-  idCount: 100,
   filterCount: 16,
   compositeCount: 8,
   orderCount: 8,
@@ -2960,7 +2956,7 @@ const QueryLimits = Object.freeze({
  * Holds bounded request limits for SubscriptionService.
  */
 const SubscriptionLimits = Object.freeze({
-  idCount: QueryLimits.idCount,
+  idCount: 100,
   compositeCount: 8,
   filterCount: 16,
   compositeDepth: 8,

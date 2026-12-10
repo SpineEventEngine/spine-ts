@@ -31,7 +31,6 @@ import {
   type Topic,
 } from "@spine-event-engine/proto/client";
 import { expect, it, vi } from "vitest";
-import { placePageSize } from "../src/place-collection";
 import { FieldnotesNativePlaces } from "../src/native-places";
 
 const client = vi.hoisted(() => ({
@@ -140,9 +139,9 @@ it("scans the verified author's active places and removes ID-only stream departu
     cancel,
   };
   client.createSubscription.mockResolvedValue(subscription);
-  client.send
-    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }] })
-    .mockResolvedValueOnce({ message: [] });
+  client.send.mockResolvedValueOnce({
+    message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }],
+  });
   client.close.mockResolvedValue(undefined);
   client.forConnect.mockImplementation(
     (_url: string, options: { credentials: string; onRequestMetadata: () => HeadersInit }) => {
@@ -171,10 +170,10 @@ it("scans the verified author's active places and removes ID-only stream departu
   ];
   const recovery = options.queryOnReconnect().build();
   expect(recovery.target).toEqual(topic.target[0]);
-  expect(recovery.format?.limit).toBe(placePageSize);
+  expect(recovery.format?.limit).toBe(0);
   expect(recovery.format?.orderBy).toHaveLength(1);
   expect(subscription.activate).toHaveBeenCalledOnce();
-  expect(client.send).toHaveBeenCalledTimes(2);
+  expect(client.send).toHaveBeenCalledOnce();
   const connectOptions = client.metadata;
   if (connectOptions === null) throw new Error("Client metadata options are missing.");
   expect(connectOptions.credentials).toBe("same-origin");
@@ -246,9 +245,7 @@ it("rescans after a gap notice and reports a failed private stream", async () =>
   client.createSubscription.mockResolvedValue(subscription);
   client.send
     .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, initial) }] })
-    .mockResolvedValueOnce({ message: [] })
-    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] })
-    .mockResolvedValueOnce({ message: [] });
+    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] });
   client.close.mockResolvedValue(undefined);
   client.forConnect.mockReturnValue({
     onBehalfOf: () => ({ createSubscription: client.createSubscription, send: client.send }),
@@ -261,7 +258,7 @@ it("rescans after a gap notice and reports a failed private stream", async () =>
   await vi.waitFor(() => {
     expect(native.places()[0]?.name).toBe("After gap");
   });
-  expect(client.send).toHaveBeenCalledTimes(4);
+  expect(client.send).toHaveBeenCalledTimes(2);
   fail();
   await vi.waitFor(() => {
     expect(errors).toHaveBeenCalledOnce();
@@ -438,16 +435,25 @@ it("reports a failed gap rescan while the subscription remains active", async ()
   await native.close();
 });
 
-it("rescans after a stream resynchronization and ignores unrelated update kinds", async () => {
+it("applies the complete author-only recovery response without another read", async () => {
   let resume!: () => void;
   const ready = new Promise<void>((resolve) => {
     resume = resolve;
+  });
+  const recovered = create(PlaceViewSchema, {
+    id: create(PlaceIdSchema, { value: "recovered" }),
+    author: create(UserIdSchema, { value: "author" }),
+    whenCreated: create(TimestampSchema, { seconds: 2n }),
+    revision: 1,
   });
   connect({
     updates: {
       async *[Symbol.asyncIterator]() {
         await ready;
-        yield { kind: "resynchronization" };
+        yield {
+          kind: "resynchronization",
+          response: { message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] },
+        };
         yield { kind: "update", update: create(SubscriptionUpdateSchema) };
         yield {
           kind: "update",
@@ -482,8 +488,9 @@ it("rescans after a stream resynchronization and ignores unrelated update kinds"
   await native.start();
   resume();
   await vi.waitFor(() => {
-    expect(client.send).toHaveBeenCalledTimes(2);
+    expect(native.places().map((place) => place.id?.value)).toEqual(["recovered"]);
   });
+  expect(client.send).toHaveBeenCalledOnce();
   expect(errors).not.toHaveBeenCalled();
   await native.close();
 });

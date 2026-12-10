@@ -8,14 +8,21 @@ question concerned reading 10,000 states when the service returned at most
 1,000. The maintainer authorized implementation on December 9 after approving the
 per-type SQL table.
 
-An Entity query with no result limit, or zero on the wire, requests every
-matching state. A report can request the first 10,000 states by applying an
-ordering and `limit(10_000)`. Clients, App Query handlers, Process Managers and
-Agents use the same result-limit semantics. Read policies still apply and may
-remove states from an ordered prefix.
+In review comments III and IV on December 10, the maintainer made the scope
+explicit. Every query requests all matches unless the caller explicitly
+limits it. The rule applies regardless of where the query originates. Adding
+any implicit result count requires the maintainer's explicit approval. For
+an Entity query, an absent limit or a zero wire value represents this
+unlimited request. An ordered `limit(10_000)` on a second query applies only
+to that query. Given 10,002 visible matches, the first query returns 10,002
+and the second returns 10,000, provided the responses fit the transport
+and available memory. Outward read policies can hide selected states.
 
-An application can choose a page size. A unary response must fit the transport
-message size and available memory.
+An explicit ID filter describes which records the caller wants. For example,
+asking for 1,001 distinct IDs with `limit(1)` can select one row. The former
+handler rejection at 1,001 IDs and the QueryService rejection at 101 IDs
+prevented valid queries from reaching storage. Remove both under the same
+instruction. Native database support for the requested predicate still applies.
 
 ## Human-imposed requirements ledger
 
@@ -74,13 +81,19 @@ selection and immutable Agent history persistence.
   Protobuf enum values. For example, a report can call
   `orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending).limit(10_000)`.
   Validate the direction at the builder boundary, including for JavaScript callers.
-- Fieldnotes uses its full-precision, exclusive creation-time cursor. The
-  branch's forced timestamp collision did not establish an application defect.
-  Remove the extra timestamp-group read, its gateway exception, the merge
-  logic, and the test that requires the recovery. The human approved removal.
-  The main Codex agent recommends keeping the author-scoped, bounded reconnect
-  query because fetching an entire collection just to initiate a paged refresh
-  can exceed the response budget.
+- The maintainer rejected the Fieldnotes timestamp-group read. A test assigned
+  the same timestamp to two Places and established no failure in normal use.
+  Comment IV on December 10 also supersedes the earlier recommendation to
+  request 1,000 Places per browser query. The map requests all active Places
+  for its author, including on recovery after disconnection. For example, 1,001
+  visible Places fit in one result if the response fits the transport.
+- In comments I and II on December 10, the maintainer requested current
+  example Proto definitions without reserved tags or names and asked whether
+  TypeScript enforces `(set_once)`. Number the affected example messages in
+  declaration order and regenerate their consumers. For example, Todo's
+  `TaskList.id` uses field 1, `tasks` field 2 and `open_task_count` field 3.
+  Keep the supported validation annotation. The server compares the previous
+  Entity state with the proposed state before accepting a transition.
 
 ## Agent history storage by Agent type
 

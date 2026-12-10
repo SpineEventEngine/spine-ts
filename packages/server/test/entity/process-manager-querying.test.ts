@@ -1851,11 +1851,8 @@ describe("Process Manager querying", () => {
       "Entity queries are available only during repository handler execution.",
     );
 
-    const release = processManagerQueryAccess.bind(
-      lookup,
-      () => Promise.resolve(Object.freeze([])),
-      create(ActorContextSchema),
-    );
+    const execute = vi.fn(() => Promise.resolve(Object.freeze([])));
+    const release = processManagerQueryAccess.bind(lookup, execute, create(ActorContextSchema));
     const query = lookup
       .query()
       .byId("projection-1")
@@ -1884,13 +1881,12 @@ describe("Process Manager querying", () => {
         .query()
         .byId(...manyIds)
         .read(),
-    ).rejects.toThrow("Entity query ID filter may contain at most 1000 IDs.");
+    ).resolves.toEqual([]);
     const detached = ProjectOverviewStateQuery.create()
       .byId(...manyIds)
       .build();
-    await expect(lookup.queryShared(detached).read()).rejects.toThrow(
-      "Entity query ID filter may contain at most 1000 IDs.",
-    );
+    await expect(lookup.queryShared(detached).read()).resolves.toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(2);
 
     release();
     await expect(query.read()).rejects.toThrow(

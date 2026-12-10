@@ -440,7 +440,7 @@ it("retains a direct OIDC transaction and one-use grant across fresh PostgreSQL 
   );
 });
 
-it("traverses more than two native pages through the private PostgreSQL gateway", async () => {
+it("reads more than 1000 places without a limit through the private PostgreSQL gateway", async () => {
   const schema = `fieldnotes_${randomUUID().replaceAll("-", "")}`;
   const admin = new Pool({ connectionString: url });
   const settings: FieldnotesSettings = {
@@ -554,6 +554,22 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
               deleted: true,
             }),
           );
+          const complete = await client
+            .onBehalfOf(author.value)
+            .send(
+              PlaceViewQuery.create()
+                .author()
+                .is(author)
+                .removed()
+                .is(false)
+                .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
+                .build(),
+            );
+          expect(
+            complete.message.map(
+              (entry) => AnyPacker.tryUnpack(entry.state, PlaceViewSchema)?.id?.value,
+            ),
+          ).toEqual(active);
           expect((await read(undefined, 1)).map((place) => place.id?.value)).toEqual([active[0]]);
           const recovery = await client
             .onBehalfOf(author.value)

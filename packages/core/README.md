@@ -189,10 +189,8 @@ and Process Manager states. Todo's task-list projection declares the field a rep
 message TaskList {
   option (entity).kind = PROJECTION;
 
-  reserved 1;
-
   // Identifies this task list.
-  TaskListId id = 4 [
+  TaskListId id = 1 [
     (required) = true,
     (set_once) = true
   ];

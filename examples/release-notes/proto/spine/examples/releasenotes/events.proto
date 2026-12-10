@@ -63,11 +63,8 @@ message ReleaseInputsChanged {
   // Names the readers whose needs shape these release notes.
   string audience = 3 [(required) = true];
 
-  reserved 5;
-  reserved "document";
-
   // Resulting exact Markdown (cleared when the comparison changes).
-  ReleaseMarkdownContent markdown = 6 [(validate) = true];
+  ReleaseMarkdownContent markdown = 4 [(validate) = true];
 }
 
 // Complete accepted input snapshot delivered to the per-draft Agent.
@@ -108,35 +105,29 @@ message ReleaseGenerationRequested {
     (validate) = true
   ];
 
-  reserved 8;
-  reserved "current_document";
-
   // Conversation reused for later generations.
-  spine.agent.ConversationId conversation = 9 [
+  spine.agent.ConversationId conversation = 8 [
     (required) = true,
     (validate) = true
   ];
 
   // Nonsecret model/account selection.
-  ReleaseModelSelection selection = 10 [
+  ReleaseModelSelection selection = 9 [
     (required) = true,
     (validate) = true
   ];
 
   // Exact accepted snapshot identity for durable idempotence in this session.
-  string input_digest = 11 [(required) = true];
+  string input_digest = 10 [(required) = true];
 
   // Names the release represented by this editable draft.
-  ReleaseTitle title = 12 [
+  ReleaseTitle title = 11 [
     (required) = true,
     (validate) = true
   ];
 
-  reserved 13;
-  reserved "current_markdown";
-
   // Supplies readable current Markdown as context for another generation.
-  string current_markdown_text = 14;
+  string current_markdown_text = 12;
 }
 
 // Acknowledges an exact accepted generation replay without starting another operation.
@@ -234,11 +225,8 @@ message ReleaseNotesStaged {
     (validate) = true
   ];
 
-  reserved 4;
-  reserved "document";
-
   // Initial clean Markdown accepted from the structured proposal.
-  ReleaseMarkdownContent markdown = 5 [(validate) = true];
+  ReleaseMarkdownContent markdown = 3 [(validate) = true];
 }
 
 // Authoritative draft decision keeping a stale proposal out of the draft.
@@ -271,7 +259,7 @@ message ReleaseGenerationStatusChanged {
   ];
 
   // Records a safe failure code without provider text or credentials.
-  string reason = 4 [(required) = true];
+  string reason = 3 [(required) = true];
 }
 
 // Records one exact editor replacement of Markdown bytes.
@@ -282,11 +270,8 @@ message ReleaseNotesEdited {
     (validate) = true
   ];
 
-  reserved 3;
-  reserved "document";
-
   // Exact replacement bytes, including empty content.
-  ReleaseMarkdownContent markdown = 4 [(validate) = true];
+  ReleaseMarkdownContent markdown = 2 [(validate) = true];
 }
 
 // Records explicit cancellation of a matching pending generation.
@@ -327,11 +312,8 @@ message ReleaseNotesExportPrepared {
     (validate) = true
   ];
 
-  reserved 2;
-  reserved "approval";
-
   // Correlated exact Markdown, Version, and digest.
-  ReleaseExportSnapshot snapshot = 3 [
+  ReleaseExportSnapshot snapshot = 2 [
     (required) = true,
     (validate) = true
   ];
