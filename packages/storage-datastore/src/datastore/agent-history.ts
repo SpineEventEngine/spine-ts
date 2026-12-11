@@ -52,7 +52,26 @@ export const AgentHistoryHash = {
 };
 
 /**
- * Stores Agent history in the shared Datastore immutable record kind.
+ * Names one Datastore kind for a registered Agent state type.
+ */
+export const DatastoreAgentHistoryKinds: Readonly<{ of(groupName: string): string }> =
+  Object.freeze({
+    /**
+     * Keeps ordinary type names readable and uses a digest only past Datastore's kind limit.
+     *
+     * @param groupName Encoded complete registered state type URL.
+     * @returns Kind containing all instances of that state type.
+     */
+    of(groupName: string): string {
+      const kind = `spine_agent_history_${groupName}`;
+      return Buffer.byteLength(kind, "utf8") <= 1_500
+        ? kind
+        : `spine_agent_history_${AgentHistoryHash.value(groupName)}`;
+    },
+  });
+
+/**
+ * Stores Agent history in one Datastore kind per registered state type.
  *
  * @typeParam Id Typed Agent identifier.
  */
@@ -105,7 +124,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
     entries: readonly AgentHistoryEntry[],
   ): Promise<void> {
     this.requireOpen();
-    const agent = this.input.agent(entityId);
+    const agent = this.agent(entityId);
     const unique = new Map<string, AgentHistoryEntry>();
     for (const entry of entries) {
       if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
@@ -195,7 +214,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
     this.requireOpen();
     if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
       throw new RangeError("Agent history ordering key exceeds the Datastore indexed-value limit.");
-    const record = AgentHistoryRecords.capture(this.input.agent(entityId), entry);
+    const record = AgentHistoryRecords.capture(this.agent(entityId), entry);
     const id = AgentHistoryHash.value(AgentHistoryRecords.slot(record));
     if (await this.records.compareAndSet(id, undefined, record)) return;
     const stored = await this.records.read(id);
@@ -211,7 +230,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   async read(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
     this.requireOpen();
-    const agent = this.input.agent(request.entityId);
+    const agent = this.agent(request.entityId);
     const after =
       request.after === undefined ? undefined : AgentHistoryKeys.indexValue(request.after);
     this.validateView(request);
@@ -229,12 +248,25 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   async readModelRequest(entityId: Id, callId: string): Promise<AgentHistoryEntry | undefined> {
     this.requireOpen();
-    const agent = this.input.agent(entityId);
+    const agent = this.agent(entityId);
     const slot = AgentHistoryHash.value(AgentHistoryRecords.requestSlot(agent, callId));
     const record = await this.records.read(slot);
     return record === undefined
       ? undefined
       : AgentHistoryRecords.requestEntry(record, agent, callId);
+  }
+
+  /**
+   * Checks that the typed ID resolves to this registered state type.
+   *
+   * @param entityId Typed Agent identifier.
+   * @returns Complete Agent identity for this kind.
+   */
+  private agent(entityId: Id): AgentId {
+    const agent = this.input.agent(entityId);
+    if (agent.stateTypeUrl !== this.input.stateTypeUrl)
+      throw new TypeError("Agent history state type differs from registration.");
+    return agent;
   }
 
   /**

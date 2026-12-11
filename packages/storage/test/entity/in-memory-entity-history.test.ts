@@ -104,6 +104,11 @@ describe("InMemoryEntityHistory", () => {
           ColumnTypes.scalar(ScalarType.BOOL),
           (entry) => entry.lifecycleFlags?.archived ?? false,
         ),
+        new RecordColumn(
+          "deleted",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (entry) => entry.lifecycleFlags?.deleted ?? false,
+        ),
       ],
     });
     const active = currentRecord("active", "active", 1);
@@ -123,16 +128,13 @@ describe("InMemoryEntityHistory", () => {
           order: [{ column: "value", direction: "asc" }],
         })
       ).map((entry) => entry.id),
-    ).toEqual(["active"]);
-    expect((await current.query({ candidateLimit: 4 })).map((entry) => entry.id)).toEqual([
-      "active",
-      "archived",
-    ]);
-    expect((await current.query({ exhaustive: true })).map((entry) => entry.id)).toEqual([
-      "active",
-      "archived",
-      "deleted",
-    ]);
+    ).toEqual(["active", "deleted"]);
+    expect((await current.query({})).map((entry) => entry.id)).toEqual(["active"]);
+    expect(
+      (
+        await current.query({ predicate: { kind: "ids", ids: ["active", "archived", "deleted"] } })
+      ).map((entry) => entry.id),
+    ).toEqual(["active", "archived", "deleted"]);
     await expect(
       current.write(create(EntityRecordSchema, { entityId: create(AnySchema) })),
     ).rejects.toThrow(/ID schema/);

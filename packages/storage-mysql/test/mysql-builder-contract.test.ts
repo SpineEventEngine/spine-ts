@@ -148,7 +148,7 @@ describe("MysqlStorageFactory builder contract", () => {
     await prepared.read("open");
     await factory.close();
   });
-  it("checks Agent families without DDL and leaves a missing audit column retryable", async () => {
+  it("checks a per-type Agent table without DDL and retries after a missing column", async () => {
     let repaired = false;
     const query = vi.fn((sql: string, values: readonly unknown[] = []) => {
       if (!sql.trimStart().startsWith("SELECT"))
@@ -162,26 +162,58 @@ describe("MysqlStorageFactory builder contract", () => {
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: "mysql://db.example/agent_check" })
       .build();
-    const layout = supportAgentInput();
     const preparation = StoragePreparations.for(factory);
     try {
-      await expect(preparation.prepareAgentCommit(layout, "check")).rejects.toMatchObject({
-        cause: { message: "MySQL table agent_history_AgentHistoryEntry lacks agent_key." },
+      await expect(preparation.prepareAgentHistory(scope, "check")).rejects.toMatchObject({
+        cause: { message: "MySQL Agent history table is incompatible." },
       });
-      const auditColumns = () =>
-        query.mock.calls.filter(
-          ([sql, values]) =>
-            sql.includes("information_schema.columns") &&
-            typeof values?.[0] === "string" &&
-            values[0].includes("agent_history"),
-        ).length;
-      const inspectionsBeforeRepair = auditColumns();
-      expect(inspectionsBeforeRepair).toBeGreaterThan(0);
-      expect(query.mock.calls.every(([sql]) => sql.trimStart().startsWith("SELECT"))).toBe(true);
+      const columnChecks = () =>
+        query.mock.calls.filter(([sql]) => sql.includes("column_type AS column_type")).length;
+      const before = columnChecks();
       repaired = true;
-      await preparation.prepareAgentCommit(layout, "check");
-      expect(auditColumns()).toBeGreaterThan(inspectionsBeforeRepair);
+      await preparation.prepareAgentHistory(scope, "check");
+      expect(columnChecks()).toBe(before + 1);
       expect(query.mock.calls.every(([sql]) => sql.trimStart().startsWith("SELECT"))).toBe(true);
+    } finally {
+      await factory.close();
+    }
+  });
+
+  it("passes the native Agent layout to custom table creation", async () => {
+    const query = vi.fn((sql: string, values: readonly unknown[] = []) =>
+      agentMetadataQuery(sql, values, true),
+    );
+    vi.mocked(createPool).mockReturnValue({
+      getConnection: vi.fn(() => Promise.resolve(mysqlConnection(query))),
+      end: vi.fn(() => Promise.resolve()),
+    } as never);
+    const operation = vi.fn((table: MysqlTableSpec<unknown, Message>) => ({
+      sql: `CREATE TABLE IF NOT EXISTS \`${table.tableName}\` (custom_native_layout INT)`,
+    }));
+    const factory = await MysqlStorageFactory.newBuilder()
+      .setOptions({ url: "mysql://db.example/agent_custom" })
+      .useOperationFactory(operation as never)
+      .build();
+    try {
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      expect(operation).toHaveBeenCalledOnce();
+      const table = operation.mock.calls[0]?.[0];
+      expect(table?.columns.map((column) => column.name)).toEqual([
+        "ID",
+        "bytes",
+        "agent_id",
+        "entry_kind",
+        "record_id",
+        "conversation_id",
+        "when_seconds",
+        "when_nanos",
+      ]);
+      expect(table?.primaryKey).toEqual(["ID"]);
+      expect(table?.columns.find((column) => column.name === "bytes")?.mysqlType).toBe("LONGBLOB");
+      expect(query.mock.calls.some(([sql]) => sql.includes("custom_native_layout"))).toBe(true);
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "check");
+      expect(operation).toHaveBeenCalledOnce();
     } finally {
       await factory.close();
     }
@@ -198,7 +230,7 @@ describe("MysqlStorageFactory builder contract", () => {
           entered.resolve(undefined);
           await release.promise;
         }
-        if (indexReads === 3) return [[], []];
+        if (indexReads === 4) return [[], []];
       }
       return agentMetadataQuery(sql, values, true);
     });
@@ -237,11 +269,11 @@ describe("MysqlStorageFactory builder contract", () => {
         if (outcome.status !== "rejected") throw new Error("Expected Agent index check failure.");
         const reason: unknown = outcome.reason;
         expect(reason).toBeInstanceOf(Error);
-        if (reason instanceof Error) expect(reason.message).toMatch(/index is missing/i);
+        if (reason instanceof Error) expect(reason.message).toMatch(/schema is incompatible/i);
       }
       await expect(preparation.prepareAgentHistory(scope, "check")).resolves.toBeUndefined();
       expect(indexReads).toBe(7);
-      expect(query.mock.calls.filter(([sql]) => sql.startsWith("CREATE INDEX"))).toEqual([]);
+      expect(query.mock.calls.filter(([sql]) => sql.startsWith("CREATE INDEX"))).toHaveLength(3);
       expect(pools.every(({ end }) => end.mock.calls.length === 1)).toBe(true);
       expect(
         pools.every(
@@ -416,7 +448,7 @@ describe("MysqlStorageFactory builder contract", () => {
     const race = await agentIndexRace();
     try {
       await StoragePreparations.for(race.factory).prepareAgentHistory(scope, "create");
-      expect(race.metadataReads()).toBe(2);
+      expect(race.metadataReads()).toBe(1);
       expect(race.createAttempts()).toBe(1);
     } finally {
       await race.factory.close();
@@ -429,13 +461,13 @@ describe("MysqlStorageFactory builder contract", () => {
     try {
       await expect(
         StoragePreparations.for(race.factory).prepareAgentHistory(scope, "create"),
-      ).rejects.toThrow("index is incompatible");
-      expect(race.metadataReads()).toBe(2);
+      ).rejects.toMatchObject({ cause: { message: "MySQL Agent history index is incompatible." } });
+      expect(race.metadataReads()).toBe(1);
       expect(race.createAttempts()).toBe(1);
       race.setCompatible(true);
       await StoragePreparations.for(race.factory).prepareAgentHistory(scope, "create");
-      expect(race.metadataReads()).toBe(3);
-      expect(race.createAttempts()).toBe(1);
+      expect(race.metadataReads()).toBe(2);
+      expect(race.createAttempts()).toBe(2);
     } finally {
       await race.factory.close();
     }
@@ -481,9 +513,18 @@ describe("MysqlStorageFactory builder contract", () => {
     const rows = new Map<string, Uint8Array>();
     let staged: Map<string, Uint8Array> | undefined;
     let failAuditWrite = false;
-    const query = vi.fn((sql: string, values: readonly unknown[] = []) =>
-      agentMetadataQuery(sql, values, true),
-    );
+    const query = vi.fn((sql: string, values: readonly unknown[] = []) => {
+      if (sql.startsWith("INSERT INTO `agent_history_")) {
+        if (failAuditWrite) throw new Error("late Agent audit write failed");
+        const table = /INTO `([^`]+)`/.exec(sql)?.[1];
+        const key = values[6] instanceof Uint8Array ? Buffer.from(values[6]).toString("hex") : "";
+        if (table === undefined || !(values[7] instanceof Uint8Array))
+          throw new Error("Expected complete native history row.");
+        (staged ?? rows).set(`${table}/${key}`, values[7]);
+        return Promise.resolve([{ affectedRows: 1 }, []]);
+      }
+      return agentMetadataQuery(sql, values, true);
+    });
     const execute = vi.fn((sql: string, values: readonly unknown[] = []) => {
       const table = /(?:FROM|INTO) `([^`]+)`/u.exec(sql)?.[1];
       if (table === undefined) throw new Error(`Agent SQL lacks a table: ${sql}`);
@@ -547,7 +588,13 @@ describe("MysqlStorageFactory builder contract", () => {
       historyEntries: [conversation("stale", "support", create(TimestampSchema, { seconds: 1n }))],
     };
     try {
+      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
       await expect(commits.commitAgent(input)).rejects.toThrow("Version");
+      expect(
+        query.mock.calls.filter(([sql]) =>
+          /^(CREATE TABLE|CREATE INDEX).*agent_history_/u.test(sql),
+        ),
+      ).toHaveLength(0);
       expect(execute.mock.calls.some(([sql]) => sql.startsWith("INSERT"))).toBe(true);
       expect(rollback).toHaveBeenCalledTimes(1);
       expect(rows.size).toBe(0);
@@ -563,7 +610,7 @@ describe("MysqlStorageFactory builder contract", () => {
         throw new Error("The retry did not persist both Agent records.");
       const historyEntry = input.historyEntries[0];
       if (historyEntry === undefined) throw new Error("Expected the Agent history fixture.");
-      expect(fromBinary(AgentHistoryEntrySchema, auditBytes)).toEqual(
+      expect(fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes))).toEqual(
         AgentHistoryRecords.capture(AgentAttributes.id(layout, id), historyEntry),
       );
       expect(fromBinary(ActiveAgentRecordSchema, preferenceBytes).agent?.stateTypeUrl).toBe(
@@ -625,10 +672,11 @@ describe("MysqlStorageFactory builder contract", () => {
       expect(diagnosticBytes).toBeInstanceOf(Uint8Array);
       if (!(currentBytes instanceof Uint8Array)) throw new Error("The Agent state was not stored.");
       expect(fromBinary(EntityRecordSchema, currentBytes)).toEqual(next);
-      expect(stateHistoryBytes).toEqual(toBinary(EntityRecordSchema, next));
+      if (!stateHistoryBytes || !diagnosticBytes) throw new Error("Missing Entity history rows.");
+      expect(Uint8Array.from(stateHistoryBytes)).toEqual(toBinary(EntityRecordSchema, next));
       const expectedDiagnostic = finalInput.entityCommit.diagnostics[0];
       if (expectedDiagnostic === undefined) throw new Error("The diagnostic Event is missing.");
-      expect(diagnosticBytes).toEqual(toBinary(EventSchema, expectedDiagnostic));
+      expect(Uint8Array.from(diagnosticBytes)).toEqual(toBinary(EventSchema, expectedDiagnostic));
       expect(rows.size).toBeGreaterThan(before.size);
     } finally {
       await commits.close();
@@ -855,8 +903,8 @@ describe("MysqlStorageFactory builder contract", () => {
         return Promise.resolve([
           [
             { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-            { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
-            { column_name: "title", column_type: "text", is_nullable: "YES" },
+            { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
+            { column_name: "title", column_type: "longtext", is_nullable: "YES" },
             { column_name: "completed", column_type: "tinyint(1)", is_nullable: "YES" },
           ],
           [],
@@ -1602,8 +1650,8 @@ describe("MysqlStorageFactory builder contract", () => {
         return Promise.resolve([
           [
             { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-            { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
-            { column_name: "owner", column_type: "text", is_nullable: "YES" },
+            { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
+            { column_name: "owner", column_type: "longtext", is_nullable: "YES" },
           ],
           [],
         ]);
@@ -2039,7 +2087,7 @@ function mysqlQuery(sql: string) {
     return Promise.resolve([
       [
         { column_name: "ID", column_type: "varchar(512)", is_nullable: "NO" },
-        { column_name: "bytes", column_type: "blob", is_nullable: "NO" },
+        { column_name: "bytes", column_type: "longblob", is_nullable: "NO" },
       ],
       [],
     ]);
@@ -2092,10 +2140,37 @@ async function retainedGroupedMysql() {
 
 function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: boolean) {
   const table = values[0];
+  const nativeHistory = typeof table === "string" && table.startsWith("agent_history_");
+  if (nativeHistory && sql.includes("information_schema.columns")) {
+    const columns = repaired
+      ? [
+          ["agent_id", "blob", "NO"],
+          ["entry_kind", "smallint unsigned", "NO"],
+          ["record_id", "blob", "NO"],
+          ["conversation_id", "blob", "YES"],
+          ["when_seconds", "bigint", "NO"],
+          ["when_nanos", "int", "NO"],
+          ["ID", "binary(32)", "NO"],
+          ["bytes", "longblob", "NO"],
+        ]
+      : [["ID", "binary(32)", "NO"]];
+    return Promise.resolve([
+      columns.map(([column_name, column_type, is_nullable]) => ({
+        column_name,
+        column_type,
+        is_nullable,
+        extra: "",
+      })),
+      [],
+    ]);
+  }
+  if (nativeHistory && sql.includes("index_name='PRIMARY'"))
+    return Promise.resolve([[{ column_name: "ID", sub_part: null }], []]);
+  if (nativeHistory && sql.includes("AND index_name=?"))
+    return Promise.resolve([repaired ? completeHistoryIndexMetadata(String(values[1])) : [], []]);
   if (repaired && sql.includes("information_schema.columns") && typeof table === "string") {
-    const extra = table.includes("agent_history")
-      ? AgentHistoryRecords.spec((value) => value).columns.map((column) => column.name)
-      : table.endsWith("_EntityRecord") || (table.endsWith("_Event") && table !== "Support_Event")
+    const extra =
+      table.endsWith("_EntityRecord") || (table.endsWith("_Event") && table !== "Support_Event")
         ? ["entity_id", "created", "version"]
         : table.endsWith("_Event")
           ? eventStoreRecordSpec.columns.map((column) => column.name)
@@ -2110,21 +2185,6 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
         [],
       ]);
   }
-  if (repaired && sql.includes("AND index_name=?")) {
-    const columns = AgentHistoryIndexes.find(([name]) => name === values[1])?.[1] ?? [];
-    return Promise.resolve([
-      columns.map((column_name, index) => ({
-        index_name: values[1],
-        column_name,
-        seq_in_index: index + 1,
-        non_unique: 1,
-        sub_part: null,
-        collation: "A",
-        index_type: "BTREE",
-      })),
-      [],
-    ]);
-  }
   if (repaired && sql.includes("table_name IN (?)"))
     return Promise.resolve([(values[0] as string[]).map(() => ({ engine: "InnoDB" })), []]);
   return mysqlQuery(sql);
@@ -2133,15 +2193,19 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
 function completeHistoryIndexMetadata(name: string) {
   const columns = AgentHistoryIndexes.find(([indexName]) => indexName === name)?.[1];
   if (columns === undefined) throw new Error("Missing declared Agent history index fixture.");
-  return columns.map((column_name, index) => ({
-    index_name: name,
-    column_name,
-    seq_in_index: index + 1,
-    non_unique: 1,
-    sub_part: null as number | null,
-    collation: "A",
-    index_type: "BTREE",
-  }));
+  return columns.map((column, index) => {
+    const match = /^(\w+)(?:\((\d+)\))?$/.exec(column);
+    if (match === null) throw new Error("Invalid Agent history index fixture.");
+    return {
+      index_name: name,
+      column_name: match[1],
+      seq_in_index: index + 1,
+      non_unique: 1,
+      sub_part: match[2] === undefined ? null : Number(match[2]),
+      collation: "A",
+      index_type: "BTREE",
+    };
+  });
 }
 
 function racingIndexQuery(

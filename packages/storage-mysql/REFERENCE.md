@@ -108,8 +108,11 @@ primitive `string`, `int32`, and `int64` kinds. Primitive IDs use native MySQL
 values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
-Every family table has `ID`, serialized `bytes`, and only the columns declared
-by its framework record and Proto model, with primary key `(ID)`. Current Entity
+Ordinary record tables use `ID` as the primary key and store serialized Protos in
+`bytes LONGBLOB`. Agent history uses the same primary-key column and a 32-byte
+binary ID. See [Agent history](#agent-history) for the full layout.
+
+Current Entity
 tables declare `archived`, `deleted`, and Entity `version` in addition to model
 `(column)` fields. Those three framework columns are non-null and default to
 `false`, `false`, and `0`, respectively; Entity `version` is not a provider
@@ -130,30 +133,16 @@ declared materialized column, and maps each filter/continuation value through
 that column's descriptor. Missing materialized columns do not match; dotted
 payload paths are rejected. Large offsets can be expensive.
 
-Normalized projection plans compile IDs, equality, all five comparisons, nested
-`all` / `either`, ordering, and limits to one parameterized SQL statement.
-Normalized plans have no offset; `RecordQuery.offset` remains separate. The selected
-tenant pool is acquired before the resolved family table is accessed; only that
-validated table and declared columns are interpolated, while IDs, operands, and
-limits are bound. Ordering ends with `ID` for a stable tie-break. An omitted
-query budget accepts at most 10,000 rows; an explicit value cannot exceed
-10,000. The provider fetches only the
-smaller safe bound from the exact limit and query budget plus one, so it may
-read one overflow-lookahead row (10,001 raw rows at the default) before
-rejecting an oversized result. The primary
-key serves ID queries; operators must add indexes for workload equality, range,
-and composite filter/order patterns. Without them MySQL may scan or sort despite
-the runtime materialization bound. To keep one normalized statement finite,
-MySQL accepts at most 1,000 bound parameters including its provider limit;
-oversized ID sets or composite predicate bind work reject before a connection is
-acquired.
-
-For a limited non-exhaustive plan ordered by an unrestricted `BLOB` byte column, MySQL may sort
-only a configured byte prefix. The adapter therefore fetches through the existing record-evaluation
-budget plus one before applying full unsigned byte order and the requested result limit in the
-shared evaluator. If the set of matching records exceeds that budget, the existing record-evaluation budget error
-is returned instead of an inaccurate prefix. Fixed-width `VARBINARY` columns and exhaustive reads
-retain their prior planning behavior.
+Normalized projection plans compile IDs, equality, all five comparisons,
+nested `all` / `either`, ordering, and limits into one parameterized SQL
+statement. The selected tenant pool is acquired before the resolved family
+table is accessed. Only the validated table and declared columns are
+interpolated; IDs, operands, and limits are bound. MySQL executes the complete
+query and returns rows in its order, including for case-insensitive text and
+`BLOB` columns. An omitted result limit requests all matching rows.
+`RecordQuery.offset` remains a separate provider-side pagination feature.
+The primary key serves ID queries; applications can add indexes for their
+filter and ordering patterns.
 
 ## Entity history seam
 
@@ -206,20 +195,27 @@ applies. The Bounded Context-wide Event Store serves a separate purpose.
 
 ## Agent history
 
-The provider-only Agent history handle stores original complete
-`AgentHistoryEntry` bytes and full repository scope in one `agent_history`
-record family per tenant database. SHA-256 digests provide bounded physical
-record IDs and indexed scope/conversation keys; reads also compare the full
-state type, Agent key, and selected conversation key with binary equality.
-Three validated InnoDB B-tree indexes cover scope plus full order, scope plus
-category plus full order, and scope plus conversation digest plus full order.
-The `VARBINARY(2944)` order column fits the 3,072-byte InnoDB composite-index
-budget with two 64-byte digests; category uses 12 bytes. Its value encodes the
-complete Timestamp, category, and unsigned UTF-8 record ID. Longer values
-reject before storage rather than using a prefix index. Existing prefix,
-misordered, or otherwise incompatible same-name indexes reject when the handle
-opens. Pages use bounded native SQL chunks and sum serialized entry bytes; a
-fetched chunk can be larger than the returned byte budget.
+Each registered Agent state type has a separate history table in the selected
+tenant database. The default table name starts with `agent_history_`, the final
+state message name, and a digest of its complete state type URL. A configured
+`setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
+table. Existing shared-table entries are outside this reader's scope.
+
+The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
+`ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
+entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
+kind, record ID, conversation ID, timestamp, and payload. Three per-table
+indexes support full, kind-filtered, and conversation pages. Schema preparation
+rejects a required index marked `INVISIBLE` on MySQL or `IGNORED` on MariaDB.
+Restore its visibility to make it available to the optimizer. Selector indexes
+use a 128-byte prefix and SQL compares the complete original bytes before
+applying `LIMIT`. The prefix affects index selectivity, not accepted ID length.
+
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+record ID ascending. A statement-local sort setting uses the native BLOB maximum, so MySQL and
+MariaDB compare complete IDs without changing a pooled connection.
+A page continuation compares those original fields.
 
 ## Agent live persistence
 

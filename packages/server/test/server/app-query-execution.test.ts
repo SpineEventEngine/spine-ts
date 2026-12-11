@@ -64,7 +64,10 @@ import {
   ProjectQueueStateSchema,
   type ProjectOverviewState,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
+import {
+  ProjectOverviewStateQuery,
+  ProjectOverviewStateQueryColumns,
+} from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
@@ -1021,6 +1024,73 @@ describe("Server App Query execution", () => {
       expect((failure as ConnectError).findDetails(ErrorSchema)).toMatchObject([
         { type: "TENANT_INAPPLICABLE" },
       ]);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("returns more than 10,000 states through an App Query handler read", async () => {
+    const observedLengths: number[] = [];
+    class ReadManyOverviewHandler extends AppQueryHandler<
+      GetProjectOverview_Query,
+      GetProjectOverview_Response
+    > {
+      async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
+        const states = await context.select(ProjectOverviewStateQuery.create().build()).read();
+        const explicit = await context
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(10_001)
+              .build(),
+          )
+          .read();
+        const smaller = await context
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(3)
+              .build(),
+          )
+          .read();
+        observedLengths.push(states.length, explicit.length, smaller.length);
+        return create(GetProjectOverview_ResponseSchema, {
+          project: states.find((state) => state.id === query.project?.value),
+        });
+      }
+    }
+    const setup = createTestSetup();
+    registerOverview(ReadManyOverviewHandler);
+    const projects = await buildContext(
+      BoundedContext.singleTenant("ManyOverviewProjects").add(
+        new Repository({
+          entityType: OverviewProjection,
+          schema: ProjectOverviewStateSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+        }),
+      ),
+      setup,
+    );
+    await Promise.all(
+      Array.from({ length: 10_001 }, (_, index) =>
+        projects.stand().update(
+          ProjectOverviewStateSchema,
+          create(ProjectOverviewStateSchema, {
+            id: `project-${String(index)}`,
+            name: "Stored",
+            priority: index,
+          }),
+        ),
+      ),
+    );
+    const server = await attachApplication(
+      new Server({ appQueries: [new ReadManyOverviewHandler()] }),
+      setup,
+    );
+    const running = await server.start();
+    try {
+      expect((await directQuery(server, appQuery())).project?.name).toBe("Stored");
+      expect(observedLengths).toEqual([10_001, 10_001, 3]);
     } finally {
       await running.close();
     }

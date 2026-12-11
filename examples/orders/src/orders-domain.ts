@@ -400,6 +400,7 @@ export async function startOrdersServer(
   try {
     endpoint = await Server.atPort(options.port ?? 0, {
       host: options.host ?? "127.0.0.1",
+      // Bounds cleanup for subscription IDs missing from this local service.
       services: { subscriptionLimit: 1_000 },
     })
       .setApplication(application)

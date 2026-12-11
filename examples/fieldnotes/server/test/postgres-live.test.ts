@@ -18,7 +18,7 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import { AnyPacker, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import { Ordering, AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -26,7 +26,10 @@ import {
   PlaceViewSchema,
   type PlaceView,
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import {
   CoordinatesSchema,
   PlaceIdSchema,
@@ -437,7 +440,7 @@ it("retains a direct OIDC transaction and one-use grant across fresh PostgreSQL 
   );
 });
 
-it("traverses more than two native pages through the private PostgreSQL gateway", async () => {
+it("reads more than 1000 places without a limit through the private PostgreSQL gateway", async () => {
   const schema = `fieldnotes_${randomUUID().replaceAll("-", "")}`;
   const admin = new Pool({ connectionString: url });
   const settings: FieldnotesSettings = {
@@ -475,12 +478,18 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
         const foreign = create(UserIdSchema, { value: "foreign-author" });
         const storage = openPlaceViewFixtureStorage(factory);
         try {
-          const read = async (cursor?: Timestamp): Promise<PlaceView[]> => {
+          const pageSize = 1_000;
+          const read = async (cursor?: Timestamp, limit = pageSize): Promise<PlaceView[]> => {
             let query = PlaceViewQuery.create().author().is(author).removed().is(false);
             if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
             const response = await client
               .onBehalfOf(author.value)
-              .send(query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build());
+              .send(
+                query
+                  .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
+                  .limit(limit)
+                  .build(),
+              );
             return response.message.map((entry) => {
               const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
               if (state === undefined) throw new Error("Page returned a non-PlaceView state.");
@@ -490,13 +499,13 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
           expect(await read()).toEqual([]);
           const active = [
             ...Array.from(
-              { length: QUERY_SERVICE_MAX_RESULTS - 1 },
+              { length: pageSize - 1 },
               (_, index) => `a-${String(index).padStart(5, "0")}`,
             ),
             "á-place",
             "b-place",
             ...Array.from(
-              { length: QUERY_SERVICE_MAX_RESULTS - 4 },
+              { length: pageSize - 4 },
               (_, index) => `m-${String(index).padStart(5, "0")}`,
             ),
             "ñ-place",
@@ -507,7 +516,7 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
             "😀-e\u0301",
           ];
           const tombstones = Array.from(
-            { length: QUERY_SERVICE_MAX_RESULTS },
+            { length: pageSize },
             (_, index) => `0-${String(index).padStart(5, "0")}`,
           );
           const foreignIds = Array.from(
@@ -527,29 +536,55 @@ it("traverses more than two native pages through the private PostgreSQL gateway"
             await storage.current.write(
               placeViewFixture(key, author, false, active.length - index),
             );
-            if (index === QUERY_SERVICE_MAX_RESULTS - 1) {
-              expect((await read()).length).toBe(QUERY_SERVICE_MAX_RESULTS);
+            if (index === pageSize - 1) {
+              expect((await read()).length).toBe(pageSize);
             }
-            if (index === QUERY_SERVICE_MAX_RESULTS) {
+            if (index === pageSize) {
               const first = await read();
-              expect(first.length).toBe(QUERY_SERVICE_MAX_RESULTS);
+              expect(first.length).toBe(pageSize);
               const next = await read(first.at(-1)?.whenCreated);
               expect(next.length).toBe(1);
             }
           }
           for (const key of foreignIds)
             await storage.current.write(placeViewFixture(key, foreign, false));
+          await storage.current.write(
+            placeViewFixture("deleted-newest", author, false, 999_999_999, {
+              archived: false,
+              deleted: true,
+            }),
+          );
+          const complete = await client
+            .onBehalfOf(author.value)
+            .send(
+              PlaceViewQuery.create()
+                .author()
+                .is(author)
+                .removed()
+                .is(false)
+                .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
+                .build(),
+            );
+          expect(
+            complete.message.map(
+              (entry) => AnyPacker.tryUnpack(entry.state, PlaceViewSchema)?.id?.value,
+            ),
+          ).toEqual(active);
+          expect((await read(undefined, 1)).map((place) => place.id?.value)).toEqual([active[0]]);
           const recovery = await client
             .onBehalfOf(author.value)
             .send(
               PlaceViewQuery.create()
                 .author()
                 .is(author)
-                .orderBy("whenCreated", "desc")
-                .limit(QUERY_SERVICE_MAX_RESULTS)
+                .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
                 .build(),
             );
-          expect(recovery.message).toEqual([]);
+          expect(
+            recovery.message.map(
+              (entry) => AnyPacker.tryUnpack(entry.state, PlaceViewSchema)?.id?.value,
+            ),
+          ).toEqual(active);
           const found: string[] = [];
           const pages: PlaceView[][] = [];
           let cursor: Timestamp | undefined;
@@ -621,6 +656,7 @@ function placeViewFixture(
   author: ReturnType<typeof create<typeof UserIdSchema>>,
   removed: boolean,
   ordinal = 1,
+  lifecycle = { archived: false, deleted: false },
 ) {
   const id = create(PlaceIdSchema, { value: key });
   const whenOccurred = create(TimestampSchema, { seconds: 1_700_000_000n, nanos: ordinal });
@@ -637,5 +673,5 @@ function placeViewFixture(
     whenUpdated: whenOccurred,
     removed,
   });
-  return EntityRecords.pack(PlaceViewSchema, id, state, 1n, { archived: false, deleted: false });
+  return EntityRecords.pack(PlaceViewSchema, id, state, 1n, lifecycle);
 }

@@ -1,0 +1,226 @@
+# Entity query result limits
+
+## Concurrent subscription cleanup limit
+
+The December 10 directive removes the framework's default 100-operation bound
+for concurrent cleanup of subscription IDs missing from a local service.
+Omitting `SpineServicesOptions.subscriptionLimit` leaves this work uncapped.
+An explicit value remains a positive safe integer. Orders retains an explicit
+`1_000` to demonstrate the setting.
+
+A public `Cancel` checks the shared registry and returns OK for an unknown ID.
+The local pool instead tracks detached-stream cleanup when a limit is configured.
+Keeping this limit optional avoids an unapproved framework cap while preserving
+an application choice to bound that work. Cleanup checks every Bounded Context
+registry concurrently and retains an admitted ID until all checks settle. If
+one check fails, the first failure still reaches the cleanup caller after the
+other checks finish.
+
+## Approved result-limit contract
+
+In the review of `adb3c9ebf`, comment I, the project maintainer explicitly
+approved the report contract below as a separate decision. The original
+question concerned reading 10,000 states when the service returned at most
+1,000. The maintainer authorized implementation on December 9 after approving the
+per-type SQL table.
+
+In review comments III and IV on December 10, the maintainer made the scope
+explicit. Every query requests all matches unless the caller explicitly
+limits it. The rule applies regardless of where the query originates. Adding
+any implicit result count requires the maintainer's explicit approval. For
+an Entity query, an absent limit or a zero wire value represents this
+unlimited request. An ordered `limit(10_000)` on a second query applies only
+to that query. Given 10,002 visible matches, the first query returns 10,002
+and the second returns 10,000, provided the responses fit the transport
+and available memory. Outward read policies can hide selected states.
+
+An explicit ID filter describes which records the caller wants. For example,
+asking for 1,001 distinct IDs with `limit(1)` can select one row. The former
+handler rejection at 1,001 IDs and the QueryService rejection at 101 IDs
+prevented valid queries from reaching storage. Remove both under the same
+instruction. Native database support for the requested predicate still applies.
+
+On December 10 the maintainer accepted removal of both ID-count checks and
+asked to document Datastore's native limit. The application must keep its
+by-ID query within the database's supported selection. For example, 31
+distinct IDs exceed Datastore's 30-value key filter. The adapter reports the
+unsupported query. See the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md#by-id-queries-on-datastore).
+
+## Human-imposed requirements ledger
+
+The following decisions govern the Entity query implementation.
+This high-risk milestone changes the public ordering API, Entity query
+selection and immutable Agent history persistence.
+
+- The maintainer directed removal in the cancellation review ("Yes, remove").
+  Remove the cancellation plumbing and repeated checks added by this branch.
+  Keep the existing transport behavior. A database statement already submitted
+  when the caller disconnects may finish.
+- The maintainer directed native storage execution in the Datastore and
+  collation reviews. The database executes predicates, ordering, and the requested
+  result limit.
+  For example, Datastore receives a limit of one for an ordered `limit(1)`
+  read. Confine the query evaluator to in-memory storage. A durable adapter
+  returns the selected records in provider order, including for a
+  case-insensitive text column.
+- The maintainer accepted the implementation plan in the query evaluator
+  review ("This makes sense to me. Write it down"). Keep shared query validation
+  and normalization. Each durable adapter must
+  execute the complete supported query and return the final selection in
+  database order. Remove shared post-query filtering, sorting, slicing, and
+  equivalent adapter-local fallbacks. Report unsupported query shapes.
+  Verify each durable provider against its direct query and exercise the
+  evaluator only in memory. In particular, remove Datastore's numeric-ID tie
+  lookahead and MySQL's native Entity read compensation for long BLOBs.
+- The maintainer approved the numbered Datastore correction in comment III
+  of the review of `adb3c9ebf`. The Entity read sends the requested
+  sort clauses in their declared order. Remove the implicit trailing `__key__` order from this path.
+  When two task lists have the same open-task count, return the records in
+  Datastore's order. Use the provider's continuation for further pages.
+- The maintainer identified the explicit-ID and lifecycle rules as deliberate
+  JVM features they authored and directed TS to match them. Add
+  `archived == false` and `deleted == false` only when the query specifies neither an explicit ID set
+  nor a lifecycle predicate, including within a nested predicate. Preserve
+  explicit ID and lifecycle selections. In comment IV of the same review the
+  maintainer clarified that any nonempty explicit ID selection suppresses
+  both automatic predicates, whatever the flags on each named record.
+  For `byId(A, B, C)`, storage receives only the ID predicate unless the
+  caller supplies more conditions. For `byId(A, B, C).deleted().is(true)`,
+  storage receives the ID predicate and the caller's deletion predicate.
+  Stand passes the selected records through without independently dropping deleted or archived Entities.
+  Configured outward read policies continue to govern disclosure.
+- For example, an ordered `archived == true` or `deleted == true` query
+  must return the selected archived or deleted state when the configured read
+  policies allow it. Restrict this correction to queries. Subscription
+  lifecycle behavior requires its own evidence.
+- The maintainer approved the numbered typed-ordering correction in comment II
+  of the review of `adb3c9ebf`. Expose the existing registered columns from the
+  generated query companion.
+  Buf supplies `TaskListSchema.field.openTaskCount`. The Spine generator already
+  uses that descriptor to construct `TaskListQueryColumns.openTaskCount`.
+  The approved export reuses that collection. Core exposes
+  `Ordering.ascending` and `Ordering.descending` as constants for the existing
+  Protobuf enum values. For example, a report can call
+  `orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending).limit(10_000)`.
+  Validate the direction at the builder boundary, including for JavaScript callers.
+- The maintainer rejected the Fieldnotes timestamp-group read. A test assigned
+  the same timestamp to two Places and established no failure in normal use.
+  Comment IV on December 10 also supersedes the earlier recommendation to
+  request 1,000 Places per browser query. The map requests all active Places
+  for its author. Recovery uses the full author-scoped subscription query.
+  The outward filter hides removed Places. For example, a Place deleted
+  while disconnected is absent from the returned collection. At the start
+  of the reconnect query the browser records the visible IDs and pending
+  deletion confirmations. A newer Place first seen by an independent scan
+  cannot be marked deleted by that older response. A waiting browser
+  consumer receives a snapshot directly. On December 10 the maintainer removed
+  both implicit browser update queue limits. The client queues the full
+  reconnect response even when the map has yet to request its next update.
+  Applications can explicitly limit the number of queued deliveries, their
+  total encoded bytes, or both. Exceeding a configured limit terminates the
+  subscription with `ClientProtocolError`.
+- In comments I and II on December 10, the maintainer requested current
+  example Proto definitions without reserved tags or names and asked whether
+  TypeScript enforces `(set_once)`. Number the affected example messages in
+  declaration order and regenerate their consumers. For example, Todo's
+  `TaskList.id` uses field 1, `tasks` field 2 and `open_task_count` field 3.
+  Keep the supported validation annotation. The server compares the previous
+  Entity state with the proposed state before accepting a transition.
+
+## Agent history storage by Agent type
+
+In comment II of the December 9 review following `2fe2c55dc`, the maintainer
+identified a shared table for distinct Agent types as a bug and directed one
+history table per registered Agent type. Each table contains many instances
+of that type in the selected tenant storage. Datastore needs a distinct kind
+per registered type. Memory can partition by type and then by instance.
+
+In the December 9 review following `3cf06cac4`, the maintainer approved
+storing the complete original selectors and payload. The same day the
+maintainer approved a compact, computed primary key for each history entry.
+InnoDB rejected a 3,510-byte full-value composite key against its
+3,072-byte limit. An existing PostgreSQL history provider accepted a
+4,096-byte conversation which would exceed the tested B-tree entry limit
+when indexed in full. Retain the complete values. Do not truncate IDs.
+
+The eight columns are `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, `bytes` and `ID`.
+On December 11 the maintainer selected the standard physical column name
+`ID` and required Agent history to use RecordStorage. This is a SQL layout
+decision. It adds no field to the history Proto. The same record mechanism
+must support standalone and transactional appends, byte-identical retries,
+conflicts and ordered history reads. The repository supplies its ID codec.
+The SQL RecordSpec extracts the key and six query columns from the captured
+entry. The adapter binds those values and the serialized Proto on the active
+connection. An unconfirmed MySQL rollback discards that connection.
+The existing per-type and tenant scope applies.
+The unique entry key is 32 raw bytes of SHA-256 over the instance ID byte
+length, repository-configured ID bytes, numeric kind and original record ID.
+For example, two different Agent types can use the same ticket and record
+a model request `call-7`. In one type, two different tickets can also use
+`call-7`. An identical retry is accepted. A changed record at the same
+entry key must fail. The complete serialized `AgentHistoryEntry` retains
+the typed Agent identity and the original record or Event.
+
+The registered state type selects the physical table. The repository
+supplies the same ID conversion to standalone writes, atomic Entity commits
+and reads. For example, a configured JSON conversion may produce
+`{"ticketNumber":"T-proof"}`. The server registration fixtures use base64
+of the serialized typed Protobuf Any. In both cases the adapter stores
+the full UTF-8 bytes returned by the repository.
+
+History selection applies exact Agent and optional conversation or kind
+predicates before the page limit. SQL orders by timestamp seconds and nanos
+descending, then kind and unsigned UTF-8 record ID ascending. Only a
+conversation exchange projects a conversation ID. Use “history entry” for a
+recorded item and retain `when_occurred` for the timestamp. No data migration
+or shared-table compatibility read is part of the task.
+
+The [query guide](../../../packages/core/README.md) shows the generated
+builder API and its Todo Projection. The [storage guide](../../../docs/STORAGE_LAYOUT.md)
+documents the per-type SQL tables and Datastore kinds. Deploy the three
+ordered history indexes for each registered Datastore kind as described in
+the [Datastore reference](../../../packages/storage-datastore/REFERENCE.md).
+
+## Storage and QueryService decisions
+
+QueryService flattens adjacent conjunctions so a generated
+`byId(A, B, C).deleted().is(true)` reaches Datastore as one ID predicate and
+one deletion predicate. OR groups retain their boundaries. Projection catch-up
+explicitly selects `deleted == false` so it can also reset archived states.
+Datastore follows native continuations for result limits larger than its
+signed 32-bit wire field and for unbounded reads.
+
+Atomic and standalone Agent history writes share per-type preparation.
+An administrator can prepare the tables and have the runtime check them on
+startup. Its first atomic write reuses that check. MySQL validates its native binary identifier fields before insertion
+to preserve the original IDs even under permissive SQL mode.
+
+The maintainer requires relational storage to hold at least 1 MiB for every
+serialized Proto. MySQL and MariaDB use `LONGBLOB` for the complete record
+and Agent history entry. PostgreSQL uses `bytea`. A 1 MiB reply must survive
+an atomic write and a read through both the Entity state and conversation
+history, including their serialized envelopes.
+
+SQL history creation honors the configured table name and creation operation
+for each registered Agent type. For example, a PostgreSQL application can
+select its tablespace in the callback. Concurrent initializers serialize the
+creation of the same PostgreSQL table. A unique index on `when_seconds` is
+incompatible because two distinct entries can occur in the same second.
+
+This branch changes shared runtime and provider contracts. Its release
+profile is `pnpm verify:release`.
+
+## Agent history page size
+
+The maintainer questioned the extra SQL row in comment V of the review of
+`adb3c9ebf`. With a requested page of 25, both SQL providers returned 25
+entries and reported the end for exactly 25 matches. With 26 matches both
+returned 25 with a cursor after entry 25, then the remaining entry. The first
+indexed implementation at `51590d335` already requested one additional row.
+
+In comments I and VII of the December 9 review following `2fe2c55dc`, the
+maintainer accepted the explanation and explicitly directed that history
+paging be left as implemented. This settles both the exact end-of-history
+cursor and the extra-row read. An ordinary Entity result limit is sent to
+storage as requested.

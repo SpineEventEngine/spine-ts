@@ -51,6 +51,15 @@ function materialized(name: string, entry: ReturnType<typeof event>) {
 }
 
 describe("Agent history provider layout", () => {
+  it("maps each registered state type to a distinct stable physical group", () => {
+    const first = AgentHistoryRecords.groupFor(scope.stateTypeUrl);
+    expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
+    expect(first.name).toContain(scope.stateTypeUrl.split("/").at(-1));
+    expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
+    expect(() => AgentHistoryRecords.groupFor("invalid")).toThrow("state type URL");
+    expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type URL");
+  });
+
   it("stores direct entries with complete typed identity and indexed keys", () => {
     const domain = event("event-id", at, false);
     const record = AgentHistoryRecords.capture(scope.agent("ticket"), domain);
@@ -96,6 +105,9 @@ describe("Agent history provider layout", () => {
       "identity conflict",
     );
     expect(() => AgentHistoryRecords.slot({ ...valid, agent: undefined })).toThrow();
+    expect(() => AgentHistoryRecords.requiredAgent({ ...valid, agent: undefined })).toThrow(
+      "requires identity",
+    );
     expect(() =>
       AgentHistoryRecords.requireIdentity({ ...valid, agent: undefined }, scope.agent("ticket")),
     ).toThrow();
@@ -373,6 +385,25 @@ describe("Agent history native query paging", () => {
     );
     expect(next.entries).toEqual([records[1]]);
     expect(next.hasMore).toBe(false);
+  });
+
+  it("advances SQL through successive chunks with the last entry's original key", async () => {
+    const agent = scope.agent("ticket");
+    const rows = Array.from({ length: 141 }, (_, index) =>
+      AgentHistoryRecords.capture(
+        agent,
+        event(String(index), occurredAt(BigInt(141 - index)), false),
+      ),
+    );
+    const boundaries: (string | undefined)[] = [];
+    const result = await AgentHistoryPages.readByKey({ count: 140 }, agent, (after, limit) => {
+      boundaries.push(after?.recordId);
+      const start = after === undefined ? 0 : Number(after.recordId) + 1;
+      return Promise.resolve(rows.slice(start, start + limit));
+    });
+    expect(boundaries).toEqual([undefined, "127"]);
+    expect(result.entries).toEqual(rows.slice(0, 140));
+    expect(result.hasMore).toBe(true);
   });
 
   it("stops at byte limits and rejects a first entry that cannot fit", async () => {

@@ -34,12 +34,7 @@ import type {
   StorageQueryCapabilities,
   StorageContext,
 } from "@spine-event-engine/storage";
-import {
-  ColumnMappings,
-  defaultQueryCandidateLimit,
-  RecordQuery,
-  RecordStorage,
-} from "@spine-event-engine/storage";
+import { ColumnMappings, RecordQuery, RecordStorage } from "@spine-event-engine/storage";
 
 import type { MysqlResolvedTable, MysqlTableSpec } from "./table-spec.js";
 import { resolvedMysqlTableSpec } from "./table-spec.js";
@@ -52,8 +47,6 @@ import {
 import { MysqlColumnMapping } from "./column-mapping.js";
 import { MysqlIdColumn } from "./id-column.js";
 import type { StoragePreparationMode } from "@spine-event-engine/storage/provider";
-
-const maximumNormalizedPlanBinds = 1_000;
 
 /**
  * Admits a complete public provider operation before its callbacks run.
@@ -106,15 +99,6 @@ export interface MysqlRecordLifecycle {
    * @returns Completion after shared physical readiness.
    */
   prepare?(): Promise<void>;
-
-  /**
-   * Prepares a required complete history index across handles.
-   *
-   * @param name Fixed index name.
-   * @param columns Ordered complete index columns.
-   * @returns Completion after compatibility.
-   */
-  prepareIndex?(name: string, columns: readonly string[]): Promise<void>;
 }
 
 /**
@@ -162,6 +146,92 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
+   * Executes native Agent history SQL on this handle's selected tenant connection.
+   *
+   * @param work Uses the acquired connection.
+   * @returns The result of the connection work.
+   * @typeParam T The result type of the connection work.
+   */
+  historyUsing<T>(
+    work: (connection: import("mysql2/promise").PoolConnection) => Promise<T>,
+  ): Promise<T> {
+    return this.using(work);
+  }
+
+  /**
+   * Writes a materialized immutable record on the active transaction connection.
+   *
+   * @param connection Active transaction connection.
+   * @param materialized Complete ID, original record, and declared selector values.
+   * @returns Completion after insertion or confirmation of an identical row.
+   */
+  async appendImmutableRow(
+    connection: import("mysql2/promise").PoolConnection,
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+  ): Promise<void> {
+    const { names, values } = this.immutableValues(materialized);
+    this.validateBlobValues(names, values);
+    try {
+      await this.insertValuesOn(connection, names, values);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
+    }
+    await this.confirmImmutableRow(connection, materialized.id, names, values);
+  }
+
+  /**
+   * Checks native BLOB selector capacities before MySQL can truncate a value.
+   * @param names Bound column names.
+   * @param values Bound column values.
+   */
+  private validateBlobValues(names: readonly string[], values: readonly unknown[]): void {
+    for (const column of this.tableSpec.columns) {
+      const value = values[names.indexOf(column.name)];
+      if (
+        column.mysqlType.toUpperCase() === "BLOB" &&
+        value instanceof Uint8Array &&
+        value.length > 65_535
+      )
+        throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
+    }
+  }
+
+  /**
+   * Checks every original physical value after a duplicate immutable key.
+   * @param connection Active transaction connection.
+   * @param id Immutable record identifier.
+   * @param names Bound column names.
+   * @param values Bound column values.
+   * @returns Completion when the existing row is byte-identical.
+   */
+  private async confirmImmutableRow(
+    connection: import("mysql2/promise").PoolConnection,
+    id: I,
+    names: readonly string[],
+    values: readonly unknown[],
+  ): Promise<void> {
+    const fields = names.map((name) => `\`${name}\``).join(", ");
+    const [existing] = await connection.query<RowDataPacket[]>(
+      `SELECT ${fields} FROM \`${this.tableName}\` WHERE ID=? LOCK IN SHARE MODE`,
+      [this.idKey(id)] as never,
+    );
+    const prior = existing[0];
+    if (
+      prior === undefined ||
+      names.some(
+        (name, index) =>
+          !this.sameNativeValue(
+            prior[name],
+            values[index],
+            this.tableSpec.columns.find((column) => column.name === name)?.mysqlType === "BIGINT",
+          ),
+      )
+    )
+      throw new MysqlStorageOperationError("Immutable record identity or payload conflict.");
+  }
+
+  /**
    * Reads a bounded package-local native history page.
    *
    * @param sql Parameterized SQL assembled by the Agent history provider.
@@ -177,25 +247,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         throw mysqlError(MysqlStorageDataError, "Stored MySQL history data is invalid.", error);
       }
     });
-  }
-
-  /**
-   * Creates one required complete Agent history index when absent.
-   *
-   * @param name Fixed provider index name.
-   * @param columns Fixed complete index columns.
-   * @returns Completion after the native index definition is checked.
-   */
-  async ensureHistoryIndex(name: string, columns: readonly string[]): Promise<void> {
-    if (this.lifecycle.prepareIndex !== undefined)
-      return this.lifecycle.prepareIndex(name, columns);
-    await this.using((connection) =>
-      new MysqlTableInitializer(
-        this.table,
-        this.tableSpec,
-        this.createOperation,
-      ).ensureHistoryIndex(connection, name, columns, "create"),
-    );
   }
 
   /**
@@ -291,7 +342,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * @inheritdoc
+   * Executes a normalized plan under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching records.
    */
   override queryPlan(plan: NormalizedQueryPlan<I>): Promise<readonly R[]> {
     return this.admit(async () =>
@@ -300,7 +354,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * @inheritdoc
+   * Reads normalized entries under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching record entries.
    */
   override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
     return this.admit(() => super.queryPlanEntries(plan));
@@ -1115,20 +1172,77 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     connection: import("mysql2/promise").PoolConnection,
     record: R,
   ): Promise<ResultSetHeader> {
-    const materialized = this.recordSpec.materialize(record);
-    const columns = this.recordSpec.columns;
-    const names = ["ID", "bytes", ...columns.map((column) => column.name)];
+    const { names, values } = this.immutableValues(this.recordSpec.materialize(record));
+    return this.insertValuesOn(connection, names, values);
+  }
+
+  /**
+   * Builds the common immutable ID, serialized Proto, and declared selector values.
+   * @param materialized Detached record values.
+   * @returns Physical columns and bound driver parameters in record order.
+   */
+  private immutableValues(materialized: ReturnType<RecordSpec<I, R>["materialize"]>): {
+    names: string[];
+    values: unknown[];
+  } {
+    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
     const values = [
       this.idKey(materialized.id),
-      toBinary(this.recordSpec.recordType, record),
-      ...columns.map((column) =>
-        ColumnMappings.value(
-          this.#columnMapping,
-          column.type,
-          materialized.columns.get(column.name),
+      Buffer.from(toBinary(this.recordSpec.recordType, materialized.record)),
+      ...this.recordSpec.columns.map((column) =>
+        this.nativeProjectionValue(
+          ColumnMappings.value(
+            this.#columnMapping,
+            column.type,
+            materialized.columns.get(column.name),
+          ),
         ),
       ),
     ];
+    return { names, values };
+  }
+
+  /**
+   * Compares a selected SQL value with the exact value submitted for an immutable row.
+   * @param actual Selected native value.
+   * @param expected Submitted native value.
+   * @param integer64 Whether this physical column stores a signed 64-bit integer.
+   * @returns Whether both values represent the same original value.
+   */
+  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
+    if (actual === null || expected === null) return actual === expected;
+    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+      return actual.equals(expected);
+    if (integer64)
+      return (
+        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
+      );
+    return actual === expected;
+  }
+
+  /**
+   * Converts a detached materialized selector to a MySQL driver parameter.
+   * @param value Detached record column value.
+   * @returns Native binary or scalar parameter.
+   */
+  private nativeProjectionValue(value: unknown): unknown {
+    if (value instanceof Uint8Array) return Buffer.from(value);
+    if (typeof value === "bigint") return value.toString();
+    return value;
+  }
+
+  /**
+   * Writes one materialized record using the shared record-family statement.
+   * @param connection Active transaction connection.
+   * @param names Physical column names.
+   * @param values Bound column values.
+   * @returns Native insertion result.
+   */
+  private async insertValuesOn(
+    connection: import("mysql2/promise").PoolConnection,
+    names: readonly string[],
+    values: readonly unknown[],
+  ): Promise<ResultSetHeader> {
     const fields = names.map((name) => `\`${name}\``).join(", ");
     const placeholders = names.map(() => "?").join(", ");
     const [result] = await connection.execute<ResultSetHeader>(
@@ -1260,26 +1374,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private planSql(plan: NormalizedQueryPlan<I>): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
-    const safePredicate = plan.exhaustive
-      ? this.exhaustivePredicate(plan.predicate)
-      : plan.predicate;
-    const scanAll =
-      plan.exhaustive && this.planBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
-      safePredicate === undefined || scanAll
-        ? undefined
-        : this.planPredicate(safePredicate, values);
-    if (values.length >= maximumNormalizedPlanBinds) {
-      throw new MysqlStorageOperationError(
-        `MySQL normalized query exceeds the ${String(maximumNormalizedPlanBinds)}-parameter bind budget.`,
-      );
-    }
-    const limit = this.planResultBound(plan);
-    const exactLimit =
-      !plan.exhaustive ||
-      (!scanAll && safePredicate === plan.predicate && this.exhaustiveOrderMatches(plan));
-    if (limit !== undefined && exactLimit) values.push(limit);
-    const limitClause = limit !== undefined && exactLimit ? " LIMIT ?" : "";
+      plan.predicate === undefined ? undefined : this.planPredicate(plan.predicate, values);
+    if (plan.limit !== undefined) values.push(plan.limit);
+    const limitClause = plan.limit === undefined ? "" : " LIMIT ?";
     return {
       sql:
         `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` +
@@ -1288,27 +1386,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         limitClause,
       values,
     };
-  }
-
-  /**
-   * Calculates the SQL bound before full byte ordering by the shared evaluator.
-   *
-   * @param plan Validated normalized query plan.
-   * @returns Exact or candidate-budget SQL bound.
-   */
-  private planResultBound(plan: NormalizedQueryPlan<I>): number | undefined {
-    if (plan.exhaustive) return plan.limit;
-    const variableBytesOrder = (plan.order ?? []).some(({ column }) => {
-      const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-      return (
-        type?.kind === "scalar" && type.scalar === ScalarType.BYTES && type.byteLength === undefined
-      );
-    });
-    const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
-    return Math.min(
-      variableBytesOrder ? Number.MAX_SAFE_INTEGER : (plan.limit ?? Number.MAX_SAFE_INTEGER),
-      candidateLimit + 1,
-    );
   }
 
   /**
@@ -1327,124 +1404,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Returns only exhaustive filters with the same truth value in SQL and the evaluator.
-   * Text and nullable comparisons use provider collation or NULL semantics, so an
-   * unsafe branch of a disjunction requires a complete scan.
-   *
-   * @param predicate Predicate to inspect for safe SQL narrowing.
-   * @returns A safe necessary condition, or undefined for a complete scan.
-   */
-  private exhaustivePredicate(
-    predicate: NormalizedQueryPredicate<I> | undefined,
-  ): NormalizedQueryPredicate<I> | undefined {
-    if (predicate === undefined) return undefined;
-    if (predicate.kind === "ids") {
-      const sqlType = this.tableSpec.columns.find((column) => column.name === "ID")?.mysqlType;
-      return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
-        (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
-        ? predicate
-        : undefined;
-    }
-    if (predicate.kind === "comparison") {
-      return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
-    }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child));
-    if (predicate.kind === "either")
-      return children.every((child, index) => child === predicate.predicates[index])
-        ? predicate
-        : undefined;
-    const retained = children.filter(
-      (child): child is NormalizedQueryPredicate<I> => child !== undefined,
-    );
-    if (retained.length === 0) return undefined;
-    return children.every((child, index) => child === predicate.predicates[index])
-      ? predicate
-      : { kind: "all", predicates: retained };
-  }
-
-  /**
-   * Checks one comparison against both physical and logical column types.
-   *
-   * @param predicate Comparison to consider for SQL narrowing.
-   * @returns Whether MySQL and the evaluator compare its values alike.
-   */
-  private exhaustiveComparisonSafe(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    this.planColumn(predicate.column);
-    const sqlType = this.tableSpec.columns.find(
-      (column) => column.name === predicate.column,
-    )?.mysqlType;
-    const value = predicate.value;
-    return (
-      this.columnSemanticsMatch(predicate.column, sqlType) &&
-      (sqlType === "BOOLEAN"
-        ? predicate.operator === "equal" && typeof value === "boolean"
-        : sqlType === "BIGINT"
-          ? typeof value === "bigint"
-          : typeof value === "number" && Number.isSafeInteger(value))
-    );
-  }
-
-  /**
-   * Checks whether provider ordering can select the same limited prefix as the evaluator.
-   *
-   * @param plan Exhaustive plan with an application limit.
-   * @returns Whether numeric SQL ordering and the ID tie-break are equivalent.
-   */
-  private exhaustiveOrderMatches(plan: NormalizedQueryPlan<I>): boolean {
-    const idType = this.tableSpec.columns.find((column) => column.name === "ID")?.mysqlType;
-    if (!(
-      (idType === "INT" && this.recordSpec.idType === "int32") ||
-      (idType === "BIGINT" && this.recordSpec.idType === "int64")
-    ))
-      return false;
-    return (plan.order ?? []).every((item) => {
-      const sqlType = this.tableSpec.columns.find(
-        (column) => column.name === item.column,
-      )?.mysqlType;
-      return (
-        (sqlType === "INT" || sqlType === "BIGINT") &&
-        this.columnSemanticsMatch(item.column, sqlType)
-      );
-    });
-  }
-
-  /**
-   * Checks that a physical numeric or Boolean column preserves its logical value type.
-   *
-   * @param column Declared query column.
-   * @param sqlType Physical MySQL column type.
-   * @returns Whether SQL comparison can agree with the shared evaluator.
-   */
-  private columnSemanticsMatch(column: string, sqlType: string | undefined): boolean {
-    const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-    if (sqlType === "INT" && type?.kind === "enum") return true;
-    if (type?.kind !== "scalar") return false;
-    if (sqlType === "BOOLEAN") return type.scalar === ScalarType.BOOL;
-    if (sqlType === "INT")
-      return [ScalarType.INT32, ScalarType.SINT32, ScalarType.SFIXED32].includes(type.scalar);
-    return (
-      sqlType === "BIGINT" &&
-      !type.longAsString &&
-      [ScalarType.INT64, ScalarType.SINT64, ScalarType.SFIXED64].includes(type.scalar)
-    );
-  }
-
-  /**
-   * Calculates predicate binds before selecting the complete-scan fallback.
-   *
-   * @param predicate Predicate tree whose leaves contribute bound values.
-   * @returns Number of SQL parameters required by the predicate.
-   */
-  private planBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
-    if (predicate === undefined) return 0;
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 1;
-    return predicate.predicates.reduce((count, child) => count + this.planBindCount(child), 0);
-  }
-
-  /**
    * Builds SQL for one normalized predicate and appends its bound values.
    *
    * @param predicate Specifies the predicate to compile.
@@ -1457,6 +1416,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       return `ID IN (${predicate.ids.map(() => "?").join(", ")})`;
     }
     if (predicate.kind === "comparison") {
+      if (this.systemDeletedFalse(predicate)) return `${this.planColumn("deleted")} = FALSE`;
       const column = this.planColumn(predicate.column);
       const operator =
         predicate.operator === "equal"
@@ -1473,6 +1433,24 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.planPredicate(child, values)).join(joiner)})`;
+  }
+
+  /**
+   * Checks the internal lifecycle equality that needs no SQL bind.
+   * @param predicate Comparison inspected for the declared boolean column.
+   * @returns Whether SQL can use its fixed false literal.
+   */
+  private systemDeletedFalse(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): boolean {
+    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
+    return (
+      predicate.column === "deleted" &&
+      predicate.operator === "equal" &&
+      predicate.value === false &&
+      type?.kind === "scalar" &&
+      type.scalar === ScalarType.BOOL
+    );
   }
 
   /**
@@ -1623,27 +1601,14 @@ export class MysqlTableInitializer<I, R extends Message> {
     connection: import("mysql2/promise").PoolConnection,
     mode: StoragePreparationMode,
   ): Promise<void> {
-    if (mode === "create") await connection.query(this.customCreate?.() ?? this.createSql());
+    if (mode === "create")
+      await connection.query(this.customCreate?.() ?? MysqlTableDdl.create(this.spec));
     const nativeMetadata = await this.inspectColumns(connection);
     await this.inspectPrimary(connection, nativeMetadata);
     await this.inspectUnique(connection);
     await this.inspectEngine(connection);
     for (const index of this.spec.indexes ?? [])
       await this.ensureRecordIndex(connection, index.name, index.columns, mode);
-  }
-
-  /**
-   * Builds default table creation SQL.
-   *
-   * @returns Canonical create-if-absent SQL.
-   */
-  private createSql(): string {
-    const columns = this.spec.columns.map(mysqlColumnDefinition).join(", ");
-    const primary = this.spec.primaryKey.map((name) => `\`${name}\``).join(", ");
-    return (
-      `CREATE TABLE IF NOT EXISTS \`${this.table.tableName}\` ` +
-      `(${columns}, PRIMARY KEY (${primary})) ENGINE=InnoDB`
-    );
   }
 
   /**
@@ -1798,7 +1763,7 @@ export class MysqlTableInitializer<I, R extends Message> {
     columns: readonly string[],
     mode: StoragePreparationMode,
   ): Promise<void> {
-    let rows = await this.historyIndex(connection, name);
+    let rows = await MysqlIndexMetadata.read(connection, this.table.tableName, name);
     if (rows.length === 0) {
       if (mode === "check") throw new MysqlStorageSchemaError("MySQL record index is missing.");
       const quoted = columns.map((column) => `\`${column.replaceAll("`", "``")}\``).join(", ");
@@ -1810,7 +1775,7 @@ export class MysqlTableInitializer<I, R extends Message> {
       } catch (error) {
         if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
       }
-      rows = await this.historyIndex(connection, name);
+      rows = await MysqlIndexMetadata.read(connection, this.table.tableName, name);
     }
     this.assertHistoryIndex(rows, columns);
     if (
@@ -1822,72 +1787,6 @@ export class MysqlTableInitializer<I, R extends Message> {
       )
     )
       throw new MysqlStorageSchemaError("MySQL record index is incompatible.");
-  }
-
-  /**
-   * Creates or checks one complete native Agent history index.
-   *
-   * @param connection Active preparation connection.
-   * @param name Fixed provider index name.
-   * @param columns Ordered complete index columns.
-   * @param mode Creation or read-only inspection.
-   * @returns Completion after exact compatibility.
-   */
-  async ensureHistoryIndex(
-    connection: import("mysql2/promise").PoolConnection,
-    name: string,
-    columns: readonly string[],
-    mode: StoragePreparationMode,
-  ): Promise<void> {
-    const existing = await this.historyIndex(connection, name);
-    if (existing.length !== 0) {
-      this.assertHistoryIndex(existing, columns);
-      return;
-    }
-    if (mode === "check")
-      throw new MysqlStorageSchemaError("MySQL Agent history index is missing.");
-    if (!/^[a-z_]+$/u.test(name) || columns.some((column) => !/^[a-z_]+$/u.test(column)))
-      throw new MysqlStorageSchemaError("MySQL Agent history index name is invalid.");
-    const quoted = columns.map((column) => `\`${column}\``).join(", ");
-    try {
-      await connection.query(`CREATE INDEX \`${name}\` ON \`${this.table.tableName}\` (${quoted})`);
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
-    }
-    this.assertHistoryIndex(await this.historyIndex(connection, name), columns);
-  }
-
-  /**
-   * Reads a fixed Agent audit index definition.
-   *
-   * @param connection Active preparation connection.
-   * @param name Fixed index name.
-   * @returns Ordered native index components.
-   */
-  private async historyIndex(
-    connection: import("mysql2/promise").PoolConnection,
-    name: string,
-  ): Promise<readonly IndexRow[]> {
-    const [available] = await connection.query<{ column_name: string }[] & RowDataPacket[]>(
-      "SELECT column_name AS column_name FROM information_schema.columns WHERE table_schema='information_schema' " +
-        "AND table_name='STATISTICS' AND column_name IN ('IS_VISIBLE', 'IGNORED', 'EXPRESSION')",
-    );
-    const fields = new Set(available.map(({ column_name }) => column_name.toUpperCase()));
-    const optional = [
-      ...(fields.has("IS_VISIBLE") ? ["is_visible AS is_visible"] : []),
-      ...(fields.has("IGNORED") ? ["ignored AS ignored"] : []),
-      ...(fields.has("EXPRESSION") ? ["expression AS expression"] : []),
-    ];
-    const [rows] = await connection.query<IndexRow[]>(
-      "SELECT index_name AS index_name, non_unique AS non_unique, " +
-        "column_name AS column_name, seq_in_index AS seq_in_index, " +
-        "sub_part AS sub_part, collation AS collation, index_type AS index_type" +
-        (optional.length === 0 ? " " : `, ${optional.join(", ")} `) +
-        "FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? " +
-        "AND index_name=? ORDER BY seq_in_index",
-      [this.table.tableName, name],
-    );
-    return rows;
   }
 
   /**
@@ -1964,6 +1863,88 @@ interface IndexRow extends RowDataPacket {
   ignored?: string;
   expression?: string | null;
 }
+
+/**
+ * Renders ordinary and Agent history tables from one resolved physical specification.
+ */
+export const MysqlTableDdl: Readonly<{
+  /**
+   * Renders one resolved table specification.
+   * @param spec Resolved table and physical columns.
+   * @returns Idempotent InnoDB creation SQL.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(spec: MysqlTableSpec<I, R>): string;
+}> = Object.freeze({
+  /**
+   * Returns canonical idempotent InnoDB table creation SQL.
+   * @param spec Resolved table and physical columns.
+   * @returns Create-table SQL for the supplied specification.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(spec: MysqlTableSpec<I, R>): string {
+    const columns = spec.columns.map(mysqlColumnDefinition).join(", ");
+    const primary = spec.primaryKey.map((name) => `\`${name}\``).join(", ");
+    return (
+      `CREATE TABLE IF NOT EXISTS \`${spec.tableName}\` ` +
+      `(${columns}, PRIMARY KEY (${primary})) ENGINE=InnoDB`
+    );
+  },
+});
+
+/**
+ * Reads MySQL and MariaDB index metadata including server-specific visibility fields.
+ */
+export const MysqlIndexMetadata: Readonly<{
+  /**
+   * Reads one physical index with available server-specific metadata.
+   * @param connection Active preparation connection.
+   * @param table Physical table name.
+   * @param name Index name.
+   * @returns Ordered native index components.
+   */
+  read(
+    connection: import("mysql2/promise").PoolConnection,
+    table: string,
+    name: string,
+  ): Promise<readonly IndexRow[]>;
+}> = Object.freeze({
+  /**
+   * Returns ordered native index components for one physical table.
+   * @param connection Active preparation connection.
+   * @param table Physical table name.
+   * @param name Index name.
+   * @returns Native components with available visibility and expression metadata.
+   */
+  async read(
+    connection: import("mysql2/promise").PoolConnection,
+    table: string,
+    name: string,
+  ): Promise<readonly IndexRow[]> {
+    const [available] = await connection.query<{ column_name: string }[] & RowDataPacket[]>(
+      "SELECT column_name AS column_name FROM information_schema.columns WHERE table_schema='information_schema' " +
+        "AND table_name='STATISTICS' AND column_name IN ('IS_VISIBLE', 'IGNORED', 'EXPRESSION')",
+    );
+    const fields = new Set(available.map(({ column_name }) => column_name.toUpperCase()));
+    const optional = [
+      ...(fields.has("IS_VISIBLE") ? ["is_visible AS is_visible"] : []),
+      ...(fields.has("IGNORED") ? ["ignored AS ignored"] : []),
+      ...(fields.has("EXPRESSION") ? ["expression AS expression"] : []),
+    ];
+    const [rows] = await connection.query<IndexRow[]>(
+      "SELECT index_name AS index_name, non_unique AS non_unique, " +
+        "column_name AS column_name, seq_in_index AS seq_in_index, " +
+        "sub_part AS sub_part, collation AS collation, index_type AS index_type" +
+        (optional.length === 0 ? " " : `, ${optional.join(", ")} `) +
+        "FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? " +
+        "AND index_name=? ORDER BY seq_in_index",
+      [table, name],
+    );
+    return rows;
+  },
+});
 
 function mysqlColumnDefinition(
   column: MysqlTableSpec<unknown, Message>["columns"][number],

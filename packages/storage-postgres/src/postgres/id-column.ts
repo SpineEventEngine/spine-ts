@@ -66,6 +66,10 @@ export class PostgresIdColumn<I> {
   value(id: I): PostgresParameter {
     if (typeof this.type !== "string")
       return this.text(this.#stringifiers.forMessage(this.type).toString(id as never));
+    if (this.type === "binary32") {
+      PostgresIdTypes.validate(this.type, id);
+      return Buffer.from(id as Uint8Array);
+    }
     if (this.type === "string") return this.text(id as string);
     return PostgresIdTypes.validate(this.type, id);
   }
@@ -115,6 +119,7 @@ const PostgresIdTypes = Object.freeze({
   type<I>(type: PostgresIdType<I>): PostgresDdlType {
     if (typeof type !== "string") return PostgresDataTypes.varchar512;
     if (type === "string") return PostgresDataTypes.varchar512;
+    if (type === "binary32") return PostgresDataTypes.bytea;
     if (type === "int32") return PostgresDataTypes.integer;
     if (type === "int64") return PostgresDataTypes.bigInt;
     throw new Error(`PostgreSQL storage does not support primitive ID kind "${type}".`);
@@ -129,6 +134,8 @@ const PostgresIdTypes = Object.freeze({
    */
   read(type: string, value: unknown): unknown {
     if (type === "string" && typeof value === "string") return value;
+    if (type === "binary32" && Buffer.isBuffer(value) && value.length === 32)
+      return Uint8Array.from(value);
     if (type === "int32") return PostgresIdTypes.int32(value);
     if (type === "int64") return PostgresIdTypes.int64(value);
     throw new Error(`PostgreSQL ${type} ID is invalid.`);
@@ -167,6 +174,7 @@ const PostgresIdTypes = Object.freeze({
    */
   validate(type: string, value: unknown): PostgresParameter {
     if (type === "string" && typeof value === "string") return value;
+    if (type === "binary32" && value instanceof Uint8Array && value.length === 32) return value;
     if (
       type === "int32" &&
       typeof value === "number" &&

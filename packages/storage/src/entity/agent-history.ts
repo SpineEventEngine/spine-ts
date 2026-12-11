@@ -110,6 +110,30 @@ export interface AgentHistoryStorageInput<Id> {
   readonly context: StorageContext;
 
   /**
+   * Registered Agent state type URL selecting one physical history family.
+   */
+  readonly stateTypeUrl: string;
+
+  /**
+   * Converts the repository identifier to its configured storage text.
+   *
+   * @param id Repository identifier.
+   * @returns Stable ID text for physical lookup.
+   */
+  readonly idText: (id: Id) => string;
+
+  /**
+   * Restores the repository identifier from a captured Agent identity.
+   *
+   * SQL providers compose this with `idText` to materialize their record
+   * specification. Existing callers may omit it when a typed ID is supplied
+   * to each write.
+   * @param packed Packed repository identifier.
+   * @returns Restored repository identifier, if valid.
+   */
+  readonly unpackId?: (packed: NonNullable<AgentId["entityId"]>) => Id | undefined;
+
+  /**
    * Creates the complete typed Agent identity from a repository identifier.
    * @param id Repository identifier.
    * @returns Complete typed Agent identity.
@@ -191,11 +215,11 @@ export interface AgentHistoryStorage<Id> {
   readonly capacity: AgentHistoryCapacity;
 
   /**
-   * Adds one immutable occurrence, or accepts an identical repeated append.
+   * Adds one immutable history entry. Repeating the append with identical content succeeds.
    *
    * @param entityId Typed Agent identifier.
    * @param entry Complete conversation, System, or domain entry.
-   * @returns Resolves after the occurrence is recorded.
+   * @returns Resolves after the history entry is stored.
    */
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void>;
 
@@ -233,20 +257,35 @@ export interface AgentHistoryStorage<Id> {
 
 const minSeconds = -62135596800n;
 const maxSeconds = 253402300799n;
-const categoryRank: Readonly<Record<string, string | undefined>> = {
-  conversation: "0",
-  system: "1",
-  domain: "2",
-  request: "3",
-  attempt: "4",
-  handled: "5",
-  abandoned: "6",
+const categoryRank: Readonly<Record<AgentHistoryOrderKey["category"], number>> = {
+  conversation: 0,
+  system: 1,
+  domain: 2,
+  request: 3,
+  attempt: 4,
+  handled: 5,
+  abandoned: 6,
 };
 
 /**
  * Operations on the complete, provider-independent ordering key.
  */
 export interface AgentHistoryKeyOperations {
+  /**
+   * Returns the numeric category used to order entries with equal timestamps.
+   *
+   * @param category Entry category recorded by the history Proto.
+   * @returns Stable ordering rank of that category.
+   */
+  kind(category: AgentHistoryOrderKey["category"]): number;
+
+  /**
+   * Validates the timestamp and immutable ID used for native history paging.
+   *
+   * @param key Entry identity and timestamp, or a cursor with those same fields.
+   */
+  validate(key: AgentHistoryOrderKey): void;
+
   /**
    * Reads the original ordering key from a history entry.
    *
@@ -277,6 +316,30 @@ export interface AgentHistoryKeyOperations {
  * Builds and compares the provider-independent complete Agent history key.
  */
 export const AgentHistoryKeys: AgentHistoryKeyOperations = Object.freeze({
+  /**
+   * Returns the numeric category used to order entries with equal timestamps.
+   *
+   * @param category Entry category recorded by the history Proto.
+   * @returns Stable ordering rank of that category.
+   */
+  kind(category: AgentHistoryOrderKey["category"]): number {
+    const rank = categoryRank[category];
+    if (typeof rank !== "number") throw new TypeError("Agent history category is required.");
+    return rank;
+  },
+
+  /**
+   * Validates the timestamp and immutable ID used for native history paging.
+   *
+   * @param key Entry identity and timestamp, or a cursor with those same fields.
+   */
+  validate(key: AgentHistoryOrderKey): void {
+    HistoryValidation.timestamp(key.occurredAt);
+    if (!key.recordId.length) throw new TypeError("Agent history record ID is required.");
+    if (!key.recordId.isWellFormed())
+      throw new URIError("Agent history record ID requires valid Unicode.");
+  },
+
   /**
    * Validates enclosed time and identity while reading the complete key.
    *
@@ -309,20 +372,18 @@ export const AgentHistoryKeys: AgentHistoryKeyOperations = Object.freeze({
   },
 
   /**
-   * Encodes the full key for binary-collated SQL and Datastore range indexes.
+   * Encodes the full key for binary-collated history range indexes.
    *
    * @param key Original complete history key.
    * @returns Fixed-width reverse time, category rank, and prefix-safe UTF-8 hex ID.
    */
   indexValue(key: AgentHistoryOrderKey): string {
-    HistoryValidation.timestamp(key.occurredAt);
-    if (key.recordId.length === 0) throw new TypeError("Agent history record ID is required.");
+    AgentHistoryKeys.validate(key);
     const seconds = (maxSeconds - key.occurredAt.seconds).toString().padStart(12, "0");
     const nanos = (999999999 - key.occurredAt.nanos).toString().padStart(9, "0");
-    const rank = categoryRank[key.category];
-    if (rank === undefined) throw new TypeError("Agent history category is required.");
+    const rank = AgentHistoryKeys.kind(key.category);
     const id = Utf8Ids.hex(key.recordId);
-    return `${seconds}${nanos}${rank}${id}!`;
+    return `${seconds}${nanos}${String(rank)}${id}!`;
   },
 
   /**

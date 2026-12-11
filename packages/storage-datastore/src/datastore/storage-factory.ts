@@ -15,7 +15,12 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { and, Datastore, PropertyFilter } from "@google-cloud/datastore";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import {
+  defaultStringifierRegistry,
+  StringifierRegistry,
+  TypeUrls,
+} from "@spine-event-engine/core";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   RecordStorage,
   StorageFactory,
@@ -60,7 +65,11 @@ import { DatastoreRecordStorage } from "./record-storage.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
 import { RecordKinds } from "./record-kind.js";
 import { DatastoreIdColumn } from "./id-column.js";
-import { DatastoreAgentHistory, AgentHistoryHash } from "./agent-history.js";
+import {
+  DatastoreAgentHistory,
+  DatastoreAgentHistoryKinds,
+  AgentHistoryHash,
+} from "./agent-history.js";
 import {
   DefaultNamespaceConverter,
   NamespaceAssignments,
@@ -141,7 +150,7 @@ export interface RecordLayout {
  * @param context The storage context.
  * @param recordSpec The record-family contract.
  * @param client The caller-owned Datastore client.
- * @param maxClientSideScan Optional local reconciliation bound.
+ * @param maxClientSideScan Factory scan setting passed to custom providers.
  * @returns The customized storage handle.
  * @typeParam R Stored record message type.
  */
@@ -153,7 +162,7 @@ export interface CreateRecordStorage<R extends Message = Message> {
    * @param context Identifies the storage context.
    * @param recordSpec Defines the record family.
    * @param client Supplies the Datastore client.
-   * @param maxClientSideScan Optionally bounds local query reconciliation.
+   * @param maxClientSideScan Factory scan setting passed to this provider.
    * @returns The custom record handle.
    */
   // eslint-disable-next-line @typescript-eslint/prefer-function-type -- Documented generic call signature.
@@ -701,11 +710,12 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
     return this.admit(() => {
       TenantBoundary.of(input.context);
       const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+      const group = AgentHistoryRecords.groupFor(input.stateTypeUrl);
       return this.prepareNative(
         input.context,
         spec,
-        AgentHistoryRecords.group,
-        "spine_agent_history",
+        group,
+        DatastoreAgentHistoryKinds.of(group.name),
         mode,
       );
     });
@@ -746,25 +756,28 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         mode,
         false,
       );
-      await this.prepareAgentMetadata(input.context, mode);
+      await this.prepareAgentMetadata(input.context, TypeUrls.derive(input.stateSchema), mode);
     });
   }
 
   /**
    * Checks the two native Agent audit families after current Entity declarations.
    * @param context Complete tenant context.
+   * @param stateTypeUrl Registered Agent state type URL.
    * @param mode Creation or read-only metadata check.
    * @returns Completion after both families are accessible.
    */
   private async prepareAgentMetadata(
     context: StorageContext,
+    stateTypeUrl: string,
     mode: StoragePreparationMode,
   ): Promise<void> {
+    const group = AgentHistoryRecords.groupFor(stateTypeUrl);
     await this.prepareNative(
       context,
       AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-      AgentHistoryRecords.group,
-      "spine_agent_history",
+      group,
+      DatastoreAgentHistoryKinds.of(group.name),
       mode,
     );
     await this.prepareNative(
@@ -1005,9 +1018,10 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
         const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+        const group = AgentHistoryRecords.groupFor(input.stateTypeUrl);
         return new DatastoreAgentHistory(
           input,
-          this.openNative(input.context, spec, AgentHistoryRecords.group, "spine_agent_history"),
+          this.openNative(input.context, spec, group, DatastoreAgentHistoryKinds.of(group.name)),
           this.admitHistory,
         );
       },
@@ -1218,8 +1232,8 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
     recordSpec: RecordSpec<I, R>,
     group?: StorageGroup,
   ): RecordStorage<I, R> {
-    if (group?.name === AgentHistoryRecords.group.name)
-      return this.openNative(context, recordSpec, group, "spine_agent_history");
+    if (group !== undefined && recordSpec.recordType.typeName === AgentHistoryEntrySchema.typeName)
+      return this.openNative(context, recordSpec, group, DatastoreAgentHistoryKinds.of(group.name));
     if (group?.name === AgentAttributes.group.name)
       return this.openNative(context, recordSpec, group, "spine_agent_attributes");
     const resolved = this.resolve(recordSpec, group, false);

@@ -487,12 +487,17 @@ writes use separate short operations after the handler succeeds; a rejected
 handler leaves no partial persisted state or produced signals, but cannot undo
 external side effects. Process Managers may use their protected read-only query
 surface for eventually consistent Entity state during a handler. Agents expose
-the generated `select(query).read()` form under the same handler scope and
-limits. Aggregates must not use these reads for invariants.
+the generated `select(query).read()` form under the same handler scope. Aggregates must not use these reads for invariants.
 
 `select(schema, columns)` supports `byId`, typed `where`, `orderBy`,
-`limit`, `read`, `findById`, and `all`. A Process Manager query returns at most
-1,000 states and accepts at most 1,000 explicit IDs at execution. A generated
+`limit`, `read`, `findById`, and `all`. A Process Manager query reads all matches unless the caller supplies a result limit.
+A positive limit requires at least one ordering column.
+An ordinary collection query selects active Entities before storage applies the limit.
+Explicit IDs or an explicit archived or deleted predicate suppress both lifecycle defaults.
+For example, an ordered query for deleted Entities can return a deleted state. Read-side policies
+can then remove or redact states from the selected rows. If a policy hides
+the first row of a `limit(1)` query, the response can be empty.
+Its ID predicate accepts the explicit IDs supplied by the caller. A generated
 `StateQuery.create()...build()` value also works with `this.select(query).read()`; its read
 binds the current handler actor and tenant. `all()` is a convenience and can be costly on a large read model;
 prefer an ID-targeted or ordered bounded query.
@@ -545,7 +550,7 @@ resource cleanup.
 ```ts
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { EntityQuery, type EntityColumn } from "@spine-event-engine/core";
+import { EntityQuery, Ordering, type EntityColumn } from "@spine-event-engine/core";
 import { ProcessManager } from "@spine-event-engine/server";
 
 type RequestView = Message<"RequestView"> & {
@@ -569,7 +574,7 @@ abstract class RequestCoordinator extends ProcessManager<string, typeof RequestV
   protected async pendingRequests(requestId: string): Promise<void> {
     const matching = await this.select(RequestViewSchema, RequestViewColumns)
       .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, "asc")
+      .orderBy(RequestViewColumns.createdAt, Ordering.ascending)
       .limit(10)
       .read();
     const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);
@@ -578,9 +583,6 @@ abstract class RequestCoordinator extends ProcessManager<string, typeof RequestV
   }
 }
 ```
-
-`all()` remains capped at 1,000 states but may still be costly; use `findById()`
-or an ordered bounded `read()` where possible.
 
 A command-input `@Command` method is a command substitution receptor: it is
 the one effective receptor for that Command type (instead of an `@Assign`),
@@ -1188,10 +1190,12 @@ retains failed listener cleanup for retry even if the Server builder is discarde
 storage remains available until that cleanup succeeds.
 
 Native QueryService accepts `BytesValue` equality and range operands for annotated scalar `bytes`
-columns and permits ascending or descending byte ordering. The shared evaluator uses unsigned
-lexicographic comparison, including shorter equal prefixes first. This TypeScript query capability
-does not assert JVM JDBC byte-range compatibility. `QUERY_SERVICE_MAX_RESULTS` from core is the
-current capacity of 1,000 returned and evaluated records for one native read, not a collection-size limit.
+columns and permits ascending or descending byte ordering. In-memory storage uses unsigned
+lexicographic comparison, including shorter equal prefixes first. Durable storage executes the
+ordering in the database. This TypeScript query capability
+does not assert JVM JDBC byte-range compatibility. Client and App Query handler Entity reads
+evaluate every match unless the query supplies a limit. Read-side filters can remove
+states from the selected results.
 
 `ServerOptions.appQueries` selects concrete generated `AppQueryHandler<Q, R>`
 instances by exact constructor metadata before listening. Duplicate Q routes

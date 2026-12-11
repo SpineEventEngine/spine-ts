@@ -14,12 +14,18 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
-import type { ModelCall, ModelPreference } from "@spine-event-engine/proto/agent";
+import {
+  AgentHistoryEntrySchema,
+  type ModelCall,
+  type ModelPreference,
+} from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { expect } from "vitest";
 import { RecordSpec, type StorageFactory } from "@spine-event-engine/storage";
 import {
   AgentAttributes,
+  AgentHistoryStorageFactories,
+  AgentHistoryRecords,
   EntityCommitStorageFactories,
   type ActiveAgentRecord,
   type EntityStorageInput,
@@ -39,6 +45,8 @@ import {
   type SupportReplyAgentId,
   type SupportReplyAgentState,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+
+import { occurredAt, response } from "./agent-history-fixtures.js";
 
 const idTypeUrl = TypeUrls.derive(SupportReplyAgentIdSchema);
 
@@ -186,6 +194,62 @@ export async function checkAgentCurrentMatrix(
     }
   } finally {
     current.close();
+    await commits.close();
+  }
+}
+
+/**
+ * Stores a MiB of reply text inside an Entity state and its original conversation exchange.
+ *
+ * @param factory Live relational provider factory.
+ * @param ticketNumber Unique ticket number for this run.
+ */
+export async function checkLargeReply(
+  factory: StorageFactory,
+  ticketNumber: string,
+): Promise<void> {
+  const layout = { ...entityInput(), stateHistory: true };
+  const id = create(SupportReplyAgentIdSchema, { ticketNumber });
+  const replyText = "R".repeat(1024 * 1024 - 1) + "!";
+  const state = create(SupportReplyAgentStateSchema, { id, proposedReply: replyText });
+  const next = create(EntityRecordSchema, {
+    entityId: layout.id.pack(id),
+    state: AnyPacker.pack(SupportReplyAgentStateSchema, state),
+    version: create(VersionSchema, { number: 1 }),
+  });
+  const agent = (value: SupportReplyAgentId) => AgentAttributes.id(layout, value);
+  const exchange = response("reply-1", "draft-reply", occurredAt(101n), replyText);
+  const original = AgentHistoryRecords.capture(agent(id), exchange);
+  const commits = EntityCommitStorageFactories.create(factory, layout);
+  const history = AgentHistoryStorageFactories.create(factory, {
+    context: layout.context,
+    stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+    idText: layout.id.key,
+    agent,
+  });
+  try {
+    await commits.commitAgent({
+      entityId: id,
+      expectedVersion: 0,
+      expectedAttributes: undefined,
+      attributes: agentAttributes(id),
+      entityCommit: { context: layout.context, entity: layout, entityId: id, next, states: [next] },
+      historyEntries: [exchange],
+    });
+    const { current } = await commits.readAgentCurrent(id);
+    const page = await history.read({ entityId: id, view: { kind: "full" }, count: 1 });
+    if (!current || !page.entries[0])
+      throw new Error("Missing saved reply or conversation exchange.");
+    expect(
+      Buffer.from(toBinary(EntityRecordSchema, current)).equals(toBinary(EntityRecordSchema, next)),
+    ).toBe(true);
+    expect(
+      Buffer.from(toBinary(AgentHistoryEntrySchema, page.entries[0])).equals(
+        toBinary(AgentHistoryEntrySchema, original),
+      ),
+    ).toBe(true);
+  } finally {
+    history.close();
     await commits.close();
   }
 }

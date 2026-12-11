@@ -21,9 +21,15 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { RecordColumn } from "../../src/record/record-column.js";
 import { ColumnTypes, type RecordColumnType } from "../../src/record/column-type.js";
-import { RecordSpec } from "../../src/record/record-spec.js";
+import { RecordSpec, type RecordSpecOptions } from "../../src/record/record-spec.js";
 
 describe("RecordSpec", () => {
+  it("exposes a callable identity extractor on every public record specification", () => {
+    expectTypeOf<RecordSpecOptions<EventId, Event>["extractId"]>().toEqualTypeOf<
+      (record: Event) => EventId
+    >();
+  });
+
   it("restricts fixed-byte width to byte scalar descriptors at compile time", () => {
     expectTypeOf<{
       readonly kind: "scalar";

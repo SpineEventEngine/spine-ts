@@ -147,15 +147,21 @@ means attachment was acknowledged, not that every future update is delivered.
 `cancel()` immediately stops local delivery and coalesces concurrent remote
 cleanup. A failed remote Cancel remains retryable from the same handle; a
 successful Cancel is terminal and idempotent. Each remote attempt is bounded to
-1,000 ms. `updates` and `lifecycle` are separate bounded single-consumer
-streams, with no cross-stream order guarantee. Defaults are 64 update
-deliveries, 1,048,576 update bytes, 32 lifecycle notices, five retries after
-the initial attempt, and 30,000 ms total retry elapsed time. The default delay
+1,000 ms. `updates` and `lifecycle` are separate single-consumer streams,
+with no cross-stream order guarantee. By default the browser client places
+no count or byte limit on waiting updates. Applications can set
+`subscriptions.updateBufferCapacity` for the number of waiting deliveries and
+`subscriptions.updateBufferByteCapacity` for their total encoded bytes. Each is
+optional. Exceeding either configured limit terminates the subscription with
+`ClientProtocolError`. The client defaults to 32 queued lifecycle
+notices, five retries after the initial attempt, and 30,000 ms total retry elapsed time. The default delay
 uses a 250 ms exponential base, ±20% jitter, and a 5,000 ms cap (minimum 1 ms).
 Capacities, retry counts, elapsed time, and returned custom delay values are
 positive safe integers; the scheduler clock is a non-negative safe integer.
-Overflow is terminal, never a silent drop, and directly fails both streams with
-the same error rather than enqueueing `failed`.
+On update queue overflow, the client clears the pending updates and the next
+read of `updates` rejects. For a raw Topic subscription, reading `lifecycle`
+also rejects with the same error. A grouped Event subscription reports that
+error in its final `failed` lifecycle notice.
 
 Each reconnect increments the lifecycle generation. Event recovery reports
 `connecting`, `gapPossible`, then `connected` and continues; it does not replay
@@ -512,10 +518,9 @@ supported system column, and its value must match that column's type. Range
 comparisons and ordering require a string or numeric scalar column,
 `Timestamp`, or `version`; ordering accepts only `ASCENDING` or `DESCENDING`.
 Use proto field names such as `open_task_count`, not generated TS local names such as
-`openTaskCount`. At most 100 IDs, 16 simple filters, 8 composites, and 8
-ordering directives are accepted. Absent or zero wire limits use an implicit
-1,000-row cap without requiring ordering; a positive limit of at most 1,000
-requires ordering.
+`openTaskCount`. At most 16 simple filters, 8 composites, and 8
+ordering directives are accepted. An absent or zero wire limit requests every match.
+A positive limit requires ordering and selects at most the requested number of rows.
 The imported `ResponseFormat.field_mask` field is ignored; reads return complete states.
 Undeclared columns, wrong value types, unsupported operators, invalid ordering
 or limits, missing criteria, and `include_all = false` reject with gRPC
@@ -551,9 +556,11 @@ terminal.
 The built-in registry has no global quota for retained definitions, and active
 definitions have no framework TTL. Application or ingress admission must bound
 acceptable use. Separately,
-`SpineServices.subscriptionLimit` defaults to 100 per service instance and
-bounds concurrent unknown-ID cancellation work; it is not a registry or
-distributed quota. The environment's `subscriptionQueueCapacity` defaults to
+`SpineServicesOptions.subscriptionLimit` bounds concurrent cleanup for subscription IDs
+missing from the local service. Omit it to leave that work uncapped. An explicit
+value must be a positive safe integer. Public `Cancel` checks the shared registry
+and returns OK for an unknown ID. This setting is local to one service instance.
+The environment's `subscriptionQueueCapacity` defaults to
 100 waiting updates beyond one active update per local stream and closes slow
 delivery when exhausted.
 `Subscribe` accepts an ordered list of targets. The service validates every

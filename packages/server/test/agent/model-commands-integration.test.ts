@@ -12,7 +12,8 @@
  * the License.
  */
 
-import { clone, create, isMessage, type Message } from "@bufbuild/protobuf";
+import { clone, create, isMessage, toBinary, type Message } from "@bufbuild/protobuf";
+import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import {
@@ -374,6 +375,11 @@ async function seedPreparedRequest(
   });
   const history = AgentHistoryStorageFactories.create(factory, {
     context: { name: contextName, multitenant: false },
+    stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+    idText: (id: SupportReplyAgentId) =>
+      Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
+        "base64",
+      ),
     agent: (entityId: SupportReplyAgentId) =>
       create(AgentIdSchema, {
         stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),

@@ -97,5 +97,5 @@ Do not edit it. Regenerate with `pnpm proto:generate`.
 | Reassign or unassign with no assignee        | `TaskNotAssigned`     |
 | Reassign to the current assignee             | `TaskAlreadyAssigned` |
 
-`TaskList.id` is a typed `TaskListId` in field 4; field 1 is reserved. A task-list
+`TaskList.id` is a typed `TaskListId` in field 1. A task-list
 ID is supplied by the TaskList command rather than inferred from a task ID.

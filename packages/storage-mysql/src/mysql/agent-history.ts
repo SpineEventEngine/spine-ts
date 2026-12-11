@@ -13,36 +13,38 @@
  */
 
 import { createHash } from "node:crypto";
-import { toBinary } from "@bufbuild/protobuf";
+import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
 import {
-  AgentHistoryEntrySchema,
-  type AgentHistoryEntry,
-  type AgentId,
-} from "@spine-event-engine/proto/agent";
-import {
-  AgentHistoryKeys,
   AgentHistoryPages,
+  AgentHistoryRecords,
+  AgentHistorySql,
   type AgentHistoryCapacity,
+  type AgentHistoryOrderKey,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
   type AgentHistoryStorageInput,
+  type StoragePreparationMode,
 } from "@spine-event-engine/storage/provider";
-import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
-
-import { MysqlRecordStorage, type OnPublicOperation } from "./record-storage.js";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
+import {
+  MysqlIndexMetadata,
+  MysqlRecordStorage,
+  MysqlTableDdl,
+  type OnPublicOperation,
+} from "./record-storage.js";
+import type { MysqlTableSpec } from "./table-spec.js";
 import { MysqlAgentTransaction } from "./agent-transaction.js";
-import { AgentHistoryIndexBytes } from "./table-spec.js";
 
 /**
- * Hashes complete identities into bounded physical IDs and indexed scope keys.
+ * Hashes stable auxiliary SQL identities.
  */
 export const AgentHistoryHash = {
   /**
-   * Calculates the fixed-width digest of a complete logical identity.
+   * Returns a complete SHA-256 digest in hexadecimal.
    *
-   * @param value Complete logical identity.
-   * @returns Full SHA-256 hex digest.
+   * @param value Text used to identify a history table or its index.
+   * @returns Full SHA-256 digest in hexadecimal.
    */
   value(value: string): string {
     return createHash("sha256").update(value, "utf8").digest("hex");
@@ -50,175 +52,141 @@ export const AgentHistoryHash = {
 };
 
 /**
- * Declares the complete native indexes required by MySQL Agent history.
+ * Declares full, kind and conversation per-type history indexes.
  */
 export const AgentHistoryIndexes = [
-  ["agent_history_full", ["scope_digest", "order_key"]],
-  ["agent_history_category", ["scope_digest", "category", "order_key"]],
-  ["agent_history_conversation", ["scope_digest", "conversation_digest", "order_key"]],
+  ["agent_history_full", ["agent_id(128)", "when_seconds", "when_nanos", "entry_kind"]],
+  ["agent_history_category", ["agent_id(128)", "entry_kind", "when_seconds", "when_nanos"]],
+  [
+    "agent_history_conversation",
+    ["agent_id(128)", "conversation_id(128)", "when_seconds", "when_nanos", "entry_kind"],
+  ],
 ] as const;
 
 /**
- * Stores Agent history in the shared MySQL immutable record family.
+ * Maximum byte length of a native MySQL LONGBLOB column.
+ */
+const AgentHistoryPayloadBytes = 4_294_967_295;
+
+/**
+ * Operates on one Agent state type's native immutable history table.
  *
- * @typeParam Id Typed Agent identifier.
+ * @typeParam Id - Typed identifier of this Agent state.
  */
 export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   /**
-   * Maximum immutable Agent history record bytes supported by MySQL.
+   * Declares the native LONGBLOB payload capacity.
    */
-  readonly capacity: AgentHistoryCapacity = Object.freeze({ historyRecordBytes: 65_535 });
+  readonly capacity: AgentHistoryCapacity = Object.freeze({
+    historyRecordBytes: AgentHistoryPayloadBytes,
+  });
 
-  /**
-   * Records whether this handle accepts calls.
-   */
   #open = true;
 
-  /**
-   * Reuses one table and index preparation promise.
-   */
   #ready: Promise<void> | undefined;
 
+  #mariaDb: Promise<boolean> | undefined;
+
   /**
-   * Binds one typed Agent repository to the provider record handle.
+   * Binds one typed repository to its tenant table.
    *
-   * @param input Repository and complete tenant scope.
-   * @param records Native record-family storage.
-   * @param onAdmit Admits complete public history operations.
-   * @param transaction Coordinates native immutable audit groups.
+   * @param input Registered state type and conversions for its Agent ID.
+   * @param records Tenant-bound connection and table resolver.
+   * @param onAdmit Admits the operation while the factory is open.
+   * @param transaction Runs a batch on one connection with rollback on failure.
+   * @param onPrepare Prepares the table through the factory.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
-    private readonly records: MysqlRecordStorage<string, AgentHistoryEntry>,
-    private readonly onAdmit: OnPublicOperation = (work) => work(),
-    private readonly transaction?: MysqlAgentTransaction | undefined,
+    private readonly records: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
+    private readonly onAdmit: OnPublicOperation,
+    private readonly transaction: MysqlAgentTransaction | undefined,
+    private readonly onPrepare: (mode: StoragePreparationMode) => Promise<void>,
   ) {}
 
   /**
-   * Writes atomically writes captured immutable rows in the selected tenant database.
-   * @param entityId Typed Agent identifier.
-   * @param entries Complete Agent audit group.
-   * @returns Completion after the native transaction commits.
+   * Writes one original history entry.
+   *
+   * @param entityId Typed ID of the Agent instance.
+   * @param entry Complete Protobuf history entry.
+   * @returns Completion after the entry is written or confirmed as an identical retry.
+   */
+  append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
+    return this.appendAll(entityId, [entry]);
+  }
+
+  /**
+   * Writes an immutable group within one database transaction.
+   *
+   * @param entityId Typed ID of the Agent instance.
+   * @param entries Entries to append to the same Agent history.
+   * @returns Completion after the transaction commits the entries.
    */
   appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    return this.onAdmit(() => this.appendAllAdmitted(entityId, entries));
-  }
-
-  /**
-   * Performs one admitted Agent audit group on a native connection.
-   *
-   * @param entityId Typed Entity identifier.
-   * @param entries Complete immutable history group.
-   * @returns Completion after the complete immutable audit group commits atomically.
-   */
-  private async appendAllAdmitted(
-    entityId: Id,
-    entries: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    this.requireOpen();
-    const agent = this.input.agent(entityId);
-    const rows = entries.map((entry) => {
-      if (
-        AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length >
-        AgentHistoryIndexBytes
-      )
-        throw new RangeError("Agent history ordering key exceeds the MySQL index capacity.");
-      const row = AgentHistoryRecords.capture(agent, entry);
-      if (toBinary(AgentHistoryEntrySchema, row).length > 65_535)
-        throw new RangeError("Agent history record exceeds the MySQL row capacity.");
-      return row;
+    return this.onAdmit(async () => {
+      this.requireOpen();
+      const agent = this.agent(entityId);
+      const idText = this.input.idText(entityId);
+      const spec =
+        this.input.unpackId === undefined
+          ? AgentHistoryRecords.sqlSpec(() => idText)
+          : this.records.recordSpec;
+      const rows = entries.map((entry) =>
+        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
+      );
+      if (rows.length === 0) return;
+      if (this.transaction === undefined)
+        throw new Error("MySQL Agent history transaction is unavailable.");
+      await this.ready();
+      await this.transaction.commit([this.records.tableName], async (connection) => {
+        for (const row of rows) await this.records.appendImmutableRow(connection, row);
+      });
     });
-    if (rows.length === 0) return;
-    if (this.transaction === undefined)
-      throw new Error("MySQL Agent history transaction is unavailable.");
-    await this.ready();
-    await this.transaction.commit([this.records.tableName], (connection) =>
-      this.records.withConnection(connection, async () => {
-        for (const row of rows) await this.records.writeImmutable(row);
-      }),
-    );
   }
 
   /**
-   * Writes one original entry or confirms byte-identical content.
+   * Reads one prepared request by its complete immutable identity.
    *
-   * @param entityId Typed Agent identifier.
-   * @param entry Complete history entry.
-   * @returns Completion after immutable storage confirms the entry.
-   */
-  async append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
-    return this.onAdmit(() => this.appendAdmitted(entityId, entry));
-  }
-
-  /**
-   * Executes an admitted provider operation.
-   *
-   * @param entityId Typed Agent identifier.
-   * @param entry Original entry.
-   * @returns Completion after immutable storage.
-   */
-  private async appendAdmitted(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
-    this.requireOpen();
-    if (
-      AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > AgentHistoryIndexBytes
-    )
-      throw new RangeError("Agent history ordering key exceeds the MySQL index capacity.");
-    await this.ready();
-    await this.records.writeImmutable(
-      AgentHistoryRecords.capture(this.input.agent(entityId), entry),
-    );
-  }
-
-  /**
-   * Reads a bounded indexed page in full Timestamp/category/UTF-8 order.
-   *
-   * @param request Typed Agent, view, continuation, and response limits.
-   * @returns Original entries and continuation status.
-   */
-  async read(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
-    return this.onAdmit(() => this.readAdmitted(request));
-  }
-
-  /**
-   * Reads a prepared request by its exact immutable primary identity.
-   *
-   * @param entityId Typed Agent identifier.
-   * @param callId Logical model call ID.
-   * @returns Original prepared request entry when present.
+   * @param entityId Typed ID of the Agent instance.
+   * @param callId Logical ID of the prepared model request.
+   * @returns Original request entry, or undefined when absent.
    */
   readModelRequest(entityId: Id, callId: string): Promise<AgentHistoryEntry | undefined> {
     return this.onAdmit(async () => {
       this.requireOpen();
+      if (!callId) throw new TypeError("Agent model request lookup requires call identity.");
       await this.ready();
-      const agent = this.input.agent(entityId);
-      const slot = AgentHistoryHash.value(AgentHistoryRecords.requestSlot(agent, callId));
-      const record = await this.records.read(slot);
-      return record === undefined
+      const agent = this.agent(entityId);
+      const idText = this.input.idText(entityId);
+      const key = AgentHistorySql.entryKey(idText, "request", callId);
+      const entry = await this.records.read(key);
+      return entry === undefined
         ? undefined
-        : AgentHistoryRecords.requestEntry(record, agent, callId);
+        : AgentHistoryRecords.requestEntry(entry, agent, callId);
     });
   }
 
   /**
-   * Executes an admitted provider operation.
+   * Reads the requested native page in complete key order.
    *
-   * @param request Typed history page request.
-   * @returns Original entries and continuation status.
+   * @param request Agent instance, history view, boundary and page size.
+   * @returns Ordered entries and the continuation for the next page.
    */
-  private async readAdmitted(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
-    this.requireOpen();
-    await this.ready();
-    const agent = this.input.agent(request.entityId);
-    const after =
-      request.after === undefined ? undefined : AgentHistoryKeys.indexValue(request.after);
-    this.validateView(request);
-    return AgentHistoryPages.read(request, agent, after, (cursor, limit) =>
-      this.fetch(agent, request, cursor, limit),
-    );
+  read(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
+    return this.onAdmit(async () => {
+      this.requireOpen();
+      await this.ready();
+      this.validateView(request);
+      const agent = this.agent(request.entityId);
+      const idText = this.input.idText(request.entityId);
+      return AgentHistoryPages.readByKey(request, agent, (after, limit) =>
+        this.fetch(idText, request, after, limit),
+      );
+    });
   }
 
   /**
-   * Closes this handle without deleting stored records.
+   * Closes this handle without removing stored entries.
    */
   close(): void {
     if (!this.#open) return;
@@ -227,9 +195,9 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Prepares fixed composite indexes after canonical table initialization.
+   * Returns the pending or completed table preparation.
    *
-   * @returns Shared preparation promise for this handle.
+   * @returns Completion after the table is ready for use.
    */
   private ready(): Promise<void> {
     return (this.#ready ??= this.initialize().catch((error: unknown) => {
@@ -239,75 +207,113 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Creates each native index idempotently on the shared record family.
+   * Creates or validates this type's physical table.
    *
-   * @returns Completion after all three definitions are validated.
+   * @returns Completion after the table and indexes are available.
    */
   private async initialize(): Promise<void> {
-    await this.records.prepare();
-    for (const [name, columns] of AgentHistoryIndexes)
-      await this.records.ensureHistoryIndex(name, columns);
+    await this.onPrepare("create");
   }
 
   /**
-   * Reads a bounded native page with complete scope and view predicates.
+   * Applies full selectors before the native limit.
    *
-   * @param agent Complete typed Agent identity.
-   * @param request View and response bounds.
-   * @param after Exclusive encoded order key.
-   * @param limit Maximum native rows for this chunk.
-   * @returns Complete original stored records.
+   * @param idText Instance ID converted by the registered repository.
+   * @param request Agent instance, history view, boundary and page size.
+   * @param after Exclusive boundary in native history order.
+   * @param limit Number of rows requested by the page reader.
+   * @returns Decoded entries in database order.
    */
   private async fetch(
-    agent: AgentId,
+    idText: string,
     request: AgentHistoryRead<Id>,
-    after: string | undefined,
+    after: AgentHistoryOrderKey | undefined,
     limit: number,
   ): Promise<readonly AgentHistoryEntry[]> {
-    const scope = AgentHistoryRecords.scope(agent);
-    const values: (string | number)[] = [AgentHistoryHash.value(scope), scope];
-    const clauses = ["`scope_digest` = ?", "BINARY `agent_key` = BINARY ?"];
-    this.viewPredicate(request, clauses, values);
-    if (after !== undefined) {
-      values.push(after);
-      clauses.push("`order_key` > ?");
-    }
+    const values: unknown[] = [Buffer.from(idText)];
+    const clauses = ["agent_id=?"];
+    this.viewPredicate(request, values, clauses);
+    if (after !== undefined) this.cursorPredicate(after, values, clauses);
     values.push(limit);
-    const sql =
-      `SELECT \`bytes\` FROM \`${this.records.tableName}\` WHERE ${clauses.join(" AND ")} ` +
-      "ORDER BY `order_key` ASC LIMIT ?";
+    const mariaDb = await this.isMariaDb();
+    const select =
+      `SELECT ${mariaDb ? "" : "/*+ SET_VAR(max_sort_length=65535) */ "}` +
+      `bytes FROM \`${this.records.tableName}\` WHERE ${clauses.join(" AND ")} ` +
+      "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT ?";
+    const sql = mariaDb ? `SET STATEMENT max_sort_length=65535 FOR ${select}` : select;
     return this.records.historyPage(sql, values);
   }
 
   /**
-   * Adds the indexed view predicate and exact original selector.
+   * Adds the exact view selector before the database limit.
    *
    * @param request Selected history view.
-   * @param clauses Mutable bound SQL predicates.
-   * @param values Mutable bound SQL values.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
    */
-  private viewPredicate(
-    request: AgentHistoryRead<Id>,
-    clauses: string[],
-    values: (string | number)[],
-  ): void {
-    if (request.view.kind === "full") return;
+  private viewPredicate(request: AgentHistoryRead<Id>, values: unknown[], clauses: string[]): void {
     if (request.view.kind === "conversation") {
-      const conversation = request.view.conversation.value;
-      values.push(AgentHistoryHash.value(conversation));
-      clauses.push("`conversation_digest` = ?");
-      values.push(conversation);
-      clauses.push("BINARY `conversation_key` = BINARY ?");
-      return;
+      values.push(Buffer.from(request.view.conversation.value));
+      clauses.push("conversation_id=?");
+    } else if (request.view.kind !== "full") {
+      values.push(AgentHistorySql.kind(request.view.kind));
+      clauses.push("entry_kind=?");
     }
-    values.push(request.view.kind);
-    clauses.push("`category` = ?");
   }
 
   /**
-   * Validates view identity and complete-key continuation category.
+   * Adds the exclusive native order boundary.
    *
-   * @param request View and continuation key.
+   * @param after Original key of the previous entry.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
+   */
+  private cursorPredicate(after: AgentHistoryOrderKey, values: unknown[], clauses: string[]): void {
+    const seconds = after.occurredAt.seconds.toString();
+    const nanos = after.occurredAt.nanos;
+    const kind = AgentHistorySql.kind(after.category);
+    values.push(
+      seconds,
+      seconds,
+      nanos,
+      seconds,
+      nanos,
+      kind,
+      seconds,
+      nanos,
+      kind,
+      Buffer.from(after.recordId),
+    );
+    clauses.push(
+      "(when_seconds < ? OR (when_seconds = ? AND when_nanos < ?) OR " +
+        "(when_seconds = ? AND when_nanos = ? AND entry_kind > ?) OR " +
+        "(when_seconds = ? AND when_nanos = ? AND entry_kind = ? AND record_id > ?))",
+    );
+  }
+
+  /**
+   * Checks the selected MySQL-family server once for statement-local sort configuration.
+   *
+   * @returns Whether this connection pool uses MariaDB.
+   */
+  private isMariaDb(): Promise<boolean> {
+    return (this.#mariaDb ??= this.records
+      .historyUsing(async (connection) => {
+        const [rows] = await connection.query<(RowDataPacket & { version: string })[]>(
+          "SELECT VERSION() AS version",
+        );
+        return rows[0]?.version.toLowerCase().includes("mariadb") ?? false;
+      })
+      .catch((error: unknown) => {
+        this.#mariaDb = undefined;
+        throw error;
+      }));
+  }
+
+  /**
+   * Checks the view and continuation category.
+   *
+   * @param request Agent instance, history view, boundary and page size.
    */
   private validateView(request: AgentHistoryRead<Id>): void {
     const kind = request.view.kind;
@@ -318,9 +324,180 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Rejects calls after this handle closes.
+   * Checks the typed Agent ID against the state type selected for this table.
+   *
+   * @param entityId Typed ID of the Agent instance.
+   * @returns Agent identity checked for this table.
+   */
+  private agent(entityId: Id): AgentId {
+    const agent = this.input.agent(entityId);
+    if (agent.stateTypeUrl !== this.input.stateTypeUrl)
+      throw new TypeError("Agent history state type differs from registration.");
+    return agent;
+  }
+
+  /**
+   * Rejects a call after close.
    */
   private requireOpen(): void {
     if (!this.#open) throw new Error("Agent history storage handle is closed.");
   }
 }
+
+/**
+ * Creates and checks the native MySQL/MariaDB history table.
+ */
+export const MysqlAgentHistorySql = {
+  /**
+   * Creates or validates the exact columns, primary key and indexes.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param spec Resolved physical table selected for this Agent state type.
+   * @param mode Whether to create missing storage or validate existing storage.
+   * @param customCreate Optional native-table create statement from the configured factory.
+   * @returns Completion after the requested storage preparation.
+   */
+  async prepare(
+    connection: PoolConnection,
+    spec: MysqlTableSpec<Uint8Array, AgentHistoryEntry>,
+    mode: StoragePreparationMode,
+    customCreate?: string,
+  ): Promise<void> {
+    const table = spec.tableName;
+    if (mode === "create") await connection.query(customCreate ?? MysqlTableDdl.create(spec));
+    await this.checkColumns(connection, table);
+    await this.checkPrimary(connection, table);
+    await this.checkUnique(connection, table);
+    await this.checkIndexes(connection, table, mode);
+  },
+
+  /**
+   * Rejects extra unique keys that would exclude a distinct immutable entry.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after all extra unique keys are compatible.
+   */
+  async checkUnique(connection: PoolConnection, table: string): Promise<void> {
+    const [indexes] = await connection.query<
+      (RowDataPacket & { index_name: string; column_name: string; sub_part: number | null })[]
+    >(
+      "SELECT index_name AS index_name, column_name AS column_name, sub_part AS sub_part " +
+        "FROM information_schema.statistics WHERE table_schema=DATABASE() " +
+        "AND table_name=? AND index_name<>'PRIMARY' AND non_unique=0 ORDER BY index_name, seq_in_index",
+      [table],
+    );
+    const grouped = Map.groupBy(indexes, (index) => index.index_name);
+    for (const columns of grouped.values())
+      if (!columns.some((column) => column.column_name === "ID" && column.sub_part === null))
+        throw new Error("MySQL Agent history unique index is incompatible.");
+  },
+
+  /**
+   * Checks the exact native column types and nullability.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after column validation.
+   */
+  async checkColumns(connection: PoolConnection, table: string): Promise<void> {
+    const [columns] = await connection.query<
+      (RowDataPacket & {
+        column_name: string;
+        column_type: string;
+        is_nullable: string;
+        extra: string;
+      })[]
+    >(
+      "SELECT column_name AS column_name, column_type AS column_type, " +
+        "is_nullable AS is_nullable, extra AS extra FROM information_schema.columns " +
+        "WHERE table_schema=DATABASE() AND table_name=?",
+      [table],
+    );
+    const expected = new Map([
+      ["agent_id", "blob:NO"],
+      ["entry_kind", "smallint unsigned:NO"],
+      ["record_id", "blob:NO"],
+      ["conversation_id", "blob:YES"],
+      ["when_seconds", "bigint:NO"],
+      ["when_nanos", "int:NO"],
+      ["ID", "binary(32):NO"],
+      ["bytes", "longblob:NO"],
+    ]);
+    if (
+      columns.length !== expected.size ||
+      columns.some(
+        (row) =>
+          expected.get(row.column_name) !==
+            `${row.column_type.replace(/^(smallint|int|bigint)\(\d+\)/, "$1")}:${row.is_nullable}` ||
+          row.extra !== "",
+      )
+    )
+      throw new Error("MySQL Agent history table is incompatible.");
+  },
+
+  /**
+   * Checks the InnoDB engine and unique entry key.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after engine and primary-key validation.
+   */
+  async checkPrimary(connection: PoolConnection, table: string): Promise<void> {
+    const [tables] = await connection.query<(RowDataPacket & { engine: string })[]>(
+      "SELECT engine AS engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name=?",
+      [table],
+    );
+    if (tables[0]?.engine.toLowerCase() !== "innodb")
+      throw new Error("MySQL Agent history requires InnoDB.");
+    const [primary] = await connection.query<
+      (RowDataPacket & { column_name: string; sub_part: number | null })[]
+    >(
+      "SELECT column_name AS column_name, sub_part AS sub_part FROM information_schema.statistics " +
+        "WHERE table_schema=DATABASE() AND table_name=? AND index_name='PRIMARY' " +
+        "ORDER BY seq_in_index",
+      [table],
+    );
+    if (primary.length !== 1 || primary[0]?.column_name !== "ID" || primary[0].sub_part !== null)
+      throw new Error("MySQL Agent history primary key is incompatible.");
+  },
+
+  /**
+   * Checks the three secondary indexes for this type's table.
+   *
+   * @param connection MySQL-family connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @param mode Creates missing indexes or checks existing ones.
+   * @returns Completion after index validation.
+   */
+  async checkIndexes(
+    connection: PoolConnection,
+    table: string,
+    mode: StoragePreparationMode,
+  ): Promise<void> {
+    for (const [name, columns] of AgentHistoryIndexes) {
+      if (mode === "create")
+        await connection
+          .query(`CREATE INDEX \`${name}\` ON \`${table}\` (${columns.join(", ")})`)
+          .catch((error: unknown) => {
+            if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
+          });
+      const indexes = await MysqlIndexMetadata.read(connection, table, name);
+      const actual = indexes.map(
+        (index) =>
+          `${index.column_name}${index.sub_part === null ? "" : `(${String(index.sub_part)})`}`,
+      );
+      if (
+        JSON.stringify(actual) !== JSON.stringify(columns) ||
+        indexes.some(
+          (index) =>
+            Number(index.non_unique) !== 1 ||
+            index.is_visible === "NO" ||
+            index.ignored === "YES" ||
+            (index.expression !== undefined && index.expression !== null),
+        )
+      )
+        throw new Error("MySQL Agent history index is incompatible.");
+    }
+  },
+};

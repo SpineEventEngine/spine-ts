@@ -17,7 +17,6 @@ import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { ScalarType } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import type { RecordColumn, RecordColumnType, RecordIndex } from "@spine-event-engine/storage";
-import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 
 import { MysqlIdColumn } from "./id-column.js";
 
@@ -46,11 +45,11 @@ export function mysqlColumnType(type: RecordColumnType): string {
     case "message":
       if (type.message.typeName === "google.protobuf.Timestamp") return "BIGINT";
       if (type.message.typeName === "spine.core.Version") return "INT";
-      return "TEXT";
+      return "LONGTEXT";
     case "scalar":
       switch (type.scalar) {
         case ScalarType.STRING:
-          return "TEXT";
+          return "LONGTEXT";
         case ScalarType.INT32:
         case ScalarType.SINT32:
         case ScalarType.SFIXED32:
@@ -66,7 +65,8 @@ export function mysqlColumnType(type: RecordColumnType): string {
         case ScalarType.BOOL:
           return "BOOLEAN";
         case ScalarType.BYTES:
-          return type.byteLength === undefined ? "BLOB" : `VARBINARY(${String(type.byteLength)})`;
+          if (type.byteLength === undefined) return "LONGBLOB";
+          return `VARBINARY(${String(type.byteLength)})`;
         case ScalarType.FLOAT:
         case ScalarType.DOUBLE:
           throw new Error("Spine JVM JDBC does not support floating-point record columns.");
@@ -193,7 +193,7 @@ export function resolvedMysqlTableSpec<I, R extends Message>(input: {
     ...(input.groupName === undefined ? {} : { groupName: input.groupName }),
     columns: [
       { name: "ID", mysqlType: new MysqlIdColumn(input.idType).mysqlType, nullable: false },
-      { name: "bytes", mysqlType: "BLOB", nullable: false },
+      { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
       ...input.declaredColumns.map((column) =>
         mysqlColumnSpec(input.recordType, input.groupName, column),
       ),
@@ -224,40 +224,13 @@ function mysqlColumnSpec<R extends Message>(
   column: RecordColumn<R>,
 ): MysqlColumnSpec {
   const entityDefault = entityAttributeDefault(recordType, groupName, column);
-  const historyType =
-    recordType.typeName === AgentHistoryEntrySchema.typeName
-      ? AgentHistoryColumnTypes.for(column.name)
-      : undefined;
   return {
     name: column.name,
-    mysqlType: historyType ?? mysqlColumnType(column.type),
+    mysqlType: mysqlColumnType(column.type),
     nullable: entityDefault === undefined,
     ...(entityDefault === undefined ? {} : { defaultSql: entityDefault }),
   };
 }
-
-/**
- * Complete order-key bytes available after the fixed digest columns in an InnoDB index.
- */
-export const AgentHistoryIndexBytes = 2944;
-
-/**
- * Maps Agent history indexes to complete native binary column types.
- */
-const AgentHistoryColumnTypes = Object.freeze({
-  /**
-   * Returns a native binary type for an Agent history index column.
-   *
-   * @param name Materialized history column.
-   * @returns Native type override for indexed history metadata.
-   */
-  for(name: string): string | undefined {
-    if (name === "order_key") return `VARBINARY(${String(AgentHistoryIndexBytes)})`;
-    if (name === "scope_digest" || name === "conversation_digest") return "VARBINARY(64)";
-    if (name === "category") return "VARBINARY(12)";
-    return undefined;
-  },
-});
 
 /**
  * Returns the canonical default for an Entity column.

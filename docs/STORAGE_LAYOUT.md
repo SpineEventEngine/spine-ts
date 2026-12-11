@@ -26,7 +26,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `spine.example_support_ticket_event`](#ticket-diagnostic-event-history-spineexample_support_ticket_event)
       - [Support domain Events: `spine.support_event`](#support-domain-events-spinesupport_event)
       - [Support System Events: `spine.support_system_event`](#support-system-events-spinesupport_system_event)
-      - [Agent audit: `spine.agent_history_agenthistoryentry`](#agent-audit-spineagent_history_agenthistoryentry)
+      - [Agent audit: `spine.support_reply_history`](#agent-audit-spinesupport_reply_history)
       - [Agent attributes: `spine.spine_agent_attributes_activeagentrecord`](#agent-attributes-spinespine_agent_attributes_activeagentrecord)
       - [Subscription registry: `spine.spine_client_subscriptionrecord`](#subscription-registry-spinespine_client_subscriptionrecord)
       - [Entity Inbox messages: `spine.spine_server_delivery_inboxmessage`](#entity-inbox-messages-spinespine_server_delivery_inboxmessage)
@@ -45,7 +45,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example_support_Ticket_Event`](#ticket-diagnostic-event-history-example_support_ticket_event)
       - [Support domain Events: `Support_Event`](#support-domain-events-support_event)
       - [Support System Events: `Support_System_Event`](#support-system-events-support_system_event)
-      - [Agent audit: `agent_history_AgentHistoryEntry`](#agent-audit-agent_history_agenthistoryentry)
+      - [Agent audit: `support_reply_history`](#agent-audit-support_reply_history)
       - [Agent attributes: `spine_agent_attributes_ActiveAgentRecord`](#agent-attributes-spine_agent_attributes_activeagentrecord)
       - [Subscription registry: `spine_client_SubscriptionRecord`](#subscription-registry-spine_client_subscriptionrecord)
       - [Entity Inbox messages: `spine_server_delivery_InboxMessage`](#entity-inbox-messages-spine_server_delivery_inboxmessage)
@@ -64,7 +64,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event)
-      - [Agent audit: `spine_agent_history`](#agent-audit-spine_agent_history)
+      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage)
@@ -87,7 +87,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `spine.example_support_ticket_event`](#ticket-diagnostic-event-history-spineexample_support_ticket_event-1)
       - [Support domain Events: `spine.support_event`](#support-domain-events-spinesupport_event-1)
       - [Support System Events: `spine.support_system_event`](#support-system-events-spinesupport_system_event-1)
-      - [Agent audit: `spine.agent_history_agenthistoryentry`](#agent-audit-spineagent_history_agenthistoryentry-1)
+      - [Agent audit: `spine.support_reply_history`](#agent-audit-spinesupport_reply_history-1)
       - [Agent attributes: `spine.spine_agent_attributes_activeagentrecord`](#agent-attributes-spinespine_agent_attributes_activeagentrecord-1)
       - [Subscription registry: `spine.spine_client_subscriptionrecord`](#subscription-registry-spinespine_client_subscriptionrecord-1)
       - [Entity Inbox messages: `spine.spine_server_delivery_inboxmessage`](#entity-inbox-messages-spinespine_server_delivery_inboxmessage-1)
@@ -106,7 +106,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example_support_Ticket_Event`](#ticket-diagnostic-event-history-example_support_ticket_event-1)
       - [Support domain Events: `Support_Event`](#support-domain-events-support_event-1)
       - [Support System Events: `Support_System_Event`](#support-system-events-support_system_event-1)
-      - [Agent audit: `agent_history_AgentHistoryEntry`](#agent-audit-agent_history_agenthistoryentry-1)
+      - [Agent audit: `support_reply_history`](#agent-audit-support_reply_history-1)
       - [Agent attributes: `spine_agent_attributes_ActiveAgentRecord`](#agent-attributes-spine_agent_attributes_activeagentrecord-1)
       - [Subscription registry: `spine_client_SubscriptionRecord`](#subscription-registry-spine_client_subscriptionrecord-1)
       - [Entity Inbox messages: `spine_server_delivery_InboxMessage`](#entity-inbox-messages-spine_server_delivery_inboxmessage-1)
@@ -125,7 +125,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event-1)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event-1)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event-1)
-      - [Agent audit: `spine_agent_history`](#agent-audit-spine_agent_history-1)
+      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant-1)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes-1)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord-1)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage-1)
@@ -567,38 +567,45 @@ const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `spine.agent_history_agenthistoryentry`
+##### Agent audit: `spine.support_reply_history`
 
 **Table location:** `support` database, `spine` schema.
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BYTEA NOT NULL          | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | TEXT                    | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | TEXT                    | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | TEXT                    | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | TEXT                    | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type          | Source                                                                              | Example                                             |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot. PostgreSQL indexes `order_key` with binary `C` collation.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `ID`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setTableName(
+  ReplyAssistantSchema,
   AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
+  "support_reply_history",
 );
 ```
 
@@ -920,15 +927,15 @@ Copy the settings you need into your application's factory builder before callin
 | Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
 | ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
 | `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
 | `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -953,7 +960,7 @@ mysqlBuilder.setTableName(TicketSchema, "support_ticket");
 | Physical field     | Database type                  | Exact source                                                            | Example value                                 |
 | ------------------ | ------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | TicketList.id: TicketListId, encoded with the configured key conversion | `{"value":"billing-open"}`                    |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                 | `false`                                       |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                  | `false`                                       |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                           | `1`                                           |
@@ -981,7 +988,7 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 | Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
 | ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
@@ -1011,8 +1018,8 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
+| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -1040,8 +1047,8 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
+| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 
@@ -1058,9 +1065,9 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 | Physical field     | Database type           | Exact source                                                  | Example value                                      |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -1084,9 +1091,9 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | Physical field     | Database type           | Exact source                                                  | Example value                                       |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -1101,39 +1108,42 @@ const mysqlBuilder = MysqlStorageFactory.newBuilder();
 mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `agent_history_AgentHistoryEntry`
+##### Agent audit: `support_reply_history`
 
 **Table location:** `support` database.
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BLOB NOT NULL           | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | VARBINARY(64)           | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | VARBINARY(12)           | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | VARBINARY(64)           | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | VARBINARY(2944)         | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type                   | Source                                                                              | Example                                             |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `ID`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 
 const mysqlBuilder = MysqlStorageFactory.newBuilder();
-mysqlBuilder.setTableName(
-  AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
-);
+mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "support_reply_history");
 ```
 
 ##### Agent attributes: `spine_agent_attributes_ActiveAgentRecord`
@@ -1145,7 +1155,7 @@ mysqlBuilder.setTableName(
 | Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
 | ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -1174,7 +1184,7 @@ mysqlBuilder.setTableName(
 | Physical field            | Database type           | Exact source                                                                      | Example value                                 |
 | ------------------------- | ----------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key)        | `VARCHAR(512) NOT NULL` | SubscriptionRecord.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`                   | BLOB NOT NULL           | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
+| `bytes`                   | LONGBLOB NOT NULL       | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
 | `status`                  | INT                     | `SubscriptionRecord.status`                                                       | `1 (PENDING)`                                 |
 | `when_activation_expires` | BIGINT                  | `SubscriptionRecord.when_activation_expires; absent uses Number.MAX_SAFE_INTEGER` | `1,800,000,000,000 epoch ms`                  |
 
@@ -1201,7 +1211,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BLOB NOT NULL           | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
 | `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
 | `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
@@ -1210,7 +1220,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
 | `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
 | `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -1281,7 +1291,7 @@ mysqlBuilder.setTableName(InboxMessageSchema, "support_inbox_messages");
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ShardSessionRecord.index: ShardIndex, encoded with the configured key conversion | `{"index":2,"ofTotal":16}`                    |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
 
 The index, when_last_picked and worker are in bytes. There is no materialized expiry column.
 
@@ -1306,7 +1316,7 @@ mysqlBuilder.setTableName(ShardSessionRecordSchema, "support_shard_sessions");
 | Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | GatewayAuthenticatedSubscription.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
 | `when_expires`     | BIGINT                  | `GatewayAuthenticatedSubscription.when_expires`                                                 | `1,800,000,000,000 epoch ms`                  |
 
 The approved subscription with Actor/Tenant context remains in bytes. Live network streams do not.
@@ -1332,7 +1342,7 @@ mysqlBuilder.setTableName(GatewayAuthenticatedSubscriptionSchema, "support_gatew
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ApplicationNodeLease.node_id: NodeId, encoded with the configured key conversion | `{"value":"node-2"}`                          |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
 
 The endpoint origin, optional TLS server name, expiry and registration ID remain in bytes; expiry is checked by application logic.
 
@@ -1553,7 +1563,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history`
+##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
 
 **Kind location:** namespace `support`.
 
@@ -1834,20 +1844,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -1952,9 +1962,9 @@ indexes:
       - name: when_activation_expires
 ```
 
-The repository's [Agent index file](../packages/storage-datastore/index.yaml)
-contains only the three Agent entries. Copying that file alone does not cover
-this example's Ticket history, Inbox and subscription queries. The emulator can
+The [packaged index file](../packages/storage-datastore/index.yaml) supplies the
+Inbox indexes. Deploy the three history indexes above for each Agent state
+type’s actual kind, together with the application’s required query indexes. The emulator can
 help generate index definitions for exercised queries; it cannot prove coverage
 of queries that were never run.
 
@@ -2385,38 +2395,45 @@ const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `spine.agent_history_agenthistoryentry`
+##### Agent audit: `spine.support_reply_history`
 
 **Table locations:** one in `support_acme` and one in `support_globex`, both in the `spine` schema.
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BYTEA NOT NULL          | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | TEXT                    | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | TEXT                    | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | TEXT                    | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | TEXT                    | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type          | Source                                                                              | Example                                             |
+| ----------------- | ----------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BYTEA NOT NULL    | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BYTEA NOT NULL    | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot. PostgreSQL indexes `order_key` with binary `C` collation.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `ID`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 const postgresBuilder = PostgresStorageFactory.newBuilder();
 postgresBuilder.setTableName(
+  ReplyAssistantSchema,
   AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
+  "support_reply_history",
 );
 ```
 
@@ -2756,15 +2773,15 @@ Copy the settings you need into your application's factory builder before callin
 | Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
 | ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
 | `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
 | `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -2789,7 +2806,7 @@ mysqlBuilder.setTableName(TicketSchema, "support_ticket");
 | Physical field     | Database type                  | Exact source                                                            | Example value                                 |
 | ------------------ | ------------------------------ | ----------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | TicketList.id: TicketListId, encoded with the configured key conversion | `{"value":"billing-open"}`                    |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                        | Protobuf message serialized into binary array |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                 | `false`                                       |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                  | `false`                                       |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                           | `1`                                           |
@@ -2817,7 +2834,7 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 | Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
 | ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BLOB NOT NULL                  | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
 | `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
 | `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
 | `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
@@ -2847,8 +2864,8 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
+| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -2876,8 +2893,8 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
+| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 
@@ -2894,9 +2911,9 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 | Physical field     | Database type           | Exact source                                                  | Example value                                      |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -2920,9 +2937,9 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | Physical field     | Database type           | Exact source                                                  | Example value                                       |
 | ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -2937,39 +2954,42 @@ const mysqlBuilder = MysqlStorageFactory.newBuilder();
 mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "system");
 ```
 
-##### Agent audit: `agent_history_AgentHistoryEntry`
+##### Agent audit: `support_reply_history`
 
 **Table locations:** one in `support_acme` and one in `support_globex`.
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field        | Database type           | Exact source                                                                                        | Example value                                                      |
-| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `ID` (primary key)    | `VARCHAR(512) NOT NULL` | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
-| `bytes`               | BLOB NOT NULL           | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`           | TEXT                    | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
-| `scope_digest`        | VARBINARY(64)           | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
-| `category`            | VARBINARY(12)           | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
-| `conversation_key`    | TEXT                    | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
-| `conversation_digest` | VARBINARY(64)           | `digest of conversation_key`                                                                        | `dfb001c45affbadd14a71a2e6ee6b6fed7c7687ff136ceb23b23d5544fb602fb` |
-| `order_key`           | VARBINARY(2944)         | `derived AgentHistoryKeys ordering key`                                                             | `2534023007579999999920636f6e766572736174696f6e2d35!`              |
+| Column            | SQL type                   | Source                                                                              | Example                                             |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `agent_id`        | BLOB NOT NULL              | UTF-8 text produced by the repository’s ID conversion                               | For a Proto JSON mapping, `{"value":"assistant-7"}` |
+| `entry_kind`      | SMALLINT UNSIGNED NOT NULL | Kind of the item in the entry                                                       | 0 for a conversation exchange                       |
+| `record_id`       | BLOB NOT NULL              | Original identifier of the enclosed record or Event                                 | UTF-8 bytes of `exchange-5`                         |
+| `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
+| `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
+| `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
-The complete typed AgentId and history item remain in bytes: prompt and tool content, model requests/responses, decision records, usage, System Events, and domain Events. The hash is only a storage slot.
+An Agent state type has one history table in the tenant destination. The
+database enforces uniqueness of `ID`. A retry uses the complete
+original values to check that it represents the same immutable entry. Reads
+filter by the full Agent ID and optional kind or conversation before limiting
+the page. When timestamps match, entries sort by kind and original record ID.
 
-**Change this table:** Configure the provider builder before `.build()`. Use a distinct table name in each destination.
+The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The Support application can select the shorter name `support_reply_history`
+when configuring this state type:
 
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
+import { ReplyAssistantSchema } from "../generated/example/support/storage_layout_pb.js";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 
 const mysqlBuilder = MysqlStorageFactory.newBuilder();
-mysqlBuilder.setTableName(
-  AgentHistoryEntrySchema,
-  AgentHistoryEntrySchema,
-  "support_agent_history",
-);
+mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "support_reply_history");
 ```
 
 ##### Agent attributes: `spine_agent_attributes_ActiveAgentRecord`
@@ -2981,7 +3001,7 @@ mysqlBuilder.setTableName(
 | Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
 | ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -3010,7 +3030,7 @@ mysqlBuilder.setTableName(
 | Physical field            | Database type           | Exact source                                                                      | Example value                                 |
 | ------------------------- | ----------------------- | --------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key)        | `VARCHAR(512) NOT NULL` | SubscriptionRecord.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`                   | BLOB NOT NULL           | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
+| `bytes`                   | LONGBLOB NOT NULL       | Entire serialized `SubscriptionRecord`                                            | Protobuf message serialized into binary array |
 | `status`                  | INT                     | `SubscriptionRecord.status`                                                       | `1 (PENDING)`                                 |
 | `when_activation_expires` | BIGINT                  | `SubscriptionRecord.when_activation_expires; absent uses Number.MAX_SAFE_INTEGER` | `1,800,000,000,000 epoch ms`                  |
 
@@ -3037,7 +3057,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BLOB NOT NULL           | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
 | `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
 | `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
@@ -3046,7 +3066,7 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 | `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
 | `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
 | `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -3117,7 +3137,7 @@ mysqlBuilder.setTableName(InboxMessageSchema, "support_inbox_messages");
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ShardSessionRecord.index: ShardIndex, encoded with the configured key conversion | `{"index":2,"ofTotal":16}`                    |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ShardSessionRecord`                                           | Protobuf message serialized into binary array |
 
 The index, when_last_picked and worker are in bytes. There is no materialized expiry column.
 
@@ -3142,7 +3162,7 @@ mysqlBuilder.setTableName(ShardSessionRecordSchema, "support_shard_sessions");
 | Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | GatewayAuthenticatedSubscription.id: SubscriptionId, encoded with the configured key conversion | `{"value":"sub-4"}`                           |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `GatewayAuthenticatedSubscription`                                            | Protobuf message serialized into binary array |
 | `when_expires`     | BIGINT                  | `GatewayAuthenticatedSubscription.when_expires`                                                 | `1,800,000,000,000 epoch ms`                  |
 
 The approved subscription with Actor/Tenant context remains in bytes. Live network streams do not.
@@ -3168,7 +3188,7 @@ mysqlBuilder.setTableName(GatewayAuthenticatedSubscriptionSchema, "support_gatew
 | Physical field     | Database type           | Exact source                                                                     | Example value                                 |
 | ------------------ | ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | ApplicationNodeLease.node_id: NodeId, encoded with the configured key conversion | `{"value":"node-2"}`                          |
-| `bytes`            | BLOB NOT NULL           | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ApplicationNodeLease`                                         | Protobuf message serialized into binary array |
 
 The endpoint origin, optional TLS server name, expiry and registration ID remain in bytes; expiry is checked by application logic.
 
@@ -3243,15 +3263,9 @@ retain the required privileges for those components.
       `float`/`double` as separate materialized record columns here. They can still
       occur in the full serialized message. Check signed numeric ranges, 512-character
       SQL keys and configured collation; register packed application types and any
-      custom stringifiers consistently. The default `bytes BLOB` holds at most
-      65,535 bytes, including the complete AgentHistoryEntry. Agent prompts/results
-      can exceed that. For larger records, administrators can precreate `bytes` as
-      `MEDIUMBLOB`/`LONGBLOB`, or use `useOperationFactory()` to emit that DDL;
-      the adapter accepts these wider payload types during compatibility checks.
-      Configure strict SQL mode so oversized values fail instead of being silently
-      truncated. Size `max_allowed_packet` for the intended writes too. See
-      [MySQL BLOB/TEXT sizes](https://dev.mysql.com/doc/refman/26.10/en/string-type-syntax.html)
-      and [overflow behavior](https://dev.mysql.com/doc/refman/26.10/en/blob.html).
+      custom stringifiers consistently. The default `bytes LONGBLOB` holds the complete serialized record,
+      including the Entity state or Agent history envelope. Size `max_allowed_packet`
+      for the complete statement or batch. [MySQL packet sizes](https://dev.mysql.com/doc/refman/8.4/en/packet-too-large.html)
 - [ ] **5. Configure and prepare the application.** Supply the factory setup above to
       the environment; complete setup, then build Support with the stated Entity
       and history features. Default preparation creates and checks missing tables.
@@ -3465,7 +3479,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history`
+##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
 
 **Kind locations:** one in namespace `Vacme` and one in namespace `Vglobex`.
 
@@ -3754,20 +3768,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history
+  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -3872,9 +3886,9 @@ indexes:
       - name: when_activation_expires
 ```
 
-The repository's [Agent index file](../packages/storage-datastore/index.yaml)
-contains only the three Agent entries. Copying that file alone does not cover
-this example's Ticket history, Inbox and subscription queries. The emulator can
+The [packaged index file](../packages/storage-datastore/index.yaml) supplies the
+Inbox indexes. Deploy the three history indexes above for each Agent state
+type’s actual kind, together with the application’s required query indexes. The emulator can
 help generate index definitions for exercised queries; it cannot prove coverage
 of queries that were never run.
 
@@ -4189,7 +4203,7 @@ in `bytes`:
 | Provider      | Where the complete record goes                |
 | ------------- | --------------------------------------------- |
 | PostgreSQL    | The row's `bytes BYTEA` column.               |
-| MySQL/MariaDB | The row's `bytes BLOB` column.                |
+| MySQL/MariaDB | The row's `bytes LONGBLOB` column.            |
 | Datastore     | The entity's unindexed `bytes` Blob property. |
 
 Every field in the Ticket above is in that value. This includes `tags`,
@@ -4328,17 +4342,17 @@ Here is the complete reference for a declared query column:
 
 | Protobuf field                            | PostgreSQL                             | MySQL/MariaDB                 | Datastore                                   |
 | ----------------------------------------- | -------------------------------------- | ----------------------------- | ------------------------------------------- |
-| `string`                                  | `TEXT`                                 | `TEXT`                        | String                                      |
+| `string`                                  | `TEXT`                                 | `LONGTEXT`                    | String                                      |
 | 32-bit integer                            | `INTEGER`                              | `INT`                         | Integer                                     |
 | Enum                                      | Integer enum number                    | Integer enum number           | Integer enum number                         |
 | 64-bit integer                            | `BIGINT`                               | `BIGINT`                      | Integer, using the SDK's integer conversion |
 | `bool`                                    | `BOOLEAN`                              | `BOOLEAN`                     | Boolean                                     |
-| `bytes`                                   | `BYTEA`                                | `BLOB`                        | Blob                                        |
+| `bytes`                                   | `BYTEA`                                | `LONGBLOB`                    | Blob                                        |
 | `float`                                   | `REAL`                                 | Unsupported as a query column | Double                                      |
 | `double`                                  | `DOUBLE PRECISION`                     | Unsupported as a query column | Double                                      |
 | `google.protobuf.Timestamp`               | Nanoseconds in `BIGINT`                | Nanoseconds in `BIGINT`       | Native timestamp                            |
 | `spine.core.Version`                      | Version number in `INTEGER`            | Version number in `INT`       | Integer version number                      |
-| Another singular message, including `Any` | String in `TEXT`                       | String in `TEXT`              | String                                      |
+| Another singular message, including `Any` | String in `TEXT`                       | String in `LONGTEXT`          | String                                      |
 | Repeated field or map                     | Unsupported as a singular query column | Same                          | Same                                        |
 
 "Unsupported as a query column" does not prohibit a field inside the state.
@@ -4687,6 +4701,13 @@ queries use. Renaming a required column only in the SQL would break that
 agreement. Use the table-name setters for naming changes and the stringifier
 registry for supported message-to-string changes.
 
+The default SQL table creator and the callback supplied through
+`useOperationFactory()` receive the same description of the per-type history
+table, including its eight columns and its `ID` primary key. For example,
+a PostgreSQL callback can place `support_reply_history` in an application
+tablespace. The adapter checks the resulting columns and prepares the three
+history read indexes.
+
 You can also create compatible tables with administrative SQL before startup.
 The startup chapter shows how to check those structures explicitly.
 
@@ -4718,37 +4739,19 @@ server setting. MySQL table names are limited to 64 bytes.
 
 #### MySQL/MariaDB: larger binary records
 
-The default `bytes BLOB` column can hold at most 65,535 bytes. A long Agent
-conversation or a large Entity state may need a larger column. The application
-can precreate a compatible table or supply creation SQL that uses `LONGBLOB`
-for the complete-record column:
+An Agent can store a reply containing 1 MiB of text. The serialized `EntityRecord`
+includes that text, the typed state, the identifier and the version. An
+`AgentHistoryEntry` can also contain the complete reply with its conversation
+metadata. Ordinary record tables and per-type history tables both use
+`bytes LONGBLOB NOT NULL` on MySQL and MariaDB. PostgreSQL uses `bytea`.
+Both layouts accommodate the envelope as well as the content. On MySQL and
+MariaDB, an unbounded materialized bytes field uses `LONGBLOB`. A string or
+stringified message field uses `LONGTEXT`, so its query column can store the
+same value as the serialized record.
 
-<!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
-
-```ts
-import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
-
-const mysqlBuilder = MysqlStorageFactory.newBuilder()
-  .setOptions({ url: "mysql://localhost/support" })
-  .useOperationFactory((table) => {
-    const quote = (name: string) => "`" + name.replaceAll("`", "``") + "`";
-    const columns = table.columns.map((column) => {
-      const type = column.name === "bytes" ? "LONGBLOB" : column.mysqlType;
-      const required = column.nullable ? "" : " NOT NULL";
-      const fallback = column.defaultSql === undefined ? "" : ` DEFAULT ${column.defaultSql}`;
-      return `${quote(column.name)} ${type}${required}${fallback}`;
-    });
-    const primaryKey = table.primaryKey.map(quote).join(", ");
-    return {
-      sql: `CREATE TABLE IF NOT EXISTS ${quote(table.tableName)}
-        (${columns.join(", ")}, PRIMARY KEY (${primaryKey})) ENGINE=InnoDB`,
-    };
-  });
-```
-
-This changes the capacity of `bytes`; it keeps binary Protobuf encoding and the
-other required columns. `CREATE TABLE IF NOT EXISTS` does not alter an existing
-table. Keep InnoDB for the transactional operations used by Agent storage.
+MySQL and MariaDB use `max_allowed_packet` for the whole statement or returned
+row. Allow room for the largest complete statement, including any batch, when
+configuring the database. [MySQL packet sizes](https://dev.mysql.com/doc/refman/8.4/en/packet-too-large.html)
 
 MySQL/MariaDB do not support separate `float` or `double` query columns through
 this adapter. Changing the creation SQL alone cannot add the missing conversion
@@ -4892,11 +4895,11 @@ rejection, and application code may explicitly save an abandonment entry.
 
 These entries go into the Agent audit records:
 
-| Provider      | Table or kind                           |
-| ------------- | --------------------------------------- |
-| PostgreSQL    | `spine.agent_history_agenthistoryentry` |
-| MySQL/MariaDB | `agent_history_AgentHistoryEntry`       |
-| Datastore     | `spine_agent_history`                   |
+| Provider      | Table or kind                                                              |
+| ------------- | -------------------------------------------------------------------------- |
+| PostgreSQL    | `spine.support_reply_history`                                              |
+| MySQL/MariaDB | `support_reply_history`                                                    |
+| Datastore     | `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant` |
 
 Each row's `bytes` contains one complete AgentHistoryEntry. The framework fills its `agent` field from the typed repository ID before storage. Prepared and attempted
 Command envelopes retain their IDs, actor metadata, causation, and typed payloads.
@@ -4909,8 +4912,7 @@ column or table of token counts in this layout.
 
 The separate query fields help find the right entries. For example, reading
 conversation `conversation-5` for Agent `assistant-7` uses the Agent scope and
-conversation fields to select records, then uses the ordering field to page
-through them. Once selected, each record is decoded from `bytes`.
+conversation fields to select records, then pages through them in full timestamp, kind, and record-ID order. Once selected, each record is decoded from `bytes`.
 
 The audit can contain more than a plain text conversation:
 
@@ -4973,13 +4975,30 @@ tenant destination.
 
 ### How Agent record keys are calculated
 
-Each history entry stores its complete typed AgentId. The provider encodes the
-AgentId as a versioned tuple of state type URL, packed identifier type URL, and
-packed identifier bytes. It combines that tuple with the history category and
-record ID for the immutable slot, then hashes the slot for the physical ID.
-`scope_digest` hashes only the complete typed AgentId tuple, so all entries for
-one Agent share an indexed scope. `conversation_digest` hashes the raw
-conversation ID. Reads verify the complete decoded AgentId after selecting rows.
+In SQL, the state type selects the table. The repository converts the Agent
+instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
+`ID` by hashing the four-byte big-endian byte length of that ID, the ID
+bytes, the two-byte big-endian entry kind and the original UTF-8 record ID.
+For example, two different Agents can each record a model request for
+`call-7`. Both rows contain the UTF-8 bytes of `call-7` in `record_id`.
+The two rows have different primary keys because the digest includes
+`agent_id`. Fetching that request for one Agent computes its key and reads the
+complete Protobuf message from `bytes`. In PostgreSQL the lookup is equivalent to:
+
+```sql
+SELECT bytes FROM spine.support_reply_history WHERE "ID" = $1;
+```
+
+The SQL record specification supplies the digest and the six query columns.
+RecordStorage serializes the complete `AgentHistoryEntry` and inserts it with
+those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
+When a handler saves state and final history together, the insert runs on the
+same database connection and in the same transaction as the state update.
+
+Datastore selects a separate kind from the registered state type URL. It
+derives the row key from the typed Agent identity, kind and record ID.
+`scope_digest` narrows a read to the Agent and `conversation_digest` narrows
+a conversation lookup. The full values remain in the stored record.
 
 Agent attributes identify the Agent with its state type URL and complete
 packed typed Entity ID. The physical slot hashes a versioned tuple of that type

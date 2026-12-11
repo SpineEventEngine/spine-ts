@@ -23,7 +23,6 @@ import {
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import {
   ColumnMappings,
-  defaultQueryCandidateLimit,
   RecordQuery,
   RecordStorage,
   type ColumnMapping,
@@ -46,8 +45,6 @@ import {
 import { PostgresIdColumn } from "./id-column.js";
 import type { PostgresParameter } from "./parameter.js";
 import type { PostgresTableSpec } from "./storage-factory.js";
-
-const maximumNormalizedPlanBinds = 1_000;
 
 /**
  * Admits one complete public provider operation before application callbacks run.
@@ -349,6 +346,40 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Writes a materialized immutable record on an active transaction client.
+   *
+   * @param client Active transaction client.
+   * @param materialized Complete ID, original record, and declared selector values.
+   * @returns Completion after insertion or confirmation of an identical row.
+   */
+  async appendImmutableRow(
+    client: PoolClient,
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+  ): Promise<void> {
+    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
+    const values = this.materializedValues(materialized);
+    const fields = names.map(quote).join(", ");
+    const inserted = await client.query(this.immutableInsertSql(names), values);
+    if (inserted.rowCount === 1) return;
+    const prior = await client.query<Record<string, unknown>>(
+      `SELECT ${fields} FROM ${this.qualified()} WHERE "ID"=$1`,
+      [this.id(materialized.id)],
+    );
+    if (
+      prior.rows[0] === undefined ||
+      names.some(
+        (name, index) =>
+          !this.sameNativeValue(
+            prior.rows[0]?.[name],
+            values[index],
+            this.table.columns.find((column) => column.name === name)?.postgresType === "BIGINT",
+          ),
+      )
+    )
+      throw new PostgresStorageOperationError("Immutable record identity or payload conflict.");
+  }
+
+  /**
    * Reads two independently keyed record families in one PostgreSQL data statement.
    *
    * @typeParam J Other family identifier.
@@ -484,8 +515,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Queries a normalized plan under the factory admission fence.
-   * @inheritdoc
+   * Executes a normalized plan under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching records.
    */
   override queryPlan(plan: NormalizedQueryPlan<I>): Promise<readonly R[]> {
     return this.admit(async () =>
@@ -494,8 +527,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Queries normalized entries under the factory admission fence.
-   * @inheritdoc
+   * Reads normalized entries under the factory admission fence.
+   *
+   * @param plan Normalized record query plan.
+   * @returns Matching record entries.
    */
   override queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
     return this.admit(() => super.queryPlanEntries(plan));
@@ -750,7 +785,9 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
     this.validatePlan(plan);
-    return this.using((client) => this.entries(client, this.planQuery(plan)));
+    return this.using((client) => {
+      return this.entries(client, this.planQuery(plan));
+    });
   }
 
   /**
@@ -766,10 +803,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
         for (const child of predicate.predicates) visit(child);
     };
     if (plan.predicate !== undefined) visit(plan.predicate);
-    if (!plan.exhaustive && this.predicateBindCount(plan.predicate) >= maximumNormalizedPlanBinds)
-      throw new PostgresStorageOperationError(
-        "PostgreSQL normalized query exceeds the 1000-parameter bind budget.",
-      );
   }
 
   /**
@@ -1101,7 +1134,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   private async appendImmutableOn(client: PoolClient, record: R): Promise<void> {
     const id = this.recordSpec.idValueIn(record);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const inserted = await client.query(this.immutableSql(), this.values(record));
+      const inserted = await client.query(
+        this.immutableInsertSql([
+          "ID",
+          "bytes",
+          ...this.recordSpec.columns.map(({ name }) => name),
+        ]),
+        this.values(record),
+      );
       if (inserted.rowCount === 1) return;
       const existing = await this.readOn(client, id);
       if (existing === undefined) continue;
@@ -1149,6 +1189,24 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Compares a selected SQL value with the exact submitted immutable value.
+   * @param actual Selected native value.
+   * @param expected Submitted native value.
+   * @param integer64 Whether this physical column stores a signed 64-bit integer.
+   * @returns Whether both values represent the same original value.
+   */
+  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
+    if (actual === null || expected === null) return actual === expected;
+    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+      return actual.equals(expected);
+    if (integer64)
+      return (
+        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
+      );
+    return actual === expected;
+  }
+
+  /**
    * Encodes one record as ordered table-column values.
    *
    * @param record Supplies the record to encode.
@@ -1157,9 +1215,20 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private values(record: R, id = this.recordSpec.idValueIn(record)): PostgresParameter[] {
     const materialized = this.recordSpec.materialize(record);
+    return this.materializedValues({ ...materialized, id });
+  }
+
+  /**
+   * Encodes a detached record through the common immutable column order.
+   * @param materialized Detached record ID, Proto, and selector values.
+   * @returns Native parameters in record-specification order.
+   */
+  private materializedValues(
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+  ): PostgresParameter[] {
     return [
-      this.id(id),
-      toBinary(this.recordSpec.recordType, record),
+      this.id(materialized.id),
+      toBinary(this.recordSpec.recordType, materialized.record),
       ...this.recordSpec.columns.map((column) =>
         ColumnMappings.value(this.#columns, column.type, materialized.columns.get(column.name)),
       ),
@@ -1197,28 +1266,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private planQuery(plan: NormalizedQueryPlan<I>): Compiled {
     const bind = new Binds();
-    const safePredicate = plan.exhaustive
-      ? this.exhaustivePredicate(plan.predicate)
-      : plan.predicate;
-    const scanAll =
-      plan.exhaustive && this.predicateBindCount(safePredicate) >= maximumNormalizedPlanBinds;
     const predicate =
-      safePredicate === undefined || scanAll ? "" : ` WHERE ${this.predicate(safePredicate, bind)}`;
-    if (bind.values.length >= maximumNormalizedPlanBinds)
-      throw new PostgresStorageOperationError(
-        "PostgreSQL normalized query exceeds the 1000-parameter bind budget.",
-      );
+      plan.predicate === undefined ? "" : ` WHERE ${this.predicate(plan.predicate, bind)}`;
     const order = this.planOrder(plan);
-    const limit = plan.exhaustive
-      ? plan.limit
-      : Math.min(
-          plan.limit ?? Number.MAX_SAFE_INTEGER,
-          (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-        );
-    const exactLimit =
-      !plan.exhaustive ||
-      (!scanAll && safePredicate === plan.predicate && this.exhaustiveOrderMatches(plan));
-    const limitClause = limit !== undefined && exactLimit ? ` LIMIT ${bind.add(limit)}` : "";
+    const limitClause = plan.limit === undefined ? "" : ` LIMIT ${bind.add(plan.limit)}`;
     return bind.done(
       `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate} ORDER BY ${order}` +
         limitClause,
@@ -1240,123 +1291,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
       ),
       '"ID" ASC',
     ].join(", ");
-  }
-
-  /**
-   * Returns only exhaustive predicates whose PostgreSQL result cannot differ from
-   * the shared evaluator through text collation or NULL comparison semantics.
-   *
-   * @param predicate Predicate to inspect for safe narrowing.
-   * @returns A safe necessary condition, or undefined for a complete scan.
-   */
-  private exhaustivePredicate(
-    predicate: NormalizedQueryPredicate<I> | undefined,
-  ): NormalizedQueryPredicate<I> | undefined {
-    if (predicate === undefined) return undefined;
-    if (predicate.kind === "ids") {
-      const sqlType = this.table.columns.find((column) => column.name === "ID")?.postgresType;
-      return (sqlType === "INT" && this.recordSpec.idType === "int32") ||
-        (sqlType === "BIGINT" && this.recordSpec.idType === "int64")
-        ? predicate
-        : undefined;
-    }
-    if (predicate.kind === "comparison") {
-      return this.exhaustiveComparisonSafe(predicate) ? predicate : undefined;
-    }
-    const children = predicate.predicates.map((child) => this.exhaustivePredicate(child));
-    if (predicate.kind === "either")
-      return children.every((child, index) => child === predicate.predicates[index])
-        ? predicate
-        : undefined;
-    const retained = children.filter(
-      (child): child is NormalizedQueryPredicate<I> => child !== undefined,
-    );
-    if (retained.length === 0) return undefined;
-    return children.every((child, index) => child === predicate.predicates[index])
-      ? predicate
-      : { kind: "all", predicates: retained };
-  }
-
-  /**
-   * Checks one comparison against both physical and logical column types.
-   *
-   * @param predicate Comparison to consider for SQL narrowing.
-   * @returns Whether PostgreSQL and the evaluator compare its values alike.
-   */
-  private exhaustiveComparisonSafe(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    this.column(predicate.column);
-    const sqlType = this.table.columns.find(
-      (column) => column.name === predicate.column,
-    )?.postgresType;
-    const value = predicate.value;
-    return (
-      this.columnSemanticsMatch(predicate.column, sqlType) &&
-      (sqlType === "BOOLEAN"
-        ? predicate.operator === "equal" && typeof value === "boolean"
-        : sqlType === "BIGINT"
-          ? typeof value === "bigint"
-          : typeof value === "number" && Number.isSafeInteger(value))
-    );
-  }
-
-  /**
-   * Checks whether numeric SQL ordering and the ID tie-break match the evaluator.
-   *
-   * @param plan Exhaustive plan with an application limit.
-   * @returns Whether SQL may select the final limited prefix.
-   */
-  private exhaustiveOrderMatches(plan: NormalizedQueryPlan<I>): boolean {
-    const idType = this.table.columns.find((column) => column.name === "ID")?.postgresType;
-    if (!(
-      (idType === "INT" && this.recordSpec.idType === "int32") ||
-      (idType === "BIGINT" && this.recordSpec.idType === "int64")
-    ))
-      return false;
-    return (plan.order ?? []).every((item) => {
-      const sqlType = this.table.columns.find(
-        (column) => column.name === item.column,
-      )?.postgresType;
-      return (
-        (sqlType === "INT" || sqlType === "BIGINT") &&
-        this.columnSemanticsMatch(item.column, sqlType)
-      );
-    });
-  }
-
-  /**
-   * Checks that a physical numeric or Boolean column preserves its logical value type.
-   *
-   * @param column Declared query column.
-   * @param sqlType Physical PostgreSQL column type.
-   * @returns Whether SQL comparison can agree with the shared evaluator.
-   */
-  private columnSemanticsMatch(column: string, sqlType: string | undefined): boolean {
-    const type = this.recordSpec.columns.find((candidate) => candidate.name === column)?.type;
-    if (sqlType === "INT" && type?.kind === "enum") return true;
-    if (type?.kind !== "scalar") return false;
-    if (sqlType === "BOOLEAN") return type.scalar === ScalarType.BOOL;
-    if (sqlType === "INT")
-      return [ScalarType.INT32, ScalarType.SINT32, ScalarType.SFIXED32].includes(type.scalar);
-    return (
-      sqlType === "BIGINT" &&
-      !type.longAsString &&
-      [ScalarType.INT64, ScalarType.SINT64, ScalarType.SFIXED64].includes(type.scalar)
-    );
-  }
-
-  /**
-   * Calculates predicate parameters before selecting a complete scan.
-   *
-   * @param predicate Predicate tree whose leaves contribute bound values.
-   * @returns Number of SQL parameters required by the predicate.
-   */
-  private predicateBindCount(predicate: NormalizedQueryPredicate<I> | undefined): number {
-    if (predicate === undefined) return 0;
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 1;
-    return predicate.predicates.reduce((count, child) => count + this.predicateBindCount(child), 0);
   }
 
   /**
@@ -1479,6 +1413,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (predicate.kind === "ids")
       return `"ID" IN (${predicate.ids.map((id) => bind.add(this.id(id))).join(", ")})`;
     if (predicate.kind === "comparison") {
+      if (this.systemDeletedFalse(predicate)) return `${this.column("deleted")} = FALSE`;
       const comparisonOperator =
         predicate.operator === "equal"
           ? this.equalityOperator(predicate.column, predicate.value)
@@ -1490,6 +1425,24 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.predicate(child, bind)).join(joiner)})`;
+  }
+
+  /**
+   * Checks the internal lifecycle equality that needs no SQL bind.
+   * @param predicate Comparison inspected for the declared boolean column.
+   * @returns Whether SQL can use its fixed false literal.
+   */
+  private systemDeletedFalse(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
+  ): boolean {
+    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
+    return (
+      predicate.column === "deleted" &&
+      predicate.operator === "equal" &&
+      predicate.value === false &&
+      type?.kind === "scalar" &&
+      type.scalar === ScalarType.BOOL
+    );
   }
 
   /**
@@ -1586,10 +1539,13 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   /**
    * Builds the conflict-tolerant immutable insert statement.
    *
+   * @param names Physical column names in insertion order.
    * @returns Parameterized immutable-insert SQL.
    */
-  private immutableSql(): string {
-    return `${this.insertSql()} ON CONFLICT ("ID") DO NOTHING`;
+  private immutableInsertSql(names: readonly string[]): string {
+    const fields = names.map(quote).join(", ");
+    const values = names.map((_, index) => `$${String(index + 1)}`).join(", ");
+    return `INSERT INTO ${this.qualified()} (${fields}) VALUES (${values}) ON CONFLICT ("ID") DO NOTHING`;
   }
 
   /**

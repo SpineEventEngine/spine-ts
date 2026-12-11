@@ -28,41 +28,41 @@ state messages or generic framework payloads in fixtures.
 
 ## Source map
 
-| Path                                    | Responsibility                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `model/proto/`                          | Authored domain Protobuf contracts                                                   |
-| `model/generated/`                      | Ignored generated schemas and query APIs                                             |
-| `server/src/place-domain.ts`            | Aggregate transitions and complete-result Projection                                 |
-| `server/src/fieldnotes-host.ts`         | Sequential storage, native server and browser gateway lifecycle                      |
-| `server/src/host-settings.ts`           | Explicit deployment inputs and secret validation                                     |
-| `server/src/fieldnotes-access.ts`       | Gateway request policy and trusted actor resolution                                  |
-| `server/src/fieldnotes-read-filters.ts` | Principal-based state and outcome filtering                                          |
-| `server/src/reader-proof.ts`            | jose implementation of existing reader-proof SPI                                     |
-| `server/src/auth-routes.ts`             | Exact auth HTTP admission, session bootstrap, exchanges and logout                   |
-| `server/src/direct-oidc.ts`             | Persistent direct-Google flow and application-session issuance                       |
-| `server/src/firebase-auth.ts`           | Official Admin lifecycle and verified Google identity checks                         |
-| `server/src/main.ts`                    | Configured Node host entry point                                                     |
-| `server/src/fieldnotes-process.ts`      | One process shutdown path                                                            |
-| `server/test/`                          | Domain, host, privacy, and infrastructure tests                                      |
-| `web/src/private-relay.ts`              | Fixed route allowlist, streaming, cancellation, cookie and redirect forwarding       |
-| `web/src/public-config.ts`              | Selected public browser settings without host secrets                                |
-| `web/src/browser-auth.ts`               | Browser PKCE, app-session bootstrap and credential-bound authentication requests     |
-| `web/src/browser-lifecycle.ts`          | Identity lifecycle and suppression of work from a previous sign-in                   |
-| `web/src/firebase-browser.ts`           | Official Firebase popup login with in-memory provider state                          |
-| `web/src/place-collection.ts`           | Complete creation-time Timestamp traversal, live revision merge and removal tracking |
-| `web/src/native-places.ts`              | Authenticated Connect client, canonical author topic and query page adapter          |
-| `web/src/place-commands.ts`             | Distinct Commands, selected outcomes, resulting-view wait and subscription cleanup   |
-| `web/src/workspace-state.ts`            | Committed selection, independent drafts and explicit save/conflict states            |
-| `web/src/place-workspace.tsx`           | Signed-in screen and lifecycle of the private client and workspace state             |
-| `web/src/place-panels.tsx`              | Saved-place list, detail panel and distinct editing forms                            |
-| `web/src/mobile-panels.tsx`             | Responsive shadcn/Radix Sheet navigation for places and details                      |
-| `web/src/place-map.tsx`                 | MapLibre resources, selectable markers and coordinate selection                      |
-| `web/src/safe-markdown.tsx`             | Maintained UIW editor and saved-note rendering                                       |
-| `web/src/safe-markdown-policy.tsx`      | Shared sanitized preview and non-loading external-image behavior                     |
-| `web/src/ui/`                           | Reused shadcn components and their local styling utility                             |
-| `web/src/app/auth/[...path]/route.ts`   | Node-runtime authentication proxy route handlers                                     |
-| `web/src/app/spine/[...path]/route.ts`  | Node-runtime application RPC proxy route handlers                                    |
-| `docs/event-storming.svg`               | Domain interactions and separate technical auth band                                 |
+| Path                                    | Responsibility                                                                     |
+| --------------------------------------- | ---------------------------------------------------------------------------------- |
+| `model/proto/`                          | Authored domain Protobuf contracts                                                 |
+| `model/generated/`                      | Ignored generated schemas and query APIs                                           |
+| `server/src/place-domain.ts`            | Aggregate transitions and complete-result Projection                               |
+| `server/src/fieldnotes-host.ts`         | Sequential storage, native server and browser gateway lifecycle                    |
+| `server/src/host-settings.ts`           | Explicit deployment inputs and secret validation                                   |
+| `server/src/fieldnotes-access.ts`       | Gateway request policy and trusted actor resolution                                |
+| `server/src/fieldnotes-read-filters.ts` | Principal-based state and outcome filtering                                        |
+| `server/src/reader-proof.ts`            | jose implementation of existing reader-proof SPI                                   |
+| `server/src/auth-routes.ts`             | Exact auth HTTP admission, session bootstrap, exchanges and logout                 |
+| `server/src/direct-oidc.ts`             | Persistent direct-Google flow and application-session issuance                     |
+| `server/src/firebase-auth.ts`           | Official Admin lifecycle and verified Google identity checks                       |
+| `server/src/main.ts`                    | Configured Node host entry point                                                   |
+| `server/src/fieldnotes-process.ts`      | One process shutdown path                                                          |
+| `server/test/`                          | Domain, host, privacy, and infrastructure tests                                    |
+| `web/src/private-relay.ts`              | Fixed route allowlist, streaming, cancellation, cookie and redirect forwarding     |
+| `web/src/public-config.ts`              | Selected public browser settings without host secrets                              |
+| `web/src/browser-auth.ts`               | Browser PKCE, app-session bootstrap and credential-bound authentication requests   |
+| `web/src/browser-lifecycle.ts`          | Identity lifecycle and suppression of work from a previous sign-in                 |
+| `web/src/firebase-browser.ts`           | Official Firebase popup login with in-memory provider state                        |
+| `web/src/place-collection.ts`           | Complete ordered read, live revision merge and removal tracking                    |
+| `web/src/native-places.ts`              | Authenticated Connect client, canonical author topic and query adapter             |
+| `web/src/place-commands.ts`             | Distinct Commands, selected outcomes, resulting-view wait and subscription cleanup |
+| `web/src/workspace-state.ts`            | Committed selection, independent drafts and explicit save/conflict states          |
+| `web/src/place-workspace.tsx`           | Signed-in screen and lifecycle of the private client and workspace state           |
+| `web/src/place-panels.tsx`              | Saved-place list, detail panel and distinct editing forms                          |
+| `web/src/mobile-panels.tsx`             | Responsive shadcn/Radix Sheet navigation for places and details                    |
+| `web/src/place-map.tsx`                 | MapLibre resources, selectable markers and coordinate selection                    |
+| `web/src/safe-markdown.tsx`             | Maintained UIW editor and saved-note rendering                                     |
+| `web/src/safe-markdown-policy.tsx`      | Shared sanitized preview and non-loading external-image behavior                   |
+| `web/src/ui/`                           | Reused shadcn components and their local styling utility                           |
+| `web/src/app/auth/[...path]/route.ts`   | Node-runtime authentication proxy route handlers                                   |
+| `web/src/app/spine/[...path]/route.ts`  | Node-runtime application RPC proxy route handlers                                  |
+| `docs/event-storming.svg`               | Domain interactions and separate technical auth band                               |
 
 ## Domain invariants
 
@@ -100,42 +100,44 @@ requests, arbitrary Aggregate/system/App Query targets, forged actors, and
 foreign handles. Native service calls require the configured reader proof.
 
 State/outcome filters use the verified principal, not a caller-supplied actor.
-Require the author predicate before storage selects bounded query candidates;
-post-selection filtering alone can omit permitted records behind foreign ones.
+The gateway requires an author predicate before it forwards a Place query.
+The requested collection therefore selects places for the verified author.
 
 Entity subscription targets must retain the author predicate but allow its
 removal markers. Do not substitute a broad target with a UI-side filter:
 raw controls may contain identifiers even when message content is hidden.
 Privacy tests must inspect the wire updates and controls.
 
-## Collection cursor
+## Complete collection read
 
 `PlaceView.when_created` is the trusted creation time inherited from the first
 complete domain Event. The Projection preserves it across rename, move, note
 and deletion results. The typed `PlaceId` remains the entity identity.
 
-Generated queries support full-precision Protobuf Timestamp ranges and ordering. Use
-`QUERY_SERVICE_MAX_RESULTS` from the public core package as the existing
-per-request capacity, and traverse author+active queries with an optional
-`whenCreated < cursor` predicate and `orderBy("whenCreated", "desc")` until an
-empty page. Preserve exact canonical
+Generated queries support full-precision Protobuf Timestamp ranges and ordering. The browser sets no result limit.
+It reads author+active places with
+`orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)` in one query.
+Reconnect consumes one complete authoritative response. Preserve exact canonical
 Target checks and the author-only live subscription.
 
-Retain both seconds and nanos in the detached cursor from the raw returned
-page before merging live updates. The browser sorts the merged collection by
-the same creation time, newest first. An empty bounded reconnect
-response is a scan trigger, not a complete empty collection. Revision merging,
+Retain both seconds and nanos when checking the read order and merging live updates.
+The browser sorts the merged collection by
+the same creation time, newest first. An empty reconnect response
+replaces the collection with no active places. Revision merging,
 terminal removal IDs, and principal/generation fences govern reconciliation.
 
 Terminal IDs are retained for the lifetime of that authenticated collection,
 including across rescans, and cleared on collection close. Memory therefore
-includes IDs removed during that lifetime as well as active records. An empty
-query is not a stream watermark: it cannot prove that an older buffered state
-will never arrive. Do not reclaim these IDs merely because a scan omits them.
+includes IDs removed during that lifetime as well as active records. A complete
+author-only reconnect response confirms that an ID visible or awaiting a
+confirmed deletion when that read started is no longer visible if omitted from
+the response. The collection retains that ID so a stale buffered state cannot
+restore it. IDs first observed from separate later reads stay eligible for
+resumed updates. An ordinary initial read does not infer removals from omitted IDs.
 
-The large-collection PostgreSQL proof traverses more than two pages with
-creation times in the same second but distinct nanos. It checks descending
-order and the exclusive Timestamp cursor across page boundaries.
+The large-collection PostgreSQL proof reads more than 2,000 places without a
+limit through the private gateway. It also checks caller-selected paging with
+creation times in the same second but distinct nanos.
 
 ## Persistence
 
@@ -228,8 +230,7 @@ cached data or draft after another signs in.
 
 The initial query and live subscription can race. Revision reconciliation and
 terminal removal tracking must prevent old query results from restoring a
-removed place. Complete the keyset scan through its final empty page; the
-QueryResponse wire has no continuation token.
+removed place. The initial read requests every active place in one query.
 
 Use MapLibre/OpenFreeMap without a map API key. Preserve attribution, dispose
 map resources, and keep private Markdown out of map-provider requests. Use

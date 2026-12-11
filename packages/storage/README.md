@@ -230,7 +230,7 @@ server; this package does not choose a database.
 ## ⚠️ Lifecycle differences
 
 The common API defines record behavior, not deployment policy. Provider
-adapters may close live handles, impose query budgets, or require indexes and
+adapters may close live handles or require indexes and
 credentials. Read the selected adapter guide before configuring production
 shutdown and queries.
 

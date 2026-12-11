@@ -96,6 +96,7 @@ import type {
 import type { EntityCommitStorage } from "@spine-event-engine/storage/provider";
 import {
   AgentAttributes,
+  EntityCurrentPlans,
   EntityCommitStorageFactories,
 } from "@spine-event-engine/storage/provider";
 // prettier-ignore
@@ -2127,7 +2128,13 @@ export const repositoryAccess: RepositoryAccess = Object.freeze({
     }
     await preparation.prepareAgentCommit(input, mode);
     await preparation.prepareAgentHistory(
-      { context, agent: (id) => AgentAttributes.id(input, id) },
+      {
+        context,
+        stateTypeUrl: TypeUrls.derive(input.stateSchema),
+        idText: input.id.key,
+        unpackId: input.id.unpack,
+        agent: (id) => AgentAttributes.id(input, id),
+      },
       mode,
     );
   },
@@ -2917,77 +2924,22 @@ class RepositoryReadScope<
  */
 const RepositoryReadPredicates = {
   /**
-   * Builds an exhaustive normalized plan and validates it before provider access.
+   * Builds a normalized plan and validates it before provider access.
    *
    * @param compiled Storage-neutral query plan from the shared description.
    * @returns Plan with repository lifecycle selection and explicit application bounds.
    */
   plan(compiled: EntityQueryPlan): NormalizedQueryPlan<unknown> {
-    const predicate = this.flattenConjunctions(this.withLifecycleDefault(compiled.predicate));
-    const plan: NormalizedQueryPlan<unknown> = {
-      predicate,
-      ...(compiled.order === undefined ? {} : { order: compiled.order }),
-      ...(compiled.limit === undefined ? {} : { limit: compiled.limit }),
-      exhaustive: true,
-    };
+    const selected = EntityCurrentPlans.visible<unknown>(compiled);
+    const plan =
+      selected.predicate === undefined
+        ? selected
+        : { ...selected, predicate: StorageQueryPolicy.flattenConjunctions(selected.predicate) };
     StorageQueryPolicy.validate(plan, {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
     return plan;
-  },
-
-  /**
-   * Adds active-record filters when no ID or lifecycle clause occurs in the tree.
-   *
-   * @param predicate Compiled query predicate, when present.
-   * @returns Predicate selected for repository reads.
-   */
-  withLifecycleDefault(
-    predicate: EntityQueryPlan["predicate"],
-  ): NonNullable<NormalizedQueryPlan<unknown>["predicate"]> {
-    if (predicate !== undefined && this.explicitSelection(predicate)) return predicate;
-    const active = [
-      { kind: "comparison", column: "archived", operator: "equal", value: false },
-      { kind: "comparison", column: "deleted", operator: "equal", value: false },
-    ] as const;
-    return {
-      kind: "all",
-      predicates: predicate === undefined ? active : [predicate, ...active],
-    };
-  },
-
-  /**
-   * Normalizes adjacent conjunctions so providers that require flat filters can admit them.
-   *
-   * @param predicate Compiled predicate after lifecycle selection.
-   * @returns Equivalent predicate with no directly nested conjunctions.
-   */
-  flattenConjunctions(
-    predicate: NonNullable<NormalizedQueryPlan<unknown>["predicate"]>,
-  ): NonNullable<NormalizedQueryPlan<unknown>["predicate"]> {
-    if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
-    const children = predicate.predicates.map((child) => this.flattenConjunctions(child));
-    return {
-      kind: predicate.kind,
-      predicates:
-        predicate.kind === "all"
-          ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
-          : children,
-    };
-  },
-
-  /**
-   * Checks for an explicit ID or lifecycle clause at any predicate depth.
-   *
-   * @param predicate Compiled predicate to inspect.
-   * @returns Whether the application selected IDs or lifecycle state explicitly.
-   */
-  explicitSelection(predicate: NonNullable<EntityQueryPlan["predicate"]>): boolean {
-    if (predicate.kind === "ids") return true;
-    if (predicate.kind === "comparison")
-      return predicate.column === "archived" || predicate.column === "deleted";
-    return predicate.predicates.some((child) => this.explicitSelection(child));
   },
 };
 
@@ -4597,19 +4549,11 @@ const ProcessManagerQueries = Object.freeze({
     query: Query,
     schema: Schema,
   ): Promise<readonly MessageShape<Schema>[]> {
-    const results = await QueryReader.read(
-      stand,
-      registeredSchema,
-      plan,
-      destination,
-      10_000,
-      query,
-      {
-        operation: { kind: "query", query },
-        ...(query.context === undefined ? {} : { actorContext: query.context }),
-        ...(destination === undefined ? {} : { effectiveTenant: destination }),
-      },
-    );
+    const results = await QueryReader.read(stand, registeredSchema, plan, destination, query, {
+      operation: { kind: "query", query },
+      ...(query.context === undefined ? {} : { actorContext: query.context }),
+      ...(destination === undefined ? {} : { effectiveTenant: destination }),
+    });
     return Object.freeze(results.map((result) => clone(schema, result.state as never)));
   },
 });
@@ -11444,6 +11388,9 @@ const RepositoryStorage = {
     if (existing !== undefined) return existing;
     const history = AgentHistoryStorageFactories.create(factory, {
       context: input.context,
+      stateTypeUrl: TypeUrls.derive(input.stateSchema),
+      idText: input.id.key,
+      unpackId: input.id.unpack,
       agent: (id: I) => AgentAttributes.id(input, id),
     });
     bucket.set(key, history);

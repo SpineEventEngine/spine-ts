@@ -599,6 +599,55 @@ historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
 
+## Framework behavior and example applications
+
+When an example appears to need a workaround, trace the real application call
+and identify which behavior the framework promises and controls. Show the
+input, the expected result, and the observed failure. A test that manufactures
+the condition demonstrates a possible input; it does not by itself establish
+an application defect or a framework obligation.
+
+If the framework breaks its contract, correct the framework and exercise the
+example through the normal API. Add an example-level workaround only when it
+is absolutely necessary. Explain the demonstrated need and why a framework
+correction cannot address it. If the example already meets the requirement,
+omit the workaround. For example, an extra query after every full page needs
+evidence that the supported pagination path loses records.
+
+## Human-facing review documents
+
+Write each issue as a numbered section with subsections. Every section and
+subsection, including each rejected alternative, must make sense on its own.
+Start with the problem that prompted the review and the specific question or
+concern being answered. For example, a reader choosing a column for
+`orderBy()` needs to know whether Buf already exposes the field and whether
+Spine already generates a registered query column. Explain what each generator
+produces before proposing a new export. Give a concrete input and show what
+the reader observes today and what the decision means for that same input.
+For an ordered query with `limit(1)`, show the stored values, the query sent to
+storage, and the row the caller receives.
+
+Use the real Proto declarations, code, queries, and storage layout where they
+explain the behavior. Distinguish excerpts from proposed code and test
+fixtures from application use. Cite the source and put enough of the example
+in the text that the reader can follow it without opening the link. Include a
+diagram when the sequence of calls or data transformations needs one.
+
+Attribute every decision, including every rejection, to the person or agent
+who made it. For a human decision, identify the review, date or commit when
+known, the concrete question, and the instruction that settled it. For an
+agent recommendation, identify the agent and its role, the alternatives it
+compared, the evidence it used, and whether the human has approved it. For
+example, approval to remove an Entity query limit does not establish approval
+of a proposed SQL index. When the evidence establishes only existing behavior,
+cite the implementation or test and record that the original decision maker
+is unknown. A Git author line alone does not establish human approval.
+
+Identify decisions the human has settled, changes already implemented, and
+proposals awaiting implementation. Before sending a revision, recheck every
+comment, section, and subsection for context, technical accuracy, examples,
+and disposition. End with a **Questions** section even when no questions remain.
+
 ## Human Questions
 
 All questions addressed to the human must appear in a dedicated **Questions**

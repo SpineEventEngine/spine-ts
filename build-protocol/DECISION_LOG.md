@@ -7559,3 +7559,13 @@ Node program or browser bundle can resolve an incoming Any before server startup
 Storage selection, handler registration and subscriptions do not determine which
 Proto definitions the program knows. In-memory integration publication completes
 when the transport accepts the message. Closing its channels joins accepted work.
+
+## Entity query result limits (2026-12-07)
+
+A client or handler that omits an Entity query result limit requests all
+matching states visible to it. An explicit positive limit selects an ordered
+prefix. The durable adapter sends the predicates, ordering, and optional result limit
+to the database. The result count on an unlimited report follows from its
+matching rows.
+Applications choose their page sizes. The user approved this change in the
+[Entity query result limit task](tasks/entity-query-result-limit/TASK.md).

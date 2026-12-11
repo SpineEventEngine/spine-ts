@@ -14,196 +14,543 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
-import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
-import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
-import { describe, expect, it, vi } from "vitest";
-
 import {
-  conversation,
+  AgentHistoryKeys,
+  AgentHistoryRecords,
+  AgentHistorySql,
+} from "@spine-event-engine/storage/provider";
+import { describe, expect, it, vi } from "vitest";
+import {
   event,
+  modelRequest,
   occurredAt,
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
-import { MysqlAgentHistory } from "../src/mysql/agent-history.js";
+import { MysqlRecordStorage } from "../src/mysql/record-storage.js";
+import {
+  AgentHistoryIndexes,
+  MysqlAgentHistory,
+  MysqlAgentHistorySql,
+} from "../src/mysql/agent-history.js";
 
-/**
- * Expected stored entry includes the identity supplied by the repository.
- */
-function saved(entry: AgentHistoryEntry): AgentHistoryEntry {
-  return create(AgentHistoryEntrySchema, { ...entry, agent: scope.agent("ticket-a") });
-}
+describe("MySQL Agent history native boundary", () => {
+  it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
+    let columns: { index_name: string; column_name: string; sub_part: number | null }[] = [
+      { index_name: "unique_time", column_name: "when_seconds", sub_part: null },
+    ];
+    const query = vi.fn(() => Promise.resolve([columns, []]));
+    await expect(MysqlAgentHistorySql.checkUnique({ query } as never, "history")).rejects.toThrow(
+      /unique index is incompatible/,
+    );
+    columns = [{ index_name: "unique_entry", column_name: "ID", sub_part: null }];
+    await MysqlAgentHistorySql.checkUnique({ query } as never, "history");
+    columns = [{ index_name: "unique_entry", column_name: "ID", sub_part: 16 }];
+    await expect(MysqlAgentHistorySql.checkUnique({ query } as never, "history")).rejects.toThrow(
+      /unique index is incompatible/,
+    );
+  });
+  const original = () => {
+    const agent = scope.agent("ticket-a");
+    const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));
+    return AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
+  };
 
-describe("MySQL Agent history provider boundary", () => {
-  it("reads binary ordered original entries through scoped native views", async () => {
-    const stored = new Map<string, AgentHistoryEntry>();
-    const historyPage = vi.fn((sql: string, values: (string | number)[]) => {
-      expect(sql).toContain("`scope_digest` = ? AND BINARY `agent_key` = BINARY ?");
-      const after = sql.includes("`order_key` > ?") ? String(values[values.length - 2]) : undefined;
-      const selected = [...stored.values()].filter((record) => {
-        const entry = record;
-        if (AgentHistoryRecords.scope(AgentHistoryRecords.requiredAgent(record)) !== values[1])
-          return false;
-        const key = AgentHistoryKeys.fromEntry(entry);
-        if (after !== undefined && AgentHistoryKeys.indexValue(key) <= after) return false;
-        if (sql.includes("`conversation_digest` = ?"))
-          return (
-            entry.item.case === "conversationRecord" &&
-            entry.item.value.conversation?.value === values[3]
-          );
-        if (sql.includes("`category` = ?")) return key.category === values[2];
-        return true;
-      });
-      selected.sort((a, b) =>
-        AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(a)).localeCompare(
-          AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(b)),
-        ),
-      );
-      return Promise.resolve(selected.slice(0, Number(values.at(-1))));
-    });
-    const ensureHistoryIndex = vi.fn(() => Promise.resolve());
-    const writeImmutable = vi.fn((record: AgentHistoryEntry) => {
-      const slot = AgentHistoryRecords.slot(record);
-      const prior = stored.get(slot);
-      if (
-        prior !== undefined &&
-        String(toBinary(AgentHistoryEntrySchema, prior)) !==
-          String(toBinary(AgentHistoryEntrySchema, record))
-      )
-        throw new Error("Immutable history content differs.");
-      stored.set(slot, record);
-      return Promise.resolve();
-    });
-    const close = vi.fn();
-    const records = {
-      prepare: vi.fn(() => Promise.resolve()),
-      ensureHistoryIndex,
-      historyPage,
-      writeImmutable,
-      tableName: "test_history",
-      close,
+  function storedRequest(row: ReturnType<typeof original>) {
+    return {
+      ID: Buffer.from(row.id),
+      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
+      agent_id: Buffer.from(scope.idText("ticket-a")),
+      entry_kind: 3,
+      record_id: Buffer.from("call-a"),
+      conversation_id: null,
+      when_seconds: "4",
+      when_nanos: 0,
     };
-    const history = new MysqlAgentHistory(scope, records as never);
-    const time = occurredAt(1_789_000_001n, 123_456_789);
-    const first = conversation("conversation-a", "thread-a", time);
-    const system = event("system-a", time, true);
-    const domain = event("domain-a", time, false);
+  }
+
+  function append(connection: unknown, row = original()) {
+    const table = { tableName: "history" };
+    const columns = [
+      { name: "ID", mysqlType: "BINARY(32)" },
+      { name: "bytes", mysqlType: "LONGBLOB" },
+      ...[...row.columns.keys()].map((name) => ({
+        name,
+        mysqlType: ["agent_id", "conversation_id", "record_id"].includes(name) ? "BLOB" : "INT",
+      })),
+    ];
+    const records = new MysqlRecordStorage(
+      scope.context,
+      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")),
+      table,
+      {} as never,
+      () => undefined,
+      undefined,
+      { ...table, columns } as never,
+    );
+    return records.appendImmutableRow(connection as never, row);
+  }
+
+  it.each([
+    ["agent_id", Buffer.from("another-ticket")],
+    ["entry_kind", 99],
+    ["record_id", Buffer.from("another-call")],
+    ["conversation_id", Buffer.from("unexpected")],
+    ["when_seconds", "5"],
+    ["when_nanos", 1],
+    ["bytes", Buffer.from("different")],
+  ])("rejects a duplicate with changed %s", async (field, changed) => {
+    const row = original();
+    const existing = { ...storedRequest(row), [field]: changed };
+    const execute = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));
+    const query = vi.fn().mockResolvedValue([[existing], []]);
+    await expect(append({ query, execute }, row)).rejects.toThrow(/immutable.*conflict/i);
+    expect(query.mock.calls[0]?.[0]).toContain("LOCK IN SHARE MODE");
+  });
+
+  it("accepts an identical retry and rejects a missing original", async () => {
+    const row = original();
+    const existing = storedRequest(row);
+    const execute = vi
+      .fn()
+      .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([[existing], []])
+      .mockResolvedValueOnce([[], []]);
+    await append({ query, execute }, row);
+    await expect(append({ query, execute }, row)).rejects.toThrow(/immutable.*conflict/i);
+  });
+
+  it("propagates a nonduplicate insert failure without an equality read", async () => {
+    const execute = vi.fn().mockRejectedValue(new Error("disconnected"));
+    const query = vi.fn();
+    await expect(append({ execute, query })).rejects.toThrow("disconnected");
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("skips empty groups and rejects a write without a transaction", async () => {
+    const prepare = vi.fn(() => Promise.resolve());
+    const records = { tableName: "history", close: vi.fn() };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      prepare,
+    );
+    await history.appendAll("ticket-a", []);
+    const entry = event("first", occurredAt(1n), true);
+    await expect(history.append("ticket-a", entry)).rejects.toThrow(/transaction is unavailable/);
+    expect(prepare).not.toHaveBeenCalled();
+    history.close();
+  });
+
+  it("uses a MariaDB statement-local sort setting with a conversation selector", async () => {
+    const query = vi.fn(() => Promise.resolve([[{ version: "11.4-MariaDB" }], []]));
+    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
+      void sql;
+      void values;
+      return Promise.resolve([]);
+    });
+    const records = {
+      tableName: "history",
+      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
+      historyPage,
+      close: vi.fn(),
+    };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
+    await history.read({
+      entityId: "ticket-a",
+      view: {
+        kind: "conversation",
+        conversation: create(ConversationIdSchema, { value: "support" }),
+      },
+      count: 2,
+    });
+    expect(historyPage.mock.calls[0]?.[0]).toContain(
+      "SET STATEMENT max_sort_length=65535 FOR SELECT",
+    );
+    expect(historyPage.mock.calls[0]?.[0]).toContain("conversation_id=?");
+    history.close();
+  });
+
+  it("filters a MySQL system view before LIMIT when the server omits its version row", async () => {
+    const query = vi.fn(() => Promise.resolve([[], []]));
+    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
+      void sql;
+      void values;
+      return Promise.resolve([]);
+    });
+    const records = {
+      tableName: "history",
+      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
+      historyPage,
+      close: vi.fn(),
+    };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
+    await history.read({ entityId: "ticket-a", view: { kind: "system" }, count: 1 });
+    expect(historyPage.mock.calls[0]?.[0]).toContain("entry_kind=?");
+    expect(historyPage.mock.calls[0]?.[0]).toContain("LIMIT ?");
+    history.close();
+  });
+
+  it("reads a prepared model request using the immutable record ID", async () => {
+    const agent = scope.agent("ticket-a");
+    const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));
+    const read = vi.fn().mockResolvedValueOnce(entry).mockResolvedValueOnce(undefined);
+    const prepare = vi.fn(() => Promise.resolve());
+    const records = { read, close: vi.fn() };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      prepare,
+    );
+    expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
+    expect(read).toHaveBeenCalledWith(
+      AgentHistorySql.entryKey(scope.idText("ticket-a"), "request", "call-a"),
+    );
+    expect(await history.readModelRequest("ticket-a", "call-a")).toBeUndefined();
+    await expect(history.readModelRequest("ticket-a", "")).rejects.toThrow(/call identity/);
+    expect(prepare).toHaveBeenCalledOnce();
+    history.close();
+    history.close();
+    expect(records.close).toHaveBeenCalledOnce();
+    await expect(history.readModelRequest("ticket-a", "call-a")).rejects.toThrow(/closed/);
+  });
+
+  it("retries failed readiness and server-family probes", async () => {
+    let prepareFails = true;
+    let versionFails = true;
+    const prepare = vi.fn(() =>
+      prepareFails ? Promise.reject(new Error("prepare failed")) : Promise.resolve(),
+    );
+    const query = vi.fn(() =>
+      versionFails
+        ? Promise.reject(new Error("version failed"))
+        : Promise.resolve([[{ version: "8.4.0" }], []]),
+    );
+    const historyPage = vi.fn(() => Promise.resolve([]));
+    const records = {
+      tableName: "history",
+      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
+      historyPage,
+      close: vi.fn(),
+    };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      prepare,
+    );
+    const read = () => history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+    await expect(read()).rejects.toThrow("prepare failed");
+    prepareFails = false;
+    await expect(read()).rejects.toThrow("version failed");
+    versionFails = false;
+    await read();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(historyPage).toHaveBeenCalledOnce();
+    history.close();
+  });
+
+  it("rejects mismatched registration and invalid view boundaries before SQL reads", async () => {
+    const query = vi.fn(() => Promise.resolve([[{ version: "8.4.0" }], []]));
+    const historyPage = vi.fn(() => Promise.resolve([]));
+    const records = {
+      tableName: "history",
+      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
+      historyPage,
+      close: vi.fn(),
+    };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
+    await expect(
+      history.read({
+        entityId: "ticket-a",
+        view: { kind: "conversation", conversation: create(ConversationIdSchema) },
+        count: 1,
+      }),
+    ).rejects.toThrow(/ConversationId/);
+    const after = AgentHistoryKeys.fromEntry(
+      AgentHistoryRecords.capture(scope.agent("ticket-a"), event("first", occurredAt(1n), true)),
+    );
+    await expect(
+      history.read({ entityId: "ticket-a", view: { kind: "domain" }, after, count: 1 }),
+    ).rejects.toThrow(/boundary category/);
+    const wrong = new MysqlAgentHistory(
+      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
+    await expect(
+      wrong.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 }),
+    ).rejects.toThrow(/state type differs/);
+    expect(historyPage).not.toHaveBeenCalled();
+    history.close();
+    wrong.close();
+  });
+
+  it.each(["agent_id", "record_id", "conversation_id"])(
+    "binds the full %s as binary up to the native selector capacity",
+    async (column) => {
+      const row = original();
+      const columns = new Map(row.columns);
+      const execute = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
+      columns.set(column, Buffer.alloc(65_535));
+      await append({ execute }, { ...row, columns });
+      expect(execute.mock.calls[0]?.[1]).toContainEqual(Buffer.alloc(65_535));
+      columns.set(column, Buffer.alloc(65_536));
+      await expect(append({ execute }, { ...row, columns })).rejects.toThrow(/BLOB|capacity/i);
+      expect(execute).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("sends the serialized history bytes as a prepared binary parameter", async () => {
+    const row = original();
+    const execute = vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]);
+    const query = vi.fn();
+    await append({ execute, query }, row);
+    expect(execute.mock.calls[0]?.[0]).toContain("VALUES (?");
+    expect(execute.mock.calls[0]?.[1]).toContainEqual(
+      Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
+    );
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("rejects a generated entry key in an existing table", async () => {
+    const names = [
+      "agent_id",
+      "entry_kind",
+      "record_id",
+      "conversation_id",
+      "when_seconds",
+      "when_nanos",
+      "ID",
+      "bytes",
+    ];
+    const types = [
+      "blob",
+      "smallint unsigned",
+      "blob",
+      "blob",
+      "bigint",
+      "int",
+      "binary(32)",
+      "longblob",
+    ];
+    const query = vi.fn(() =>
+      Promise.resolve([
+        names.map((column_name, index) => ({
+          column_name,
+          column_type: types[index],
+          is_nullable: column_name === "conversation_id" ? "YES" : "NO",
+          extra: column_name === "ID" ? "VIRTUAL GENERATED" : "",
+        })),
+        [],
+      ]),
+    );
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/i,
+    );
+  });
+
+  it("rejects an existing native history payload backed by a narrow BLOB", async () => {
+    const columns = [
+      ["agent_id", "blob", "NO"],
+      ["entry_kind", "smallint unsigned", "NO"],
+      ["record_id", "blob", "NO"],
+      ["conversation_id", "blob", "YES"],
+      ["when_seconds", "bigint", "NO"],
+      ["when_nanos", "int", "NO"],
+      ["ID", "binary(32)", "NO"],
+      ["bytes", "blob", "NO"],
+    ];
+    const query = vi.fn(() =>
+      Promise.resolve([
+        columns.map(([column_name, column_type, is_nullable]) => ({
+          column_name,
+          column_type,
+          is_nullable,
+          extra: "",
+        })),
+        [],
+      ]),
+    );
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/,
+    );
+  });
+
+  it("rejects an incompatible engine or primary key during native preparation", async () => {
+    let engine = "MyISAM";
+    let primary: { column_name: string; sub_part: number | null }[] = [
+      { column_name: "ID", sub_part: null },
+    ];
+    const query = vi.fn((sql: string) =>
+      Promise.resolve(
+        sql.includes("information_schema.tables") ? [[{ engine }], []] : [primary, []],
+      ),
+    );
+    await expect(MysqlAgentHistorySql.checkPrimary({ query } as never, "history")).rejects.toThrow(
+      /requires InnoDB/,
+    );
+    engine = "InnoDB";
+    primary = [{ column_name: "record_id", sub_part: null }];
+    await expect(MysqlAgentHistorySql.checkPrimary({ query } as never, "history")).rejects.toThrow(
+      /primary key is incompatible/,
+    );
+    primary = [{ column_name: "ID", sub_part: 1 }];
+    await expect(MysqlAgentHistorySql.checkPrimary({ query } as never, "history")).rejects.toThrow(
+      /primary key is incompatible/,
+    );
+    primary = [{ column_name: "ID", sub_part: null }];
+    await MysqlAgentHistorySql.checkPrimary({ query } as never, "history");
+  });
+
+  it("accepts a duplicate index-name race only after inspecting the real index", async () => {
+    const query = vi.fn((sql: string, values?: readonly unknown[]) => {
+      if (sql.startsWith("CREATE INDEX"))
+        return Promise.reject(Object.assign(new Error("index exists"), { code: "ER_DUP_KEYNAME" }));
+      const columns = AgentHistoryIndexes.find(([name]) => name === values?.[1])?.[1] ?? [];
+      return Promise.resolve([
+        columns.map((column) => {
+          const match = /^(\w+)(?:\((\d+)\))?$/.exec(column);
+          return {
+            column_name: match?.[1],
+            sub_part: match?.[2] ? Number(match[2]) : null,
+            non_unique: "1",
+          };
+        }),
+        [],
+      ]);
+    });
+    await MysqlAgentHistorySql.checkIndexes({ query } as never, "history", "create");
+    expect(query.mock.calls.filter(([sql]) => sql.startsWith("CREATE INDEX"))).toHaveLength(3);
+    query.mockImplementation((sql: string) =>
+      sql.startsWith("CREATE INDEX")
+        ? Promise.reject(new Error("permission denied"))
+        : Promise.resolve([[], []]),
+    );
+    await expect(
+      MysqlAgentHistorySql.checkIndexes({ query } as never, "history", "create"),
+    ).rejects.toThrow("permission denied");
+  });
+
+  it("rejects a unique secondary index even when its columns match", async () => {
+    const query = vi.fn((_sql: string, values?: readonly unknown[]) => {
+      const columns = AgentHistoryIndexes.find(([name]) => name === values?.[1])?.[1] ?? [];
+      return Promise.resolve([
+        columns.map((column) => {
+          const match = /^(\w+)(?:\((\d+)\))?$/.exec(column);
+          return {
+            column_name: match?.[1],
+            sub_part: match?.[2] ? Number(match[2]) : null,
+            non_unique: 0,
+          };
+        }),
+        [],
+      ]);
+    });
+    await expect(
+      MysqlAgentHistorySql.checkIndexes({ query } as never, "history", "check"),
+    ).rejects.toThrow(/index is incompatible/i);
+  });
+
+  it("passes the complete native key to a later page and filters before LIMIT", async () => {
+    const agent = scope.agent("ticket-a");
+    const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
+    const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
+    const query = vi.fn(() => Promise.resolve([[{ version: "8.4.0" }], []]));
+    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
+      void values;
+      return Promise.resolve(sql.includes("when_seconds <") ? [second] : [first, second]);
+    });
+    const records = {
+      tableName: "history",
+      historyUsing: async (work: (connection: { query: typeof query }) => Promise<unknown>) =>
+        work({ query }),
+      historyPage,
+      close: vi.fn(),
+    };
+    const history = new MysqlAgentHistory(
+      scope,
+      records as never,
+      (work) => work(),
+      undefined,
+      () => Promise.resolve(),
+    );
     try {
-      await history.append("ticket-a", domain);
-      await history.append("ticket-a", first);
-      await history.append("ticket-a", system);
-      await history.append("ticket-a", first);
-      const page = await history.read({
+      const page = await history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+      expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "first",
+      ]);
+      expect(page.hasMore).toBe(true);
+      const next = await history.read({
         entityId: "ticket-a",
         view: { kind: "full" },
         count: 1,
-        maxBytes: 10_000,
-      });
-      expect(page.entries).toEqual([saved(first)]);
-      expect(page.hasMore).toBe(true);
-      const later = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "full" },
         after: AgentHistoryKeys.fromEntry(first),
-        count: 2,
-        maxBytes: 10_000,
       });
-      expect(later.entries).toEqual([saved(system), saved(domain)]);
-      expect(later.hasMore).toBe(false);
-      const conversationPage = await history.read({
-        entityId: "ticket-a",
-        view: {
-          kind: "conversation",
-          conversation: create(ConversationIdSchema, { value: "thread-a" }),
-        },
-        count: 2,
-        maxBytes: 10_000,
-      });
-      expect(conversationPage.entries).toEqual([saved(first)]);
-      expect(
-        (
-          await history.read({
-            entityId: "ticket-a",
-            view: { kind: "domain" },
-            count: 2,
-            maxBytes: 10_000,
-          })
-        ).entries,
-      ).toEqual([saved(domain)]);
-      expect(
-        (
-          await history.read({
-            entityId: "ticket-b",
-            view: { kind: "full" },
-            count: 2,
-            maxBytes: 10_000,
-          })
-        ).entries,
-      ).toEqual([]);
-      expect(historyPage).toHaveBeenCalledWith(
-        expect.stringContaining("BINARY `conversation_key` = BINARY ?"),
-        expect.arrayContaining(["thread-a"]),
+      expect(next.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
+        "second",
+      ]);
+      const statement = historyPage.mock.calls.at(-1);
+      expect(statement?.[0]).toContain("agent_id=?");
+      expect(statement?.[0]).toContain("record_id > ?");
+      expect(statement?.[0]).toContain(
+        "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT",
       );
-      const readsBeforeInvalidView = historyPage.mock.calls.length;
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "conversation", conversation: create(ConversationIdSchema) },
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/ConversationId/i);
-      await expect(
-        history.read({
-          entityId: "ticket-a",
-          view: { kind: "domain" },
-          after: AgentHistoryKeys.fromEntry(system),
-          count: 1,
-          maxBytes: 10_000,
-        }),
-      ).rejects.toThrow(/category does not match/i);
-      expect(historyPage).toHaveBeenCalledTimes(readsBeforeInvalidView);
-      expect(ensureHistoryIndex).toHaveBeenCalledTimes(3);
-      await expect(
-        history.append("ticket-a", event("domain-a", occurredAt(2n), false)),
-      ).rejects.toThrow(/immutable/i);
+      expect(statement?.[1]?.[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
+      expect(query).toHaveBeenCalledExactlyOnceWith("SELECT VERSION() AS version");
+      expect(
+        historyPage.mock.calls.filter(([sql]) => sql.includes("SET_VAR(max_sort_length=65535)")),
+      ).toHaveLength(2);
     } finally {
       history.close();
     }
-    await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/closed/i);
-    expect(close).toHaveBeenCalledOnce();
   });
 
-  it("refuses reads when required native index preparation fails", async () => {
-    const historyPage = vi.fn(() => Promise.resolve([]));
-    const records = {
-      prepare: () => Promise.resolve(),
-      ensureHistoryIndex: () => Promise.reject(new Error("Native ordered index unavailable.")),
-      historyPage,
-      close: vi.fn(),
-    };
-    const history = new MysqlAgentHistory(scope, records as never);
-    await expect(
-      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1, maxBytes: 10_000 }),
-    ).rejects.toThrow(/index unavailable/i);
-    expect(historyPage).not.toHaveBeenCalled();
-    history.close();
-  });
-
-  it("rejects a history ID whose complete order key exceeds the native index", async () => {
-    const prepare = vi.fn(() => Promise.resolve());
-    const writeImmutable = vi.fn(() => Promise.resolve());
-    const history = new MysqlAgentHistory(scope, {
-      prepare,
-      writeImmutable,
-      close: vi.fn(),
-    } as never);
-    await expect(
-      history.append("ticket-a", event("x".repeat(3_000), occurredAt(2n), false)),
-    ).rejects.toThrow(/index capacity/i);
-    expect(prepare).not.toHaveBeenCalled();
-    expect(writeImmutable).not.toHaveBeenCalled();
-    history.close();
+  it("rejects an incompatible native column before writing", async () => {
+    const query = vi.fn((sql: string) => {
+      if (sql.includes("information_schema.columns"))
+        return Promise.resolve([
+          [{ column_name: "ID", column_type: "binary(16)", is_nullable: "NO" }],
+          [],
+        ]);
+      return Promise.resolve([[], []]);
+    });
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/i,
+    );
+    expect(query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
   });
 });

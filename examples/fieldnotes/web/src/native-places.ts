@@ -13,14 +13,16 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { Client, type ClientRequest, type Subscription } from "@spine-event-engine/client-web";
-import { AnyPacker, QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
+import { Ordering, AnyPacker } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { PlaceIdSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import {
@@ -32,7 +34,7 @@ import { FieldnotesPlaceCollection } from "./place-collection";
 import { FieldnotesPlaceCommands } from "./place-commands";
 
 /**
- * Connects the browser's fixed principal to native author-only paging and updates.
+ * Connects the browser's fixed principal to author-only reads and updates.
  */
 export class FieldnotesNativePlaces {
   readonly #client: Client;
@@ -44,6 +46,8 @@ export class FieldnotesNativePlaces {
   readonly #commands: FieldnotesPlaceCommands;
 
   #subscription: Subscription | undefined;
+
+  #recoveryBaseline: ReadonlySet<string> | undefined;
 
   #closed = false;
 
@@ -68,7 +72,7 @@ export class FieldnotesNativePlaces {
     this.#request = this.#client.onBehalfOf(principalId);
     this.#collection = new FieldnotesPlaceCollection(
       principalId,
-      (cursor, signal) => this.page(cursor, signal),
+      (signal) => this.read(signal),
       () => {
         this.onChange(this.#collection.places());
       },
@@ -77,7 +81,7 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Activates the author-only stream before the full active-page scan.
+   * Activates the author-only stream before the full active-place read.
    *
    * @returns Completion after initial collection traversal.
    */
@@ -89,6 +93,7 @@ export class FieldnotesNativePlaces {
           value: this.principalId,
         }),
       )
+      .orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending)
       .build();
     const target = query.build().target;
     if (target === undefined) throw new Error("Author-only topic target is missing.");
@@ -97,7 +102,13 @@ export class FieldnotesNativePlaces {
         id: create(TopicIdSchema, { value: `t-${crypto.randomUUID()}` }),
         target: [target],
       }),
-      { kind: "entity", queryOnReconnect: () => query },
+      {
+        kind: "entity",
+        queryOnReconnect: () => {
+          this.#recoveryBaseline = this.#collection.recoveryBaseline();
+          return query;
+        },
+      },
     );
     this.#subscription = subscription;
     void this.updates(subscription);
@@ -140,23 +151,21 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Sends one canonical active page with the existing public capacity.
+   * Reads all active places for the authenticated principal.
    *
-   * @param cursor Detached creation-time continuation value.
    * @param signal Current scan cancellation.
-   * @returns Decoded native PlaceView page.
+   * @returns Decoded PlaceView states.
    */
-  private async page(cursor: Timestamp | undefined, signal: AbortSignal): Promise<PlaceView[]> {
+  private async read(signal: AbortSignal): Promise<PlaceView[]> {
     const author = create(UserIdSchema, { value: this.principalId });
-    let query = PlaceViewQuery.create().author().is(author).removed().is(false);
-    if (cursor !== undefined) query = query.whenCreated().isLessThan(cursor);
+    const query = PlaceViewQuery.create().author().is(author).removed().is(false);
     const response = await this.#request.send(
-      query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build(),
+      query.orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending).build(),
       { abortOn: signal },
     );
     return response.message.map((entry) => {
       const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
-      if (state === undefined) throw new Error("Place page returned a non-PlaceView state.");
+      if (state === undefined) throw new Error("Place read returned a non-PlaceView state.");
       return state;
     });
   }
@@ -172,7 +181,18 @@ export class FieldnotesNativePlaces {
       for await (const delivery of subscription.updates) {
         if (this.#closed) return;
         if (delivery.kind === "resynchronization") {
-          void this.rescan();
+          const baseline = this.#recoveryBaseline;
+          if (baseline === undefined) throw new Error("Place recovery has no query baseline.");
+          this.#collection.recover(
+            delivery.response.message.map((entry) => {
+              const state = AnyPacker.tryUnpack(entry.state, PlaceViewSchema);
+              if (state === undefined)
+                throw new Error("Place recovery returned a non-PlaceView state.");
+              return state;
+            }),
+            baseline,
+          );
+          this.#recoveryBaseline = undefined;
           continue;
         }
         if (delivery.update.update.case !== "entityUpdates") continue;
@@ -203,7 +223,7 @@ export class FieldnotesNativePlaces {
   }
 
   /**
-   * Starts again from the first page instead of treating recovery fragments as a snapshot.
+   * Starts a complete read after a gap notice.
    *
    * @returns Completion after a full replacement or generic error notice.
    */

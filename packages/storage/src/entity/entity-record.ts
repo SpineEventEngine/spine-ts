@@ -15,10 +15,49 @@
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 export type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import type { NormalizedQueryEntry } from "../query/query-execution.js";
-import type { NormalizedQueryPlan } from "../query/query-policy.js";
+import type { NormalizedQueryPlan, NormalizedQueryPredicate } from "../query/query-policy.js";
+
+/**
+ * Supplies lifecycle eligibility for public current-Entity queries.
+ */
+export const EntityCurrentPlans = {
+  /**
+   * Adds active lifecycle predicates when the caller did not select IDs or lifecycle state.
+   *
+   * @param plan Validated current-Entity query plan.
+   * @returns A plan with the default lifecycle selection, when needed.
+   * @typeParam I Entity identifier type.
+   */
+  visible<I>(plan: NormalizedQueryPlan<I>): NormalizedQueryPlan<I> {
+    const selected = (predicate: NormalizedQueryPredicate<I>): boolean => {
+      if (predicate.kind === "ids") return predicate.ids.length > 0;
+      if (predicate.kind === "comparison")
+        return predicate.column === "archived" || predicate.column === "deleted";
+      return predicate.predicates.some(selected);
+    };
+    if (plan.predicate !== undefined && selected(plan.predicate)) return plan;
+    const active: readonly NormalizedQueryPredicate<I>[] = ["archived", "deleted"].map(
+      (column) => ({ kind: "comparison", column, operator: "equal", value: false }),
+    );
+    return {
+      ...plan,
+      predicate:
+        plan.predicate === undefined
+          ? { kind: "all", predicates: active }
+          : {
+              kind: "all",
+              predicates: [
+                ...(plan.predicate.kind === "all" ? plan.predicate.predicates : [plan.predicate]),
+                ...active,
+              ],
+            },
+    };
+  },
+};
 
 /**
  * Internal latest-state persistence port for one Entity identifier type.
+ * @typeParam I Entity identifier type.
  */
 export interface EntityRecordStorage<I> {
   // prettier-ignore

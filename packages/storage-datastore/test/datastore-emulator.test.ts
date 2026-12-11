@@ -15,7 +15,7 @@
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Datastore } from "@google-cloud/datastore";
+import { Datastore, PropertyFilter } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import {
@@ -256,16 +256,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect((await records.query()).length).toBeGreaterThan(1_000);
       await expect(
         records.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "ids",
             ids: Array.from({ length: 1_001 }, (_, index) => `scan-${String(index)}`),
           },
         }),
-      ).resolves.toHaveLength(1_001);
+      ).rejects.toThrow(/illegal predicate|Datastore.*ID/i);
       await expect(
         records.queryPlan({
-          exhaustive: true,
           order: [{ column: "value", direction: "desc" }],
           limit: 1,
         }),
@@ -275,7 +273,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     }
   }, 30_000);
 
-  it("reads every exhaustive match and finds a late ordered match beyond 10,000 rows", async () => {
+  it("pages beyond 10,000 records and honors ordered limits through live Datastore", async () => {
     const client = datastore();
     const kind = unique("ExhaustiveRows");
     const records = DatastoreStorageFactory.newBuilder()
@@ -291,22 +289,30 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await records.writeAll(values.slice(offset, offset + 500).map(message));
       }
+      await expect(records.queryPlan({})).resolves.toHaveLength(values.length);
+      const first = await records.queryPlan({
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       await expect(
         records.query({
           filters: [{ column: "value", value: "item-10001" }],
           limit: 1,
         }),
       ).resolves.toEqual([message("item-10001")]);
-      await expect(records.queryPlan({ exhaustive: true })).resolves.toHaveLength(10_002);
+      const range = {
+        kind: "comparison",
+        column: "value",
+        operator: "greaterThan",
+        value: "item-10000",
+      } as const;
+      await expect(records.queryPlan({ predicate: range })).resolves.toEqual([
+        message("item-10001"),
+      ]);
       await expect(
         records.queryPlan({
-          exhaustive: true,
-          predicate: {
-            kind: "comparison",
-            column: "value",
-            operator: "greaterThan",
-            value: "item-10000",
-          },
+          predicate: range,
           order: [{ column: "value", direction: "asc" }],
           limit: 1,
         }),
@@ -316,6 +322,43 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       await deleteKind(client, kind);
     }
   }, 120_000);
+
+  it("returns the native Datastore selection for an ordered text range", async () => {
+    const client = datastore();
+    const kind = unique("TextRanges");
+    const storage = DatastoreStorageFactory.newBuilder()
+      .setClient(client)
+      .organizeRecords(StringValueSchema, { kind })
+      .build()
+      .createRecordStorage({ name: kind, multitenant: false }, stringSpec());
+    try {
+      await storage.writeAll(["A", "x😀", "x\uE000"].map(message));
+      for (const limit of [undefined, 1]) {
+        const direct = client
+          .createQuery(kind)
+          .filter(new PropertyFilter("value", "<", "x\uE000"))
+          .order("value", { descending: true });
+        if (limit !== undefined) direct.limit(limit);
+        const [rows] = await client.runQuery(direct);
+        const selected = await storage.queryPlan({
+          predicate: {
+            kind: "comparison",
+            column: "value",
+            operator: "lessThan",
+            value: "x\uE000",
+          },
+          order: [{ column: "value", direction: "desc" }],
+          ...(limit === undefined ? {} : { limit }),
+        });
+        expect(selected.map((item) => item.value)).toEqual(
+          rows.map((row: { value: string }) => row.value),
+        );
+      }
+    } finally {
+      storage.close();
+      await deleteKind(client, kind);
+    }
+  });
 
   it("shares context-neutral families while groups and tenant namespaces isolate", async () => {
     const client = datastore();

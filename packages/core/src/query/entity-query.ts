@@ -68,6 +68,29 @@ import {
 import { EntityFieldClassification } from "./entity-field-classification.js";
 
 /**
+ * Provides named directions for ordering Entity query results.
+ */
+export const Ordering: Readonly<{
+  /**
+   * Orders lower values first.
+   */
+  ascending: OrderBy_Direction.ASCENDING;
+
+  /**
+   * Orders higher values first.
+   */
+  descending: OrderBy_Direction.DESCENDING;
+}> = Object.freeze({
+  ascending: OrderBy_Direction.ASCENDING,
+  descending: OrderBy_Direction.DESCENDING,
+});
+
+/**
+ * A direction accepted by an Entity query builder.
+ */
+export type Ordering = (typeof Ordering)[keyof typeof Ordering];
+
+/**
  * Registered Entity columns available to a query for one state schema.
  *
  * @typeParam Schema Generated state schema that declares the columns.
@@ -293,7 +316,7 @@ export class EntityQueryBuilder<
 
   readonly #predicates: EntityPredicate[] = [];
 
-  readonly #order: { readonly column: EntityColumn; readonly direction: "asc" | "desc" }[] = [];
+  readonly #order: { readonly column: EntityColumn; readonly direction: Ordering }[] = [];
 
   #limit: number | undefined;
 
@@ -355,22 +378,24 @@ export class EntityQueryBuilder<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     EntityQueryWire.requireOwnedColumn(this.#schema, this.#columns, column);
+    if (!Object.values(Ordering).includes(direction))
+      throw new TypeError("Unknown Entity query ordering direction.");
     this.#order.push({ column, direction });
     return this;
   }
 
   /**
-   * Sets a positive result limit that requires ordering.
+   * Sets the positive uint32 limit carried by ResponseFormat. A limit requires ordering.
    *
    * @param value Positive maximum number of returned entities.
    * @returns This builder.
    */
   limit(value: number): this {
-    if (!Number.isSafeInteger(value) || value <= 0) {
-      throw new TypeError("Entity query limit must be a positive integer.");
+    if (!Number.isInteger(value) || value <= 0 || value > 0xffff_ffff) {
+      throw new TypeError("Entity query limit must be a positive integer that fits uint32.");
     }
     this.#limit = value;
     return this;
@@ -410,6 +435,31 @@ export class EntityQueryBuilder<
     if (this.#limit !== undefined && this.#order.length === 0) {
       throw new TypeError("Entity query limit requires ordering.");
     }
+    const predicate = this.#planPredicate();
+    return Object.freeze({
+      ...(predicate === undefined ? {} : { predicate }),
+      ...(this.#order.length === 0
+        ? {}
+        : {
+            order: Object.freeze(
+              this.#order.map(({ column, direction }) =>
+                Object.freeze({
+                  column: column.name,
+                  direction: direction === Ordering.descending ? "desc" : "asc",
+                }),
+              ),
+            ),
+          }),
+      ...(this.#limit === undefined ? {} : { limit: this.#limit }),
+    });
+  }
+
+  /**
+   * Combines explicit IDs and column conditions into a single storage predicate.
+   *
+   * @returns The predicate, or undefined when every state matches.
+   */
+  #planPredicate(): EntityQueryPlanPredicate | undefined {
     const predicates = EntityQueryCompiler.compilePlanGroups(
       this.#predicates,
       this.#schema,
@@ -421,25 +471,8 @@ export class EntityQueryBuilder<
         : [Object.freeze({ kind: "ids" as const, ids: Object.freeze([...this.#ids]) })]),
       ...predicates,
     ];
-    const predicate =
-      all.length === 0
-        ? undefined
-        : all.length === 1
-          ? all[0]
-          : Object.freeze({ kind: "all" as const, predicates: Object.freeze(all) });
-    return Object.freeze({
-      ...(predicate === undefined ? {} : { predicate }),
-      ...(this.#order.length === 0
-        ? {}
-        : {
-            order: Object.freeze(
-              this.#order.map(({ column, direction }) =>
-                Object.freeze({ column: column.name, direction }),
-              ),
-            ),
-          }),
-      ...(this.#limit === undefined ? {} : { limit: this.#limit }),
-    });
+    if (all.length < 2) return all[0];
+    return Object.freeze({ kind: "all", predicates: Object.freeze(all) });
   }
 
   #filters() {
@@ -476,8 +509,7 @@ export class EntityQueryBuilder<
       orderBy: this.#order.map(({ column, direction }) =>
         create(OrderBySchema, {
           column: column.name,
-          direction:
-            direction === "desc" ? OrderBy_Direction.DESCENDING : OrderBy_Direction.ASCENDING,
+          direction,
         }),
       ),
       limit: this.#limit ?? 0,
@@ -618,14 +650,14 @@ export class EntityQueryDraft<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     this.#builder.orderBy(column, direction);
     return this;
   }
 
   /**
-   * Sets a positive result limit that requires ordering.
+   * Sets the positive uint32 limit carried by ResponseFormat. A limit requires ordering.
    *
    * @param value Maximum number of matching states.
    * @returns This draft.

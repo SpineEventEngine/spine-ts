@@ -16,6 +16,7 @@ import { Time } from "@spine-event-engine/core/time";
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
+  Ordering,
   AnyPacker,
   EntityColumn,
   EntityQuery,
@@ -94,6 +95,7 @@ import {
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ProjectOverviewStateQuery,
+  ProjectOverviewStateQueryColumns,
   ProjectPortfolioStateQuery,
 } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
@@ -188,7 +190,7 @@ const selectedProjectionColumns: Pick<typeof projectionColumns, "priority"> = pr
 const sharedQuery = ProjectOverviewStateQuery.create()
   .name()
   .is("ready")
-  .orderBy("priority", "desc")
+  .orderBy(ProjectOverviewStateQueryColumns.priority, Ordering.descending)
   .limit(1)
   .build();
 const aggregateColumns = EntityColumn.register(
@@ -357,7 +359,7 @@ class ProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSch
               EntityQuery.gt(projectionColumns.priority, 0),
             ),
           )
-          .orderBy(projectionColumns.priority, "desc")
+          .orderBy(projectionColumns.priority, Ordering.descending)
           .limit(1)
           .all();
       } else if (command.name === "shared") {
@@ -1849,11 +1851,8 @@ describe("Process Manager querying", () => {
       "Entity queries are available only during repository handler execution.",
     );
 
-    const release = processManagerQueryAccess.bind(
-      lookup,
-      () => Promise.resolve(Object.freeze([])),
-      create(ActorContextSchema),
-    );
+    const execute = vi.fn(() => Promise.resolve(Object.freeze([])));
+    const release = processManagerQueryAccess.bind(lookup, execute, create(ActorContextSchema));
     const query = lookup
       .query()
       .byId("projection-1")
@@ -1875,20 +1874,19 @@ describe("Process Manager querying", () => {
     expectTypeOf<Aggregate<string, typeof ProjectOverviewStateSchema>>().not.toHaveProperty(
       "select",
     );
-    expect(() => query.limit(1_001)).toThrow("Process Manager query limit may be at most 1000.");
+    expect(query.limit(10_001)).toBe(query);
     const manyIds = Array.from({ length: 1_001 }, (_, index) => `item-${String(index)}`);
     await expect(
       lookup
         .query()
         .byId(...manyIds)
         .read(),
-    ).rejects.toThrow("Entity query ID filter may contain at most 1000 IDs.");
+    ).resolves.toEqual([]);
     const detached = ProjectOverviewStateQuery.create()
       .byId(...manyIds)
       .build();
-    await expect(lookup.queryShared(detached).read()).rejects.toThrow(
-      "Entity query ID filter may contain at most 1000 IDs.",
-    );
+    await expect(lookup.queryShared(detached).read()).resolves.toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(2);
 
     release();
     await expect(query.read()).rejects.toThrow(
@@ -1896,7 +1894,7 @@ describe("Process Manager querying", () => {
     );
   });
 
-  it("caps an unlimited read at 1,000 states", async () => {
+  it("returns every state for an unlimited read and honors a larger explicit limit", async () => {
     const lookup = new ProjectLookup(
       {
         id: "process-1",
@@ -1908,7 +1906,7 @@ describe("Process Manager querying", () => {
       identityNameFilter,
     );
     const states = Object.freeze(
-      Array.from({ length: 1_001 }, (_, index) =>
+      Array.from({ length: 10_001 }, (_, index) =>
         create(ProjectOverviewStateSchema, {
           id: `state-${String(index)}`,
           name: "waiting",
@@ -1916,21 +1914,32 @@ describe("Process Manager querying", () => {
         }),
       ),
     );
+    const observedLimits: (number | undefined)[] = [];
     const release = processManagerQueryAccess.bind(
       lookup,
       <Schema extends DescriptorMessageSchema>(
-        _plan: import("@spine-event-engine/core/spi/entity-query-plan").EntityQueryPlan,
+        plan: import("@spine-event-engine/core/spi/entity-query-plan").EntityQueryPlan,
         schema: Schema,
       ): Promise<readonly MessageShape<Schema>[]> => {
         if (schema.typeName !== ProjectOverviewStateSchema.typeName) {
           return Promise.reject(new Error("Expected a Projection query."));
         }
-        return Promise.resolve(states as unknown as readonly MessageShape<Schema>[]);
+        observedLimits.push(plan.limit);
+        return Promise.resolve(
+          states.slice(0, plan.limit) as unknown as readonly MessageShape<Schema>[],
+        );
       },
       create(ActorContextSchema),
     );
 
-    await expect(lookup.query().all()).resolves.toHaveLength(1_000);
+    await expect(lookup.query().all()).resolves.toHaveLength(10_001);
+    await expect(
+      lookup.query().orderBy(projectionColumns.priority).limit(10_001).read(),
+    ).resolves.toHaveLength(10_001);
+    await expect(
+      lookup.query().orderBy(projectionColumns.priority).limit(3).read(),
+    ).resolves.toEqual(states.slice(0, 3));
+    expect(observedLimits).toEqual([undefined, 10_001, 3]);
     release();
   });
 
@@ -2104,7 +2113,7 @@ describe("Process Manager querying", () => {
     }
   });
 
-  it("includes archived state, excludes deleted state, and returns clones", async () => {
+  it("selects active state by default and returns clones", async () => {
     ProjectLookup.reset();
     const application = await buildApplication([
       BoundedContext.singleTenant("ProcessManagerQueries")
@@ -2137,7 +2146,7 @@ describe("Process Manager querying", () => {
 
       await context.commandBus().post(queryCommand("manager", "all", undefined, "second"));
       await queryDeliveryIdle(application);
-      expect(ProjectLookup.results.map((state) => state.name).sort()).toEqual(["archived", "live"]);
+      expect(ProjectLookup.results.map((state) => state.name)).toEqual(["live"]);
       const live = ProjectLookup.results.find((state) => state.id === "live");
       if (live === undefined) throw new Error("Expected live query result.");
       live.name = "changed by handler";

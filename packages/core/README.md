@@ -182,19 +182,44 @@ expand `Any` values without manual registry setup.
 ## Query Projection state
 
 Normal `spine-proto generate` emits a `_query.ts` companion for eligible Aggregate, Projection,
-and Process Manager states. For example, Todo can import its generated `TaskListQuery` and build
-a context-free query:
+and Process Manager states. Todo's task-list projection declares the field a report can order by.
+
+```proto
+// Shows the tasks in a list and how many are still open.
+message TaskList {
+  option (entity).kind = PROJECTION;
+
+  // Identifies this task list.
+  TaskListId id = 1 [
+    (required) = true,
+    (set_once) = true
+  ];
+
+  // The tasks in this list.
+  repeated Task tasks = 2 [(validate) = true];
+
+  // Counts tasks that are not completed.
+  int32 open_task_count = 3 [(column) = true];
+}
+```
+
+The model generator exports the `openTaskCount` column from this declaration.
+The report can name the column and choose its direction in TypeScript.
 
 <!-- docs-snippet-path: examples/todo/src/index.ts -->
 
 ```ts
-import { TaskListQuery } from "../generated/spine/examples/todo/task_list_query.js";
+import { Ordering } from "@spine-event-engine/core";
+import {
+  TaskListQuery,
+  TaskListQueryColumns,
+} from "../generated/spine/examples/todo/task_list_query.js";
 
 // Find nonempty lists, starting with the most open tasks.
 const query = TaskListQuery.create()
   .openTaskCount()
   .isAtLeast(1)
-  .orderBy("openTaskCount", "desc")
+  .orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending)
   .limit(10)
   .build();
 ```
@@ -204,17 +229,20 @@ AND; `either(...)` accepts synchronous condition-only callbacks for OR branches.
 ordering, limits, and `build()` to the outer query. `byId(...)` uses the first state field.
 `limit()` requires `orderBy()` and accepts a positive integer.
 Ordered columns also expose `isGreaterThan`, `isAtLeast`, `isLessThan`, and `isAtMost`.
-Scalar `bytes` columns use unsigned lexicographic ordering; when one value is a prefix of another,
-the shorter value sorts first. The generated range methods accept `Uint8Array`, and built queries
-retain detached byte values.
-Every build captures a detached value;
-the client or Process Manager supplies actor and tenant context when it executes the query.
+Generated range methods for a `bytes` column accept a `Uint8Array`. In-memory storage compares
+unsigned bytes from left to right. When one value is a prefix of another, the shorter value sorts
+first. Durable storage uses the database’s comparison and ordering for the mapped column.
+The builder copies the supplied values. The client or Process Manager supplies the actor and
+tenant context when it executes the query.
 `EntityQuery` remains available for callers using the existing schema-and-columns builder.
 
-`QUERY_SERVICE_MAX_RESULTS` is the current native QueryService capacity for returned and evaluated records for
-one request. It does not limit an entire collection or promise that every storage provider can
-execute every query of that size. Use generated column comparisons, ordering, and repeated bounded
-queries when an application needs to traverse a larger collection.
+Omit `limit()` to request every matching state. For a report on the newest 10,000
+states, order by creation time descending and apply `limit(10_000)`.
+A client receives the selected states in one response. For example, 10,000
+states of 1 KiB each exceed the server’s default 4 MiB response limit.
+The response must fit both the transport settings and available memory.
+An in-process handler materializes the same rows in memory without sending that
+collection over the network.
 
 ## 🚫 Throw a generated domain rejection
 

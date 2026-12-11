@@ -18,7 +18,7 @@ import { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-rec
 import { eventStoreRecordSpec, EventStoreGroups } from "../event/event-store.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { RecordStorage } from "../record/record-storage.js";
-import type { StorageGroup } from "../record/storage-group.js";
+import { StorageGroup } from "../record/storage-group.js";
 import type { StorageContext } from "../storage/storage.js";
 import { StorageFactory } from "../storage/storage-factory.js";
 import {
@@ -182,7 +182,7 @@ export class InMemoryStorageFactory extends StorageFactory implements TenantCata
       this.declareRecord(
         input.context,
         AgentHistoryRecords.spec((value) => value),
-        AgentHistoryRecords.group,
+        new StorageGroup(`agent_hist_${input.stateSchema.typeName}`),
       );
       this.declareRecord(
         input.context,

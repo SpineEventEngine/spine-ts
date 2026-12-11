@@ -15,7 +15,8 @@ For database requirements, query limits, lifecycle, and error details, see
 [REFERENCE documentation for agents](REFERENCE.md).
 
 For an application using Agents, this provider retains Entity state, complete
-attributes, and recorded interactions across restarts. Saved pending calls do
+attributes, and recorded interactions across restarts. Each registered Agent
+state type has its own history table within the selected tenant database. Saved pending calls do
 not restart model execution; an original pending Inbox input may redeliver and
 create a new call. Use InnoDB for Agent repositories;
 see the [coding-agent reference](REFERENCE.md) for database requirements.
@@ -161,7 +162,7 @@ the group name with dots replaced by underscores, followed by the record type's
 short name. Tables include native declared columns, but the adapter never adds
 user-column indexes automatically.
 
-The table contains exactly `ID`, the serialized `bytes`, the framework columns
+An ordinary record-family table contains exactly `ID`, the serialized `bytes`, the framework columns
 for that record family, and fields explicitly marked `(column)` in the Proto
 model. It does not get a separate SQL column for every Proto field. `ID` is the
 primary key. A Bounded Context name is useful in diagnostics, but it is never
@@ -195,12 +196,12 @@ The default current-state table is conceptually:
 ```sql
 CREATE TABLE spine_examples_messageboard_MessageView (
   ID VARCHAR(512) NOT NULL,
-  bytes BLOB NOT NULL,
+  bytes LONGBLOB NOT NULL,
   archived BOOLEAN NOT NULL DEFAULT false,
   deleted BOOLEAN NOT NULL DEFAULT false,
   version INT NOT NULL DEFAULT 0,
-  board TEXT NULL,
-  author TEXT NULL,
+  board LONGTEXT NULL,
+  author LONGTEXT NULL,
   PRIMARY KEY (ID)
 );
 ```
@@ -227,10 +228,13 @@ MySQL compares the materialized column, then Spine decodes each matching
 authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 
-An unrestricted `BLOB` byte column can have a MySQL sort-prefix limit. For a bounded normalized
-query ordered by that column, Spine fetches through its existing record-evaluation budget and applies
-full byte ordering after decoding. An oversized set of matching records returns the normal budget error;
-fixed-width `VARBINARY` ordering keeps its usual limited SQL query.
+Record tables and Agent history tables store the complete serialized Proto in
+`LONGBLOB`. A message containing 1 MiB of text has room for its envelope.
+Size `max_allowed_packet` for the largest statement or result row.
+
+MySQL executes ordering and limits on materialized columns. For an ordered
+`limit(1)` query, the adapter returns the row MySQL selects under its column
+comparison and sort settings.
 
 ## 🧪 Verify with a disposable database
 

@@ -160,10 +160,11 @@ the complete generated-contract and source-provenance rules.
 Spine TS ships durable providers for [MySQL](../packages/storage-mysql/README.md)
 and [PostgreSQL](../packages/storage-postgres/README.md). PostgreSQL tenants
 require one physical database per tenant; schemas do not provide that boundary.
-Text sorting follows the database-native collation and can differ from
-JavaScript ordering. Normalized queries have a 1,000-bind budget and a 10,000
-row default with one lookahead row; `RecordQuery` offsets remain a distinct
-provider-side pagination feature.
+A direct SQL record query sorts text using the database collation.
+For an ordered Entity query, `limit(1)` asks storage for one matching row before
+read policies apply. If the declared order columns tie, add another order column
+when a specific row must come first. Storage callers can request a result limit
+on a normalized plan or use `RecordQuery` offsets for pagination.
 
 ## 4. Implement behavior
 
@@ -486,21 +487,23 @@ generated application catalog supplies schemas for compact Proto JSON `Any` valu
 | Datastore tenancy | Select a native namespace per tenant.                                                      |
 | Physical layout   | Configure provider record families; a Bounded Context name is diagnostic, not a partition. |
 
-Normalized provider plans are capability-gated execution contracts. MySQL
-pushes every admitted filter, order, and finite bound into parameterized SQL in
-the selected tenant database and resolved storage-group table; it does not read
-a storage group for Node filtering. The default accepted query budget is
-10,000 records; an explicit query budget must be a positive safe integer no
-greater than 10,000. MySQL may fetch one additional overflow-lookahead row
-(10,001 raw rows) to reject an oversized result. Datastore accepts at most
-1,000 records and may read one additional lookahead row (1,001 raw rows).
+An Entity query requests every match when you omit the result limit. For
+example, a native Datastore read with 1,500 matches follows provider cursors and
+returns all 1,500. A positive limit returns at most the number of rows requested
+by the caller. Rows with equal values in every order column have no guaranteed
+relative order.
+
+Direct storage callers can also set a result limit on a normalized plan. With
+no limit, that plan requests every match. The native Datastore query path uses
+provider cursors internally. Its native query path ignores the
+`maxClientSideScan` setting passed to a custom handle factory.
 Normalized plans do not support offset (`RecordQuery.offset` remains a separate
 API). Datastore supports only its provider-legal overlap; see the storage
 provider references before selecting indexes or query shapes.
 
-Queries can push supported filters, sort order, IDs, limits, and continuations
-to the provider. Keep a bounded query and use the provider's documented
-continuation behavior rather than treating a query as an unbounded scan.
+Queries can push supported filters, sort order, IDs, and caller-selected limits
+to the provider. Providers may use continuation cursors internally for a full
+read. Choose a result limit when the application needs only a prefix.
 
 Continue with the [storage reference](../packages/storage/REFERENCE.md) for
 storage, query, mapping, and tenancy contracts.
@@ -550,8 +553,8 @@ transactions cover the short reads and writes, not the asynchronous handler wait
 
 Process Managers and Agents provide protected `select()` read APIs. They read
 eventually consistent Entity state, so an Aggregate must never use that data
-for an invariant. Order a bounded query before applying `limit()`; Process
-Manager reads have a maximum of 1,000 results.
+for an invariant. A report can read all matching states in one query. To read only
+an ordered prefix, order the query by a report column and apply a caller-chosen limit.
 
 In the Orders example, Catalog keeps the `Sku` Aggregate internal by declaring
 `option (internal_type) = true;` on its state message. Ordering's Process

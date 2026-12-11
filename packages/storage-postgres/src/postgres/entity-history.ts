@@ -27,6 +27,7 @@ import type {
 import {
   disabledEventHistoryPort,
   disabledStateHistoryPort,
+  EntityCurrentPlans,
   eventHistorySpec,
   stateHistorySpec,
 } from "@spine-event-engine/storage/provider";
@@ -934,7 +935,7 @@ class PostgresCurrentStorage<I, S extends Message> implements EntityRecordStorag
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
     return this.onAdmit(async () => {
-      const entries = await this.records.queryPlanEntries(plan);
+      const entries = await this.records.queryPlanEntries(EntityCurrentPlans.visible(plan));
       return entries.map((entry) => ({
         id: entry.id,
         record: entry.record,

@@ -12,9 +12,9 @@
  * the License.
  */
 
-import { clone, create, type Message } from "@bufbuild/protobuf";
+import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
-import { TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
 import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
@@ -704,6 +704,11 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) =>
+        Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
+          "base64",
+        ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -875,6 +880,11 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) =>
+        Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
+          "base64",
+        ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
@@ -983,6 +993,11 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
+      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      idText: (id: SupportReplyAgentId) =>
+        Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
+          "base64",
+        ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
           stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),

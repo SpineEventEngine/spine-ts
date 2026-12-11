@@ -91,9 +91,10 @@ through a conflict response. The interface preserves an unsaved draft when
 an edit fails or conflicts with a newer saved version.
 
 The map reads the complete private collection newest first by each place's
-immutable creation time, then merges those pages with live updates. A reconnect
-starts another complete scan; a
-single response page does not replace the whole collection.
+immutable creation time, then merges that response with live updates. A reconnect
+provides one complete authoritative response, which replaces the collection
+after newer live revisions and terminal removals are reconciled. A place visible
+when the reconnect read started, but omitted from its response, is treated as removed.
 
 The [event-storming diagram](docs/event-storming.svg) shows these interactions
 and separates authentication from the Fieldnotes domain:

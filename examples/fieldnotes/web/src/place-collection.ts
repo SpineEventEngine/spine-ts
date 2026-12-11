@@ -12,22 +12,16 @@
  * the License.
  */
 
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
-import { clone } from "@bufbuild/protobuf";
-import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { PlaceView } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
 
 /**
- * Reads one canonical author-scoped active page from the private gateway.
+ * Reads all canonical author-scoped active places from the private gateway.
  *
- * @param cursor Exclusive creation-time cursor for continuation.
  * @param signal Abort signal for this scan.
- * @returns One bounded page of projected Place views.
+ * @returns Projected Place views.
  */
-export type PlacePageReader = (
-  cursor: Timestamp | undefined,
-  signal: AbortSignal,
-) => Promise<readonly PlaceView[]>;
+export type PlaceReader = (signal: AbortSignal) => Promise<readonly PlaceView[]>;
 
 /**
  * One pending command's required projected revision or terminal removal.
@@ -82,15 +76,15 @@ export class FieldnotesPlaceCollection {
   #closed = false;
 
   /**
-   * Binds one verified principal to canonical pages and visible changes.
+   * Binds one verified principal to the canonical read and visible changes.
    *
    * @param author Verified application principal identifier.
-   * @param read Reads one active page using the native query contract.
+   * @param read Reads all active places using the native query contract.
    * @param onChange Reports a collection change without exposing provider data.
    */
   constructor(
     private readonly author: string,
-    private readonly read: PlacePageReader,
+    private readonly read: PlaceReader,
     private readonly onChange: () => void,
   ) {}
 
@@ -106,9 +100,9 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
-   * Reads all creation-time pages before replacing the previous collection.
+   * Reads all active places before replacing the previous collection.
    *
-   * @returns Completion after the final empty page and live overlay merge.
+   * @returns Completion after the full response and live overlay merge.
    */
   scan(): Promise<void> {
     if (this.#closed) return Promise.reject(new Error("Place collection closed."));
@@ -131,29 +125,83 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
+   * Captures previously observed IDs and confirmed deletion waits before reconnect reads.
+   *
+   * @returns IDs eligible for terminal reconciliation against the reconnect response.
+   */
+  recoveryBaseline(): ReadonlySet<string> {
+    return new Set([...this.#active.keys(), ...this.#overlay.keys(), ...this.pendingRemovals()]);
+  }
+
+  /**
+   * Replaces the collection from one complete author-scoped reconnect response.
+   *
+   * @param views Authoritative recovered Place views.
+   * @param baseline IDs observed when the reconnect query started.
+   */
+  recover(views: readonly PlaceView[], baseline: ReadonlySet<string>): void {
+    if (this.#closed) return;
+    const snapshot = new Map<string, PlaceView>();
+    for (const view of views) {
+      const id = this.valid(view);
+      if (view.removed) throw new Error("Place recovery contains a removed state.");
+      if (snapshot.has(id)) throw new Error("Place recovery repeats a typed ID.");
+      snapshot.set(id, view);
+    }
+    this.#generation++;
+    this.#abort?.abort();
+    this.#latestScan = Promise.resolve();
+    this.#scanning = false;
+    for (const id of baseline) if (!snapshot.has(id)) this.#terminal.add(id);
+    for (const [id, view] of this.#active) if (!baseline.has(id)) this.put(snapshot, id, view);
+    this.publish(snapshot);
+  }
+
+  /**
    * Replaces only one current complete scan, retaining higher live revisions.
    *
    * @param current Scan generation.
-   * @param abort Cancellation of superseded pages.
+   * @param abort Cancellation of a superseded read.
    * @returns Completion after a full authoritative replacement.
    */
   private async readAndPublish(current: number, abort: AbortController): Promise<void> {
+    const pending = this.pendingRemovals();
     try {
-      const snapshot = await this.pages(abort.signal);
+      const snapshot = await this.snapshot(abort.signal);
       if (current !== this.#generation) return;
-      for (const [id] of snapshot) {
-        const prior = this.#active.get(id);
-        if (prior !== undefined) this.put(snapshot, id, prior);
-      }
-      for (const [id, view] of this.#overlay) this.put(snapshot, id, view);
-      for (const id of this.#terminal) snapshot.delete(id);
-      this.#active.clear();
-      for (const [id, view] of snapshot) this.#active.set(id, view);
-      this.onChange();
-      this.notify();
+      for (const id of pending) if (!snapshot.has(id)) this.#terminal.add(id);
+      this.publish(snapshot);
     } finally {
       if (current === this.#generation) this.#scanning = false;
     }
+  }
+
+  /**
+   * Returns the IDs of Places whose deletion Command has already been confirmed.
+   *
+   * @returns IDs eligible for reconciliation when a complete read starts.
+   */
+  private pendingRemovals(): string[] {
+    return [...this.#waiters].filter((waiter) => waiter.removed).map((waiter) => waiter.id);
+  }
+
+  /**
+   * Publishes the complete collection after merging live revisions and removals.
+   *
+   * @param snapshot Validated active states from the response.
+   */
+  private publish(snapshot: Map<string, PlaceView>): void {
+    for (const [id] of snapshot) {
+      const prior = this.#active.get(id);
+      if (prior !== undefined) this.put(snapshot, id, prior);
+    }
+    for (const [id, view] of this.#overlay) this.put(snapshot, id, view);
+    for (const id of this.#terminal) snapshot.delete(id);
+    this.#overlay = new Map();
+    this.#active.clear();
+    for (const [id, view] of snapshot) this.#active.set(id, view);
+    this.onChange();
+    this.notify();
   }
 
   /**
@@ -225,7 +273,7 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
-   * Cancels pending pages and clears all private state on principal departure.
+   * Cancels pending reads and clears all private state on principal departure.
    */
   close(): void {
     this.#closed = true;
@@ -273,34 +321,27 @@ export class FieldnotesPlaceCollection {
   }
 
   /**
-   * Reads until the final empty page, validating descending creation time.
+   * Reads one complete response, validating descending creation time.
    *
    * @param signal Current scan cancellation.
    * @returns Complete active snapshot.
    */
-  private async pages(signal: AbortSignal): Promise<Map<string, PlaceView>> {
+  private async snapshot(signal: AbortSignal): Promise<Map<string, PlaceView>> {
     const snapshot = new Map<string, PlaceView>();
-    let cursor: Timestamp | undefined;
-    for (;;) {
-      const page = await this.read(cursor, signal);
-      signal.throwIfAborted();
-      if (page.length > QUERY_SERVICE_MAX_RESULTS) throw new Error("Place page exceeds capacity.");
-      if (page.length === 0) return snapshot;
-      let previous = cursor;
-      for (const view of page) {
-        const id = this.valid(view);
-        if (view.removed) throw new Error("Active Place page contains a removed state.");
-        const whenCreated = this.creationTime(view);
-        if (cursor !== undefined && this.compareCreated(whenCreated, cursor) >= 0)
-          throw new Error("Place page creation time did not pass the cursor.");
-        if (previous !== undefined && this.compareCreated(whenCreated, previous) > 0)
-          throw new Error("Place page is not newest first.");
-        if (snapshot.has(id)) throw new Error("Place page repeats a typed ID.");
-        previous = whenCreated;
-        this.put(snapshot, id, view);
-      }
-      cursor = previous === undefined ? undefined : clone(TimestampSchema, previous);
+    const views = await this.read(signal);
+    signal.throwIfAborted();
+    let previous: Timestamp | undefined;
+    for (const view of views) {
+      const id = this.valid(view);
+      if (view.removed) throw new Error("Active Place read contains a removed state.");
+      const whenCreated = this.creationTime(view);
+      if (previous !== undefined && this.compareCreated(whenCreated, previous) > 0)
+        throw new Error("Place read is not newest first.");
+      if (snapshot.has(id)) throw new Error("Place read repeats a typed ID.");
+      previous = whenCreated;
+      this.put(snapshot, id, view);
     }
+    return snapshot;
   }
 
   /**

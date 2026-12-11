@@ -18,15 +18,19 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/core";
 import { PlaceViewSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
+import { PlaceDeletedSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/events_pb.js";
 import {
   PlaceIdSchema,
   CoordinatesSchema,
 } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
-import { UserIdSchema } from "@spine-event-engine/proto";
+import { EventSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   EntityStateUpdateSchema,
   EntityUpdatesSchema,
+  EventUpdatesSchema,
   SubscriptionUpdateSchema,
+  type Query,
+  type Topic,
 } from "@spine-event-engine/proto/client";
 import { expect, it, vi } from "vitest";
 import { FieldnotesNativePlaces } from "../src/native-places";
@@ -35,6 +39,7 @@ const client = vi.hoisted(() => ({
   forConnect: vi.fn(),
   createSubscription: vi.fn(),
   send: vi.fn(),
+  postAndSubscribe: vi.fn(),
   close: vi.fn(),
   metadata: null as null | { credentials: string; onRequestMetadata: () => HeadersInit },
 }));
@@ -46,11 +51,16 @@ function connect(subscription: object): void {
   client.forConnect.mockReset();
   client.createSubscription.mockReset();
   client.send.mockReset();
+  client.postAndSubscribe.mockReset();
   client.close.mockReset();
   client.createSubscription.mockResolvedValue(subscription);
   client.close.mockResolvedValue(undefined);
   client.forConnect.mockReturnValue({
-    onBehalfOf: () => ({ createSubscription: client.createSubscription, send: client.send }),
+    onBehalfOf: () => ({
+      createSubscription: client.createSubscription,
+      send: client.send,
+      postAndSubscribe: client.postAndSubscribe,
+    }),
     close: client.close,
   });
 }
@@ -137,9 +147,9 @@ it("scans the verified author's active places and removes ID-only stream departu
     cancel,
   };
   client.createSubscription.mockResolvedValue(subscription);
-  client.send
-    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }] })
-    .mockResolvedValueOnce({ message: [] });
+  client.send.mockResolvedValueOnce({
+    message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }],
+  });
   client.close.mockResolvedValue(undefined);
   client.forConnect.mockImplementation(
     (_url: string, options: { credentials: string; onRequestMetadata: () => HeadersInit }) => {
@@ -162,8 +172,16 @@ it("scans the verified author's active places and removes ID-only stream departu
   await native.start();
   expect(native.places().map((place) => place.name)).toEqual(["Lisbon"]);
   expect(client.createSubscription).toHaveBeenCalledOnce();
+  const [topic, options] = client.createSubscription.mock.calls[0] as [
+    Topic,
+    { queryOnReconnect(): { build(): Query } },
+  ];
+  const recovery = options.queryOnReconnect().build();
+  expect(recovery.target).toEqual(topic.target[0]);
+  expect(recovery.format?.limit).toBe(0);
+  expect(recovery.format?.orderBy).toHaveLength(1);
   expect(subscription.activate).toHaveBeenCalledOnce();
-  expect(client.send).toHaveBeenCalledTimes(2);
+  expect(client.send).toHaveBeenCalledOnce();
   const connectOptions = client.metadata;
   if (connectOptions === null) throw new Error("Client metadata options are missing.");
   expect(connectOptions.credentials).toBe("same-origin");
@@ -235,9 +253,7 @@ it("rescans after a gap notice and reports a failed private stream", async () =>
   client.createSubscription.mockResolvedValue(subscription);
   client.send
     .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, initial) }] })
-    .mockResolvedValueOnce({ message: [] })
-    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] })
-    .mockResolvedValueOnce({ message: [] });
+    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] });
   client.close.mockResolvedValue(undefined);
   client.forConnect.mockReturnValue({
     onBehalfOf: () => ({ createSubscription: client.createSubscription, send: client.send }),
@@ -250,7 +266,7 @@ it("rescans after a gap notice and reports a failed private stream", async () =>
   await vi.waitFor(() => {
     expect(native.places()[0]?.name).toBe("After gap");
   });
-  expect(client.send).toHaveBeenCalledTimes(4);
+  expect(client.send).toHaveBeenCalledTimes(2);
   fail();
   await vi.waitFor(() => {
     expect(errors).toHaveBeenCalledOnce();
@@ -427,16 +443,25 @@ it("reports a failed gap rescan while the subscription remains active", async ()
   await native.close();
 });
 
-it("rescans after a stream resynchronization and ignores unrelated update kinds", async () => {
+it("applies the complete author-only recovery response without another read", async () => {
   let resume!: () => void;
   const ready = new Promise<void>((resolve) => {
     resume = resolve;
+  });
+  const recovered = create(PlaceViewSchema, {
+    id: create(PlaceIdSchema, { value: "recovered" }),
+    author: create(UserIdSchema, { value: "author" }),
+    whenCreated: create(TimestampSchema, { seconds: 2n }),
+    revision: 1,
   });
   connect({
     updates: {
       async *[Symbol.asyncIterator]() {
         await ready;
-        yield { kind: "resynchronization" };
+        yield {
+          kind: "resynchronization",
+          response: { message: [{ state: AnyPacker.pack(PlaceViewSchema, recovered) }] },
+        };
         yield { kind: "update", update: create(SubscriptionUpdateSchema) };
         yield {
           kind: "update",
@@ -469,11 +494,196 @@ it("rescans after a stream resynchronization and ignores unrelated update kinds"
   const errors = vi.fn();
   const native = new FieldnotesNativePlaces("author", vi.fn(), errors);
   await native.start();
+  const [, options] = client.createSubscription.mock.calls[0] as [
+    Topic,
+    { queryOnReconnect(): unknown },
+  ];
+  options.queryOnReconnect();
   resume();
   await vi.waitFor(() => {
-    expect(client.send).toHaveBeenCalledTimes(2);
+    expect(native.places().map((place) => place.id?.value)).toEqual(["recovered"]);
   });
+  expect(client.send).toHaveBeenCalledOnce();
   expect(errors).not.toHaveBeenCalled();
+  await native.close();
+});
+
+it("finishes a confirmed deletion after a gap scan on the same connection", async () => {
+  const id = create(PlaceIdSchema, { value: "deleted" });
+  const state = create(PlaceViewSchema, {
+    id,
+    author: create(UserIdSchema, { value: "author" }),
+    whenCreated: create(TimestampSchema, { seconds: 1n }),
+    revision: 1,
+  });
+  const gap = Promise.withResolvers<undefined>();
+  const stale = Promise.withResolvers<undefined>();
+  connect({
+    updates: {
+      async *[Symbol.asyncIterator]() {
+        await stale.promise;
+        yield {
+          kind: "update",
+          update: create(SubscriptionUpdateSchema, {
+            update: {
+              case: "entityUpdates",
+              value: create(EntityUpdatesSchema, {
+                update: [
+                  create(EntityStateUpdateSchema, {
+                    id: AnyPacker.pack(PlaceIdSchema, id),
+                    kind: { case: "state", value: AnyPacker.pack(PlaceViewSchema, state) },
+                  }),
+                ],
+              }),
+            },
+          }),
+        };
+        await new Promise(() => undefined);
+      },
+    },
+    lifecycle: {
+      async *[Symbol.asyncIterator]() {
+        await gap.promise;
+        yield { state: "gapPossible" };
+        await new Promise(() => undefined);
+      },
+    },
+    activate: () => Promise.resolve(),
+    cancel: () => Promise.resolve(),
+  });
+  client.send
+    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }] })
+    .mockResolvedValueOnce({ message: [] });
+  const cancelOutcome = vi.fn(() => Promise.resolve());
+  client.postAndSubscribe.mockResolvedValue({
+    kind: "accepted",
+    acknowledgement: { kind: "ok" },
+    subscription: {
+      updates: {
+        async *[Symbol.asyncIterator]() {
+          await Promise.resolve();
+          yield {
+            kind: "update",
+            update: create(SubscriptionUpdateSchema, {
+              update: {
+                case: "eventUpdates",
+                value: create(EventUpdatesSchema, {
+                  event: [
+                    create(EventSchema, {
+                      message: AnyPacker.pack(
+                        PlaceDeletedSchema,
+                        create(PlaceDeletedSchema, {
+                          id: state.id,
+                          author: state.author,
+                          revision: 2,
+                        }),
+                      ),
+                    }),
+                  ],
+                }),
+              },
+            }),
+          };
+        },
+      },
+      cancel: cancelOutcome,
+    },
+  });
+  const native = new FieldnotesNativePlaces("author", vi.fn(), vi.fn());
+  await native.start();
+  const deleting = native.commands().delete("deleted", 1);
+  await vi.waitFor(() => {
+    expect(cancelOutcome).toHaveBeenCalledOnce();
+  });
+  gap.resolve(undefined);
+  await vi.waitFor(() => {
+    expect(native.places()).toEqual([]);
+  });
+  await expect(deleting).resolves.toEqual({ kind: "committed", id: "deleted", revision: 2 });
+  stale.resolve(undefined);
+  await Promise.resolve();
+  expect(native.places()).toEqual([]);
+  expect(client.send).toHaveBeenCalledTimes(2);
+  await native.close();
+});
+
+it("accepts a resumed create first seen after the reconnect read started", async () => {
+  const id = create(PlaceIdSchema, { value: "newer" });
+  const state = create(PlaceViewSchema, {
+    id,
+    author: create(UserIdSchema, { value: "author" }),
+    whenCreated: create(TimestampSchema, { seconds: 2n }),
+    revision: 1,
+  });
+  const gap = Promise.withResolvers<undefined>();
+  const recovery = Promise.withResolvers<undefined>();
+  const applied = Promise.withResolvers<undefined>();
+  const resumed = Promise.withResolvers<undefined>();
+  connect({
+    updates: {
+      async *[Symbol.asyncIterator]() {
+        await recovery.promise;
+        yield { kind: "resynchronization", response: { message: [] } };
+        applied.resolve(undefined);
+        await resumed.promise;
+        yield {
+          kind: "update",
+          update: create(SubscriptionUpdateSchema, {
+            update: {
+              case: "entityUpdates",
+              value: create(EntityUpdatesSchema, {
+                update: [
+                  create(EntityStateUpdateSchema, {
+                    id: AnyPacker.pack(PlaceIdSchema, id),
+                    kind: {
+                      case: "state",
+                      value: AnyPacker.pack(
+                        PlaceViewSchema,
+                        create(PlaceViewSchema, { ...state, revision: 2 }),
+                      ),
+                    },
+                  }),
+                ],
+              }),
+            },
+          }),
+        };
+        await new Promise(() => undefined);
+      },
+    },
+    lifecycle: {
+      async *[Symbol.asyncIterator]() {
+        await gap.promise;
+        yield { state: "gapPossible" };
+        await new Promise(() => undefined);
+      },
+    },
+    activate: () => Promise.resolve(),
+    cancel: () => Promise.resolve(),
+  });
+  client.send
+    .mockResolvedValueOnce({ message: [] })
+    .mockResolvedValueOnce({ message: [{ state: AnyPacker.pack(PlaceViewSchema, state) }] });
+  const native = new FieldnotesNativePlaces("author", vi.fn(), vi.fn());
+  await native.start();
+  const [, options] = client.createSubscription.mock.calls[0] as [
+    Topic,
+    { queryOnReconnect(): unknown },
+  ];
+  options.queryOnReconnect();
+  gap.resolve(undefined);
+  await vi.waitFor(() => {
+    expect(native.places().map((place) => place.id?.value)).toEqual(["newer"]);
+  });
+  recovery.resolve(undefined);
+  await applied.promise;
+  expect(native.places().map((place) => place.revision)).toEqual([1]);
+  resumed.resolve(undefined);
+
+  await vi.waitFor(() => {
+    expect(native.places().map((place) => place.revision)).toEqual([2]);
+  });
+  expect(client.send).toHaveBeenCalledTimes(2);
   await native.close();
 });
 

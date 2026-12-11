@@ -69,13 +69,13 @@ bearer in memory only and uses `credentials: "omit"`. The optional
 fresh metadata only; it must not pretend that informational actor/tenant facts
 are credentials.
 
-| Setting                       |                      Default | Failure or invariant                                                                                          |
-| ----------------------------- | ---------------------------: | ------------------------------------------------------------------------------------------------------------- |
-| `BrowserSession.maxRequestMs` |                    10,000 ms | Positive safe integer, at most 60,000 ms; expiry aborts Fetch/refresh work started by the session.            |
-| Update queue                  | 64 updates / 1,048,576 bytes | Overflow is terminal; updates are never silently dropped.                                                     |
-| Lifecycle queue               |                   32 notices | Overflow is terminal.                                                                                         |
-| Reconnect                     |        5 retries / 30,000 ms | Retry starts after the initial attempt; default delay is 250 ms exponential, ±20% jitter, capped at 5,000 ms. |
-| Remote Cancel                 |   1,000 ms per accepted wire | `cancel()` is idempotent and terminal. A reconnect can create more than one accepted wire to clean.           |
+| Setting                       |                    Default | Failure or invariant                                                                                                               |
+| ----------------------------- | -------------------------: | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `BrowserSession.maxRequestMs` |                  10,000 ms | Positive safe integer, at most 60,000 ms; expiry aborts Fetch/refresh work started by the session.                                 |
+| Update queue                  |     No count or byte limit | Exceeding an explicit `updateBufferCapacity` or `updateBufferByteCapacity` terminates the subscription with `ClientProtocolError`. |
+| Lifecycle queue               |                 32 notices | Overflow is terminal.                                                                                                              |
+| Reconnect                     |      5 retries / 30,000 ms | Retry starts after the initial attempt; default delay is 250 ms exponential, ±20% jitter, capped at 5,000 ms.                      |
+| Remote Cancel                 | 1,000 ms per accepted wire | `cancel()` is idempotent and terminal. A reconnect can create more than one accepted wire to clean.                                |
 
 Use `post` for Command acceptance and `postAndSubscribe` to observe its selected
 Event and rejection outcomes. Use `send` for queries. `createSubscription`

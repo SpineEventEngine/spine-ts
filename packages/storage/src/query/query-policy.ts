@@ -113,19 +113,6 @@ export interface NormalizedQueryPlan<Id> {
    * Limits matching rows after ordering.
    */
   readonly limit?: number;
-
-  /**
-   * Maximum provider rows materialized before semantic evaluation. Values must
-   * be positive safe integers; the default and inclusive maximum are 10,000.
-   */
-  readonly candidateLimit?: number;
-
-  /**
-   * Evaluates the complete result without a candidate cap. Providers may push
-   * down predicates, ordering, and limits when they preserve evaluator semantics.
-   * Reserved for repository reads; bounded service queries omit this flag.
-   */
-  readonly exhaustive?: true;
 }
 
 /**
@@ -160,18 +147,21 @@ const knownComparisons = new Set<NormalizedComparisonOperator>([
   "lessOrEqual",
 ]);
 const knownFeatures = new Set<StorageQueryFeature>(["either", "nested", "order", "limit"]);
-const knownPlanProperties = new Set([
-  "predicate",
-  "order",
-  "limit",
-  "candidateLimit",
-  "exhaustive",
-]);
+const knownPlanProperties = new Set(["predicate", "order", "limit"]);
 
 /**
  * Shared fail-fast validation for normalized plans before provider execution.
  */
 export const StorageQueryPolicy: Readonly<{
+  /**
+   * Flattens adjacent conjunctions while preserving disjunction boundaries.
+   *
+   * @typeParam Id The storage slot identifier type used by the predicate.
+   * @param predicate Predicate to normalize.
+   * @returns Equivalent predicate with no directly nested conjunctions.
+   */
+  flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id>;
+
   /**
    * Rejects malformed plans and requirements unsupported by the provider.
    *
@@ -181,6 +171,25 @@ export const StorageQueryPolicy: Readonly<{
    */
   validate<Id>(plan: NormalizedQueryPlan<Id>, capabilities: StorageQueryCapabilities): void;
 }> = Object.freeze({
+  /**
+   * Flattens adjacent conjunctions while preserving disjunction boundaries.
+   *
+   * @typeParam Id The storage slot identifier type used by the predicate.
+   * @param predicate Predicate to normalize.
+   * @returns Equivalent predicate with no directly nested conjunctions.
+   */
+  flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id> {
+    if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
+    const children = predicate.predicates.map((child) => this.flattenConjunctions(child));
+    return {
+      kind: predicate.kind,
+      predicates:
+        predicate.kind === "all"
+          ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
+          : children,
+    };
+  },
+
   /**
    * Rejects malformed plans and requirements unsupported by the provider.
    *
@@ -207,11 +216,6 @@ export const StorageQueryPolicy: Readonly<{
     }
     QueryPlanValidator.validateOrder(normalizedPlan.order, requirements);
     QueryPlanValidator.validateLimit(normalizedPlan.limit, normalizedPlan.order, requirements);
-    QueryPlanValidator.validateCandidateLimit(normalizedPlan.candidateLimit);
-    if (normalizedPlan.exhaustive !== undefined && normalizedPlan.exhaustive !== true)
-      throw new TypeError("query exhaustive policy must be true when supplied.");
-    if (normalizedPlan.exhaustive && normalizedPlan.candidateLimit !== undefined)
-      throw new TypeError("exhaustive queries cannot set a candidate limit.");
     QueryCapabilities.admit(requirements, comparisons, features);
   },
 });
@@ -244,19 +248,6 @@ const QueryPlanValidator = {
         throw new TypeError("query plan property must be recognized.");
       }
     }
-  },
-
-  /**
-   * Validates the maximum materialized candidate count.
-   *
-   * @param value The requested candidate bound, when supplied.
-   */
-  validateCandidateLimit(value: unknown): void {
-    if (value === undefined) return;
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-      throw new TypeError("query candidate limit must be a positive safe integer.");
-    }
-    if (value > 10_000) throw new TypeError("query candidate limit must not exceed 10,000.");
   },
 
   /**

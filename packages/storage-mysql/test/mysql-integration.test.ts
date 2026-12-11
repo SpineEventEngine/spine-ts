@@ -52,7 +52,6 @@ import { eventStoreRecordSpec, EventStoreGroups } from "@spine-event-engine/stor
 import {
   ColumnTypes,
   EventStore,
-  QueryCandidateLimitError,
   StorageGroup,
   type StorageContext,
 } from "@spine-event-engine/storage";
@@ -262,42 +261,6 @@ live("MySQL-family record layout", () => {
     } finally {
       records.close();
       await pool.end();
-    }
-  });
-
-  it("evaluates complete long BLOB keys or rejects the existing candidate budget", async () => {
-    const context = {
-      name: `mysql_blob_order_${randomUUID().replaceAll("-", "")}`,
-      multitenant: false,
-    } as const;
-    const group = new StorageGroup(context.name);
-    const raw = (record: StringValue) => {
-      const bytes = new Uint8Array(4_097).fill(0x70);
-      bytes[4_096] = record.value.endsWith("high") ? 3 : record.value.endsWith("middle") ? 2 : 1;
-      return bytes;
-    };
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [new RecordColumn("raw", ColumnTypes.scalar<Uint8Array>(ScalarType.BYTES), raw)],
-    });
-    const records = factory.createRecordStorage(context, spec, group);
-    const plan = {
-      order: [{ column: "raw", direction: "asc" }] as const,
-      limit: 1,
-      candidateLimit: 2,
-    };
-    try {
-      await records.writeAll([
-        create(StringValueSchema, { value: "a-high" }),
-        create(StringValueSchema, { value: "z-low" }),
-      ]);
-      expect((await records.queryPlan(plan)).map((record) => record.value)).toEqual(["z-low"]);
-      await records.write(create(StringValueSchema, { value: "m-middle" }));
-      await expect(records.queryPlan(plan)).rejects.toBeInstanceOf(QueryCandidateLimitError);
-    } finally {
-      records.close();
     }
   });
 
@@ -678,7 +641,7 @@ live("MySQL-family record layout", () => {
     storage.close();
   });
 
-  it("reads an exhaustive late match and a large explicit ID set through live SQL", async () => {
+  it("reads more than 10,000 records and honors ordered limits through live SQL", async () => {
     const spec = new RecordSpec<string, StringValue>({
       recordType: StringValueSchema,
       idKind: "string",
@@ -703,17 +666,21 @@ live("MySQL-family record layout", () => {
           values.slice(offset, offset + 500).map((value) => create(StringValueSchema, { value })),
         );
       }
+      await expect(storage.queryPlan({})).resolves.toHaveLength(values.length);
+      const first = await storage.queryPlan({
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       expect(
         (
           await storage.queryPlan({
-            exhaustive: true,
             order: [{ column: "value", direction: "asc" }],
           })
         ).map((record) => record.value),
       ).toEqual(values);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "comparison",
             column: "value",
@@ -726,7 +693,6 @@ live("MySQL-family record layout", () => {
       ).resolves.toEqual([create(StringValueSchema, { value: "item-10001" })]);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: { kind: "ids", ids: values.slice(0, 1_001) },
         }),
       ).resolves.toHaveLength(1_001);
@@ -735,7 +701,7 @@ live("MySQL-family record layout", () => {
     }
   }, 120_000);
 
-  it("evaluates exhaustive text comparisons and ordering across provider collation differences", async () => {
+  it("returns the rows selected by the configured MySQL collation", async () => {
     const ids = new Map(["A", "a", "á", "a ", "B"].map((value, index) => [value, index]));
     const spec = new RecordSpec<number, StringValue>({
       recordType: StringValueSchema,
@@ -763,28 +729,27 @@ live("MySQL-family record layout", () => {
       );
       await pool.query(
         `ALTER TABLE \`${mysqlRecordTableName(spec, group)}\` MODIFY COLUMN \`value\` ` +
-          "TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
+          "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
       );
-      for (const value of ["a", "á", "a "]) {
-        await expect(
-          storage.queryPlan({
-            exhaustive: true,
-            predicate: { kind: "comparison", column: "value", operator: "equal", value },
+      const table = mysqlRecordTableName(spec, group);
+      for (const [operator, sqlOperator] of [
+        ["equal", "="],
+        ["greaterThan", ">"],
+      ] as const) {
+        for (const limit of [undefined, 1]) {
+          const [rows] = await pool.query<(RowDataPacket & { value: string })[]>(
+            `SELECT value FROM \`${table}\` WHERE value ${sqlOperator} ? ORDER BY value ASC, ID ASC` +
+              (limit === undefined ? "" : " LIMIT 1"),
+            ["A"],
+          );
+          const selected = await storage.queryPlan({
+            predicate: { kind: "comparison", column: "value", operator, value: "A" },
             order: [{ column: "value", direction: "asc" }],
-            limit: 1,
-          }),
-        ).resolves.toEqual([create(StringValueSchema, { value })]);
+            ...(limit === undefined ? {} : { limit }),
+          });
+          expect(selected.map((item) => item.value)).toEqual(rows.map((row) => row.value));
+        }
       }
-      await expect(
-        storage.queryPlan({
-          exhaustive: true,
-          order: [{ column: "value", direction: "asc" }],
-          limit: 2,
-        }),
-      ).resolves.toEqual([
-        create(StringValueSchema, { value: "A" }),
-        create(StringValueSchema, { value: "B" }),
-      ]);
     } finally {
       await pool.end();
       storage.close();

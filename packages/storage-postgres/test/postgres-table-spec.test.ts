@@ -16,6 +16,7 @@ import { ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn } from "@spine-event-engine/storage";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { PostgresDataTypes, type PostgresDdlType } from "../src/postgres/data-type.js";
@@ -24,6 +25,17 @@ import { PostgresTableSpecs } from "../src/postgres/table-spec.js";
 import { PostgresTableResolver } from "../src/postgres/table-resolver.js";
 
 describe("PostgreSQL table foundation", () => {
+  it("resolves the configured Agent table with a path in the type URL prefix", () => {
+    const resolver = new PostgresTableResolver();
+    const state = "example.support.ReplyAssistant";
+    const history = AgentHistoryEntrySchema.typeName;
+    resolver.setGroupName(state, history, "support_reply_history");
+    const group = encodeURIComponent(`types.example.org/models/${state}`);
+    expect(resolver.resolve(history, group, undefined, history).tableName).toBe(
+      "support_reply_history",
+    );
+  });
+
   it("folds readable Event Store names and rejects physical role collisions", () => {
     const resolver = new PostgresTableResolver();
     const domain = JSON.stringify(["EventStore", "domain", "Support_System"]);

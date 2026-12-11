@@ -321,7 +321,7 @@ change that acknowledgement and may leave no observed outcome.
 Rejected commands preserve aggregate state and produce no normal event route
 targets. The rejection event has its own declared TaskList route where needed.
 
-`TaskList` stores its typed `TaskListId` in field 4; field 1 is reserved. A task-list
+`TaskList` stores its typed `TaskListId` in field 1. A task-list
 ID comes from the TaskList command and is not inferred from an individual task ID.
 
 ## Query task lists

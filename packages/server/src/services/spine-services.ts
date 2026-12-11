@@ -46,13 +46,7 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import {
-  TypeUrls,
-  AnyPacker,
-  Validate,
-  KnownTypes,
-  QUERY_SERVICE_MAX_RESULTS,
-} from "@spine-event-engine/core";
+import { TypeUrls, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -104,6 +98,7 @@ import {
   type Status,
 } from "@spine-event-engine/proto";
 import {
+  StorageQueryPolicy,
   type NormalizedComparisonOperator,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
@@ -210,10 +205,9 @@ interface SpineServicesAccess {
  * declared `(column)` proto field or supported system column, and values must
  * match its type. Range comparisons and ordering require a string or numeric
  * scalar column, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
- * or `DESCENDING`. An absent response format or zero
- * wire limit receives an implicit 1,000-row cap without requiring ordering; a
- * positive limit of at most 1,000 requires at least one ordering directive.
- * Queries allow at most 100 IDs, 16 simple filters, 8 composites, and 8 orderings.
+ * or `DESCENDING`. An absent response format or zero limit leaves the result
+ * unbounded. A positive wire limit requires at least one ordering directive.
+ * Queries allow at most 16 simple filters, 8 composites, and 8 orderings.
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
  * reject with structured `INVALID_ARGUMENT` and `INVALID_QUERY` details before
@@ -254,11 +248,9 @@ export class SpineServices {
 
   readonly #removals = new Map<string, SubscriptionRemoval>();
 
-  readonly #unknownRemovals = new Set<string>();
+  readonly #unknownCleanup: { readonly limit: number; readonly ids: Set<string> } | undefined;
 
   readonly #queueCapacity: number;
-
-  readonly #subscriptionLimit: number;
 
   readonly #readerAdmission: SpineServicesOptions["readerAdmission"];
 
@@ -293,9 +285,10 @@ export class SpineServices {
     this.#queueCapacity = applicationAccess.environment(
       options.application,
     ).subscriptionQueueCapacity;
-    this.#subscriptionLimit = ServiceValues.subscriptionLimit(
-      options.subscriptionLimit ?? ServiceValues.defaultSubscriptionLimit,
-    );
+    this.#unknownCleanup =
+      options.subscriptionLimit === undefined
+        ? undefined
+        : { limit: ServiceValues.subscriptionLimit(options.subscriptionLimit), ids: new Set() };
     this.#readerAdmission = options.readerAdmission;
     this.#readMaxBytes = options.readMaxBytes ?? 4_194_304;
     this.#registerSignalRoutes();
@@ -983,7 +976,6 @@ export class SpineServices {
       route.schema,
       plan,
       tenantId,
-      ServiceValues.queryResultLimit,
       query,
       facts,
     );
@@ -1604,7 +1596,11 @@ export class SpineServices {
     const record = this.#subscriptions.get(id);
     const unknown = record === undefined;
     if (reader !== undefined && unknown) return Promise.resolve();
-    if (unknown && this.#unknownRemovals.size >= this.#subscriptionLimit) {
+    if (
+      unknown &&
+      this.#unknownCleanup !== undefined &&
+      this.#unknownCleanup.ids.size >= this.#unknownCleanup.limit
+    ) {
       return Promise.reject(
         new ConnectError(
           "Subscription cancellation capacity is exhausted.",
@@ -1613,7 +1609,7 @@ export class SpineServices {
       );
     }
     if (unknown) {
-      this.#unknownRemovals.add(id);
+      this.#unknownCleanup?.ids.add(id);
     } else if (reader === undefined) {
       record.delivery.close();
       this.#subscriptions.delete(id);
@@ -1708,7 +1704,7 @@ export class SpineServices {
       removal.reject(error);
     } finally {
       if (unknown) {
-        this.#unknownRemovals.delete(id);
+        this.#unknownCleanup?.ids.delete(id);
       }
       if (this.#removals.get(id) === removal) {
         this.#removals.delete(id);
@@ -1764,15 +1760,19 @@ export class SpineServices {
    * @returns Completion after the operation settles.
    */
   async #deleteUnknownSubscription(id: string): Promise<void> {
-    await Promise.all(
-      ServiceValues.uniqueContexts(this.#contexts).map((context) =>
-        this.#registryOperation(context, async () => {
-          await boundedContextAccess
-            .subscriptionRegistry(context)
-            .delete(create(SubscriptionIdSchema, { value: id }));
-        }),
-      ),
+    const operations = ServiceValues.uniqueContexts(this.#contexts).map((context) =>
+      this.#registryOperation(context, async () => {
+        await boundedContextAccess
+          .subscriptionRegistry(context)
+          .delete(create(SubscriptionIdSchema, { value: id }));
+      }),
     );
+    try {
+      await Promise.all(operations);
+    } catch (error) {
+      await Promise.allSettled(operations);
+      throw error;
+    }
   }
 
   /**
@@ -2042,12 +2042,12 @@ export interface SpineServicesOptions {
       }>;
 
   /**
-   * Maximum concurrent unknown-ID cancellation operations for this
-   * `SpineServices` instance.
+   * Maximum concurrent cleanup operations for subscription IDs missing from
+   * this `SpineServices` instance.
    *
-   * It defaults to 100 and must be a positive safe integer. Each instance has an
-   * independent limit; this is neither a registry, process-wide, nor distributed
-   * quota.
+   * Omit this option to leave that cleanup work uncapped. An explicit limit must
+   * be a positive safe integer. Each instance has an independent limit; this is
+   * neither a registry, process-wide, nor distributed quota.
    */
   readonly subscriptionLimit?: number;
 }
@@ -2462,9 +2462,6 @@ function okStatus(): Status {
  * @returns The validated target filters.
  */ function validateFilters(filters: TargetFilters, route: StateRoute): ContractError | undefined {
   const idCount = filters.idFilter?.id.length ?? 0;
-  if (idCount > QueryLimits.idCount) {
-    return invalidQueryError("QueryService.Read id_filter may contain at most 100 IDs.");
-  }
   const idEntries = filters.idFilter?.id as readonly (Any | undefined)[] | undefined;
   if (idEntries?.some((id) => id === undefined) === true) {
     return invalidQueryError("QueryService.Read id_filter entries are required.");
@@ -2641,12 +2638,6 @@ function formatReadError(format: Query["format"], route: StateRoute): ContractEr
   if (format.orderBy.length > QueryLimits.orderCount) {
     return unsupportedFormatError("QueryService.Read order_by may contain at most 8 entries.");
   }
-  if (format.limit > QUERY_SERVICE_MAX_RESULTS) {
-    return {
-      type: "INVALID_QUERY",
-      message: `QueryService.Read limit may be at most ${String(QUERY_SERVICE_MAX_RESULTS)}.`,
-    };
-  }
   if (format.limit > 0 && format.orderBy.length === 0) {
     return {
       type: "INVALID_QUERY",
@@ -2710,9 +2701,11 @@ function createReadPlan(
   }
   predicates.push(...filters.filter.map((filter) => normalizedComposite(filter, route)));
   const onlyPredicate = predicates[0];
-  return predicates.length === 1 && onlyPredicate !== undefined
-    ? onlyPredicate
-    : { kind: "all", predicates };
+  const combined: NormalizedQueryPredicate<unknown> =
+    predicates.length === 1 && onlyPredicate !== undefined
+      ? onlyPredicate
+      : { kind: "all", predicates };
+  return StorageQueryPolicy.flattenConjunctions(combined);
 }
 
 /**
@@ -2955,13 +2948,10 @@ function createReadPlan(
   };
 }
 
-const DEFAULT_SUBSCRIPTION_LIMIT = 100;
-
 /**
  * Holds bounded request limits for QueryService.
  */
 const QueryLimits = Object.freeze({
-  idCount: 100,
   filterCount: 16,
   compositeCount: 8,
   orderCount: 8,
@@ -2971,7 +2961,7 @@ const QueryLimits = Object.freeze({
  * Holds bounded request limits for SubscriptionService.
  */
 const SubscriptionLimits = Object.freeze({
-  idCount: QueryLimits.idCount,
+  idCount: 100,
   compositeCount: 8,
   filterCount: 16,
   compositeDepth: 8,
@@ -3970,12 +3960,10 @@ const ServiceValues = Object.freeze({
   },
   createSubscriptionRemoval,
   createSubscriptionShape,
-  defaultSubscriptionLimit: DEFAULT_SUBSCRIPTION_LIMIT,
   errorStatus,
   okResponse,
   okStatus,
   packVersionedState,
-  queryResultLimit: QUERY_SERVICE_MAX_RESULTS,
   stateRouteIdField,
   subscriptionLimit,
   tenantMismatch,

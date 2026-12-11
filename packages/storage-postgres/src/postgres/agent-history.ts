@@ -13,32 +13,38 @@
  */
 
 import { createHash } from "node:crypto";
-import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
+import { fromBinary, type Message } from "@bufbuild/protobuf";
 import {
-  AgentHistoryKeys,
+  AgentHistoryEntrySchema,
+  type AgentHistoryEntry,
+  type AgentId,
+} from "@spine-event-engine/proto/agent";
+import {
   AgentHistoryPages,
-  type AgentHistoryPage,
+  AgentHistoryRecords,
+  AgentHistorySql,
   type AgentHistoryCapacity,
+  type AgentHistoryOrderKey,
+  type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
   type AgentHistoryStorageInput,
+  type StoragePreparationMode,
 } from "@spine-event-engine/storage/provider";
-import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
-import type { StoragePreparationMode } from "@spine-event-engine/storage/provider";
 import type { PoolClient } from "pg";
-
 import { PostgresRecordStorage, type OnPublicOperation } from "./record-storage.js";
-import { PostgresStorageOperationError } from "./errors.js";
+import { PostgresTableDdl } from "./table-initializer.js";
+import type { PostgresTableSpec } from "./storage-factory.js";
 
 /**
- * Hashes complete identities into bounded physical IDs and indexed scope keys.
+ * Hashes stable auxiliary SQL identities.
  */
 export const AgentHistoryHash = {
   /**
-   * Calculates the fixed-width digest of a complete logical identity.
+   * Returns a complete SHA-256 digest in hexadecimal.
    *
-   * @param value Complete logical identity.
-   * @returns Full SHA-256 hex digest.
+   * @param value Text used to identify a history table or its index.
+   * @returns Full SHA-256 digest in hexadecimal.
    */
   value(value: string): string {
     return createHash("sha256").update(value, "utf8").digest("hex");
@@ -46,133 +52,117 @@ export const AgentHistoryHash = {
 };
 
 /**
- * Stores Agent history in the shared PostgreSQL immutable record family.
+ * Operates on one Agent state type's native immutable history table.
  *
- * @typeParam Id Typed Agent identifier.
+ * @typeParam Id - Typed identifier of this Agent state.
  */
 export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
   /**
-   * Native PostgreSQL Agent history capacity declaration.
+   * Declares no application-imposed history capacity.
    */
   readonly capacity: AgentHistoryCapacity = Object.freeze({});
 
-  /**
-   * Records whether this handle accepts calls.
-   */
   #open = true;
 
-  /**
-   * Reuses one table and index preparation promise.
-   */
   #ready: Promise<void> | undefined;
 
   /**
-   * Binds one typed Agent repository to the provider record handle.
+   * Binds a repository to its tenant and per-type history table.
    *
-   * @param input Repository and complete tenant scope.
-   * @param records Native record-family storage.
-   * @param onAdmit Admits complete public Agent-history operations.
-   * @param onPrepare Optionally uses factory-shared index readiness.
+   * @param input Registered state type and conversions for its Agent ID.
+   * @param records Tenant-bound connection and table resolver.
+   * @param onAdmit Admits the operation while the factory is open.
+   * @param onPrepare Prepares the table through the factory.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
-    private readonly records: PostgresRecordStorage<string, AgentHistoryEntry>,
+    private readonly records: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation,
-    private readonly onPrepare?: (mode: StoragePreparationMode) => Promise<void>,
+    private readonly onPrepare: (mode: StoragePreparationMode) => Promise<void>,
   ) {}
 
   /**
-   * Writes one original entry or confirms byte-identical content.
+   * Writes one original history entry.
    *
-   * @param entityId Typed Agent identifier.
-   * @param entry Complete history entry.
-   * @returns Completion after immutable storage confirms the entry.
+   * @param entityId Typed ID of the Agent instance.
+   * @param entry Complete Protobuf history entry.
+   * @returns Completion after the entry is written or confirmed as an identical retry.
    */
   append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
     return this.appendAll(entityId, [entry]);
   }
 
   /**
-   * Writes atomically writes one captured immutable Agent audit group.
-   * @param entityId Typed Agent identifier.
-   * @param entries Complete history rows.
-   * @returns Completion after the group commits.
+   * Writes an immutable group within one database transaction.
+   *
+   * @param entityId Typed ID of the Agent instance.
+   * @param entries Entries to append to the same Agent history.
+   * @returns Completion after the transaction commits the entries.
    */
   appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
-    return this.onAdmit(() => this.appendAllAdmitted(entityId, entries));
-  }
-
-  /**
-   * Writes an admitted immutable group on one rollback-capable transaction.
-   *
-   * @param entityId Typed Entity identifier.
-   * @param entries Complete immutable history group.
-   * @returns Completion after the complete immutable audit group commits atomically.
-   */
-  private async appendAllAdmitted(
-    entityId: Id,
-    entries: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    this.requireOpen();
-    const agent = this.input.agent(entityId);
-    const records = entries.map((entry) => AgentHistoryRecords.capture(agent, entry));
-    if (records.length === 0) return;
-    await this.ready();
-    const executor = this.records.historyExecutor();
-    await executor.transaction(async (client) => {
-      for (const record of records) await executor.appendImmutable(client, record);
+    return this.onAdmit(async () => {
+      this.requireOpen();
+      const agent = this.agent(entityId);
+      const idText = this.input.idText(entityId);
+      const spec =
+        this.input.unpackId === undefined
+          ? AgentHistoryRecords.sqlSpec(() => idText)
+          : this.records.recordSpec;
+      const rows = entries.map((entry) =>
+        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
+      );
+      if (rows.length === 0) return;
+      await this.ready();
+      const executor = this.records.historyExecutor();
+      await executor.transaction(async (client) => {
+        for (const row of rows) await this.records.appendImmutableRow(client, row);
+      });
     });
   }
 
   /**
-   * Reads a bounded indexed page in full Timestamp/category/UTF-8 order.
+   * Reads the prepared request through its exact physical identity.
    *
-   * @param request Typed Agent, view, continuation, and response limits.
-   * @returns Original entries and continuation status.
-   */
-  read(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
-    return this.onAdmit(() => this.readAdmitted(request));
-  }
-
-  /**
-   * Reads a prepared request by its exact immutable primary identity.
-   *
-   * @param entityId Typed Agent identifier.
-   * @param callId Logical model call ID.
-   * @returns Original prepared request entry when present.
+   * @param entityId Typed ID of the Agent instance.
+   * @param callId Logical ID of the prepared model request.
+   * @returns Original request entry, or undefined when absent.
    */
   readModelRequest(entityId: Id, callId: string): Promise<AgentHistoryEntry | undefined> {
     return this.onAdmit(async () => {
       this.requireOpen();
+      if (!callId) throw new TypeError("Agent model request lookup requires call identity.");
       await this.ready();
-      const agent = this.input.agent(entityId);
-      const slot = AgentHistoryHash.value(AgentHistoryRecords.requestSlot(agent, callId));
-      const record = await this.records.read(slot);
-      return record === undefined
+      const agent = this.agent(entityId);
+      const idText = this.input.idText(entityId);
+      const entryKey = AgentHistorySql.entryKey(idText, "request", callId);
+      const entry = await this.records.read(entryKey);
+      return entry === undefined
         ? undefined
-        : AgentHistoryRecords.requestEntry(record, agent, callId);
+        : AgentHistoryRecords.requestEntry(entry, agent, callId);
     });
   }
 
   /**
-   * Reads an admitted Agent-history page.
-   * @param request Typed Agent view and continuation limits.
-   * @returns Original entries and continuation status.
+   * Reads the requested native page in complete key order.
+   *
+   * @param request Agent instance, history view, boundary and page size.
+   * @returns Ordered entries and the continuation for the next page.
    */
-  private async readAdmitted(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
-    this.requireOpen();
-    await this.ready();
-    const agent = this.input.agent(request.entityId);
-    const after =
-      request.after === undefined ? undefined : AgentHistoryKeys.indexValue(request.after);
-    this.validateView(request);
-    return AgentHistoryPages.read(request, agent, after, (cursor, limit) =>
-      this.fetch(agent, request, cursor, limit),
-    );
+  read(request: AgentHistoryRead<Id>): Promise<AgentHistoryPage> {
+    return this.onAdmit(async () => {
+      this.requireOpen();
+      await this.ready();
+      this.validateView(request);
+      const agent = this.agent(request.entityId);
+      const idText = this.input.idText(request.entityId);
+      return AgentHistoryPages.readByKey(request, agent, (after, limit) =>
+        this.fetch(idText, request, after, limit),
+      );
+    });
   }
 
   /**
-   * Closes this handle without deleting stored records.
+   * Closes this handle without removing stored entries.
    */
   close(): void {
     if (!this.#open) return;
@@ -181,9 +171,9 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Prepares fixed composite indexes after canonical table initialization.
+   * Prepares one per-type table once per handle.
    *
-   * @returns Shared preparation promise for this handle.
+   * @returns Completion after the table is ready for use.
    */
   private ready(): Promise<void> {
     return (this.#ready ??= this.initialize().catch((error: unknown) => {
@@ -193,89 +183,99 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Creates each native index idempotently on the shared record family.
+   * Binds the tenant, then creates or validates the physical layout.
    *
-   * @returns Completion after all three definitions are validated.
+   * @returns Completion after the table and indexes are available.
    */
   private async initialize(): Promise<void> {
     const executor = this.records.historyExecutor();
     await executor.prepare();
-    if (this.onPrepare !== undefined) {
-      try {
-        await this.onPrepare("create");
-      } catch (error) {
-        throw new PostgresStorageOperationError("PostgreSQL record operation failed.", {
-          cause: error,
-        });
-      }
-      return;
-    }
-    await executor.using(async (client) => {
-      const table = executor.table();
-      await PostgresAgentIndexes.prepare(client, table, "create");
+    await this.onPrepare("create");
+  }
+
+  /**
+   * Applies exact selectors before the native page limit.
+   *
+   * @param idText Instance ID converted by the registered repository.
+   * @param request Agent instance, history view, boundary and page size.
+   * @param after Exclusive boundary in native history order.
+   * @param limit Number of rows requested by the page reader.
+   * @returns Decoded entries in database order.
+   */
+  private async fetch(
+    idText: string,
+    request: AgentHistoryRead<Id>,
+    after: AgentHistoryOrderKey | undefined,
+    limit: number,
+  ): Promise<readonly AgentHistoryEntry[]> {
+    const executor = this.records.historyExecutor();
+    const values: unknown[] = [Buffer.from(idText)];
+    const clauses = ["md5(agent_id)=md5($1::bytea)", "agent_id=$1"];
+    this.viewPredicate(request, values, clauses);
+    if (after !== undefined) this.cursorPredicate(after, values, clauses);
+    values.push(limit);
+    const limitParameter = `$${String(values.length)}`;
+    const sql =
+      `SELECT bytes FROM ${executor.table()} WHERE ${clauses.join(" AND ")} ` +
+      "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC " +
+      `LIMIT ${limitParameter}`;
+    return executor.using(async (client) => {
+      const result = await client.query<{ bytes: Buffer }>(sql, values);
+      return result.rows.map((row) =>
+        fromBinary(AgentHistoryEntrySchema, Uint8Array.from(row.bytes)),
+      );
     });
   }
 
   /**
-   * Reads a bounded native page with complete scope and view predicates.
-   *
-   * @param agent Complete typed Agent identity.
-   * @param request View and response bounds.
-   * @param after Exclusive encoded order key.
-   * @param limit Maximum native rows for this chunk.
-   * @returns Complete original stored records.
-   */
-  private async fetch(
-    agent: AgentId,
-    request: AgentHistoryRead<Id>,
-    after: string | undefined,
-    limit: number,
-  ): Promise<readonly AgentHistoryEntry[]> {
-    const executor = this.records.historyExecutor();
-    const scope = AgentHistoryRecords.scope(agent);
-    const values: (string | number)[] = [AgentHistoryHash.value(scope), scope];
-    const clauses = ['"scope_digest" = $1', '"agent_key" = $2'];
-    this.viewPredicate(request, clauses, values);
-    if (after !== undefined) {
-      values.push(after);
-      clauses.push(`"order_key" COLLATE "C" > $${String(values.length)}`);
-    }
-    values.push(limit);
-    const sql =
-      `SELECT "bytes" FROM ${executor.table()} WHERE ${clauses.join(" AND ")} ` +
-      `ORDER BY "order_key" COLLATE "C" ASC LIMIT $${String(values.length)}`;
-    return executor.using((client) => executor.query(client, sql, values));
-  }
-
-  /**
-   * Adds the indexed view predicate and exact original selector.
+   * Adds the exact view selector before the native limit.
    *
    * @param request Selected history view.
-   * @param clauses Mutable bound SQL predicates.
-   * @param values Mutable bound SQL values.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
    */
-  private viewPredicate(
-    request: AgentHistoryRead<Id>,
-    clauses: string[],
-    values: (string | number)[],
-  ): void {
-    if (request.view.kind === "full") return;
+  private viewPredicate(request: AgentHistoryRead<Id>, values: unknown[], clauses: string[]): void {
     if (request.view.kind === "conversation") {
-      const conversation = request.view.conversation.value;
-      values.push(AgentHistoryHash.value(conversation));
-      clauses.push(`"conversation_digest" = $${String(values.length)}`);
-      values.push(conversation);
-      clauses.push(`"conversation_key" = $${String(values.length)}`);
-      return;
+      values.push(Buffer.from(request.view.conversation.value));
+      const parameter = `$${String(values.length)}`;
+      clauses.push(`md5(conversation_id)=md5(${parameter}::bytea)`, `conversation_id=${parameter}`);
+    } else if (request.view.kind !== "full") {
+      values.push(AgentHistorySql.kind(request.view.kind));
+      clauses.push(`entry_kind=$${String(values.length)}`);
     }
-    values.push(request.view.kind);
-    clauses.push(`"category" = $${String(values.length)}`);
   }
 
   /**
-   * Validates view identity and complete-key continuation category.
+   * Adds the exclusive native order boundary.
    *
-   * @param request View and continuation key.
+   * @param after Original key of the previous entry.
+   * @param values Bound SQL values.
+   * @param clauses SQL predicates.
+   */
+  private cursorPredicate(after: AgentHistoryOrderKey, values: unknown[], clauses: string[]): void {
+    values.push(
+      after.occurredAt.seconds.toString(),
+      after.occurredAt.nanos,
+      AgentHistorySql.kind(after.category),
+      Buffer.from(after.recordId),
+    );
+    const n = values.length;
+    const seconds = `$${String(n - 3)}`;
+    const nanos = `$${String(n - 2)}`;
+    const kind = `$${String(n - 1)}`;
+    const record = `$${String(n)}`;
+    clauses.push(
+      `(when_seconds < ${seconds} OR (when_seconds = ${seconds} AND when_nanos < ${nanos}) OR ` +
+        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind > ${kind}) OR ` +
+        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind = ${kind} ` +
+        `AND record_id > ${record}))`,
+    );
+  }
+
+  /**
+   * Checks the view and continuation category.
+   *
+   * @param request Agent instance, history view, boundary and page size.
    */
   private validateView(request: AgentHistoryRead<Id>): void {
     const kind = request.view.kind;
@@ -286,7 +286,20 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Rejects calls after this handle closes.
+   * Checks the typed Agent ID against the state type selected for this table.
+   *
+   * @param entityId Typed ID of the Agent instance.
+   * @returns Agent identity checked for this table.
+   */
+  private agent(entityId: Id): AgentId {
+    const agent = this.input.agent(entityId);
+    if (agent.stateTypeUrl !== this.input.stateTypeUrl)
+      throw new TypeError("Agent history state type differs from registration.");
+    return agent;
+  }
+
+  /**
+   * Rejects a call after close.
    */
   private requireOpen(): void {
     if (!this.#open) throw new Error("Agent history storage handle is closed.");
@@ -294,35 +307,174 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
 }
 
 /**
- * Verifies the fixed Agent audit indexes without changing a checked database.
+ * Creates and checks the native PostgreSQL history layout.
  */
-export const PostgresAgentIndexes = {
+export const PostgresAgentHistorySql = {
   /**
-   * Prepares each required Agent audit index.
+   * Creates or validates the exact columns and indexes.
    *
-   * @param client Acquired client.
-   * @param table Qualified audit table.
-   * @param mode Preparation mode.
-   * @returns Completion after all three indexes match.
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @param spec Resolved physical table passed to the custom creation callback.
+   * @param mode Whether to create missing storage or validate existing storage.
+   * @param customCreate Optional native-table create statement from the configured factory.
+   * @returns Completion after the requested storage preparation.
+   * @typeParam I Physical record identifier type.
+   * @typeParam R Stored Protobuf record type.
    */
-  async prepare(client: PoolClient, table: string, mode: StoragePreparationMode): Promise<void> {
-    for (const [name, columns] of [
-      ["agent_history_full", 'scope_digest, order_key COLLATE "C"'],
-      ["agent_history_category", 'scope_digest, category, order_key COLLATE "C"'],
-      ["agent_history_conversation", 'scope_digest, conversation_digest, order_key COLLATE "C"'],
-    ] as const)
-      await this.ensure(client, table, name, columns, mode);
+  async prepare<I, R extends Message>(
+    client: PoolClient,
+    table: string,
+    spec: PostgresTableSpec<I, R>,
+    mode: StoragePreparationMode,
+    customCreate?: string,
+  ): Promise<void> {
+    if (mode === "create")
+      await client.query(customCreate ?? PostgresTableDdl.create(spec, spec.schema));
+    await this.checkColumns(client, table);
+    await this.checkPrimary(client, table);
+    await this.checkUnique(client, table);
+    await PostgresAgentIndexes.prepare(client, table, mode);
   },
 
   /**
-   * Validates one fixed index and creates it only in create mode.
+   * Rejects extra unique keys that would exclude a distinct immutable entry.
    *
-   * @param client Acquired client.
-   * @param table Qualified audit table.
-   * @param name Fixed index name.
-   * @param columns Required columns.
-   * @param mode Preparation mode.
-   * @returns Completion after exact index validation.
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after all extra unique keys are compatible.
+   */
+  async checkUnique(client: PoolClient, table: string): Promise<void> {
+    const indexes = await client.query<{
+      includes_id: boolean;
+      indimmediate: boolean;
+      key_count: number;
+      partial: boolean;
+    }>(
+      "SELECT EXISTS (SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) AS position(n) " +
+        "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[position.n] " +
+        "WHERE a.attname='ID') AS includes_id, i.indimmediate, " +
+        "i.indnkeyatts AS key_count, i.indpred IS NOT NULL AS partial FROM pg_index i " +
+        "WHERE i.indrelid=to_regclass($1) AND i.indisunique AND NOT i.indisprimary",
+      [table],
+    );
+    if (
+      indexes.rows.some(
+        (index) =>
+          !index.includes_id || (!index.indimmediate && index.key_count === 1 && !index.partial),
+      )
+    )
+      throw new Error("PostgreSQL Agent history unique index is incompatible.");
+  },
+
+  /**
+   * Checks the exact native column types and nullability.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after column validation.
+   */
+  async checkColumns(client: PoolClient, table: string): Promise<void> {
+    const columns = await client.query<{
+      column_name: string;
+      data_type: string;
+      is_nullable: string;
+      generated: string;
+      identity: string;
+    }>(
+      `SELECT attname AS column_name, format_type(atttypid, atttypmod) AS data_type, ` +
+        `CASE WHEN attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable, ` +
+        `attgenerated AS generated, attidentity AS identity ` +
+        `FROM pg_attribute WHERE attrelid=to_regclass($1) AND attnum>0 AND NOT attisdropped`,
+      [table],
+    );
+    const expected = new Map([
+      ["agent_id", "bytea:NO"],
+      ["entry_kind", "smallint:NO"],
+      ["record_id", "bytea:NO"],
+      ["conversation_id", "bytea:YES"],
+      ["when_seconds", "bigint:NO"],
+      ["when_nanos", "integer:NO"],
+      ["ID", "bytea:NO"],
+      ["bytes", "bytea:NO"],
+    ]);
+    if (
+      columns.rows.length !== expected.size ||
+      columns.rows.some(
+        (row) =>
+          expected.get(row.column_name) !== `${row.data_type}:${row.is_nullable}` ||
+          row.generated !== "" ||
+          row.identity !== "",
+      )
+    )
+      throw new Error("PostgreSQL Agent history table is incompatible.");
+  },
+
+  /**
+   * Checks the unique entry key used for immutable retries.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @returns Completion after primary-key validation.
+   */
+  async checkPrimary(client: PoolClient, table: string): Promise<void> {
+    const primary = await client.query<{
+      column_name: string;
+      indisvalid: boolean;
+      indisready: boolean;
+      indimmediate: boolean;
+    }>(
+      "SELECT a.attname AS column_name, i.indisvalid, i.indisready, i.indimmediate FROM pg_index i " +
+        "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] " +
+        "WHERE i.indrelid=to_regclass($1) AND i.indisprimary AND i.indnkeyatts=1",
+      [table],
+    );
+    if (
+      primary.rows.length !== 1 ||
+      primary.rows[0]?.column_name !== "ID" ||
+      !primary.rows[0].indisvalid ||
+      !primary.rows[0].indisready ||
+      !primary.rows[0].indimmediate
+    )
+      throw new Error("PostgreSQL Agent history primary key is incompatible.");
+  },
+};
+
+/**
+ * Verifies the three per-type native history indexes.
+ */
+export const PostgresAgentIndexes = {
+  /**
+   * Creates or checks ordered full, kind and conversation indexes.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @param mode Whether to create missing storage or validate existing storage.
+   * @returns Completion after the requested storage preparation.
+   */
+  async prepare(client: PoolClient, table: string, mode: StoragePreparationMode): Promise<void> {
+    for (const [kind, columns] of [
+      ["full", "md5(agent_id), when_seconds DESC, when_nanos DESC, entry_kind"],
+      ["category", "md5(agent_id), entry_kind, when_seconds DESC, when_nanos DESC"],
+      [
+        "conversation",
+        "md5(agent_id), md5(conversation_id), when_seconds DESC, when_nanos DESC, entry_kind",
+      ],
+    ] as const) {
+      const name = `ah_${createHash("sha256").update(table).digest("hex").slice(0, 16)}_${kind}`;
+      await this.ensure(client, table, name, columns, mode);
+    }
+  },
+
+  /**
+   * Checks one exact secondary index.
+   *
+   * @param client PostgreSQL connection for this operation.
+   * @param table Physical table selected for this Agent state type.
+   * @param name Physical index name for this table.
+   * @param columns Ordered expressions declared for this index.
+   * @param mode Whether to create missing storage or validate existing storage.
+   * @returns Completion after this index passes validation.
    */
   async ensure(
     client: PoolClient,
@@ -337,20 +489,22 @@ export const PostgresAgentIndexes = {
       definition: string;
       indisvalid: boolean;
       indisready: boolean;
+      indisunique: boolean;
     }>(
-      "SELECT pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid, i.indisready " +
-        "FROM pg_index i " +
-        "JOIN pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=to_regclass($1) AND c.relname=$2",
+      "SELECT pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid, " +
+        "i.indisready, i.indisunique " +
+        "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+        "WHERE i.indrelid=to_regclass($1) AND c.relname=$2",
       [table, name],
     );
     const index = result.rows[0];
-    const definition = index?.definition ?? "";
     if (
       !index?.indisvalid ||
       !index.indisready ||
-      !definition.includes(" USING btree ") ||
-      !definition.includes(`(${columns})`) ||
-      definition.includes(" WHERE ")
+      index.indisunique ||
+      !index.definition.includes(" USING btree ") ||
+      !index.definition.includes(`(${columns})`) ||
+      index.definition.includes(" WHERE ")
     )
       throw new Error("PostgreSQL Agent history index is incompatible.");
   },

@@ -17,11 +17,6 @@ import type { Message } from "@bufbuild/protobuf";
 import { RecordQuery } from "./record-query.js";
 import type { RecordSpec } from "./record-spec.js";
 import type { Storage, StorageContext } from "../storage/storage.js";
-import {
-  defaultQueryCandidateLimit,
-  QueryCandidateLimitError,
-  StorageQueryEvaluator,
-} from "../query/query-execution.js";
 import { StorageQueryPolicy } from "../query/query-policy.js";
 import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
 
@@ -187,16 +182,8 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   async queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
     this.requireOpen();
     StorageQueryPolicy.validate(plan, this.queryCapabilities());
-    const candidates = await this.queryPlanRecordEntries(plan);
-    const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
-    if (!plan.exhaustive && candidates.length > candidateLimit) {
-      throw new QueryCandidateLimitError(candidateLimit);
-    }
-    const materialized = candidates.map((entry) => {
-      const stored = this.#recordSpec.materialize(entry.record);
-      return { id: entry.id, record: stored.record, columns: stored.columns };
-    });
-    return StorageQueryEvaluator.evaluate(materialized, plan).map((entry) =>
+    const selected = await this.queryPlanRecordEntries(plan);
+    return selected.map((entry) =>
       Object.freeze({
         id: this.#recordSpec.cloneId(entry.id),
         record: this.#recordSpec.cloneRecord(entry.record),
@@ -281,7 +268,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   }
 
   /**
-   * Returns provider candidates for a normalized plan; shared evaluation applies the complete plan afterward.
+   * Returns the final provider selection for a normalized plan.
    * @param plan The normalized query plan.
    * @returns The candidate storage entries.
    */
@@ -292,9 +279,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
       return Promise.reject(
         new TypeError("Storage provider must implement normalized query-plan execution."),
       );
-    return this.queryRecordEntries({
-      limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-    });
+    return this.queryRecordEntries({});
   }
 
   /**

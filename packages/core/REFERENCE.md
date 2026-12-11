@@ -109,6 +109,12 @@ states. Their exported `StateQuery.create()` methods expose marked columns and t
 no actor or tenant context; it can be reused by a Process Manager, browser client, or subscription.
 Successive comparisons form a conjunction, and `either(...)` combines synchronous condition-only
 callback branches as a disjunction. Apply IDs, ordering, limits, and build to the outer query.
+The generated query companion also exports its registered columns. For example,
+the Todo report passes `TaskListQueryColumns.openTaskCount` to `orderBy()` and
+imports `Ordering.descending` from `@spine-event-engine/core`. Omitting the
+direction selects `Ordering.ascending`. JavaScript callers receive an error
+when they pass an unknown direction.
+
 Generated field methods that conflict with `build`, `either`, `byId`, `orderBy`,
 `limit`, `create`, `constructor`, or JavaScript object methods receive a `Column` suffix; a
 numeric suffix resolves a further collision. Nested query exports join message names with `_`.
@@ -118,9 +124,9 @@ lexicographic byte order, with shorter equal prefixes first. `bool`, enum, and o
 columns retain equality-only comparisons. Generated and explicit query builders accept
 `Uint8Array` byte operands and detach them when building reusable queries.
 
-`QUERY_SERVICE_MAX_RESULTS` exports the current native QueryService per-request capacity for returned and
-evaluated records from the core package root. It is not a total collection limit; provider
-constraints may further restrict a particular query plan.
+An Entity query with no limit requests every match. An ordered query with
+`limit(n)` requests up to `n` states. Its positive limit must fit the Protobuf
+`uint32` field `ResponseFormat.limit`.
 
 ## Subscription lifecycle SPI
 

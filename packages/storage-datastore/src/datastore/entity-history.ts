@@ -22,7 +22,7 @@ import {
   type AgentCommitInput,
   type AgentCurrentData,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
 import { type Timestamp } from "@bufbuild/protobuf/wkt";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
@@ -36,6 +36,7 @@ import {
   eventHistorySpec,
   stateHistorySpec,
   EntityCommitSnapshots,
+  EntityCurrentPlans,
   type EntityCommitInput,
   type EntityCommitStorage,
   type EntityEventHistoryPort,
@@ -43,7 +44,11 @@ import {
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { RecordSpec, type RecordStorage } from "@spine-event-engine/storage";
+import {
+  RecordSpec,
+  type NormalizedQueryPlan,
+  type RecordStorage,
+} from "@spine-event-engine/storage";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreRecordStorage, type DatastorePageCursor } from "./record-storage.js";
@@ -420,7 +425,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       this.#history ??
       this.openAgentRecord(
         AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.group,
+        AgentHistoryRecords.groupFor(TypeUrls.derive(this.input.stateSchema)),
         acquired,
       );
     const attributes =
@@ -995,8 +1000,9 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * @param plan Specifies the normalized query.
    * @returns Matching Entity records and column values.
    */
-  async query(plan: import("@spine-event-engine/storage").NormalizedQueryPlan<I>) {
-    return (await this.records.queryPlanEntries(plan)).map((entry) => ({
+  async query(plan: NormalizedQueryPlan<I>) {
+    const selected = await this.records.queryPlanEntries(EntityCurrentPlans.visible(plan));
+    return selected.map((entry) => ({
       ...entry,
       columns: new Map(
         this.input.columns.map((column) => [column.name, column.valueIn(entry.record)]),

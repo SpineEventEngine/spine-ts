@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
 import { AiModelKind, ModelPreferenceSchema } from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -158,6 +158,8 @@ describe.skipIf(url === undefined)("PostgreSQL live Agent conditional persistenc
       ).resolves.toEqual([preference]);
       const history = AgentHistoryStorageFactories.create(factory, {
         context: layout.context,
+        stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+        idText: layout.id.key,
         agent: (value: typeof id) => AgentAttributes.id(layout, value),
       });
       try {

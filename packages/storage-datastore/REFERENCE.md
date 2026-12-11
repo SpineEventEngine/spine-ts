@@ -93,8 +93,11 @@ closing the native tenant catalog.
 
 ## Physical layout
 
-Every record family uses the source Proto full name as its default kind. A
-grouped family uses `<group>_<record-simple-name>`. A layout registration can
+Ordinary record families use the source Proto full name as the default kind. An
+ordinary grouped family uses `<group>_<record-simple-name>`. Agent history uses
+a separate kind per registered Agent state type. See [Agent history kinds](#agent-history-kinds).
+
+For ordinary record families, a layout registration can
 replace only the kind. Rows contain unindexed Protobuf `bytes` and the declared
 indexed columns. Current Entity rows declare `archived`, `deleted`, and Entity
 `version` in addition to model `(column)` fields; Entity `version` is not a
@@ -137,23 +140,44 @@ histories allocate no record handle or Datastore row.
 
 ## Queries and commits
 
-Queries run inside the selected native namespace. Normalized plans admit only
-IDs (up to Datastore's legal key filter bound), equality, one inequality column,
+Queries run inside the selected native namespace. Normalized plans support
+IDs, equality, one inequality column,
 flat conjunction, inequality-compatible ordering, and limit. Nested or
 disjunctive predicates, oversized key sets, and illegal inequality/order shapes
 reject before provider access; they never trigger an unfiltered reconciliation
 read.
+
+### By-ID queries on Datastore
+
+When using Datastore, supply at most 30 ID values to a single
+`byId(...ids)` query. The adapter counts every supplied value, including
+repetitions. For example, with 31 task-list IDs,
+`TaskListQuery.create().byId(...ids).build()` produces a query that the
+adapter rejects before contacting Datastore, even if only one list exists.
+The application must choose an ID selection its database supports. The
+adapter does not split an oversized selection into independent queries.
+The limit counts values in the native key filter. A query without that
+filter can return every matching task list, including 10,000 or more.
+See [Datastore’s native `IN` operator](https://docs.cloud.google.com/datastore/docs/concepts/queries#in).
+
+### Native reads and writes
+
 `writeAll()` uses batches of at most 500 mutations and is not atomic across
 batches.
 
-Provider-legal ID predicates, declared-property comparisons, and ordering are
-pushed only when Datastore can execute the whole selected conjunction. Runtime
-descriptor/column validation happens before that decision. An omitted normalized-query
-budget uses the shared 10,000-record materialization bound, and Datastore's
-explicit normalized-query value cannot exceed 10,000. Legacy `RecordQuery`
-reads follow Datastore cursors until they have all rows needed for the result.
-An explicitly configured scan policy on a custom record storage handle can
-still reject a larger local reconciliation. There is no public Datastore cursor API.
+A range filter can run without an explicit order. If the caller orders a range query,
+the first ordering column must match the inequality column. For example, a query for
+`open_task_count > 0` can omit both ordering and limit. Datastore executes supported filters and ordering in the declared
+order, and receives the requested result limit. An ordered `limit(1)` read
+asks Datastore for one row. The native limit field is a signed 32-bit integer.
+For a larger explicit Entity limit, each request uses at most 2,147,483,647 rows
+and the next request continues from the provider cursor until the caller’s limit
+or the end of the result. Ties follow Datastore's returned order; the Entity
+query adds no implicit `__key__` sort. For an unbounded result, the adapter
+follows provider continuations and returns the selected records in provider
+order. `RecordQuery` also uses provider filtering, ordering, offsets, limits,
+and continuations. A provider-illegal query fails rather than falling back to
+local filtering or sorting.
 
 This is deliberately the overlap, not MySQL parity: nested or disjunctive
 predicates and provider-illegal inequality/order shapes reject before provider
@@ -175,21 +199,29 @@ truncate behavior. Timestamp comparisons include seconds and nanoseconds.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
-The provider-only Agent history handle uses the fixed `spine_agent_history`
-kind in each complete tenant namespace. Each row retains the original complete
-`AgentHistoryEntry` and full state type and Agent key. SHA-256 digests provide
-bounded physical IDs and indexed scope/conversation keys; every decoded row is
-checked against the complete requested scope and conversation. A digest
-collision fails the read. `index.yaml` declares three complete composite
-indexes for scope plus full order, scope plus category plus full order, and
-scope plus conversation digest plus full order. The order value encodes full
-Timestamp seconds/nanoseconds, category, and unsigned UTF-8 record ID. Values
-longer than Datastore's 1,500-byte indexed-string limit reject before append;
-original scope strings remain unindexed in the payload. Reads use native pages
-of at most 128 rows and sum serialized entry bytes. A fetched chunk can be
-larger than the returned byte budget.
+## Agent history kinds
 
-The same `index.yaml` declares four Inbox composite indexes for shard equality,
+Each registered Agent state type uses a separate history kind in the selected tenant
+namespace. The default names start with `spine_agent_history_` and contain the
+registered state type URL encoded with `encodeURIComponent`, so the Proto state
+type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
+limit, the provider uses `spine_agent_history_` plus its SHA-256 digest instead.
+Each kind contains all instances of that state type. A row retains the complete
+original `AgentHistoryEntry`. SHA-256 digests supply bounded row IDs and indexed
+scope/conversation keys; decoded rows are checked against the complete
+requested Agent and conversation identity. A digest collision fails the read.
+
+Deploy three composite indexes for each registered Agent history kind before
+serving reads: (`scope_digest`, `order_key`), (`scope_digest`, `category`,
+`order_key`), and (`scope_digest`, `conversation_digest`, `order_key`). The order
+value encodes full Timestamp seconds/nanoseconds, entry kind, and unsigned
+UTF-8 record ID. An order value longer than Datastore's 1,500-byte indexed
+string limit is rejected before append. Complete Agent and conversation IDs
+remain in the payload, so their original strings are not indexed. Reads use
+native pages and sum serialized entry bytes. A fetched chunk can exceed the
+returned byte budget.
+
+The packaged `index.yaml` declares four Inbox composite indexes for shard equality,
 optional status equality, and ascending or descending order by receive
 seconds, nanoseconds, inbox version and inbox UUID. The descending indexes include an ascending key tie
 breaker to match the adapter's provider query. If the application maps Inbox

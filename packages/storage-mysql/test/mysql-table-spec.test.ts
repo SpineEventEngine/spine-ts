@@ -18,12 +18,24 @@ import { SubscriptionRecordSchema } from "@spine-event-engine/proto/client";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn } from "@spine-event-engine/storage";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 
 import { MysqlTableResolver } from "../src/mysql/table-resolver.js";
 import { mysqlColumnType, resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 
 describe("MysqlTableResolver", () => {
+  it("resolves the configured Agent table with a path in the type URL prefix", () => {
+    const resolver = new MysqlTableResolver();
+    const state = "example.support.ReplyAssistant";
+    const history = AgentHistoryEntrySchema.typeName;
+    resolver.setGroupName(state, history, "support_reply_history");
+    const group = encodeURIComponent(`types.example.org/models/${state}`);
+    expect(resolver.resolve(history, group, undefined, history).tableName).toBe(
+      "support_reply_history",
+    );
+  });
+
   it("uses readable Event Store names and rejects case-insensitive role collisions", () => {
     const resolver = new MysqlTableResolver();
     const domain = JSON.stringify(["EventStore", "domain", "Support_System"]);
@@ -163,7 +175,17 @@ describe("MysqlTableResolver", () => {
         ColumnTypes.message(TimestampSchema),
         ColumnTypes.message(VersionSchema),
       ].map(mysqlColumnType),
-    ).toEqual(["BOOLEAN", "INT", "BIGINT", "BLOB", "TEXT", "INT", "TEXT", "BIGINT", "INT"]);
+    ).toEqual([
+      "BOOLEAN",
+      "INT",
+      "BIGINT",
+      "LONGBLOB",
+      "LONGTEXT",
+      "INT",
+      "LONGTEXT",
+      "BIGINT",
+      "INT",
+    ]);
   });
 
   it("contains only the JVM record columns and keys by ID", () => {
@@ -177,6 +199,7 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns.map(({ name }) => name)).toEqual(["ID", "bytes"]);
     expect(table.columns[0]?.mysqlType).toBe("VARCHAR(512)");
+    expect(table.columns[1]?.mysqlType).toBe("LONGBLOB");
     expect(table.primaryKey).toEqual(["ID"]);
   });
 
@@ -217,12 +240,12 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns).toEqual([
       { name: "ID", mysqlType: "VARCHAR(512)", nullable: false },
-      { name: "bytes", mysqlType: "BLOB", nullable: false },
+      { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
       { name: "archived", mysqlType: "BOOLEAN", nullable: false, defaultSql: "false" },
       { name: "deleted", mysqlType: "BOOLEAN", nullable: false, defaultSql: "false" },
       { name: "version", mysqlType: "INT", nullable: false, defaultSql: "0" },
-      { name: "board", mysqlType: "TEXT", nullable: true },
-      { name: "author", mysqlType: "TEXT", nullable: true },
+      { name: "board", mysqlType: "LONGTEXT", nullable: true },
+      { name: "author", mysqlType: "LONGTEXT", nullable: true },
     ]);
   });
 
@@ -241,7 +264,7 @@ describe("MysqlTableResolver", () => {
 
     expect(table.columns.slice(2)).toEqual([
       { name: "archived", mysqlType: "BOOLEAN", nullable: true },
-      { name: "deleted", mysqlType: "TEXT", nullable: true },
+      { name: "deleted", mysqlType: "LONGTEXT", nullable: true },
       { name: "version", mysqlType: "INT", nullable: true },
     ]);
   });

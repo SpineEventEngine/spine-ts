@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "d43d9384-c795-4533-9261-49ffd07b7dff",
   "packageName": "@spine-event-engine/example-project-management",
-  "packageVersion": "2.0.0-snapshot.36",
+  "packageVersion": "2.0.0-snapshot.37",
   "protoFiles": [
     "spine/examples/projects/commands.proto",
     "spine/examples/projects/entities.proto",

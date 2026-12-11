@@ -433,7 +433,9 @@ const Checks = Object.freeze({
     const original = adapter.domain("same-event", adapter.occurredAt(6n, 1));
     try {
       await storage.append("ticket-duplicate", original);
-      await storage.append("ticket-duplicate", original);
+      await Promise.all(
+        Array.from({ length: 4 }, () => storage.append("ticket-duplicate", original)),
+      );
       await this.rejects(
         storage.append("ticket-duplicate", adapter.domain("same-event", adapter.occurredAt(6n, 2))),
         "same category and record ID with different content must fail",
@@ -441,7 +443,7 @@ const Checks = Object.freeze({
       const page = await this.read(storage, "ticket-duplicate", { kind: "full" }, 10);
       this.assert(
         page.entries.length === 1 && page.entries[0]?.whenOccurred?.nanos === 1,
-        "identical duplicate append must retain the original occurrence exactly",
+        "repeating an identical append must preserve the original history entry",
       );
     } finally {
       storage.close();
@@ -458,6 +460,7 @@ const Checks = Object.freeze({
     const first = adapter.open(adapter.scope);
     const otherType = adapter.open({
       ...adapter.scope,
+      stateTypeUrl: `${adapter.scope.stateTypeUrl}.Other`,
       agent: (id) => {
         const agent = adapter.scope.agent(id);
         return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.Other` };

@@ -141,8 +141,11 @@ describe("MysqlEntityStorage independent histories", () => {
       }),
     };
     const read = vi.fn((id: TaskId) => Promise.resolve(id.value === "task" ? value : undefined));
-    const queryPlanEntries = vi.fn(() => Promise.resolve([{ record: value }]));
-    const current = { ...fakeRecords([]), read, queryPlanEntries };
+    const queryPlanEntries = vi.fn((_plan: unknown, signal?: { throwIfAborted(): void }) => {
+      signal?.throwIfAborted();
+      return Promise.resolve([{ record: value }]);
+    });
+    const current = { ...fakeRecords([]), recordSpec: input.recordSpec, read, queryPlanEntries };
     const storage = new MysqlEntityStorage(input, () => current as never);
     try {
       await expect(storage.current.read(taskId("missing"))).resolves.toBeUndefined();
@@ -151,7 +154,15 @@ describe("MysqlEntityStorage independent histories", () => {
         { id: taskId("task"), record: value, columns: new Map([["entity_id", value.entityId]]) },
       ]);
       expect(read).toHaveBeenCalledWith(taskId("task"));
-      expect(queryPlanEntries).toHaveBeenCalledWith({});
+      expect(queryPlanEntries).toHaveBeenCalledWith({
+        predicate: {
+          kind: "all",
+          predicates: [
+            { kind: "comparison", column: "archived", operator: "equal", value: false },
+            { kind: "comparison", column: "deleted", operator: "equal", value: false },
+          ],
+        },
+      });
     } finally {
       storage.close();
     }

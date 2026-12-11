@@ -237,42 +237,6 @@ describe("InMemoryRecordStorage", () => {
     expect(records.every((record) => record.message !== undefined)).toBe(true);
   });
 
-  it("rejects normalized plans before materializing beyond their candidate budget", async () => {
-    const storage = createStorage();
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
-      createEvent("event-2", "type.spine.io/tasks.TaskCreated", 2n),
-      createEvent("event-3", "type.spine.io/tasks.TaskCreated", 3n),
-    ]);
-
-    await expect(storage.queryPlan({ candidateLimit: 2 })).rejects.toThrow(
-      "Storage query exceeded the candidate limit of 2",
-    );
-  });
-
-  it("orders before limiting and retains candidate overflow protection", async () => {
-    const storage = createStorage();
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
-      createEvent("event-2", "type.spine.io/tasks.TaskCreated", 2n),
-    ]);
-
-    await expect(
-      storage.queryPlan({
-        candidateLimit: 2,
-        order: [{ column: "timestamp", direction: "desc" }],
-        limit: 1,
-      }),
-    ).resolves.toMatchObject([{ id: { value: "event-2" } }]);
-    await expect(
-      storage.queryPlan({
-        candidateLimit: 1,
-        order: [{ column: "timestamp", direction: "desc" }],
-        limit: 1,
-      }),
-    ).rejects.toThrow("candidate limit of 1");
-  });
-
   it("applies query offsets after sorting and before limits", async () => {
     const storage = createStorage();
 
@@ -1088,42 +1052,37 @@ describe("InMemoryRecordStorage", () => {
     expect(storage.queries).toEqual([]);
   });
 
-  it("bounds an empty normalized plan by its explicit candidate budget before provider access", async () => {
-    const storage = new QueryEntriesStorage({ name: "Tasks", multitenant: false }, createSpec(), [
-      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
-    ]);
-
-    await expect(storage.queryPlan({ candidateLimit: 2 })).resolves.toMatchObject([
-      { id: { value: "event-1" } },
-    ]);
-    expect(storage.queries).toEqual([{ limit: 3 }]);
-  });
-
-  it("uses the 10,001 default fetch sentinel for an empty base normalized plan", async () => {
-    const storage = new QueryEntriesStorage({ name: "Tasks", multitenant: false }, createSpec(), [
-      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
-    ]);
-
-    await storage.queryPlan({});
-
-    expect(storage.queries).toEqual([{ limit: 10_001 }]);
-  });
-
-  it("uses the 10,001 default fetch sentinel for an empty in-memory normalized plan", async () => {
-    const records = new ObservingTenantRecords<EventId, Event>();
-    const storage = new InMemoryRecordStorage(
+  it("returns every row through the base provider fallback for an unbounded plan", async () => {
+    const records = Array.from({ length: 10_002 }, (_, index) =>
+      createEvent(`event-${String(index)}`, "type.spine.io/tasks.TaskCreated", BigInt(index)),
+    );
+    const storage = new QueryEntriesStorage(
       { name: "Tasks", multitenant: false },
       createSpec(),
-      () => records,
+      records,
     );
-    await storage.write(createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n));
 
-    await storage.queryPlan({});
+    const result = await storage.queryPlan({});
 
-    expect(records.queries).toEqual([{ limit: 10_001 }]);
+    expect(result).toHaveLength(10_002);
+    expect(storage.queries).toEqual([{}]);
   });
 
-  it("scans beyond the bounded candidate sentinel for an exhaustive read", async () => {
+  it("returns every row through the base provider fallback with an omitted result limit", async () => {
+    const records = Array.from({ length: 10_002 }, (_, index) =>
+      createEvent(`event-${String(index)}`, "type.spine.io/tasks.TaskCreated", BigInt(index)),
+    );
+    const storage = new QueryEntriesStorage(
+      { name: "Tasks", multitenant: false },
+      createSpec(),
+      records,
+    );
+
+    expect(await storage.queryPlan({})).toHaveLength(10_002);
+    expect(storage.queries).toEqual([{}]);
+  });
+
+  it("evaluates all in-memory rows before applying the requested limit", async () => {
     const records = new ObservingTenantRecords<EventId, Event>();
     const storage = new InMemoryRecordStorage(
       { name: "Tasks", multitenant: false },
@@ -1141,7 +1100,6 @@ describe("InMemoryRecordStorage", () => {
     );
 
     const result = await storage.queryPlan({
-      exhaustive: true,
       predicate: {
         kind: "comparison",
         column: "timestamp",
@@ -1153,7 +1111,7 @@ describe("InMemoryRecordStorage", () => {
     });
 
     expect(result.map((event) => event.id?.value)).toEqual(["event-10001"]);
-    expect(records.queries).toEqual([{}]);
+    expect(records.queries).toEqual([]);
   });
 });
 
@@ -1249,7 +1207,7 @@ class QueryEntriesStorage extends RecordStorage<EventId, Event> {
   ): Promise<readonly { id: EventId; record: Event }[]> {
     this.queries.push(query);
     return Promise.resolve(
-      this.#records.map((record) => ({
+      this.#records.slice(0, query.limit).map((record) => ({
         id: this.recordSpec.idValueIn(record),
         record,
       })),

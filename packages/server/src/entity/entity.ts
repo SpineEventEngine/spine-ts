@@ -23,6 +23,7 @@ import {
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   EntityQuery,
+  Ordering,
   type EntityColumn,
   type EntityColumnOperator,
   type EntityQueryIdentifier,
@@ -31,10 +32,7 @@ import {
   type EntityQueryBuilder,
 } from "@spine-event-engine/core";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
-import type {
-  EntityQueryPlan,
-  EntityQueryPlanPredicate,
-} from "@spine-event-engine/core/spi/entity-query-plan";
+import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-plan";
 import {
   type ConstraintViolation,
   type Event,
@@ -120,7 +118,7 @@ interface EntityQueryRead<Schema extends DescriptorMessageSchema> {
   /**
    * Reads matching states using the current handler actor and tenant.
    *
-   * @returns Matching state snapshots, capped at 1,000.
+   * @returns Matching state snapshots.
    */
   read(): Promise<readonly MessageShape<Schema>[]>;
 }
@@ -137,37 +135,6 @@ interface ProcessManagerQueryCapability {
 }
 
 const processManagerQueries = new WeakMap<object, ProcessManagerQueryCapability>();
-
-/**
- * Keeps handler query limits at the read boundary.
- */
-const ProcessManagerQueryLimits = Object.freeze({
-  /**
-   * Rejects plans that exceed Entity query result or explicit-ID limits.
-   *
-   * @param plan Compiled query plan to execute.
-   */
-  check(plan: EntityQueryPlan): void {
-    if (plan.limit !== undefined && plan.limit > 1_000) {
-      throw new TypeError("Entity query limit may be at most 1000.");
-    }
-    if (plan.predicate !== undefined && this.ids(plan.predicate) > 1_000) {
-      throw new TypeError("Entity query ID filter may contain at most 1000 IDs.");
-    }
-  },
-
-  /**
-   * Returns the number of explicit IDs in a compiled predicate tree.
-   *
-   * @param predicate Compiled filter node.
-   * @returns Number of explicit IDs in that node.
-   */
-  ids(predicate: EntityQueryPlanPredicate): number {
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 0;
-    return predicate.predicates.reduce((total, child) => total + this.ids(child), 0);
-  },
-});
 
 /**
  * Binds detached generated queries to a currently executing Entity handler.
@@ -191,16 +158,15 @@ const EntityQueryReads = Object.freeze({
       /**
        * Reads projection states with the current handler actor and tenant.
        *
-       * @returns Matching state snapshots, capped at 1,000.
+       * @returns Matching state snapshots.
        */
       async read(): Promise<readonly MessageShape<Schema>[]> {
         const active = processManagerQueryAccess.require(entity);
         const plan = query.buildPlan();
-        ProcessManagerQueryLimits.check(plan);
         const wire = query.build();
         wire.context = clone(ActorContextSchema, active.actorContext);
         const states = await active.execute(plan, query.schema, wire);
-        return Object.freeze(states.slice(0, 1_000));
+        return Object.freeze([...states]);
       },
     });
   },
@@ -361,22 +327,19 @@ export class ProcessManagerQuery<
    */
   orderBy<Column extends Columns[keyof Columns]>(
     column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
+    direction: Ordering = Ordering.ascending,
   ): this {
     this.#builder.orderBy(column, direction);
     return this;
   }
 
   /**
-   * Sets the returned-state limit to at most 1,000 entries.
+   * Sets the returned-state limit.
    *
    * @param value Maximum number of states to return.
    * @returns This query for fluent configuration.
    */
   limit(value: number): this {
-    if (value > 1_000) {
-      throw new TypeError("Process Manager query limit may be at most 1000.");
-    }
     this.#builder.limit(value);
     return this;
   }
@@ -389,9 +352,8 @@ export class ProcessManagerQuery<
   async read(): Promise<readonly MessageShape<Schema>[]> {
     const capability = processManagerQueryAccess.require(this.#entity);
     const plan = this.#builder.buildPlan();
-    ProcessManagerQueryLimits.check(plan);
     const states = await capability.execute(plan, this.#schema, this.#builder.build());
-    return Object.freeze(states.slice(0, 1_000));
+    return Object.freeze([...states]);
   }
 
   /**
@@ -1655,7 +1617,7 @@ export abstract class Agent<Id, Schema extends DescriptorMessageSchema> extends 
   }
 
   /**
-   * Reads every recorded Agent occurrence, newest first.
+   * Reads the Agent’s history entries, newest first.
    *
    * @param request Page size and continuation from this method.
    * @returns Complete Proto history entries and continuation.

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create } from "@bufbuild/protobuf";
+import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import { AgentHistoryEntrySchema, type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
@@ -21,10 +21,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   conversation,
   event,
+  modelRequest,
   occurredAt,
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
-import { AgentHistoryHash, DatastoreAgentHistory } from "../src/datastore/agent-history.js";
+import {
+  AgentHistoryHash,
+  DatastoreAgentHistory,
+  DatastoreAgentHistoryKinds,
+} from "../src/datastore/agent-history.js";
 
 /**
  * Expected stored entry includes the identity supplied by the repository.
@@ -238,6 +243,145 @@ describe("Datastore Agent history provider boundary", () => {
       history.append("ticket-a", event("x".repeat(1_000), occurredAt(9n), false)),
     ).rejects.toThrow(/indexed-value limit/i);
     expect(compareAndSet).not.toHaveBeenCalled();
+    history.close();
+  });
+
+  it("routes long registered state names to one stable native history kind", () => {
+    const stateType = "type.googleapis.com/" + "LongState".repeat(200);
+    const kind = DatastoreAgentHistoryKinds.of(stateType);
+
+    expect(kind).toBe(DatastoreAgentHistoryKinds.of(stateType));
+    expect(kind).toMatch(/^spine_agent_history_[a-f0-9]{64}$/);
+    expect(DatastoreAgentHistoryKinds.of("short")).toBe("spine_agent_history_short");
+  });
+
+  it("rejects an Agent identity from a different registered state type before provider access", async () => {
+    const read = vi.fn();
+    const queryProviderPage = vi.fn();
+    const compareAndSet = vi.fn();
+    const history = new DatastoreAgentHistory(
+      {
+        ...scope,
+        agent: (id: string) => {
+          const agent = scope.agent(id);
+          agent.stateTypeUrl = "type.googleapis.com/other.State";
+          return agent;
+        },
+      },
+      { read, queryProviderPage, compareAndSet, close: vi.fn() } as never,
+    );
+
+    await expect(
+      history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 }),
+    ).rejects.toThrow(/state type differs/i);
+    await expect(history.readModelRequest("ticket-a", "call-1")).rejects.toThrow(
+      /state type differs/i,
+    );
+    await expect(
+      history.append("ticket-a", event("event-1", occurredAt(1n), false)),
+    ).rejects.toThrow(/state type differs/i);
+    expect(read).not.toHaveBeenCalled();
+    expect(queryProviderPage).not.toHaveBeenCalled();
+    expect(compareAndSet).not.toHaveBeenCalled();
+    history.close();
+  });
+
+  it("reads exact prepared requests and rejects another Agent's request", async () => {
+    const request = modelRequest("call-1", occurredAt(10n));
+    const read = vi.fn(() => Promise.resolve(saved(request)));
+    const history = new DatastoreAgentHistory(scope, { read, close: vi.fn() } as never);
+
+    await expect(history.readModelRequest("ticket-a", "call-1")).resolves.toEqual(saved(request));
+    await expect(history.readModelRequest("ticket-b", "call-1")).rejects.toThrow(/identity/i);
+    read.mockImplementation(() => Promise.resolve(undefined as never));
+    await expect(history.readModelRequest("ticket-a", "absent")).resolves.toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(3);
+    history.close();
+  });
+
+  it("commits a captured audit group atomically and rolls back an immutable conflict", async () => {
+    const stored = new Map<string, AgentHistoryEntry>();
+    const rollback = vi.fn(() => Promise.resolve());
+    const saves: string[] = [];
+    const records = {
+      transactionEntity(record: AgentHistoryEntry) {
+        return {
+          key: { name: AgentHistoryRecords.slot(record) },
+          data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
+        };
+      },
+      transaction() {
+        const staged: { key: { name: string }; data: { bytes: Uint8Array } }[] = [];
+        return {
+          run: () => Promise.resolve(),
+          get: (key: { name: string }) => Promise.resolve([stored.get(key.name)]),
+          save: (row: { key: { name: string }; data: { bytes: Uint8Array } }) => {
+            staged.push(row);
+            saves.push(row.key.name);
+          },
+          commit: () => {
+            for (const row of staged) {
+              const record = savedEntries.get(row.key.name);
+              if (record === undefined) throw new Error("Missing staged audit fixture.");
+              stored.set(row.key.name, clone(AgentHistoryEntrySchema, record));
+            }
+            return Promise.resolve();
+          },
+          rollback,
+        };
+      },
+      matchesTransactionEntity: (raw: AgentHistoryEntry, record: AgentHistoryEntry) =>
+        Buffer.from(toBinary(AgentHistoryEntrySchema, raw)).equals(
+          Buffer.from(toBinary(AgentHistoryEntrySchema, record)),
+        ),
+      close: vi.fn(),
+    };
+    const first = event("event-1", occurredAt(11n), false);
+    const second = event("event-2", occurredAt(12n), false);
+    const savedEntries = new Map(
+      [first, second].map((entry) => {
+        const record = saved(entry);
+        return [AgentHistoryRecords.slot(record), record] as const;
+      }),
+    );
+    const history = new DatastoreAgentHistory(scope, records as never);
+
+    await history.appendAll("ticket-a", []);
+    await history.appendAll("ticket-a", [first, first, second]);
+    expect(saves).toHaveLength(2);
+    expect(stored.size).toBe(2);
+    await history.appendAll("ticket-a", [first, second]);
+    expect(saves).toHaveLength(2);
+
+    const conflict = event("event-2", occurredAt(13n), false);
+    await expect(history.appendAll("ticket-a", [second, conflict])).rejects.toThrow(
+      /immutable content/i,
+    );
+    await expect(history.appendAll("ticket-a", [first, conflict])).rejects.toThrow(
+      /immutable content/i,
+    );
+    expect(rollback).toHaveBeenCalledOnce();
+    expect(stored.get(AgentHistoryRecords.slot(saved(second)))).toEqual(saved(second));
+    history.close();
+    history.close();
+  });
+
+  it("rejects an audit group above native transaction capacity before opening a transaction", async () => {
+    const transaction = vi.fn();
+    const history = new DatastoreAgentHistory(scope, {
+      transactionEntity: (record: AgentHistoryEntry) => ({
+        key: { name: AgentHistoryRecords.slot(record) },
+        data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
+      }),
+      transaction,
+      close: vi.fn(),
+    } as never);
+    const group = Array.from({ length: 26 }, (_, index) =>
+      event(`event-${String(index)}`, occurredAt(BigInt(index + 1)), false),
+    );
+
+    await expect(history.appendAll("ticket-a", group)).rejects.toThrow(/entity-group limit/i);
+    expect(transaction).not.toHaveBeenCalled();
     history.close();
   });
 });

@@ -28,7 +28,10 @@ import {
   TopicSchema,
 } from "@spine-event-engine/proto/client";
 import { PlaceViewSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { AddPlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { DeletePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
 import { RenamePlaceSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/commands_pb.js";
@@ -414,7 +417,7 @@ describe("Fieldnotes host private Connect boundary", () => {
           PlaceViewQuery.create()
             .author()
             .is(create(UserIdSchema, { value: "author-b" }))
-            .orderBy("name")
+            .orderBy(PlaceViewQueryColumns.name)
             .limit(1)
             .build(),
         );
@@ -427,7 +430,7 @@ describe("Fieldnotes host private Connect boundary", () => {
       const scoped = PlaceViewQuery.create()
         .author()
         .is(create(UserIdSchema, { value: "author-a" }))
-        .orderBy("name")
+        .orderBy(PlaceViewQueryColumns.name)
         .limit(1)
         .build();
       await vi.waitFor(async () => {
@@ -441,7 +444,7 @@ describe("Fieldnotes host private Connect boundary", () => {
       await expect(
         clientA
           .onBehalfOf("author-a")
-          .send(PlaceViewQuery.create().orderBy("name").limit(1).build()),
+          .send(PlaceViewQuery.create().orderBy(PlaceViewQueryColumns.name).limit(1).build()),
       ).rejects.toThrow();
     } finally {
       await clientA.close();

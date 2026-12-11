@@ -536,9 +536,7 @@ const expectedStorageExports = [
   "StorageMode",
   "StorageQueryCapabilities",
   "defaultQueryCandidateLimit",
-  "QueryCandidateLimitError",
   "StorageQueryFeature",
-  "StorageQueryEvaluator",
   "StorageQueryPolicy",
 ];
 const expectedStorageProviderDocumentedExports = [
@@ -553,6 +551,7 @@ const expectedStorageProviderDocumentedExports = [
   "AgentHistoryPages",
   "AgentHistoryRead",
   "AgentHistoryRecords",
+  "AgentHistorySql",
   "AgentHistoryStorage",
   "AgentHistoryStorageFactories",
   "AgentHistoryStorageFactory",
@@ -564,6 +563,7 @@ const expectedStorageProviderDocumentedExports = [
   "EntityCommitStorage",
   "EntityCommitStorageFactories",
   "EntityCommitStorageFactory",
+  "EntityCurrentPlans",
   "EntityEventHistoryPort",
   "EntityHistoryConformance",
   "EntityHistoryConformanceAdapter",
@@ -579,7 +579,6 @@ const expectedStorageProviderDocumentedExports = [
   "StoragePreparation",
   "StoragePreparationMode",
   "StoragePreparations",
-  "StorageQueryValues",
   "TenantBoundary",
   "TenantCatalog",
   "TenantCatalogCursor",
