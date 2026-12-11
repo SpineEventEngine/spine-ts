@@ -130,11 +130,7 @@ export class FieldnotesPlaceCollection {
    * @returns IDs eligible for terminal reconciliation against the reconnect response.
    */
   recoveryBaseline(): ReadonlySet<string> {
-    return new Set([
-      ...this.#active.keys(),
-      ...this.#overlay.keys(),
-      ...[...this.#waiters].filter((waiter) => waiter.removed).map((waiter) => waiter.id),
-    ]);
+    return new Set([...this.#active.keys(), ...this.#overlay.keys(), ...this.pendingRemovals()]);
   }
 
   /**
@@ -169,13 +165,24 @@ export class FieldnotesPlaceCollection {
    * @returns Completion after a full authoritative replacement.
    */
   private async readAndPublish(current: number, abort: AbortController): Promise<void> {
+    const pending = this.pendingRemovals();
     try {
       const snapshot = await this.snapshot(abort.signal);
       if (current !== this.#generation) return;
+      for (const id of pending) if (!snapshot.has(id)) this.#terminal.add(id);
       this.publish(snapshot);
     } finally {
       if (current === this.#generation) this.#scanning = false;
     }
+  }
+
+  /**
+   * Returns the IDs of Places whose deletion Command has already been confirmed.
+   *
+   * @returns IDs eligible for reconciliation when a complete read starts.
+   */
+  private pendingRemovals(): string[] {
+    return [...this.#waiters].filter((waiter) => waiter.removed).map((waiter) => waiter.id);
   }
 
   /**

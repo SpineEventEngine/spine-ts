@@ -508,7 +508,7 @@ it("applies the complete author-only recovery response without another read", as
   await native.close();
 });
 
-it("finishes an accepted delete after a gap read empties before reconnect recovery", async () => {
+it("finishes a confirmed deletion after a gap scan on the same connection", async () => {
   const id = create(PlaceIdSchema, { value: "deleted" });
   const state = create(PlaceViewSchema, {
     id,
@@ -517,13 +517,10 @@ it("finishes an accepted delete after a gap read empties before reconnect recove
     revision: 1,
   });
   const gap = Promise.withResolvers<undefined>();
-  const recovery = Promise.withResolvers<undefined>();
   const stale = Promise.withResolvers<undefined>();
   connect({
     updates: {
       async *[Symbol.asyncIterator]() {
-        await recovery.promise;
-        yield { kind: "resynchronization", response: { message: [] } };
         await stale.promise;
         yield {
           kind: "update",
@@ -602,13 +599,6 @@ it("finishes an accepted delete after a gap read empties before reconnect recove
   await vi.waitFor(() => {
     expect(native.places()).toEqual([]);
   });
-  const [, options] = client.createSubscription.mock.calls[0] as [
-    Topic,
-    { queryOnReconnect(): unknown },
-  ];
-  options.queryOnReconnect();
-  recovery.resolve(undefined);
-
   await expect(deleting).resolves.toEqual({ kind: "committed", id: "deleted", revision: 2 });
   stale.resolve(undefined);
   await Promise.resolve();
