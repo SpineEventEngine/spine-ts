@@ -627,12 +627,14 @@ it("accepts a resumed create first seen after the reconnect read started", async
   });
   const gap = Promise.withResolvers<undefined>();
   const recovery = Promise.withResolvers<undefined>();
+  const applied = Promise.withResolvers<undefined>();
   const resumed = Promise.withResolvers<undefined>();
   connect({
     updates: {
       async *[Symbol.asyncIterator]() {
         await recovery.promise;
         yield { kind: "resynchronization", response: { message: [] } };
+        applied.resolve(undefined);
         await resumed.promise;
         yield {
           kind: "update",
@@ -684,9 +686,8 @@ it("accepts a resumed create first seen after the reconnect read started", async
     expect(native.places().map((place) => place.id?.value)).toEqual(["newer"]);
   });
   recovery.resolve(undefined);
-  await vi.waitFor(() => {
-    expect(native.places()).toEqual([]);
-  });
+  await applied.promise;
+  expect(native.places().map((place) => place.revision)).toEqual([1]);
   resumed.resolve(undefined);
 
   await vi.waitFor(() => {

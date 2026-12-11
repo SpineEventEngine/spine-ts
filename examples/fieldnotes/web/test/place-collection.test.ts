@@ -325,7 +325,7 @@ it("keeps an omitted deletion waiter across a separate empty gap scan", async ()
   collection.close();
 });
 
-it("does not terminalize a place first observed after the recovery query started", async () => {
+it("keeps a place first observed after the recovery query started", async () => {
   let next = Promise.resolve<readonly PlaceView[]>([]);
   const collection = new FieldnotesPlaceCollection(
     "author",
@@ -339,6 +339,7 @@ it("does not terminalize a place first observed after the recovery query started
   expect(collection.places().map((view) => view.id?.value)).toEqual(["newer"]);
 
   collection.recover([], baseline);
+  expect(collection.places().map((view) => view.id?.value)).toEqual(["newer"]);
   collection.receive(place("newer", 2));
 
   expect(collection.places().map((view) => [view.id?.value, view.revision])).toEqual([

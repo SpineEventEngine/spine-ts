@@ -152,13 +152,12 @@ export class FieldnotesPlaceCollection {
       if (snapshot.has(id)) throw new Error("Place recovery repeats a typed ID.");
       snapshot.set(id, view);
     }
-    const omitted = new Set<string>();
-    for (const id of baseline) if (!snapshot.has(id)) omitted.add(id);
     this.#generation++;
     this.#abort?.abort();
     this.#latestScan = Promise.resolve();
     this.#scanning = false;
-    for (const id of omitted) this.#terminal.add(id);
+    for (const id of baseline) if (!snapshot.has(id)) this.#terminal.add(id);
+    for (const [id, view] of this.#active) if (!baseline.has(id)) this.put(snapshot, id, view);
     this.publish(snapshot);
   }
 
