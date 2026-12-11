@@ -24,7 +24,6 @@ import { type RecordSpec, type StorageGroup } from "@spine-event-engine/storage"
 import {
   TenantBoundary,
   AgentHistoryRecords,
-  AgentHistorySql,
   AgentAttributes,
   type ActiveAgentRecord,
   EntityCommitSnapshots,
@@ -517,7 +516,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
         if ((current?.version?.number ?? 0) !== version)
           throw new Error("Agent initial Entity Version is no longer current.");
       } else await records.applyConditional(client, mutation as never, version);
-      await this.appendAgentHistory(client, historyStorage, this.entity.id.key(id), key, history);
+      await this.appendAgentHistory(client, historyStorage, history);
       await attributes.write(client, next);
     });
   }
@@ -526,21 +525,17 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
    * Adds final Agent audit through the admitted transaction client.
    * @param client Active native transaction.
    * @param storage Retained Agent history family.
-   * @param idText Repository-configured Agent identifier text.
-   * @param agent Complete typed Agent identity.
    * @param history Final audit entries.
    * @returns Completion after final audit rows are appended.
    */
   private async appendAgentHistory(
     client: PoolClient,
     storage: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
-    idText: string,
-    agent: import("@spine-event-engine/proto/agent").AgentId,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
     for (const entry of history) {
-      const row = AgentHistorySql.row(idText, agent, entry);
-      await storage.appendImmutableProjection(client, row.entryKey, row.record, row.columns);
+      const row = storage.recordSpec.materialize(entry);
+      await storage.appendImmutableRow(client, row);
     }
   }
 

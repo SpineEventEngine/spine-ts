@@ -674,10 +674,11 @@ describe("MysqlStorageFactory builder contract", () => {
       expect(diagnosticBytes).toBeInstanceOf(Uint8Array);
       if (!(currentBytes instanceof Uint8Array)) throw new Error("The Agent state was not stored.");
       expect(fromBinary(EntityRecordSchema, currentBytes)).toEqual(next);
-      expect(stateHistoryBytes).toEqual(toBinary(EntityRecordSchema, next));
+      if (!stateHistoryBytes || !diagnosticBytes) throw new Error("Missing Entity history rows.");
+      expect(Uint8Array.from(stateHistoryBytes)).toEqual(toBinary(EntityRecordSchema, next));
       const expectedDiagnostic = finalInput.entityCommit.diagnostics[0];
       if (expectedDiagnostic === undefined) throw new Error("The diagnostic Event is missing.");
-      expect(diagnosticBytes).toEqual(toBinary(EventSchema, expectedDiagnostic));
+      expect(Uint8Array.from(diagnosticBytes)).toEqual(toBinary(EventSchema, expectedDiagnostic));
       expect(rows.size).toBeGreaterThan(before.size);
     } finally {
       await commits.close();

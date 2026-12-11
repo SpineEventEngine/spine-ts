@@ -44,7 +44,6 @@ import {
 } from "@spine-event-engine/storage/provider";
 import {
   AgentHistoryRecords,
-  AgentHistorySql,
   AgentAttributes,
   type ActiveAgentRecord,
   type AgentCommitInput,
@@ -513,7 +512,7 @@ export class MysqlStorageFactory extends StorageFactory {
           input,
           this.createMysqlRecordStorage(
             input.context,
-            AgentHistoryRecords.sqlSpec(),
+            AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(input)),
             AgentHistoryRecords.groupFor(input.stateTypeUrl),
             boundary,
             true,
@@ -927,7 +926,7 @@ export class MysqlStorageFactory extends StorageFactory {
     mode: StoragePreparationMode,
   ): Promise<void> {
     const boundary = this.database(context);
-    const spec = AgentHistoryRecords.sqlSpec();
+    const spec = AgentHistoryRecords.sqlSpec((agent) => AgentHistoryRecords.scope(agent));
     const table = this.nativeAgentHistoryTable(
       this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeUrl)),
     );
@@ -964,7 +963,9 @@ export class MysqlStorageFactory extends StorageFactory {
       const boundary = this.database(input.context);
       const stateTypeUrl = TypeUrls.derive(input.stateSchema);
       await this.prepareNativeAgentHistory(input.context, stateTypeUrl, mode);
-      const audit = AgentHistoryRecords.sqlSpec();
+      const audit = AgentHistoryRecords.sqlSpec(
+        AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
+      );
       const auditTable = this.tableSpec(audit, AgentHistoryRecords.groupFor(stateTypeUrl));
       await new MysqlAgentTransaction(this.connections(boundary)).check([
         ...specs.map(([spec, group]) => this.tableSpec(spec, group).tableName),
@@ -1067,17 +1068,7 @@ export class MysqlStorageFactory extends StorageFactory {
       input,
       () => this.createEntityStorage(input, false, true),
       () => this.createCommitEvents(input.context, boundary),
-      () =>
-        this.createMysqlRecordStorage(
-          input.context,
-          AgentHistoryRecords.sqlSpec(),
-          AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
-          boundary,
-          false,
-          false,
-          false,
-          (table) => this.nativeAgentHistoryTable(table),
-        ),
+      () => this.createCommitHistory(input, boundary),
       () =>
         this.createMysqlRecordStorage(
           input.context,
@@ -1092,6 +1083,31 @@ export class MysqlStorageFactory extends StorageFactory {
       () => this.#commits.delete(handle as MysqlEntityCommitStorage<unknown, Message>),
     );
     return handle;
+  }
+
+  /**
+   * Opens the private native Agent history family for an admitted commit.
+   * @param input Captured Entity ID codec and Agent state type.
+   * @param boundary Captured tenant database.
+   * @returns Retained history record handle.
+   * @typeParam I Typed Agent identifier.
+   * @typeParam S Generated Agent state.
+   */
+  private createCommitHistory<I, S extends Message>(
+    input: EntityStorageInput<I, S>,
+    boundary: TenantBoundary,
+  ): MysqlRecordStorage<Uint8Array, AgentHistoryEntry> {
+    const text = AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack });
+    return this.createMysqlRecordStorage(
+      input.context,
+      AgentHistoryRecords.sqlSpec(text),
+      AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
+      boundary,
+      false,
+      false,
+      false,
+      (table) => this.nativeAgentHistoryTable(table),
+    );
   }
 
   /**
@@ -2291,7 +2307,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     const current = await storage.readCurrentLocked(id);
     if ((current?.version?.number ?? 0) !== version)
       throw new Error("Agent initial Entity Version is no longer current.");
-    await this.writeAgentRows(storage, audit, events, id, mutation, history);
+    await this.writeAgentRows(storage, audit, events, mutation, history);
     await attributes.write(next);
   }
 
@@ -2326,7 +2342,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    * @param storage Entity families.
    * @param audit Final Agent history family.
    * @param events Optional delivery family.
-   * @param id Captured Agent identifier.
    * @param mutation Optional Entity mutation.
    * @param history Final audit entries.
    * @typeParam Id Typed Agent identifier.
@@ -2337,7 +2352,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     storage: MysqlEntityStorage<I, S>,
     audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     events: MysqlDeliveryStorage | undefined,
-    id: I,
     mutation: EntityCommitInput<Id, State> | undefined,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
@@ -2348,12 +2362,8 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     for (const row of mutation?.events ?? []) await events?.writeImmutable(row);
     if (mutation !== undefined) await storage.writeCurrentAdmitted(mutation.next);
     for (const entry of history) {
-      const agent = entry.agent;
-      if (agent === undefined) throw new Error("Agent history identity is missing.");
-      const row = AgentHistorySql.row(this.entity.id.key(id), agent, entry);
-      await audit.historyUsing((connection) =>
-        audit.appendImmutableProjection(connection, row.entryKey, row.record, row.columns),
-      );
+      const row = audit.recordSpec.materialize(entry);
+      await audit.historyUsing((connection) => audit.appendImmutableRow(connection, row));
     }
   }
 

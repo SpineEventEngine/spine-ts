@@ -121,19 +121,19 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
       this.requireOpen();
       const agent = this.agent(entityId);
       const idText = this.input.idText(entityId);
-      const rows = entries.map((entry) => AgentHistorySql.row(idText, agent, entry));
+      const spec =
+        this.input.unpackId === undefined
+          ? AgentHistoryRecords.sqlSpec(() => idText)
+          : this.records.recordSpec;
+      const rows = entries.map((entry) =>
+        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
+      );
       if (rows.length === 0) return;
       if (this.transaction === undefined)
         throw new Error("MySQL Agent history transaction is unavailable.");
       await this.ready();
       await this.transaction.commit([this.records.tableName], async (connection) => {
-        for (const row of rows)
-          await this.records.appendImmutableProjection(
-            connection,
-            row.entryKey,
-            row.record,
-            row.columns,
-          );
+        for (const row of rows) await this.records.appendImmutableRow(connection, row);
       });
     });
   }

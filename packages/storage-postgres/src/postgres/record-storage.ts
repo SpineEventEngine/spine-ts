@@ -346,45 +346,35 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Writes an externally projected immutable record on an active transaction client.
+   * Writes a materialized immutable record on an active transaction client.
    *
    * @param client Active transaction client.
-   * @param id Complete record key in this handle's declared ID format.
-   * @param record Captured original record serialized by this handle.
-   * @param columns Native selector values keyed by physical column name.
+   * @param materialized Complete ID, original record, and declared selector values.
    * @returns Completion after insertion or confirmation of an identical row.
    */
-  async appendImmutableProjection(
+  async appendImmutableRow(
     client: PoolClient,
-    id: I,
-    record: R,
-    columns: ReadonlyMap<string, PostgresParameter>,
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    const names = this.table.columns.map((column) => column.name);
-    const values = names.map((name) =>
-      name === "ID"
-        ? this.id(id)
-        : name === "bytes"
-          ? toBinary(this.recordSpec.recordType, record)
-          : columns.get(name),
-    );
-    if (
-      names.some(
-        (name, index) =>
-          name !== "ID" && name !== "bytes" && (!columns.has(name) || values[index] === undefined),
-      )
-    )
-      throw new PostgresStorageOperationError("PostgreSQL immutable projection is incomplete.");
+    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
+    const values = this.materializedValues(materialized);
     const fields = names.map(quote).join(", ");
     const inserted = await client.query(this.immutableInsertSql(names), values);
     if (inserted.rowCount === 1) return;
     const prior = await client.query<Record<string, unknown>>(
       `SELECT ${fields} FROM ${this.qualified()} WHERE "ID"=$1`,
-      [this.id(id)],
+      [this.id(materialized.id)],
     );
     if (
       prior.rows[0] === undefined ||
-      names.some((name, index) => !sameNativeValue(prior.rows[0]?.[name], values[index]))
+      names.some(
+        (name, index) =>
+          !this.sameNativeValue(
+            prior.rows[0]?.[name],
+            values[index],
+            this.table.columns.find((column) => column.name === name)?.postgresType === "BIGINT",
+          ),
+      )
     )
       throw new PostgresStorageOperationError("Immutable record identity or payload conflict.");
   }
@@ -1199,6 +1189,24 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Compares a selected SQL value with the exact submitted immutable value.
+   * @param actual Selected native value.
+   * @param expected Submitted native value.
+   * @param integer64 Whether this physical column stores a signed 64-bit integer.
+   * @returns Whether both values represent the same original value.
+   */
+  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
+    if (actual === null || expected === null) return actual === expected;
+    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+      return actual.equals(expected);
+    if (integer64)
+      return (
+        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
+      );
+    return actual === expected;
+  }
+
+  /**
    * Encodes one record as ordered table-column values.
    *
    * @param record Supplies the record to encode.
@@ -1207,9 +1215,20 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private values(record: R, id = this.recordSpec.idValueIn(record)): PostgresParameter[] {
     const materialized = this.recordSpec.materialize(record);
+    return this.materializedValues({ ...materialized, id });
+  }
+
+  /**
+   * Encodes a detached record through the common immutable column order.
+   * @param materialized Detached record ID, Proto, and selector values.
+   * @returns Native parameters in record-specification order.
+   */
+  private materializedValues(
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+  ): PostgresParameter[] {
     return [
-      this.id(id),
-      toBinary(this.recordSpec.recordType, record),
+      this.id(materialized.id),
+      toBinary(this.recordSpec.recordType, materialized.record),
       ...this.recordSpec.columns.map((column) =>
         ColumnMappings.value(this.#columns, column.type, materialized.columns.get(column.name)),
       ),
@@ -1681,18 +1700,4 @@ function operationError(error: unknown): PostgresStorageOperationError {
   return error instanceof PostgresStorageOperationError || error instanceof PostgresStorageDataError
     ? error
     : new PostgresStorageOperationError("PostgreSQL record operation failed.", { cause: error });
-}
-
-/**
- * Compares a selected SQL value with the exact submitted immutable value.
- * @param actual Selected native value.
- * @param expected Submitted native value.
- * @returns Whether both values represent the same original value.
- */
-function sameNativeValue(actual: unknown, expected: unknown): boolean {
-  if (actual === null || expected === null) return actual === expected;
-  if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
-    return actual.equals(expected);
-  if (typeof expected === "bigint") return BigInt(actual as number | bigint | string) === expected;
-  return actual === expected;
 }

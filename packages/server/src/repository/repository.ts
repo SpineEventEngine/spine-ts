@@ -2132,6 +2132,7 @@ export const repositoryAccess: RepositoryAccess = Object.freeze({
         context,
         stateTypeUrl: TypeUrls.derive(input.stateSchema),
         idText: input.id.key,
+        unpackId: input.id.unpack,
         agent: (id) => AgentAttributes.id(input, id),
       },
       mode,
@@ -11389,6 +11390,7 @@ const RepositoryStorage = {
       context: input.context,
       stateTypeUrl: TypeUrls.derive(input.stateSchema),
       idText: input.id.key,
+      unpackId: input.id.unpack,
       agent: (id: I) => AgentAttributes.id(input, id),
     });
     bucket.set(key, history);

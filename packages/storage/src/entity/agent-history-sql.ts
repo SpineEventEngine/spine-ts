@@ -13,30 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
-
-import { AgentHistoryRecords } from "./agent-history-record-spec.js";
 import { AgentHistoryKeys, type AgentHistoryOrderKey } from "./agent-history.js";
-
-/**
- * One immutable SQL history entry, including the original Proto and all query columns.
- */
-interface SqlHistoryRow {
-  /**
-   * Captured entry passed through the record adapter's common serializer.
-   */
-  readonly record: AgentHistoryEntry;
-
-  /**
-   * Native selector values for the declared SQL record columns.
-   */
-  readonly columns: ReadonlyMap<string, Uint8Array | bigint | number | null>;
-
-  /**
-   * SHA-256 digest identifying the immutable row within the type's table.
-   */
-  readonly entryKey: Uint8Array;
-}
 
 /**
  * Produces the same physical entry identity for SQL appends, Agent commits and lookups.
@@ -55,11 +32,6 @@ export const AgentHistorySql: Readonly<{
     category: AgentHistoryOrderKey["category"],
     recordId: string,
   ): Uint8Array;
-
-  /**
-   * Builds the immutable SQL row from a typed Agent and its original entry.
-   */
-  row(idText: string, agent: AgentId, entry: AgentHistoryEntry): SqlHistoryRow;
 }> = Object.freeze({
   kind: (category) => AgentHistoryKeys.kind(category),
 
@@ -87,39 +59,5 @@ export const AgentHistorySql: Readonly<{
       .update(kind)
       .update(recordId)
       .digest();
-  },
-
-  /**
-   * Captures the typed Agent identity in the Proto and projects its native SQL columns.
-   *
-   * @param idText Instance ID from the repository's configured conversion.
-   * @param agent Complete typed Agent identity.
-   * @param entry Original immutable history entry.
-   * @returns Native storage values including the complete Proto payload.
-   */
-  row(idText: string, agent: AgentId, entry: AgentHistoryEntry): SqlHistoryRow {
-    const captured = AgentHistoryRecords.capture(agent, entry);
-    const key = AgentHistoryKeys.fromEntry(captured);
-    AgentHistoryKeys.validate(key);
-    const conversation =
-      captured.item.case === "conversationRecord" ? captured.item.value.conversation : undefined;
-    const agentId = Buffer.from(idText);
-    const entryKind = AgentHistoryKeys.kind(key.category);
-    const recordId = Buffer.from(key.recordId);
-    const conversationId = conversation === undefined ? null : Buffer.from(conversation.value);
-    const whenSeconds = key.occurredAt.seconds;
-    const whenNanos = key.occurredAt.nanos;
-    return {
-      record: captured,
-      columns: new Map<string, Uint8Array | bigint | number | null>([
-        ["agent_id", agentId],
-        ["entry_kind", entryKind],
-        ["record_id", recordId],
-        ["conversation_id", conversationId],
-        ["when_seconds", whenSeconds],
-        ["when_nanos", whenNanos],
-      ]),
-      entryKey: this.entryKey(idText, key.category, key.recordId),
-    };
   },
 });

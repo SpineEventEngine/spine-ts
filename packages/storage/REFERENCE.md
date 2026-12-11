@@ -72,7 +72,8 @@ type within the tenant. A SQL row stores the full `agent_id`, numeric
 parts `when_seconds` and `when_nanos`, and the serialized Proto in `bytes`.
 The record’s `ID` contains 32 bytes of SHA-256 computed from the instance ID,
 entry kind and record ID. For example, two instances may both record model
-request `call-7` and receive different record IDs. RecordStorage writes
+request `call-7`. The two rows have the same `record_id` and different
+primary keys. RecordStorage writes
 the complete entry and its columns. A repeated append with the same key
 checks the original immutable entry. Datastore stores
 entries in a per-type kind. Its provider reference describes the composite

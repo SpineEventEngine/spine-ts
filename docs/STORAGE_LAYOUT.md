@@ -4978,8 +4978,21 @@ In SQL, the state type selects the table. The repository converts the Agent
 instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
 `ID` by hashing the four-byte big-endian byte length of that ID, the ID
 bytes, the two-byte big-endian entry kind and the original UTF-8 record ID.
-For example, the same model call ID on two different tickets yields distinct
-entry keys. An identical append on the same ticket addresses the same row.
+For example, two different Agents can each record a model request for
+`call-7`. Both rows contain the UTF-8 bytes of `call-7` in `record_id`.
+The two rows have different primary keys because the digest includes
+`agent_id`. Fetching that request for one Agent computes its key and reads the
+complete Protobuf message from `bytes`. In PostgreSQL the lookup is equivalent to:
+
+```sql
+SELECT bytes FROM spine.support_reply_history WHERE "ID" = $1;
+```
+
+The SQL record specification supplies the digest and the six query columns.
+RecordStorage serializes the complete `AgentHistoryEntry` and inserts it with
+those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
+When a handler saves state and final history together, the insert runs on the
+same database connection and in the same transaction as the state update.
 
 Datastore selects a separate kind from the registered state type URL. It
 derives the row key from the typed Agent identity, kind and record ID.

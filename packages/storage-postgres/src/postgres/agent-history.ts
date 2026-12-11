@@ -102,18 +102,18 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
       this.requireOpen();
       const agent = this.agent(entityId);
       const idText = this.input.idText(entityId);
-      const rows = entries.map((entry) => AgentHistorySql.row(idText, agent, entry));
+      const spec =
+        this.input.unpackId === undefined
+          ? AgentHistoryRecords.sqlSpec(() => idText)
+          : this.records.recordSpec;
+      const rows = entries.map((entry) =>
+        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
+      );
       if (rows.length === 0) return;
       await this.ready();
       const executor = this.records.historyExecutor();
       await executor.transaction(async (client) => {
-        for (const row of rows)
-          await this.records.appendImmutableProjection(
-            client,
-            row.entryKey,
-            row.record,
-            row.columns,
-          );
+        for (const row of rows) await this.records.appendImmutableRow(client, row);
       });
     });
   }

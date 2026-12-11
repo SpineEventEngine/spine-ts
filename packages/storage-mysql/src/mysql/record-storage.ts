@@ -159,48 +159,58 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Writes an externally projected immutable record on the active transaction connection.
+   * Writes a materialized immutable record on the active transaction connection.
    *
    * @param connection Active transaction connection.
-   * @param id Complete record key in this handle's declared ID format.
-   * @param record Captured original record serialized by this handle.
-   * @param columns Native selector values keyed by physical column name.
+   * @param materialized Complete ID, original record, and declared selector values.
    * @returns Completion after insertion or confirmation of an identical row.
    */
-  async appendImmutableProjection(
+  async appendImmutableRow(
     connection: import("mysql2/promise").PoolConnection,
-    id: I,
-    record: R,
-    columns: ReadonlyMap<string, unknown>,
+    materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    const names = this.tableSpec.columns.map((column) => column.name);
-    const values = names.map((name) =>
-      name === "ID"
-        ? this.idKey(id)
-        : name === "bytes"
-          ? Buffer.from(toBinary(this.recordSpec.recordType, record))
-          : columns.get(name),
-    );
-    if (
-      names.some(
-        (name, index) =>
-          name !== "ID" && name !== "bytes" && (!columns.has(name) || values[index] === undefined),
-      )
-    )
-      throw new MysqlStorageOperationError("MySQL immutable projection is incomplete.");
-    for (const [index, column] of this.tableSpec.columns.entries())
-      if (
-        column.mysqlType.toUpperCase() === "BLOB" &&
-        values[index] instanceof Uint8Array &&
-        values[index].length > 65_535
-      )
-        throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
+    const { names, values } = this.immutableValues(materialized);
+    this.validateBlobValues(names, values);
     try {
       await this.insertValuesOn(connection, names, values);
       return;
     } catch (error) {
       if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
     }
+    await this.confirmImmutableRow(connection, materialized.id, names, values);
+  }
+
+  /**
+   * Checks native BLOB selector capacities before MySQL can truncate a value.
+   * @param names Bound column names.
+   * @param values Bound column values.
+   */
+  private validateBlobValues(names: readonly string[], values: readonly unknown[]): void {
+    for (const column of this.tableSpec.columns) {
+      const value = values[names.indexOf(column.name)];
+      if (
+        column.mysqlType.toUpperCase() === "BLOB" &&
+        value instanceof Uint8Array &&
+        value.length > 65_535
+      )
+        throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
+    }
+  }
+
+  /**
+   * Checks every original physical value after a duplicate immutable key.
+   * @param connection Active transaction connection.
+   * @param id Immutable record identifier.
+   * @param names Bound column names.
+   * @param values Bound column values.
+   * @returns Completion when the existing row is byte-identical.
+   */
+  private async confirmImmutableRow(
+    connection: import("mysql2/promise").PoolConnection,
+    id: I,
+    names: readonly string[],
+    values: readonly unknown[],
+  ): Promise<void> {
     const fields = names.map((name) => `\`${name}\``).join(", ");
     const [existing] = await connection.query<RowDataPacket[]>(
       `SELECT ${fields} FROM \`${this.tableName}\` WHERE ID=? LOCK IN SHARE MODE`,
@@ -209,7 +219,14 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     const prior = existing[0];
     if (
       prior === undefined ||
-      names.some((name, index) => !sameNativeValue(prior[name], values[index]))
+      names.some(
+        (name, index) =>
+          !this.sameNativeValue(
+            prior[name],
+            values[index],
+            this.tableSpec.columns.find((column) => column.name === name)?.mysqlType === "BIGINT",
+          ),
+      )
     )
       throw new MysqlStorageOperationError("Immutable record identity or payload conflict.");
   }
@@ -1155,21 +1172,63 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     connection: import("mysql2/promise").PoolConnection,
     record: R,
   ): Promise<ResultSetHeader> {
-    const materialized = this.recordSpec.materialize(record);
-    const columns = this.recordSpec.columns;
-    const names = ["ID", "bytes", ...columns.map((column) => column.name)];
+    const { names, values } = this.immutableValues(this.recordSpec.materialize(record));
+    return this.insertValuesOn(connection, names, values);
+  }
+
+  /**
+   * Builds the common immutable ID, serialized Proto, and declared selector values.
+   * @param materialized Detached record values.
+   * @returns Physical columns and bound driver parameters in record order.
+   */
+  private immutableValues(materialized: ReturnType<RecordSpec<I, R>["materialize"]>): {
+    names: string[];
+    values: unknown[];
+  } {
+    const names = ["ID", "bytes", ...this.recordSpec.columns.map((column) => column.name)];
     const values = [
       this.idKey(materialized.id),
-      toBinary(this.recordSpec.recordType, record),
-      ...columns.map((column) =>
-        ColumnMappings.value(
-          this.#columnMapping,
-          column.type,
-          materialized.columns.get(column.name),
+      Buffer.from(toBinary(this.recordSpec.recordType, materialized.record)),
+      ...this.recordSpec.columns.map((column) =>
+        this.nativeProjectionValue(
+          ColumnMappings.value(
+            this.#columnMapping,
+            column.type,
+            materialized.columns.get(column.name),
+          ),
         ),
       ),
     ];
-    return this.insertValuesOn(connection, names, values);
+    return { names, values };
+  }
+
+  /**
+   * Compares a selected SQL value with the exact value submitted for an immutable row.
+   * @param actual Selected native value.
+   * @param expected Submitted native value.
+   * @param integer64 Whether this physical column stores a signed 64-bit integer.
+   * @returns Whether both values represent the same original value.
+   */
+  private sameNativeValue(actual: unknown, expected: unknown, integer64 = false): boolean {
+    if (actual === null || expected === null) return actual === expected;
+    if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+      return actual.equals(expected);
+    if (integer64)
+      return (
+        BigInt(actual as number | bigint | string) === BigInt(expected as string | number | bigint)
+      );
+    return actual === expected;
+  }
+
+  /**
+   * Converts a detached materialized selector to a MySQL driver parameter.
+   * @param value Detached record column value.
+   * @returns Native binary or scalar parameter.
+   */
+  private nativeProjectionValue(value: unknown): unknown {
+    if (value instanceof Uint8Array) return Buffer.from(value);
+    if (typeof value === "bigint") return value.toString();
+    return value;
   }
 
   /**
@@ -1947,18 +2006,4 @@ function mysqlDeadlock(error: unknown): boolean {
     error !== null &&
     (error as { code?: unknown }).code === "ER_LOCK_DEADLOCK"
   );
-}
-
-/**
- * Compares a selected SQL value with the exact value submitted for an immutable row.
- * @param actual Selected native value.
- * @param expected Submitted native value.
- * @returns Whether both values represent the same original value.
- */
-function sameNativeValue(actual: unknown, expected: unknown): boolean {
-  if (actual === null || expected === null) return actual === expected;
-  if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
-    return actual.equals(expected);
-  if (typeof expected === "bigint") return BigInt(actual as number | bigint | string) === expected;
-  return actual === expected;
 }

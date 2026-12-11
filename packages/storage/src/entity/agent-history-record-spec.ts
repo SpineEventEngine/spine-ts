@@ -26,6 +26,23 @@ import { ColumnTypes } from "../record/column-type.js";
 import { RecordSpec } from "../record/record-spec.js";
 import { StorageGroup } from "../record/storage-group.js";
 import { AgentHistoryKeys } from "./agent-history.js";
+import { AgentHistorySql } from "./agent-history-sql.js";
+
+/**
+ * Converts a packed Agent identifier through one repository ID codec.
+ * @typeParam Id Repository identifier type.
+ */
+interface AgentSqlIdConversion<Id> {
+  /**
+   * Converts a typed repository ID to the configured storage text.
+   */
+  readonly idText: (id: Id) => string;
+
+  /**
+   * Restores a typed repository ID from the Agent identity when available.
+   */
+  readonly unpackId?: (packed: NonNullable<AgentId["entityId"]>) => Id | undefined;
+}
 
 /**
  * Provides the direct entry layout and complete identity checks for providers.
@@ -102,13 +119,20 @@ interface AgentHistoryLayout {
   spec(digest: (value: string) => string): RecordSpec<string, AgentHistoryEntry>;
 
   /**
-   * Returns the SQL history envelope with its externally supplied binary key.
+   * Returns the SQL history envelope using the repository's Agent ID conversion.
    *
-   * The repository conversion of an Agent ID is supplied by each write and
-   * lookup. It cannot be reconstructed from the serialized history entry.
+   * @param idText Converts a captured typed Agent identity to the repository's ID text.
    * @returns The internal SQL record specification.
    */
-  sqlSpec(): RecordSpec<Uint8Array, AgentHistoryEntry>;
+  sqlSpec(idText: (agent: AgentId) => string): RecordSpec<Uint8Array, AgentHistoryEntry>;
+
+  /**
+   * Builds the configured converter for a captured Agent identity.
+   * @param input Repository ID conversion and optional unpack operation.
+   * @returns Converter used for SQL history materialization.
+   * @typeParam Id Repository identifier type.
+   */
+  sqlIdText<Id>(input: AgentSqlIdConversion<Id>): (agent: AgentId) => string;
 
   /**
    * Reads the validated Agent identity from a complete entry.
@@ -250,54 +274,43 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
   },
 
   /**
-   * Declares a binary SQL ID for the common record reader.
+   * Returns a binary SQL ID and complete selectors for the common record adapter.
+   * @param idText Converts a captured typed Agent identity to repository ID text.
    * @returns The SQL history record specification.
    */
-  sqlSpec(): RecordSpec<Uint8Array, AgentHistoryEntry> {
+  sqlSpec(idText: (agent: AgentId) => string): RecordSpec<Uint8Array, AgentHistoryEntry> {
+    const key = (entry: AgentHistoryEntry) => {
+      const value = AgentHistoryKeys.fromEntry(entry);
+      AgentHistoryKeys.validate(value);
+      return value;
+    };
+    const agentText = (entry: AgentHistoryEntry) => idText(this.requiredAgent(entry));
     return new RecordSpec({
       sourceType: AgentHistoryEntrySchema,
       recordType: AgentHistoryEntrySchema,
       idKind: "binary32",
-      externalIdentity: true,
-      columns: [
-        new RecordColumn<AgentHistoryEntry>(
-          "agent_id",
-          ColumnTypes.scalar(ScalarType.BYTES),
-          undefined,
-          "external",
-        ),
-        new RecordColumn<AgentHistoryEntry>(
-          "entry_kind",
-          ColumnTypes.scalar(ScalarType.INT32),
-          undefined,
-          "external",
-        ),
-        new RecordColumn<AgentHistoryEntry>(
-          "record_id",
-          ColumnTypes.scalar(ScalarType.BYTES),
-          undefined,
-          "external",
-        ),
-        new RecordColumn<AgentHistoryEntry>(
-          "conversation_id",
-          ColumnTypes.scalar(ScalarType.BYTES),
-          undefined,
-          "external",
-        ),
-        new RecordColumn<AgentHistoryEntry>(
-          "when_seconds",
-          ColumnTypes.scalar(ScalarType.INT64),
-          undefined,
-          "external",
-        ),
-        new RecordColumn<AgentHistoryEntry>(
-          "when_nanos",
-          ColumnTypes.scalar(ScalarType.INT32),
-          undefined,
-          "external",
-        ),
-      ],
+      extractId: (entry) => {
+        const identity = key(entry);
+        return AgentHistorySql.entryKey(agentText(entry), identity.category, identity.recordId);
+      },
+      columns: AgentSqlColumns.create(agentText, key),
     });
+  },
+
+  /**
+   * Returns repository ID text from a captured Agent identity when unpack is available.
+   * @param input Repository ID conversion and optional unpack operation.
+   * @returns Converter for materializing SQL history records.
+   * @typeParam Id Repository identifier type.
+   */
+  sqlIdText<Id>(input: AgentSqlIdConversion<Id>): (agent: AgentId) => string {
+    if (input.unpackId === undefined) return (agent) => this.scope(agent);
+    return (agent) => {
+      const packed = agent.entityId;
+      const id = packed === undefined ? undefined : input.unpackId?.(packed);
+      if (id === undefined) throw new TypeError("Agent history identity cannot be unpacked.");
+      return input.idText(id);
+    };
   },
 
   /**
@@ -309,5 +322,59 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
     if (entry.agent === undefined) throw new TypeError("Agent history requires identity.");
     AgentIdentity.text(entry.agent);
     return entry.agent;
+  },
+});
+
+/**
+ * Declares the six native SQL selectors from a validated Agent history entry.
+ */
+const AgentSqlColumns = Object.freeze({
+  /**
+   * Returns complete declared SQL selector readers.
+   * @param agentText Configured ID text for a captured entry.
+   * @param key Validated entry identity and timestamp.
+   * @returns Native selector column declarations.
+   */
+  create(
+    agentText: (entry: AgentHistoryEntry) => string,
+    key: (entry: AgentHistoryEntry) => ReturnType<typeof AgentHistoryKeys.fromEntry>,
+  ): readonly RecordColumn<AgentHistoryEntry>[] {
+    return [
+      new RecordColumn("agent_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
+        Buffer.from(agentText(entry)),
+      ),
+      new RecordColumn("entry_kind", ColumnTypes.scalar(ScalarType.INT32), (entry) =>
+        AgentHistorySql.kind(key(entry).category),
+      ),
+      new RecordColumn("record_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
+        Buffer.from(key(entry).recordId),
+      ),
+      new RecordColumn("conversation_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
+        entry.item.case === "conversationRecord" && entry.item.value.conversation !== undefined
+          ? Buffer.from(entry.item.value.conversation.value)
+          : null,
+      ),
+      new RecordColumn(
+        "when_seconds",
+        ColumnTypes.scalar(ScalarType.INT64),
+        (entry) => this.occurredAt(entry).seconds,
+      ),
+      new RecordColumn(
+        "when_nanos",
+        ColumnTypes.scalar(ScalarType.INT32),
+        (entry) => this.occurredAt(entry).nanos,
+      ),
+    ];
+  },
+
+  /**
+   * Returns the required occurrence timestamp from a captured entry.
+   * @param entry Captured Agent history entry.
+   * @returns Original occurrence timestamp.
+   */
+  occurredAt(entry: AgentHistoryEntry): NonNullable<AgentHistoryEntry["whenOccurred"]> {
+    const timestamp = entry.whenOccurred;
+    if (timestamp === undefined) throw new TypeError("Agent history requires an occurrence time.");
+    return timestamp;
   },
 });

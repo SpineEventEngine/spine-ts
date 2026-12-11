@@ -14,11 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
-import {
-  AgentHistoryKeys,
-  AgentHistoryRecords,
-  AgentHistorySql,
-} from "@spine-event-engine/storage/provider";
+import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import {
   event,
@@ -69,26 +65,24 @@ describe("PostgreSQL Agent history native boundary", () => {
     const prepare = vi.fn(() => Promise.resolve());
     const transaction = vi.fn(async (work: (client: unknown) => Promise<void>) => work(client));
     const executor = { prepare, transaction };
-    const read = vi.fn().mockResolvedValueOnce(entry).mockResolvedValueOnce(undefined);
+    const read = vi
+      .fn<(id: Uint8Array) => Promise<typeof entry | undefined>>()
+      .mockResolvedValueOnce(entry)
+      .mockResolvedValueOnce(undefined);
     const records = {
       historyExecutor: () => executor,
       close: vi.fn(),
       read,
-      appendImmutableProjection: vi.fn().mockResolvedValue(undefined),
+      appendImmutableRow: vi.fn().mockResolvedValue(undefined),
     };
     const onPrepare = vi.fn(() => Promise.resolve());
     const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
     await history.appendAll("ticket-a", [entry]);
     expect(transaction).toHaveBeenCalledOnce();
-    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
-    expect(records.appendImmutableProjection).toHaveBeenCalledWith(
-      client,
-      row.entryKey,
-      row.record,
-      row.columns,
-    );
+    const row = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
+    expect(records.appendImmutableRow).toHaveBeenCalledWith(client, row);
     expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
-    expect(read).toHaveBeenCalledWith(row.entryKey);
+    expect(Buffer.from(read.mock.calls[0]?.[0] ?? [])).toEqual(Buffer.from(row.id));
     expect(await history.readModelRequest("ticket-a", "call-a")).toBeUndefined();
     await expect(history.readModelRequest("ticket-a", "")).rejects.toThrow(/call identity/);
     expect(prepare).toHaveBeenCalledOnce();
@@ -194,14 +188,14 @@ describe("PostgreSQL Agent history native boundary", () => {
   it("checks all projected values on a duplicate and skips the read for a new ID", async () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
-    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+    const row = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
     const table = {
       tableName: "history",
       columns: ["ID", "bytes", ...row.columns.keys()].map((name) => ({ name })),
     };
     const records = new PostgresRecordStorage(
       scope.context,
-      AgentHistoryRecords.sqlSpec(),
+      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")),
       table.tableName,
       () => table as never,
       {
@@ -215,8 +209,13 @@ describe("PostgreSQL Agent history native boundary", () => {
     );
     await records.prepare();
     const prior = {
-      ...Object.fromEntries(row.columns),
-      ID: row.entryKey,
+      ...Object.fromEntries(
+        [...row.columns].map(([name, value]) => [
+          name,
+          value instanceof Uint8Array ? Buffer.from(value) : value,
+        ]),
+      ),
+      ID: Buffer.from(row.id),
       bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
     };
     const query = vi
@@ -228,8 +227,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       .mockResolvedValueOnce({ rows: [{ ...prior, when_nanos: 1 }] })
       .mockResolvedValueOnce({ rowCount: 0 })
       .mockResolvedValueOnce({ rows: [] });
-    const append = () =>
-      records.appendImmutableProjection({ query } as never, row.entryKey, row.record, row.columns);
+    const append = () => records.appendImmutableRow({ query } as never, row);
     await append();
     expect(query).toHaveBeenCalledOnce();
     expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT ("ID") DO NOTHING');

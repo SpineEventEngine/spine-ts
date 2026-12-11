@@ -123,6 +123,17 @@ export interface AgentHistoryStorageInput<Id> {
   readonly idText: (id: Id) => string;
 
   /**
+   * Restores the repository identifier from a captured Agent identity.
+   *
+   * SQL providers compose this with `idText` to materialize their record
+   * specification. Existing callers may omit it when a typed ID is supplied
+   * to each write.
+   * @param packed Packed repository identifier.
+   * @returns Restored repository identifier, if valid.
+   */
+  readonly unpackId?: (packed: NonNullable<AgentId["entityId"]>) => Id | undefined;
+
+  /**
    * Creates the complete typed Agent identity from a repository identifier.
    * @param id Repository identifier.
    * @returns Complete typed Agent identity.

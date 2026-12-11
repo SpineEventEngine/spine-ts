@@ -15,6 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { createPool } from "mysql2/promise";
 import { create, toBinary } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -23,6 +24,7 @@ import {
   AgentHistorySql,
   AgentHistoryKeys,
   AgentHistoryStorageFactories,
+  type AgentHistoryStorageInput,
   StoragePreparations,
 } from "@spine-event-engine/storage/provider";
 
@@ -161,10 +163,11 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
       .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
-    const input = {
+    const input: AgentHistoryStorageInput<string> = {
       ...scope,
-      idText: (id: string) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
-      agent: (id: string) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+      idText: (id) => `${run}/ticket/${id}`,
+      unpackId: (packed) =>
+        AnyPacker.tryUnpack(packed, States.SupportReplyAgentIdSchema)?.ticketNumber,
     };
     const entry = event("reopen-mysql", occurredAt(1_789_000_001n, 123_456_789), false);
     const first = AgentHistoryStorageFactories.create(factory, input);

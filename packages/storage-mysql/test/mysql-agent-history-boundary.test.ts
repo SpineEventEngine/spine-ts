@@ -52,8 +52,21 @@ describe("MySQL Agent history native boundary", () => {
   const original = () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));
-    return AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+    return AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
   };
+
+  function storedRequest(row: ReturnType<typeof original>) {
+    return {
+      ID: Buffer.from(row.id),
+      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
+      agent_id: Buffer.from(scope.idText("ticket-a")),
+      entry_kind: 3,
+      record_id: Buffer.from("call-a"),
+      conversation_id: null,
+      when_seconds: "4",
+      when_nanos: 0,
+    };
+  }
 
   function append(connection: unknown, row = original()) {
     const table = { tableName: "history" };
@@ -67,19 +80,14 @@ describe("MySQL Agent history native boundary", () => {
     ];
     const records = new MysqlRecordStorage(
       scope.context,
-      AgentHistoryRecords.sqlSpec(),
+      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")),
       table,
       {} as never,
       () => undefined,
       undefined,
       { ...table, columns } as never,
     );
-    return records.appendImmutableProjection(
-      connection as never,
-      row.entryKey,
-      row.record,
-      row.columns,
-    );
+    return records.appendImmutableRow(connection as never, row);
   }
 
   it.each([
@@ -92,12 +100,7 @@ describe("MySQL Agent history native boundary", () => {
     ["bytes", Buffer.from("different")],
   ])("rejects a duplicate with changed %s", async (field, changed) => {
     const row = original();
-    const existing = {
-      ...Object.fromEntries(row.columns),
-      ID: row.entryKey,
-      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
-      [field]: changed,
-    };
+    const existing = { ...storedRequest(row), [field]: changed };
     const execute = vi
       .fn()
       .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));
@@ -108,11 +111,7 @@ describe("MySQL Agent history native boundary", () => {
 
   it("accepts an identical retry and rejects a missing original", async () => {
     const row = original();
-    const existing = {
-      ...Object.fromEntries(row.columns),
-      ID: row.entryKey,
-      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, row.record)),
-    };
+    const existing = storedRequest(row);
     const execute = vi
       .fn()
       .mockRejectedValue(Object.assign(new Error("duplicate"), { code: "ER_DUP_ENTRY" }));

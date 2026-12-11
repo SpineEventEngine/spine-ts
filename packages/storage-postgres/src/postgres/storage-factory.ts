@@ -467,7 +467,7 @@ export class PostgresStorageFactory extends StorageFactory {
     AgentHistoryStorageFactories.register(this, {
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
-        const spec = AgentHistoryRecords.sqlSpec();
+        const spec = AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(input));
         return new PostgresAgentHistory(
           input,
           this.createPostgresRecordStorage(
@@ -613,7 +613,7 @@ export class PostgresStorageFactory extends StorageFactory {
   ): Promise<void> {
     return this.admitPublic(async () => {
       TenantBoundary.of(input.context);
-      const spec = AgentHistoryRecords.sqlSpec();
+      const spec = AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(input));
       await this.prepareAudit(
         input.context,
         spec,
@@ -648,7 +648,9 @@ export class PostgresStorageFactory extends StorageFactory {
         EventStoreGroups.forContext(input.context.name),
         mode,
       );
-      const audit = AgentHistoryRecords.sqlSpec();
+      const audit = AgentHistoryRecords.sqlSpec(
+        AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
+      );
       await this.prepareAudit(
         input.context,
         audit,
@@ -837,19 +839,7 @@ export class PostgresStorageFactory extends StorageFactory {
     const client = await pool.connect();
     let discard: Error | undefined;
     try {
-      if (mode === "create") {
-        await client.query("BEGIN");
-        await client.query("SELECT pg_advisory_xact_lock($1)", [
-          PostgresLocks.key(binding.config.target, binding.schema, table),
-        ]);
-      }
-      const qualified = `"${binding.schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
-      const native = this.nativeAuditTable(
-        this.tableSpec(boundary, table, binding.schema, spec, group),
-      );
-      const custom = mode === "create" ? this.operation?.(native).sql : undefined;
-      await PostgresAgentHistorySql.prepare(client, qualified, mode, custom);
-      if (mode === "create") await client.query("COMMIT");
+      await this.prepareAuditOnClient(client, boundary, binding, table, mode, spec, group);
     } catch (error) {
       if (mode === "create")
         try {
@@ -861,6 +851,43 @@ export class PostgresStorageFactory extends StorageFactory {
     } finally {
       client.release(discard);
     }
+  }
+
+  /**
+   * Prepares one native history table while holding the table-scoped creation lock.
+   * @param client Active preparation connection.
+   * @param boundary Captured tenant boundary.
+   * @param binding Resolved database and schema.
+   * @param table Physical history table.
+   * @param mode Creation or read-only checking.
+   * @param spec Agent history record declaration.
+   * @param group Per-type history group.
+   * @returns Completion after schema and indexes are checked.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored record type.
+   */
+  private async prepareAuditOnClient<I, R extends Message>(
+    client: PoolClient,
+    boundary: TenantBoundary,
+    binding: PostgresBoundDatabase,
+    table: string,
+    mode: StoragePreparationMode,
+    spec: RecordSpec<I, R>,
+    group: StorageGroup,
+  ): Promise<void> {
+    if (mode === "create") {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock($1)", [
+        PostgresLocks.key(binding.config.target, binding.schema, table),
+      ]);
+    }
+    const qualified = `"${binding.schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
+    const native = this.nativeAuditTable(
+      this.tableSpec(boundary, table, binding.schema, spec, group),
+    );
+    const custom = mode === "create" ? this.operation?.(native).sql : undefined;
+    await PostgresAgentHistorySql.prepare(client, qualified, mode, custom);
+    if (mode === "create") await client.query("COMMIT");
   }
 
   /**
@@ -1164,7 +1191,9 @@ export class PostgresStorageFactory extends StorageFactory {
       () =>
         this.createPostgresRecordStorage(
           input.context,
-          AgentHistoryRecords.sqlSpec(),
+          AgentHistoryRecords.sqlSpec(
+            AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
+          ),
           AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
           false,
           false,
@@ -1191,7 +1220,9 @@ export class PostgresStorageFactory extends StorageFactory {
   private prepareAgentCommitAudit<I, S extends Message>(
     input: import("@spine-event-engine/storage/provider").EntityStorageInput<I, S>,
   ): Promise<void> {
-    const spec = AgentHistoryRecords.sqlSpec();
+    const spec = AgentHistoryRecords.sqlSpec(
+      AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
+    );
     const group = AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema));
     return this.prepareAudit(input.context, spec, group, "create");
   }

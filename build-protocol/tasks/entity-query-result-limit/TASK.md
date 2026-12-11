@@ -137,7 +137,8 @@ per registered type. Memory can partition by type and then by instance.
 
 In the December 9 review following `3cf06cac4`, the maintainer approved
 storing the complete original selectors and payload. The same day the
-maintainer approved a compact, computed primary key for each history entry. InnoDB rejected a 3,510-byte full-value composite key against its
+maintainer approved a compact, computed primary key for each history entry.
+InnoDB rejected a 3,510-byte full-value composite key against its
 3,072-byte limit. An existing PostgreSQL history provider accepted a
 4,096-byte conversation which would exceed the tested B-tree entry limit
 when indexed in full. Retain the complete values. Do not truncate IDs.
@@ -148,7 +149,11 @@ On December 11 the maintainer selected the standard physical column name
 `ID` and required Agent history to use RecordStorage. This is a SQL layout
 decision. It adds no field to the history Proto. The same record mechanism
 must support standalone and transactional appends, byte-identical retries,
-conflicts and ordered history reads. The existing per-type and tenant scope applies.
+conflicts and ordered history reads. The repository supplies its ID codec.
+The SQL RecordSpec extracts the key and six query columns from the captured
+entry. The adapter binds those values and the serialized Proto on the active
+connection. An unconfirmed MySQL rollback discards that connection.
+The existing per-type and tenant scope applies.
 The unique entry key is 32 raw bytes of SHA-256 over the instance ID byte
 length, repository-configured ID bytes, numeric kind and original record ID.
 For example, two different Agent types can use the same ticket and record
