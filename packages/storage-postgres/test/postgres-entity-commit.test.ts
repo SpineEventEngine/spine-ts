@@ -239,10 +239,10 @@ describe("PostgreSQL Entity commit", () => {
         "conversation_id",
         "when_seconds",
         "when_nanos",
-        "entry_key",
+        "ID",
         "bytes",
       ]);
-      expect(table?.primaryKey).toEqual(["entry_key"]);
+      expect(table?.primaryKey).toEqual(["ID"]);
       expect(prepare.mock.calls[0]?.[3]).toContain("custom_native_layout");
       const sql = driver.query.mock.calls.map(([statement]) => statement);
       expect(sql.indexOf("BEGIN")).toBeLessThan(sql.indexOf("SELECT pg_advisory_xact_lock($1)"));
@@ -345,8 +345,10 @@ describe("PostgreSQL Entity commit", () => {
       expect(driver.durableWrites()).toBe(2);
       expect(driver.query.mock.calls.map(([sql]) => sql)).toContain("ROLLBACK");
       const writes = driver.query.mock.calls.filter(([sql]) => sql.startsWith("INSERT")).slice(-2);
-      const auditBytes = writes[0]?.[1]?.[7];
-      const preferenceBytes = writes[1]?.[1]?.[1];
+      const [auditBytes, preferenceBytes] = writes.map(([sql, values]) => {
+        const columns = sql.slice(sql.indexOf("(") + 1, sql.indexOf(")")).split(/,\s*/);
+        return values?.[columns.indexOf('"bytes"')];
+      });
       if (!(auditBytes instanceof Uint8Array) || !(preferenceBytes instanceof Uint8Array))
         throw new Error("Final Agent transaction must persist audit and preference rows.");
       const audit = fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes));
@@ -553,6 +555,9 @@ describe("PostgreSQL Entity commit", () => {
     const commit = new PostgresEntityCommitStorage(
       entity,
       open,
+      () => {
+        throw new Error("An Entity commit does not open Agent history.");
+      },
       () => undefined,
       () => Promise.resolve(),
     );

@@ -70,9 +70,11 @@ PostgreSQL and MySQL/MariaDB use one history table per registered Agent state
 type within the tenant. A SQL row stores the full `agent_id`, numeric
 `entry_kind`, original `record_id`, optional `conversation_id`, timestamp
 parts `when_seconds` and `when_nanos`, and the serialized Proto in `bytes`.
-The ordinary `entry_key` column contains 32 bytes of SHA-256 computed by the
-adapter from the instance ID, entry kind and record ID. A repeated append
-with the same key checks the original immutable entry. Datastore stores
+The record’s `ID` contains 32 bytes of SHA-256 computed from the instance ID,
+entry kind and record ID. For example, two instances may both record model
+request `call-7` and receive different record IDs. RecordStorage writes
+the complete entry and its columns. A repeated append with the same key
+checks the original immutable entry. Datastore stores
 entries in a per-type kind. Its provider reference describes the composite
 indexes to deploy for each kind.
 

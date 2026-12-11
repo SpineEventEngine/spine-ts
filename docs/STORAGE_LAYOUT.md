@@ -581,11 +581,11 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 | `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
 | `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
-| `entry_key`       | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
 | `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `entry_key`. A retry uses the complete
+database enforces uniqueness of `ID`. A retry uses the complete
 original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
@@ -1122,11 +1122,11 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
 | `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
-| `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
 | `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `entry_key`. A retry uses the complete
+database enforces uniqueness of `ID`. A retry uses the complete
 original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
@@ -2409,11 +2409,11 @@ postgresBuilder.setEventStoreTable("Support_System", "support_system_events", "s
 | `conversation_id` | BYTEA NULL        | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
 | `when_seconds`    | BIGINT NOT NULL   | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INTEGER NOT NULL  | `when_occurred.nanos`                                                               | 100                                                 |
-| `entry_key`       | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `ID`              | BYTEA NOT NULL    | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
 | `bytes`           | BYTEA NOT NULL    | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `entry_key`. A retry uses the complete
+database enforces uniqueness of `ID`. A retry uses the complete
 original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
@@ -2968,11 +2968,11 @@ mysqlBuilder.setEventStoreTable("Support_System", "support_system_events", "syst
 | `conversation_id` | BLOB NULL                  | Conversation ID on an exchange                                                      | UTF-8 bytes of `conversation-5`; NULL for an Event  |
 | `when_seconds`    | BIGINT NOT NULL            | `when_occurred.seconds`                                                             | 1789100002                                          |
 | `when_nanos`      | INT NOT NULL               | `when_occurred.nanos`                                                               | 100                                                 |
-| `entry_key`       | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
+| `ID`              | BINARY(32) NOT NULL        | SHA-256 of the instance ID byte length, ID bytes, entry kind and original record ID | 32 raw bytes identifying this exchange              |
 | `bytes`           | LONGBLOB NOT NULL          | Complete serialized `AgentHistoryEntry`                                             | The original exchange, including the typed Agent ID |
 
 An Agent state type has one history table in the tenant destination. The
-database enforces uniqueness of `entry_key`. A retry uses the complete
+database enforces uniqueness of `ID`. A retry uses the complete
 original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
@@ -4702,7 +4702,7 @@ agreement. Use the table-name setters for naming changes and the stringifier
 registry for supported message-to-string changes.
 
 When an application supplies `useOperationFactory()`, it receives the per-type
-history table's eight columns and its `entry_key` primary key. For example,
+history table's eight columns and its `ID` primary key. For example,
 a PostgreSQL callback can place `support_reply_history` in an application
 tablespace. The adapter checks the resulting columns and prepares the three
 history read indexes.
@@ -4976,7 +4976,7 @@ tenant destination.
 
 In SQL, the state type selects the table. The repository converts the Agent
 instance ID into the UTF-8 bytes stored in `agent_id`. Spine calculates
-`entry_key` by hashing the four-byte big-endian byte length of that ID, the ID
+`ID` by hashing the four-byte big-endian byte length of that ID, the ID
 bytes, the two-byte big-endian entry kind and the original UTF-8 record ID.
 For example, the same model call ID on two different tickets yields distinct
 entry keys. An identical append on the same ticket addresses the same row.

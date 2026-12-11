@@ -22,21 +22,42 @@ import { FixedByteWidthValidation, type RecordColumnType } from "./column-type.j
  * @typeParam V Declared column value type.
  */
 export class RecordColumn<R extends object, V = unknown> {
-  readonly #read: (record: R) => V;
+  readonly #read: ((record: R) => V) | undefined;
+
+  /**
+   * Creates a column calculated from a stored record.
+   * @param name Stable column name.
+   * @param type Generated Protobuf value type.
+   * @param read Record value reader.
+   */
+  constructor(name: string, type: RecordColumnType<V>, read: (record: R) => V);
+
+  /**
+   * Creates a column supplied with an externally identified record.
+   * @param name Stable column name.
+   * @param type Generated Protobuf value type.
+   * @param read Absent reader.
+   * @param external Explicit external projection marker.
+   */
+  constructor(name: string, type: RecordColumnType<V>, read: undefined, external: "external");
 
   /**
    * Creates a named column reader.
    * @param name The stable column name.
    * @param type The generated Protobuf value type.
-   * @param read The record value reader.
+   * @param read The record value reader when present.
+   * @param external Explicit external projection marker when a reader is absent.
    * @throws TypeError when a non-byte descriptor declares a byte width.
    * @throws RangeError when a byte width is not a positive safe integer.
    */
   constructor(
     readonly name: string,
     readonly type: RecordColumnType<V>,
-    read: (record: R) => V,
+    read?: (record: R) => V,
+    external?: "external",
   ) {
+    if (read === undefined && external !== "external")
+      throw new TypeError("Record column requires a reader or external projection.");
     const byteLength: unknown = Reflect.get(type, "byteLength");
     if (byteLength !== undefined && (type.kind !== "scalar" || type.scalar !== ScalarType.BYTES))
       throw new TypeError("Only BYTES record columns may declare a byte width.");
@@ -54,6 +75,8 @@ export class RecordColumn<R extends object, V = unknown> {
    * @returns The column value.
    */
   valueIn(record: R): V {
+    if (this.#read === undefined)
+      throw new Error(`Record column "${this.name}" requires an external projection.`);
     const value = this.#read(record);
     if (value !== null && value !== undefined) FixedByteWidthValidation.require(this.type, value);
     return value;

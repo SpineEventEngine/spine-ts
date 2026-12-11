@@ -20,6 +20,7 @@ import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 import {
   AgentHistoryConformance,
+  AgentHistorySql,
   AgentHistoryKeys,
   AgentHistoryStorageFactories,
   StoragePreparations,
@@ -183,11 +184,22 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
         count: 1,
         maxBytes: 10000,
       });
+      const expectedEntry = create(AgentHistoryEntrySchema, {
+        ...entry,
+        agent: input.agent("ticket-mysql"),
+      });
       expect(page.entries.map((value) => toBinary(AgentHistoryEntrySchema, value))).toEqual([
-        toBinary(
-          AgentHistoryEntrySchema,
-          create(AgentHistoryEntrySchema, { ...entry, agent: input.agent("ticket-mysql") }),
-        ),
+        toBinary(AgentHistoryEntrySchema, expectedEntry),
+      ]);
+      const expectedId = Buffer.from(
+        AgentHistorySql.entryKey(input.idText("ticket-mysql"), "domain", "reopen-mysql"),
+      );
+      const [stored] = await pool.execute(`SELECT ID, bytes FROM \`${table}\``);
+      expect(stored).toEqual([
+        {
+          ID: expectedId,
+          bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, expectedEntry)),
+        },
       ]);
       const [indexes] = await pool.query(
         "SELECT index_name AS indexname, column_name AS columnname, " +
@@ -224,6 +236,8 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
           "entry_kind",
         ],
       });
+      await pool.execute(`UPDATE \`${table}\` SET when_nanos = 0 WHERE ID = ?`, [expectedId]);
+      await expect(history.append("ticket-mysql", entry)).rejects.toThrow();
       history.close();
     } finally {
       await reopened.close();

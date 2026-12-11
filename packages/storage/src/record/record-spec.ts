@@ -50,14 +50,6 @@ export type RecordSpecOptions<I, R extends Message> = {
   readonly recordType: GenMessage<R>;
 
   /**
-   * Returns the authoritative identity extracted from a direct record.
-   *
-   * @param record Supplies the direct record.
-   * @returns The authoritative record identity.
-   */
-  readonly extractId: (record: R) => I;
-
-  /**
    * Declared query columns materialized from each record.
    */
   readonly columns?: readonly RecordColumn<R>[];
@@ -66,7 +58,32 @@ export type RecordSpecOptions<I, R extends Message> = {
    * Optional complete non-unique ascending physical lookup requirements.
    */
   readonly indexes?: readonly RecordIndex[];
-} & ([I] extends [Message]
+} & (
+  | {
+      /**
+       * Returns the authoritative identity extracted from a direct record.
+       * @param record Supplies the direct record.
+       * @returns The authoritative record identity.
+       */
+      readonly extractId: (record: R) => I;
+
+      /**
+       * Excludes external identity for records with an ID extractor.
+       */
+      readonly externalIdentity?: never;
+    }
+  | {
+      /**
+       * Declares that a provider supplies the physical ID with each operation.
+       */
+      readonly externalIdentity: true;
+
+      /**
+       * Excludes record extraction when the ID comes from the provider operation.
+       */
+      readonly extractId?: never;
+    }
+) & ([I] extends [Message]
   ? {
 
       /**
@@ -100,7 +117,7 @@ export class RecordSpec<I, R extends Message> {
 
   readonly #indexes: readonly RecordIndex[];
 
-  readonly #extractId: (record: R) => I;
+  readonly #extractId: ((record: R) => I) | undefined;
 
   readonly #idSchema: (I extends Message ? GenMessage<I> : undefined) | undefined;
 
@@ -130,6 +147,8 @@ export class RecordSpec<I, R extends Message> {
     }
     this.#indexes = RecordIndexes.capture(input.indexes ?? [], names);
     this.#extractId = input.extractId;
+    if ((input.extractId === undefined) !== (input.externalIdentity === true))
+      throw new Error("Record specification requires an ID extractor or external identity.");
     if (
       runtimeInput.idSchema === undefined &&
       (runtimeInput.idKind === undefined || runtimeInput.idKind.trim().length === 0)
@@ -213,6 +232,8 @@ export class RecordSpec<I, R extends Message> {
    * @returns The logical record identifier.
    */
   idValueIn(record: R): I {
+    if (this.#extractId === undefined)
+      throw new Error("Record ID must be supplied by the provider operation.");
     return this.#extractId(record);
   }
 

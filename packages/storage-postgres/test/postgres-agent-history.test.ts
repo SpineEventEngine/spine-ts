@@ -20,6 +20,7 @@ import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 import {
   AgentHistoryConformance,
+  AgentHistorySql,
   AgentHistoryStorageFactories,
   StoragePreparations,
 } from "@spine-event-engine/storage/provider";
@@ -215,8 +216,20 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
         count: 1,
         maxBytes: 10000,
       });
-      expect(page.entries).toEqual([
-        create(AgentHistoryEntrySchema, { ...entry, agent: input.agent("ticket-pg") }),
+      const expectedEntry = create(AgentHistoryEntrySchema, {
+        ...entry,
+        agent: input.agent("ticket-pg"),
+      });
+      expect(page.entries).toEqual([expectedEntry]);
+      const expectedId = Buffer.from(
+        AgentHistorySql.entryKey(input.idText("ticket-pg"), "domain", "reopen-pg"),
+      );
+      const stored = await pool.query(`SELECT "ID", bytes FROM "${schema}"."${table}"`);
+      expect(stored.rows).toEqual([
+        {
+          ID: expectedId,
+          bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, expectedEntry)),
+        },
       ]);
       const indexes = await pool.query<{ indexname: string; indexdef: string }>(
         "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname=$1 AND tablename=$2 " +
@@ -234,6 +247,10 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
       expect(
         Object.values(definitions).every((definition) => definition.includes("md5(agent_id)")),
       ).toBe(true);
+      await pool.query(`UPDATE "${schema}"."${table}" SET when_nanos = 0 WHERE "ID" = $1`, [
+        expectedId,
+      ]);
+      await expect(history.append("ticket-pg", entry)).rejects.toThrow();
       history.close();
     } finally {
       await reopened.close();

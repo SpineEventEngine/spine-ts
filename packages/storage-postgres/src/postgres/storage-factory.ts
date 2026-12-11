@@ -467,7 +467,7 @@ export class PostgresStorageFactory extends StorageFactory {
     AgentHistoryStorageFactories.register(this, {
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
-        const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+        const spec = AgentHistoryRecords.sqlSpec();
         return new PostgresAgentHistory(
           input,
           this.createPostgresRecordStorage(
@@ -477,6 +477,7 @@ export class PostgresStorageFactory extends StorageFactory {
             true,
             false,
             false,
+            (table) => this.nativeAuditTable(table),
           ),
           (work) => this.admitPublic(work),
           (mode) =>
@@ -612,7 +613,7 @@ export class PostgresStorageFactory extends StorageFactory {
   ): Promise<void> {
     return this.admitPublic(async () => {
       TenantBoundary.of(input.context);
-      const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+      const spec = AgentHistoryRecords.sqlSpec();
       await this.prepareAudit(
         input.context,
         spec,
@@ -647,7 +648,7 @@ export class PostgresStorageFactory extends StorageFactory {
         EventStoreGroups.forContext(input.context.name),
         mode,
       );
-      const audit = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+      const audit = AgentHistoryRecords.sqlSpec();
       await this.prepareAudit(
         input.context,
         audit,
@@ -843,7 +844,9 @@ export class PostgresStorageFactory extends StorageFactory {
         ]);
       }
       const qualified = `"${binding.schema.replaceAll('"', '""')}"."${table.replaceAll('"', '""')}"`;
-      const native = this.nativeAuditTable(boundary, binding, table, spec, group);
+      const native = this.nativeAuditTable(
+        this.tableSpec(boundary, table, binding.schema, spec, group),
+      );
       const custom = mode === "create" ? this.operation?.(native).sql : undefined;
       await PostgresAgentHistorySql.prepare(client, qualified, mode, custom);
       if (mode === "create") await client.query("COMMIT");
@@ -863,24 +866,16 @@ export class PostgresStorageFactory extends StorageFactory {
   /**
    * Describes the actual native columns passed to custom table creation.
    *
-   * @param boundary Captured tenant boundary.
-   * @param binding Resolved database and schema.
-   * @param table Physical Agent history table.
-   * @param spec Agent history record declaration.
-   * @param group Per-type Agent history group.
+   * @param table Resolved record-family layout.
    * @returns Native eight-column table specification.
    * @typeParam I Agent identifier type.
    * @typeParam R Audit record type.
    */
   private nativeAuditTable<I, R extends Message>(
-    boundary: TenantBoundary,
-    binding: PostgresBoundDatabase,
-    table: string,
-    spec: RecordSpec<I, R>,
-    group: StorageGroup,
+    table: PostgresTableSpec<I, R>,
   ): PostgresTableSpec<I, R> {
     return {
-      ...this.tableSpec(boundary, table, binding.schema, spec, group),
+      ...table,
       columns: [
         { name: "agent_id", postgresType: PostgresDataTypes.bytea, nullable: false },
         { name: "entry_kind", postgresType: PostgresDataTypes.smallInt, nullable: false },
@@ -888,10 +883,10 @@ export class PostgresStorageFactory extends StorageFactory {
         { name: "conversation_id", postgresType: PostgresDataTypes.bytea, nullable: true },
         { name: "when_seconds", postgresType: PostgresDataTypes.bigInt, nullable: false },
         { name: "when_nanos", postgresType: PostgresDataTypes.integer, nullable: false },
-        { name: "entry_key", postgresType: PostgresDataTypes.bytea, nullable: false },
+        { name: "ID", postgresType: PostgresDataTypes.bytea, nullable: false },
         { name: "bytes", postgresType: PostgresDataTypes.bytea, nullable: false },
       ],
-      primaryKey: ["entry_key"],
+      primaryKey: ["ID"],
     };
   }
 
@@ -1052,6 +1047,7 @@ export class PostgresStorageFactory extends StorageFactory {
    * @param tracked Whether the factory tracks this public handle.
    * @param publicHandle Whether factory closure fences new work on this handle.
    * @param prepareOnAccess Whether the handle prepares its schema and table.
+   * @param layout Optional physical layout selected by the caller.
    */
   private createPostgresRecordStorage<I, R extends Message>(
     context: StorageContext,
@@ -1060,6 +1056,7 @@ export class PostgresStorageFactory extends StorageFactory {
     tracked = true,
     publicHandle = false,
     prepareOnAccess = true,
+    layout?: (table: PostgresTableSpec<I, R>) => PostgresTableSpec<I, R>,
   ): PostgresRecordStorage<I, R> {
     const boundary = this.database(context);
     const table = this.resolver.resolve(
@@ -1074,7 +1071,10 @@ export class PostgresStorageFactory extends StorageFactory {
       context,
       recordSpec,
       table.tableName,
-      (schema) => this.tableSpec(boundary, table.tableName, schema, recordSpec, group),
+      (schema) => {
+        const ordinary = this.tableSpec(boundary, table.tableName, schema, recordSpec, group);
+        return layout?.(ordinary) ?? ordinary;
+      },
       this.connections(boundary, publicHandle, prepareOnAccess),
       () => this.#handles.delete(handle),
       operation === undefined ? undefined : (resolved) => operation(resolved).sql,
@@ -1160,18 +1160,16 @@ export class PostgresStorageFactory extends StorageFactory {
     const registration = {} as { handle: PostgresEntityCommitStorage<I, S> };
     const handle = new PostgresEntityCommitStorage(
       input,
-      (spec, group) =>
+      (spec, group) => this.createPostgresRecordStorage(input.context, spec, group, false, false),
+      () =>
         this.createPostgresRecordStorage(
           input.context,
-          spec,
-          group,
+          AgentHistoryRecords.sqlSpec(),
+          AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
           false,
           false,
-          !(
-            spec.recordType.typeName ===
-              AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)).recordType
-                .typeName && group?.name.includes("%2F")
-          ),
+          false,
+          (table) => this.nativeAuditTable(table),
         ),
       () =>
         this.#commits.delete(registration.handle as PostgresEntityCommitStorage<unknown, Message>),
@@ -1193,7 +1191,7 @@ export class PostgresStorageFactory extends StorageFactory {
   private prepareAgentCommitAudit<I, S extends Message>(
     input: import("@spine-event-engine/storage/provider").EntityStorageInput<I, S>,
   ): Promise<void> {
-    const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+    const spec = AgentHistoryRecords.sqlSpec();
     const group = AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema));
     return this.prepareAudit(input.context, spec, group, "create");
   }

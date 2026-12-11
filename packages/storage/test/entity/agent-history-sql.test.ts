@@ -12,8 +12,6 @@
  * the License.
  */
 
-import { fromBinary } from "@bufbuild/protobuf";
-import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 
 import { AgentHistorySql } from "../../src/provider.js";
@@ -27,20 +25,20 @@ describe("SQL Agent history entries", () => {
     const row = AgentHistorySql.row(id, agent, modelRequest("call-7", time));
     expect(row.entryKey).toEqual(AgentHistorySql.entryKey(id, "request", "call-7"));
     expect(row.entryKey).toHaveLength(32);
-    expect(row.entryKind).toBe(3);
-    expect(row.conversationId).toBeNull();
-    expect(row.whenSeconds).toBe(time.seconds);
-    expect(row.whenNanos).toBe(123);
-    expect(fromBinary(AgentHistoryEntrySchema, row.bytes).agent).toEqual(agent);
+    expect(row.columns.get("entry_kind")).toBe(3);
+    expect(row.columns.get("conversation_id")).toBeNull();
+    expect(row.columns.get("when_seconds")).toBe(time.seconds);
+    expect(row.columns.get("when_nanos")).toBe(123);
+    expect(row.record.agent).toEqual(agent);
   });
 
   it("stores complete UTF-8 selectors and separates the fields in the entry key", () => {
     const time = occurredAt(1789100002n);
     const dialog = "会話".repeat(1024);
     const row = AgentHistorySql.row("à", scope.agent("à"), conversation("xy", dialog, time));
-    expect(row.agentId).toEqual(Buffer.from("à"));
-    expect(row.recordId).toEqual(Buffer.from("xy"));
-    expect(row.conversationId).toEqual(Buffer.from(dialog));
+    expect(row.columns.get("agent_id")).toEqual(Buffer.from("à"));
+    expect(row.columns.get("record_id")).toEqual(Buffer.from("xy"));
+    expect(row.columns.get("conversation_id")).toEqual(Buffer.from(dialog));
     expect(row.entryKey).not.toEqual(AgentHistorySql.entryKey("àx", "conversation", "y"));
     expect(row.entryKey).not.toEqual(AgentHistorySql.entryKey("à", "domain", "xy"));
   });

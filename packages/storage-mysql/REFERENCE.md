@@ -109,8 +109,8 @@ values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
 Ordinary record tables use `ID` as the primary key and store serialized Protos in
-`bytes LONGBLOB`. Each per-type Agent history table uses `entry_key` as its primary
-key. See [Agent history](#agent-history) for the full layout.
+`bytes LONGBLOB`. Agent history uses the same primary-key column and a 32-byte
+binary ID. See [Agent history](#agent-history) for the full layout.
 
 Current Entity
 tables declare `archived`, `deleted`, and Entity `version` in addition to model
@@ -203,8 +203,8 @@ table. Existing shared-table entries are outside this reader's scope.
 
 The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`entry_key`, and the complete serialized entry in `bytes LONGBLOB`. A primary key on
-`entry_key` enforces immutable identity. A retry compares the original Agent ID,
+`ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
+entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
 kind, record ID, conversation ID, timestamp, and payload. Three per-table
 indexes support full, kind-filtered, and conversation pages. Selector indexes
 use a 128-byte prefix and SQL compares the complete original bytes before

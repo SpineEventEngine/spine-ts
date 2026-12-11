@@ -201,16 +201,16 @@ describe("MysqlStorageFactory builder contract", () => {
       expect(operation).toHaveBeenCalledOnce();
       const table = operation.mock.calls[0]?.[0];
       expect(table?.columns.map((column) => column.name)).toEqual([
+        "ID",
+        "bytes",
         "agent_id",
         "entry_kind",
         "record_id",
         "conversation_id",
         "when_seconds",
         "when_nanos",
-        "entry_key",
-        "bytes",
       ]);
-      expect(table?.primaryKey).toEqual(["entry_key"]);
+      expect(table?.primaryKey).toEqual(["ID"]);
       expect(table?.columns.find((column) => column.name === "bytes")?.mysqlType).toBe("LONGBLOB");
       expect(query.mock.calls.some(([sql]) => sql.includes("custom_native_layout"))).toBe(true);
       await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
@@ -2151,10 +2151,10 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
           ["conversation_id", "blob", "YES"],
           ["when_seconds", "bigint", "NO"],
           ["when_nanos", "int", "NO"],
-          ["entry_key", "binary(32)", "NO"],
+          ["ID", "binary(32)", "NO"],
           ["bytes", "longblob", "NO"],
         ]
-      : [["entry_key", "binary(32)", "NO"]];
+      : [["ID", "binary(32)", "NO"]];
     return Promise.resolve([
       columns.map(([column_name, column_type, is_nullable]) => ({
         column_name,
@@ -2166,7 +2166,7 @@ function agentMetadataQuery(sql: string, values: readonly unknown[], repaired: b
     ]);
   }
   if (nativeHistory && sql.includes("index_name='PRIMARY'"))
-    return Promise.resolve([[{ column_name: "entry_key", sub_part: null }], []]);
+    return Promise.resolve([[{ column_name: "ID", sub_part: null }], []]);
   if (nativeHistory && sql.includes("AND index_name=?"))
     return Promise.resolve([repaired ? completeHistoryIndexMetadata(String(values[1])) : [], []]);
   if (repaired && sql.includes("information_schema.columns") && typeof table === "string") {

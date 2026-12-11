@@ -102,6 +102,15 @@ interface AgentHistoryLayout {
   spec(digest: (value: string) => string): RecordSpec<string, AgentHistoryEntry>;
 
   /**
+   * Returns the SQL history envelope with its externally supplied binary key.
+   *
+   * The repository conversion of an Agent ID is supplied by each write and
+   * lookup. It cannot be reconstructed from the serialized history entry.
+   * @returns The internal SQL record specification.
+   */
+  sqlSpec(): RecordSpec<Uint8Array, AgentHistoryEntry>;
+
+  /**
    * Reads the validated Agent identity from a complete entry.
    * @param entry Complete entry.
    * @returns Typed Agent identity.
@@ -235,6 +244,57 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
         new RecordColumn("conversation_digest", string, (entry) => digest(conversation(entry))),
         new RecordColumn("order_key", string, (entry) =>
           AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)),
+        ),
+      ],
+    });
+  },
+
+  /**
+   * Declares a binary SQL ID for the common record reader.
+   * @returns The SQL history record specification.
+   */
+  sqlSpec(): RecordSpec<Uint8Array, AgentHistoryEntry> {
+    return new RecordSpec({
+      sourceType: AgentHistoryEntrySchema,
+      recordType: AgentHistoryEntrySchema,
+      idKind: "binary32",
+      externalIdentity: true,
+      columns: [
+        new RecordColumn<AgentHistoryEntry>(
+          "agent_id",
+          ColumnTypes.scalar(ScalarType.BYTES),
+          undefined,
+          "external",
+        ),
+        new RecordColumn<AgentHistoryEntry>(
+          "entry_kind",
+          ColumnTypes.scalar(ScalarType.INT32),
+          undefined,
+          "external",
+        ),
+        new RecordColumn<AgentHistoryEntry>(
+          "record_id",
+          ColumnTypes.scalar(ScalarType.BYTES),
+          undefined,
+          "external",
+        ),
+        new RecordColumn<AgentHistoryEntry>(
+          "conversation_id",
+          ColumnTypes.scalar(ScalarType.BYTES),
+          undefined,
+          "external",
+        ),
+        new RecordColumn<AgentHistoryEntry>(
+          "when_seconds",
+          ColumnTypes.scalar(ScalarType.INT64),
+          undefined,
+          "external",
+        ),
+        new RecordColumn<AgentHistoryEntry>(
+          "when_nanos",
+          ColumnTypes.scalar(ScalarType.INT32),
+          undefined,
+          "external",
         ),
       ],
     });

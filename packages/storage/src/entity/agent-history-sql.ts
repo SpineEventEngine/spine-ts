@@ -13,12 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { toBinary } from "@bufbuild/protobuf";
-import {
-  AgentHistoryEntrySchema,
-  type AgentHistoryEntry,
-  type AgentId,
-} from "@spine-event-engine/proto/agent";
+import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
 
 import { AgentHistoryRecords } from "./agent-history-record-spec.js";
 import { AgentHistoryKeys, type AgentHistoryOrderKey } from "./agent-history.js";
@@ -28,39 +23,14 @@ import { AgentHistoryKeys, type AgentHistoryOrderKey } from "./agent-history.js"
  */
 interface SqlHistoryRow {
   /**
-   * Repository-configured UTF-8 Agent instance ID.
+   * Captured entry passed through the record adapter's common serializer.
    */
-  readonly agentId: Uint8Array;
+  readonly record: AgentHistoryEntry;
 
   /**
-   * Numeric kind of the enclosed record or Event.
+   * Native selector values for the declared SQL record columns.
    */
-  readonly entryKind: number;
-
-  /**
-   * Original record or Event identifier as UTF-8.
-   */
-  readonly recordId: Uint8Array;
-
-  /**
-   * Conversation selector for exchanges, otherwise SQL NULL.
-   */
-  readonly conversationId: Uint8Array | null;
-
-  /**
-   * Seconds of the original timestamp.
-   */
-  readonly whenSeconds: bigint;
-
-  /**
-   * Nanoseconds within the same second.
-   */
-  readonly whenNanos: number;
-
-  /**
-   * Complete serialized history entry.
-   */
-  readonly bytes: Uint8Array;
+  readonly columns: ReadonlyMap<string, Uint8Array | bigint | number | null>;
 
   /**
    * SHA-256 digest identifying the immutable row within the type's table.
@@ -133,14 +103,22 @@ export const AgentHistorySql: Readonly<{
     AgentHistoryKeys.validate(key);
     const conversation =
       captured.item.case === "conversationRecord" ? captured.item.value.conversation : undefined;
+    const agentId = Buffer.from(idText);
+    const entryKind = AgentHistoryKeys.kind(key.category);
+    const recordId = Buffer.from(key.recordId);
+    const conversationId = conversation === undefined ? null : Buffer.from(conversation.value);
+    const whenSeconds = key.occurredAt.seconds;
+    const whenNanos = key.occurredAt.nanos;
     return {
-      agentId: Buffer.from(idText),
-      entryKind: AgentHistoryKeys.kind(key.category),
-      recordId: Buffer.from(key.recordId),
-      conversationId: conversation === undefined ? null : Buffer.from(conversation.value),
-      whenSeconds: key.occurredAt.seconds,
-      whenNanos: key.occurredAt.nanos,
-      bytes: toBinary(AgentHistoryEntrySchema, captured),
+      record: captured,
+      columns: new Map<string, Uint8Array | bigint | number | null>([
+        ["agent_id", agentId],
+        ["entry_kind", entryKind],
+        ["record_id", recordId],
+        ["conversation_id", conversationId],
+        ["when_seconds", whenSeconds],
+        ["when_nanos", whenNanos],
+      ]),
       entryKey: this.entryKey(idText, key.category, key.recordId),
     };
   },

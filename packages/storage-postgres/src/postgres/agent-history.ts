@@ -74,7 +74,7 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
-    private readonly records: PostgresRecordStorage<string, AgentHistoryEntry>,
+    private readonly records: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation,
     private readonly onPrepare?: (mode: StoragePreparationMode) => Promise<void>,
   ) {}
@@ -107,7 +107,13 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
       await this.ready();
       const executor = this.records.historyExecutor();
       await executor.transaction(async (client) => {
-        for (const row of rows) await PostgresAgentHistorySql.append(client, executor.table(), row);
+        for (const row of rows)
+          await this.records.appendImmutableProjection(
+            client,
+            row.entryKey,
+            row.record,
+            row.columns,
+          );
       });
     });
   }
@@ -127,26 +133,10 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
       const agent = this.agent(entityId);
       const idText = this.input.idText(entityId);
       const entryKey = AgentHistorySql.entryKey(idText, "request", callId);
-      const executor = this.records.historyExecutor();
-      return executor.using(async (client) => {
-        const result = await client.query<{ bytes: Buffer }>(
-          `SELECT bytes FROM ${executor.table()} WHERE entry_key=$1 AND agent_id=$2 AND entry_kind=$3 AND record_id=$4`,
-          [
-            Buffer.from(entryKey),
-            Buffer.from(idText),
-            AgentHistorySql.kind("request"),
-            Buffer.from(callId),
-          ],
-        );
-        const bytes = result.rows[0]?.bytes;
-        return bytes === undefined
-          ? undefined
-          : AgentHistoryRecords.requestEntry(
-              fromBinary(AgentHistoryEntrySchema, Uint8Array.from(bytes)),
-              agent,
-              callId,
-            );
-      });
+      const entry = await this.records.read(entryKey);
+      return entry === undefined
+        ? undefined
+        : AgentHistoryRecords.requestEntry(entry, agent, callId);
     });
   }
 
@@ -319,7 +309,7 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
 }
 
 /**
- * Creates, checks, reads and writes the native PostgreSQL history layout.
+ * Creates and checks the native PostgreSQL history layout.
  */
 export const PostgresAgentHistorySql = {
   /**
@@ -343,7 +333,7 @@ export const PostgresAgentHistorySql = {
           `CREATE TABLE IF NOT EXISTS ${table} (` +
             `agent_id bytea NOT NULL, entry_kind smallint NOT NULL, record_id bytea NOT NULL, ` +
             `conversation_id bytea, when_seconds bigint NOT NULL, when_nanos integer NOT NULL, ` +
-            `entry_key bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
+            `"ID" bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
       );
     await this.checkColumns(client, table);
     await this.checkPrimary(client, table);
@@ -360,14 +350,14 @@ export const PostgresAgentHistorySql = {
    */
   async checkUnique(client: PoolClient, table: string): Promise<void> {
     const indexes = await client.query<{
-      includes_entry_key: boolean;
+      includes_id: boolean;
       indimmediate: boolean;
       key_count: number;
       partial: boolean;
     }>(
       "SELECT EXISTS (SELECT 1 FROM generate_series(0, i.indnkeyatts - 1) AS position(n) " +
         "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[position.n] " +
-        "WHERE a.attname='entry_key') AS includes_entry_key, i.indimmediate, " +
+        "WHERE a.attname='ID') AS includes_id, i.indimmediate, " +
         "i.indnkeyatts AS key_count, i.indpred IS NOT NULL AS partial FROM pg_index i " +
         "WHERE i.indrelid=to_regclass($1) AND i.indisunique AND NOT i.indisprimary",
       [table],
@@ -375,8 +365,7 @@ export const PostgresAgentHistorySql = {
     if (
       indexes.rows.some(
         (index) =>
-          !index.includes_entry_key ||
-          (!index.indimmediate && index.key_count === 1 && !index.partial),
+          !index.includes_id || (!index.indimmediate && index.key_count === 1 && !index.partial),
       )
     )
       throw new Error("PostgreSQL Agent history unique index is incompatible.");
@@ -410,7 +399,7 @@ export const PostgresAgentHistorySql = {
       ["conversation_id", "bytea:YES"],
       ["when_seconds", "bigint:NO"],
       ["when_nanos", "integer:NO"],
-      ["entry_key", "bytea:NO"],
+      ["ID", "bytea:NO"],
       ["bytes", "bytea:NO"],
     ]);
     if (
@@ -446,108 +435,12 @@ export const PostgresAgentHistorySql = {
     );
     if (
       primary.rows.length !== 1 ||
-      primary.rows[0]?.column_name !== "entry_key" ||
+      primary.rows[0]?.column_name !== "ID" ||
       !primary.rows[0].indisvalid ||
       !primary.rows[0].indisready ||
       !primary.rows[0].indimmediate
     )
       throw new Error("PostgreSQL Agent history primary key is incompatible.");
-  },
-
-  /**
-   * Writes a captured row or verifies the exact original identity and payload on retry.
-   *
-   * @param client PostgreSQL connection for this operation.
-   * @param table Physical table selected for this Agent state type.
-   * @param row Full original entry and its SQL column values.
-   * @returns Completion after the entry is written or confirmed as an identical retry.
-   */
-  async append(
-    client: PoolClient,
-    table: string,
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): Promise<void> {
-    const values = [
-      Buffer.from(row.agentId),
-      row.entryKind,
-      Buffer.from(row.recordId),
-      row.conversationId === null ? null : Buffer.from(row.conversationId),
-      row.whenSeconds.toString(),
-      row.whenNanos,
-      Buffer.from(row.entryKey),
-      Buffer.from(row.bytes),
-    ];
-    const inserted = await client.query(
-      `INSERT INTO ${table} ` +
-        "(agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,entry_key,bytes) " +
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (entry_key) DO NOTHING RETURNING entry_key",
-      values,
-    );
-    if (inserted.rowCount) return;
-    await this.verifyRetry(client, table, row);
-  },
-
-  /**
-   * Compares a duplicate key with its complete original identity and payload.
-   *
-   * @param client PostgreSQL connection for this operation.
-   * @param table Physical table selected for this Agent state type.
-   * @param row Candidate immutable entry.
-   * @returns Completion when the retry is byte-identical.
-   */
-  async verifyRetry(
-    client: PoolClient,
-    table: string,
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): Promise<void> {
-    const existing = await client.query<{
-      agent_id: Buffer;
-      entry_kind: number;
-      record_id: Buffer;
-      conversation_id: Buffer | null;
-      when_seconds: string;
-      when_nanos: number;
-      bytes: Buffer;
-    }>(
-      "SELECT agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,bytes " +
-        `FROM ${table} WHERE entry_key=$1`,
-      [Buffer.from(row.entryKey)],
-    );
-    const prior = existing.rows[0];
-    if (prior === undefined || !this.sameRow(prior, row))
-      throw new Error("Agent history immutable identity or payload conflict.");
-  },
-
-  /**
-   * Compares every original SQL field on a duplicate retry.
-   *
-   * @param prior Existing native row.
-   * @param row Candidate immutable entry.
-   * @returns Whether the original identity and payload match.
-   */
-  sameRow(
-    prior: {
-      agent_id: Buffer;
-      entry_kind: number;
-      record_id: Buffer;
-      conversation_id: Buffer | null;
-      when_seconds: string;
-      when_nanos: number;
-      bytes: Buffer;
-    },
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): boolean {
-    return (
-      prior.agent_id.equals(row.agentId) &&
-      prior.entry_kind === row.entryKind &&
-      prior.record_id.equals(row.recordId) &&
-      (row.conversationId === null
-        ? prior.conversation_id === null
-        : prior.conversation_id?.equals(row.conversationId) === true) &&
-      BigInt(prior.when_seconds) === row.whenSeconds &&
-      prior.when_nanos === row.whenNanos &&
-      prior.bytes.equals(row.bytes)
-    );
   },
 };
 

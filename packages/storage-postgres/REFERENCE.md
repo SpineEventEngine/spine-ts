@@ -65,8 +65,8 @@ table and metadata statement.
 ## Physical layout and queries
 
 Ordinary record tables contain `ID`, `bytes`, declared native columns, and the Entity
-framework columns where applicable. `ID` is their primary key. Per-type Agent history
-tables use `entry_key` as described in [Agent history](#agent-history).
+framework columns where applicable. `ID` is their primary key. For Agent history, the
+value of `"ID"` is a 32-byte digest. See [Agent history](#agent-history).
 
 Payloads and byte
 columns use `BYTEA`; text IDs use `VARCHAR(512)`; ordinary text uses `TEXT`;
@@ -125,8 +125,8 @@ table. Existing shared-table entries are outside this reader's scope.
 
 The table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
-`entry_key`, and the complete serialized entry in `bytes`. A primary key on
-`entry_key` enforces immutable identity. A retry compares the original Agent ID,
+`ID`, and the complete serialized entry in `bytes`. RecordStorage writes the
+entry on the transaction connection. A retry compares the original Agent ID,
 kind, record ID, conversation ID, timestamp, and payload. Three per-table
 B-tree indexes support full, kind-filtered, and conversation pages. Their
 selector expressions use digests so wide original identifiers remain available;

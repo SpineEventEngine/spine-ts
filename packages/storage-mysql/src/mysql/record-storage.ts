@@ -159,6 +159,62 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
+   * Writes an externally projected immutable record on the active transaction connection.
+   *
+   * @param connection Active transaction connection.
+   * @param id Complete record key in this handle's declared ID format.
+   * @param record Captured original record serialized by this handle.
+   * @param columns Native selector values keyed by physical column name.
+   * @returns Completion after insertion or confirmation of an identical row.
+   */
+  async appendImmutableProjection(
+    connection: import("mysql2/promise").PoolConnection,
+    id: I,
+    record: R,
+    columns: ReadonlyMap<string, unknown>,
+  ): Promise<void> {
+    const names = this.tableSpec.columns.map((column) => column.name);
+    const values = names.map((name) =>
+      name === "ID"
+        ? this.idKey(id)
+        : name === "bytes"
+          ? Buffer.from(toBinary(this.recordSpec.recordType, record))
+          : columns.get(name),
+    );
+    if (
+      names.some(
+        (name, index) =>
+          name !== "ID" && name !== "bytes" && (!columns.has(name) || values[index] === undefined),
+      )
+    )
+      throw new MysqlStorageOperationError("MySQL immutable projection is incomplete.");
+    for (const [index, column] of this.tableSpec.columns.entries())
+      if (
+        column.mysqlType.toUpperCase() === "BLOB" &&
+        values[index] instanceof Uint8Array &&
+        values[index].length > 65_535
+      )
+        throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
+    try {
+      await this.insertValuesOn(connection, names, values);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
+    }
+    const fields = names.map((name) => `\`${name}\``).join(", ");
+    const [existing] = await connection.query<RowDataPacket[]>(
+      `SELECT ${fields} FROM \`${this.tableName}\` WHERE ID=? LOCK IN SHARE MODE`,
+      [this.idKey(id)] as never,
+    );
+    const prior = existing[0];
+    if (
+      prior === undefined ||
+      names.some((name, index) => !sameNativeValue(prior[name], values[index]))
+    )
+      throw new MysqlStorageOperationError("Immutable record identity or payload conflict.");
+  }
+
+  /**
    * Reads a bounded package-local native history page.
    *
    * @param sql Parameterized SQL assembled by the Agent history provider.
@@ -1113,6 +1169,21 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         ),
       ),
     ];
+    return this.insertValuesOn(connection, names, values);
+  }
+
+  /**
+   * Writes one materialized record using the shared record-family statement.
+   * @param connection Active transaction connection.
+   * @param names Physical column names.
+   * @param values Bound column values.
+   * @returns Native insertion result.
+   */
+  private async insertValuesOn(
+    connection: import("mysql2/promise").PoolConnection,
+    names: readonly string[],
+    values: readonly unknown[],
+  ): Promise<ResultSetHeader> {
     const fields = names.map((name) => `\`${name}\``).join(", ");
     const placeholders = names.map(() => "?").join(", ");
     const [result] = await connection.execute<ResultSetHeader>(
@@ -1876,4 +1947,18 @@ function mysqlDeadlock(error: unknown): boolean {
     error !== null &&
     (error as { code?: unknown }).code === "ER_LOCK_DEADLOCK"
   );
+}
+
+/**
+ * Compares a selected SQL value with the exact value submitted for an immutable row.
+ * @param actual Selected native value.
+ * @param expected Submitted native value.
+ * @returns Whether both values represent the same original value.
+ */
+function sameNativeValue(actual: unknown, expected: unknown): boolean {
+  if (actual === null || expected === null) return actual === expected;
+  if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+    return actual.equals(expected);
+  if (typeof expected === "bigint") return BigInt(actual as number | bigint | string) === expected;
+  return actual === expected;
 }

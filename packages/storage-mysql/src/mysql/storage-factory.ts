@@ -513,12 +513,13 @@ export class MysqlStorageFactory extends StorageFactory {
           input,
           this.createMysqlRecordStorage(
             input.context,
-            AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
+            AgentHistoryRecords.sqlSpec(),
             AgentHistoryRecords.groupFor(input.stateTypeUrl),
             boundary,
             true,
             false,
             false,
+            (table) => this.nativeAgentHistoryTable(table),
           ),
           this.admitPublic,
           new MysqlAgentTransaction(this.connections(boundary)),
@@ -713,6 +714,7 @@ export class MysqlStorageFactory extends StorageFactory {
    * @param tracked Whether the factory tracks this public handle.
    * @param publicHandle Whether calls use the public intake fence.
    * @param prepareOnAccess Whether this handle prepares its table on access.
+   * @param layout Optional physical layout selected by the caller.
    */
   private createMysqlRecordStorage<I, R extends Message>(
     context: StorageContext,
@@ -722,8 +724,10 @@ export class MysqlStorageFactory extends StorageFactory {
     tracked = true,
     publicHandle = false,
     prepareOnAccess = true,
+    layout?: (table: MysqlTableSpec<I, R>) => MysqlTableSpec<I, R>,
   ): MysqlRecordStorage<I, R> {
-    const tableSpec = this.tableSpec(spec, group);
+    const ordinary = this.tableSpec(spec, group);
+    const tableSpec = layout?.(ordinary) ?? ordinary;
     const table = { tableName: tableSpec.tableName };
     const operation = this.createOperation;
     const create = operation === undefined ? undefined : () => operation(tableSpec).sql;
@@ -771,6 +775,31 @@ export class MysqlStorageFactory extends StorageFactory {
       declaredIndexes: spec.indexes,
       ...(group === undefined ? {} : { groupName: group.name }),
     });
+  }
+
+  /**
+   * Returns the declared native table for an explicitly selected Agent history handle.
+   * @param table Record family and table identity.
+   * @returns Exact native history columns with a binary record ID.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored record type.
+   */
+  private nativeAgentHistoryTable<I, R extends Message>(
+    table: MysqlTableSpec<I, R>,
+  ): MysqlTableSpec<I, R> {
+    return {
+      ...table,
+      columns: [
+        { name: "ID", mysqlType: "BINARY(32)", nullable: false },
+        { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
+        { name: "agent_id", mysqlType: "BLOB", nullable: false },
+        { name: "entry_kind", mysqlType: "SMALLINT UNSIGNED", nullable: false },
+        { name: "record_id", mysqlType: "BLOB", nullable: false },
+        { name: "conversation_id", mysqlType: "BLOB", nullable: true },
+        { name: "when_seconds", mysqlType: "BIGINT", nullable: false },
+        { name: "when_nanos", mysqlType: "INT", nullable: false },
+      ],
+    };
   }
 
   /**
@@ -898,29 +927,17 @@ export class MysqlStorageFactory extends StorageFactory {
     mode: StoragePreparationMode,
   ): Promise<void> {
     const boundary = this.database(context);
-    const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
-    const table = this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeUrl));
-    const native: MysqlTableSpec<string, AgentHistoryEntry> = {
-      ...table,
-      columns: [
-        { name: "agent_id", mysqlType: "BLOB", nullable: false },
-        { name: "entry_kind", mysqlType: "SMALLINT UNSIGNED", nullable: false },
-        { name: "record_id", mysqlType: "BLOB", nullable: false },
-        { name: "conversation_id", mysqlType: "BLOB", nullable: true },
-        { name: "when_seconds", mysqlType: "BIGINT", nullable: false },
-        { name: "when_nanos", mysqlType: "INT", nullable: false },
-        { name: "entry_key", mysqlType: "BINARY(32)", nullable: false },
-        { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
-      ],
-      primaryKey: ["entry_key"],
-    };
+    const spec = AgentHistoryRecords.sqlSpec();
+    const table = this.nativeAgentHistoryTable(
+      this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeUrl)),
+    );
     return this.prepareRequirement(boundary, table.tableName, "agent-history-sql-v1", mode, () =>
       this.attemptPreparation(boundary, table.tableName, (connection) =>
         MysqlAgentHistorySql.prepare(
           connection,
           table.tableName,
           mode,
-          mode === "create" ? this.createOperation?.(native).sql : undefined,
+          mode === "create" ? this.createOperation?.(table).sql : undefined,
         ),
       ),
     );
@@ -947,7 +964,7 @@ export class MysqlStorageFactory extends StorageFactory {
       const boundary = this.database(input.context);
       const stateTypeUrl = TypeUrls.derive(input.stateSchema);
       await this.prepareNativeAgentHistory(input.context, stateTypeUrl, mode);
-      const audit = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
+      const audit = AgentHistoryRecords.sqlSpec();
       const auditTable = this.tableSpec(audit, AgentHistoryRecords.groupFor(stateTypeUrl));
       await new MysqlAgentTransaction(this.connections(boundary)).check([
         ...specs.map(([spec, group]) => this.tableSpec(spec, group).tableName),
@@ -1053,12 +1070,13 @@ export class MysqlStorageFactory extends StorageFactory {
       () =>
         this.createMysqlRecordStorage(
           input.context,
-          AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
+          AgentHistoryRecords.sqlSpec(),
           AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
           boundary,
           false,
           false,
           false,
+          (table) => this.nativeAgentHistoryTable(table),
         ),
       () =>
         this.createMysqlRecordStorage(
@@ -1873,7 +1891,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
 
   #events: MysqlDeliveryStorage | undefined;
 
-  #history: MysqlRecordStorage<string, AgentHistoryEntry> | undefined;
+  #history: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
 
   /**
    * Reuses completed native history table preparation.
@@ -1908,7 +1926,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       import("@spine-event-engine/proto").EventId,
       import("@spine-event-engine/proto").Event
     >,
-    private readonly openHistory: () => MysqlRecordStorage<string, AgentHistoryEntry>,
+    private readonly openHistory: () => MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly openAttributes: () => MysqlRecordStorage<string, ActiveAgentRecord>,
     private readonly prepareHistory: () => Promise<void>,
     private readonly coordinator: MysqlAgentTransaction,
@@ -2065,12 +2083,12 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     mutation?: EntityCommitInput<unknown, Message>,
   ): [
     MysqlEntityStorage<I, S>,
-    MysqlRecordStorage<string, AgentHistoryEntry>,
+    MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     MysqlRecordStorage<string, ActiveAgentRecord>,
     MysqlDeliveryStorage | undefined,
   ] {
     const storage = this.#storage ?? this.openStorage();
-    let audit: MysqlRecordStorage<string, AgentHistoryEntry> | undefined;
+    let audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
     let attributes: MysqlRecordStorage<string, ActiveAgentRecord> | undefined;
     let events: MysqlDeliveryStorage | undefined;
     try {
@@ -2157,7 +2175,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private async commitAgentPrepared<Id, State extends Message>(
     storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<string, AgentHistoryEntry>,
+    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
     events: MysqlDeliveryStorage | undefined,
     id: I,
@@ -2200,7 +2218,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private agentTableNames(
     storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<string, AgentHistoryEntry>,
+    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
     events: MysqlDeliveryStorage | undefined,
   ): string[] {
@@ -2225,7 +2243,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   private withAgentConnection(
     connection: PoolConnection,
     storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<string, AgentHistoryEntry>,
+    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
     events: MysqlDeliveryStorage | undefined,
     work: () => Promise<void>,
@@ -2258,7 +2276,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private async applyAgentLocked<Id, State extends Message>(
     storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<string, AgentHistoryEntry>,
+    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
     id: I,
     slot: string,
@@ -2317,7 +2335,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private async writeAgentRows<Id, State extends Message>(
     storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<string, AgentHistoryEntry>,
+    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     events: MysqlDeliveryStorage | undefined,
     id: I,
     mutation: EntityCommitInput<Id, State> | undefined,
@@ -2332,12 +2350,9 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     for (const entry of history) {
       const agent = entry.agent;
       if (agent === undefined) throw new Error("Agent history identity is missing.");
+      const row = AgentHistorySql.row(this.entity.id.key(id), agent, entry);
       await audit.historyUsing((connection) =>
-        MysqlAgentHistorySql.append(
-          connection,
-          audit.tableName,
-          AgentHistorySql.row(this.entity.id.key(id), agent, entry),
-        ),
+        audit.appendImmutableProjection(connection, row.entryKey, row.record, row.columns),
       );
     }
   }

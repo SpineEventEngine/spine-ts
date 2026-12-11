@@ -26,6 +26,7 @@ import {
   occurredAt,
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
+import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import {
   PostgresAgentHistory,
   PostgresAgentHistorySql,
@@ -41,7 +42,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       Promise.resolve({
         rows: [
           {
-            includes_entry_key: includesEntryKey,
+            includes_id: includesEntryKey,
             indimmediate: immediate,
             key_count: keyCount,
             partial: false,
@@ -64,38 +65,30 @@ describe("PostgreSQL Agent history native boundary", () => {
   it("appends and reads a model request through the retained transaction executor", async () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, modelRequest("call-a", occurredAt(4n)));
-    let found = true;
-    const query = vi.fn((sql: string) =>
-      Promise.resolve(
-        sql.startsWith("INSERT")
-          ? { rowCount: 1, rows: [] }
-          : {
-              rows: found ? [{ bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)) }] : [],
-            },
-      ),
-    );
+    const client = {};
     const prepare = vi.fn(() => Promise.resolve());
-    const transaction = vi.fn(async (work: (client: { query: typeof query }) => Promise<unknown>) =>
-      work({ query }),
-    );
-    const executor = {
-      prepare,
-      transaction,
-      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
-      table: () => '"spine"."history"',
+    const transaction = vi.fn(async (work: (client: unknown) => Promise<void>) => work(client));
+    const executor = { prepare, transaction };
+    const read = vi.fn().mockResolvedValueOnce(entry).mockResolvedValueOnce(undefined);
+    const records = {
+      historyExecutor: () => executor,
+      close: vi.fn(),
+      read,
+      appendImmutableProjection: vi.fn().mockResolvedValue(undefined),
     };
-    const records = { historyExecutor: () => executor, close: vi.fn() };
     const onPrepare = vi.fn(() => Promise.resolve());
     const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
     await history.appendAll("ticket-a", [entry]);
     expect(transaction).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]?.[0]).toContain("ON CONFLICT (entry_key) DO NOTHING");
-    expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
-    const request = query.mock.calls[1];
-    expect(request?.[0]).toContain(
-      "entry_key=$1 AND agent_id=$2 AND entry_kind=$3 AND record_id=$4",
+    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
+    expect(records.appendImmutableProjection).toHaveBeenCalledWith(
+      client,
+      row.entryKey,
+      row.record,
+      row.columns,
     );
-    found = false;
+    expect(await history.readModelRequest("ticket-a", "call-a")).toEqual(entry);
+    expect(read).toHaveBeenCalledWith(row.entryKey);
     expect(await history.readModelRequest("ticket-a", "call-a")).toBeUndefined();
     await expect(history.readModelRequest("ticket-a", "")).rejects.toThrow(/call identity/);
     expect(prepare).toHaveBeenCalledOnce();
@@ -198,48 +191,51 @@ describe("PostgreSQL Agent history native boundary", () => {
     history.close();
   });
 
-  it("confirms a duplicate only when the original nullable tuple and bytes match", async () => {
+  it("checks all projected values on a duplicate and skips the read for a new ID", async () => {
     const agent = scope.agent("ticket-a");
     const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
     const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
-    const original = {
-      agent_id: Buffer.from(row.agentId),
-      entry_kind: row.entryKind,
-      record_id: Buffer.from(row.recordId),
-      conversation_id: null,
-      when_seconds: row.whenSeconds.toString(),
-      when_nanos: row.whenNanos,
-      bytes: Buffer.from(row.bytes),
+    const table = {
+      tableName: "history",
+      columns: ["ID", "bytes", ...row.columns.keys()].map((name) => ({ name })),
     };
-    let prior = original;
-    const query = vi.fn((sql: string) =>
-      Promise.resolve(sql.startsWith("INSERT") ? { rowCount: 0, rows: [] } : { rows: [prior] }),
+    const records = new PostgresRecordStorage(
+      scope.context,
+      AgentHistoryRecords.sqlSpec(),
+      table.tableName,
+      () => table as never,
+      {
+        schema: "spine",
+        publicOpen: () => true,
+        track: (work: unknown) => work,
+        resolve: () => Promise.resolve(),
+        prepare: () => Promise.resolve(),
+      } as never,
+      () => undefined,
     );
-    await PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row);
-    expect(query.mock.calls[1]?.[0]).toContain("WHERE entry_key=$1");
-    prior = { ...original, bytes: Buffer.from("different") };
-    await expect(
-      PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row),
-    ).rejects.toThrow(/immutable identity or payload conflict/);
-    query.mockImplementation((sql: string) =>
-      Promise.resolve(sql.startsWith("INSERT") ? { rowCount: 0, rows: [] } : { rows: [] }),
-    );
-    await expect(
-      PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row),
-    ).rejects.toThrow(/immutable identity or payload conflict/);
-  });
-
-  it("does not read back a newly inserted PostgreSQL row", async () => {
-    const agent = scope.agent("ticket-a");
-    const entry = AgentHistoryRecords.capture(agent, event("first", occurredAt(4n), true));
-    const row = AgentHistorySql.row(scope.idText("ticket-a"), agent, entry);
-    const query = vi.fn((sql: string) => {
-      void sql;
-      return Promise.resolve({ rowCount: 1, rows: [] });
-    });
-    await PostgresAgentHistorySql.append({ query } as never, '"spine"."history"', row);
+    await records.prepare();
+    const prior = {
+      ...Object.fromEntries(row.columns),
+      ID: row.entryKey,
+      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
+    };
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rowCount: 1, rows: [] })
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [prior] })
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [{ ...prior, when_nanos: 1 }] })
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [] });
+    const append = () =>
+      records.appendImmutableProjection({ query } as never, row.entryKey, row.record, row.columns);
+    await append();
     expect(query).toHaveBeenCalledOnce();
-    expect(query.mock.calls[0]?.[0]).toContain("ON CONFLICT (entry_key) DO NOTHING");
+    expect(query.mock.calls[0]?.[0]).toContain('ON CONFLICT ("ID") DO NOTHING');
+    await append();
+    await expect(append()).rejects.toThrow(/immutable.*conflict/i);
+    await expect(append()).rejects.toThrow(/immutable.*conflict/i);
   });
 
   it("rejects an identity column and an unusable primary key", async () => {
@@ -250,7 +246,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       "conversation_id",
       "when_seconds",
       "when_nanos",
-      "entry_key",
+      "ID",
       "bytes",
     ];
     const types = ["bytea", "smallint", "bytea", "bytea", "bigint", "integer", "bytea", "bytea"];
@@ -261,7 +257,7 @@ describe("PostgreSQL Agent history native boundary", () => {
           data_type: types[index],
           is_nullable: column_name === "conversation_id" ? "YES" : "NO",
           generated: "",
-          identity: column_name === "entry_key" ? "a" : "",
+          identity: column_name === "ID" ? "a" : "",
         })),
       }),
     );
@@ -272,7 +268,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       Promise.resolve({
         rows: [
           {
-            column_name: "entry_key",
+            column_name: "ID",
             indisvalid: false,
             indisready: true,
           },
@@ -289,7 +285,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       Promise.resolve({
         rows: [
           {
-            column_name: "entry_key",
+            column_name: "ID",
             indisvalid: true,
             indisready: true,
             indimmediate: false,
@@ -310,7 +306,7 @@ describe("PostgreSQL Agent history native boundary", () => {
       "conversation_id",
       "when_seconds",
       "when_nanos",
-      "entry_key",
+      "ID",
       "bytes",
     ];
     const types = ["bytea", "smallint", "bytea", "bytea", "bigint", "integer", "bytea", "bytea"];
@@ -320,7 +316,7 @@ describe("PostgreSQL Agent history native boundary", () => {
           column_name,
           data_type: types[index],
           is_nullable: column_name === "conversation_id" ? "YES" : "NO",
-          generated: column_name === "entry_key" ? "s" : "",
+          generated: column_name === "ID" ? "s" : "",
           identity: "",
         })),
       }),

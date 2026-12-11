@@ -13,12 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { fromBinary } from "@bufbuild/protobuf";
-import {
-  AgentHistoryEntrySchema,
-  type AgentHistoryEntry,
-  type AgentId,
-} from "@spine-event-engine/proto/agent";
+import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
 import {
   AgentHistoryPages,
   AgentHistoryRecords,
@@ -63,11 +58,6 @@ export const AgentHistoryIndexes = [
 ] as const;
 
 /**
- * Maximum byte length of a native MySQL BLOB column.
- */
-const AgentHistoryBlobBytes = 65_535;
-
-/**
  * Maximum byte length of a native MySQL LONGBLOB column.
  */
 const AgentHistoryPayloadBytes = 4_294_967_295;
@@ -102,7 +92,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
-    private readonly records: MysqlRecordStorage<string, AgentHistoryEntry>,
+    private readonly records: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation = (work) => work(),
     private readonly transaction?: MysqlAgentTransaction | undefined,
     private readonly onPrepare?: ((mode: StoragePreparationMode) => Promise<void>) | undefined,
@@ -138,7 +128,12 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
       await this.ready();
       await this.transaction.commit([this.records.tableName], async (connection) => {
         for (const row of rows)
-          await MysqlAgentHistorySql.append(connection, this.records.tableName, row);
+          await this.records.appendImmutableProjection(
+            connection,
+            row.entryKey,
+            row.record,
+            row.columns,
+          );
       });
     });
   }
@@ -158,26 +153,10 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
       const agent = this.agent(entityId);
       const idText = this.input.idText(entityId);
       const key = AgentHistorySql.entryKey(idText, "request", callId);
-      return this.records.historyUsing(async (connection) => {
-        const [rows] = await connection.query<(RowDataPacket & { bytes: Buffer })[]>(
-          `SELECT bytes FROM \`${this.records.tableName}\` ` +
-            "WHERE entry_key=? AND agent_id=? AND entry_kind=? AND record_id=?",
-          [
-            Buffer.from(key),
-            Buffer.from(idText),
-            AgentHistorySql.kind("request"),
-            Buffer.from(callId),
-          ],
-        );
-        const bytes = rows[0]?.bytes;
-        return bytes === undefined
-          ? undefined
-          : AgentHistoryRecords.requestEntry(
-              fromBinary(AgentHistoryEntrySchema, Uint8Array.from(bytes)),
-              agent,
-              callId,
-            );
-      });
+      const entry = await this.records.read(key);
+      return entry === undefined
+        ? undefined
+        : AgentHistoryRecords.requestEntry(entry, agent, callId);
     });
   }
 
@@ -364,7 +343,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
 }
 
 /**
- * Creates, checks and writes the native MySQL/MariaDB history table.
+ * Creates and checks the native MySQL/MariaDB history table.
  */
 export const MysqlAgentHistorySql = {
   /**
@@ -388,7 +367,7 @@ export const MysqlAgentHistorySql = {
           `CREATE TABLE IF NOT EXISTS \`${table}\` (` +
             "agent_id BLOB NOT NULL, entry_kind SMALLINT UNSIGNED NOT NULL, record_id BLOB NOT NULL, " +
             "conversation_id BLOB NULL, when_seconds BIGINT NOT NULL, when_nanos INT NOT NULL, " +
-            "entry_key BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
+            "ID BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
       );
     await this.checkColumns(connection, table);
     await this.checkPrimary(connection, table);
@@ -414,7 +393,7 @@ export const MysqlAgentHistorySql = {
     );
     const grouped = Map.groupBy(indexes, (index) => index.index_name);
     for (const columns of grouped.values())
-      if (!columns.some((column) => column.column_name === "entry_key" && column.sub_part === null))
+      if (!columns.some((column) => column.column_name === "ID" && column.sub_part === null))
         throw new Error("MySQL Agent history unique index is incompatible.");
   },
 
@@ -446,7 +425,7 @@ export const MysqlAgentHistorySql = {
       ["conversation_id", "blob:YES"],
       ["when_seconds", "bigint:NO"],
       ["when_nanos", "int:NO"],
-      ["entry_key", "binary(32):NO"],
+      ["ID", "binary(32):NO"],
       ["bytes", "longblob:NO"],
     ]);
     if (
@@ -483,11 +462,7 @@ export const MysqlAgentHistorySql = {
         "ORDER BY seq_in_index",
       [table],
     );
-    if (
-      primary.length !== 1 ||
-      primary[0]?.column_name !== "entry_key" ||
-      primary[0].sub_part !== null
-    )
+    if (primary.length !== 1 || primary[0]?.column_name !== "ID" || primary[0].sub_part !== null)
       throw new Error("MySQL Agent history primary key is incompatible.");
   },
 
@@ -533,110 +508,5 @@ export const MysqlAgentHistorySql = {
       )
         throw new Error("MySQL Agent history index is incompatible.");
     }
-  },
-
-  /**
-   * Writes a captured row or verifies the complete original on retry.
-   *
-   * @param connection MySQL-family connection for this operation.
-   * @param table Physical table selected for this Agent state type.
-   * @param row Full original entry and its SQL column values.
-   * @returns Completion after the entry is written or confirmed as an identical retry.
-   */
-  async append(
-    connection: PoolConnection,
-    table: string,
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): Promise<void> {
-    for (const value of [row.agentId, row.recordId, row.conversationId])
-      if (value !== null && value.byteLength > AgentHistoryBlobBytes)
-        throw new Error("MySQL Agent history BLOB exceeds 65535 bytes.");
-    const values = [
-      Buffer.from(row.agentId),
-      row.entryKind,
-      Buffer.from(row.recordId),
-      row.conversationId === null ? null : Buffer.from(row.conversationId),
-      row.whenSeconds.toString(),
-      row.whenNanos,
-      Buffer.from(row.entryKey),
-      Buffer.from(row.bytes),
-    ];
-    try {
-      await connection.query(
-        `INSERT INTO \`${table}\` ` +
-          "(agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,entry_key,bytes) " +
-          "VALUES (?,?,?,?,?,?,?,?)",
-        values,
-      );
-      return;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
-    }
-    await this.verifyRetry(connection, table, row);
-  },
-
-  /**
-   * Compares a duplicate key with its complete original identity and payload.
-   *
-   * @param connection MySQL-family connection for this operation.
-   * @param table Physical table selected for this Agent state type.
-   * @param row Candidate immutable entry.
-   * @returns Completion when the retry is byte-identical.
-   */
-  async verifyRetry(
-    connection: PoolConnection,
-    table: string,
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): Promise<void> {
-    const [existing] = await connection.query<
-      (RowDataPacket & {
-        agent_id: Buffer;
-        entry_kind: number;
-        record_id: Buffer;
-        conversation_id: Buffer | null;
-        when_seconds: string;
-        when_nanos: number;
-        bytes: Buffer;
-      })[]
-    >(
-      "SELECT agent_id,entry_kind,record_id,conversation_id,when_seconds,when_nanos,bytes " +
-        `FROM \`${table}\` WHERE entry_key=? LOCK IN SHARE MODE`,
-      [Buffer.from(row.entryKey)],
-    );
-    const prior = existing[0];
-    if (prior === undefined || !this.sameRow(prior, row))
-      throw new Error("Agent history immutable identity or payload conflict.");
-  },
-
-  /**
-   * Compares every original SQL field on a duplicate retry.
-   *
-   * @param prior Existing native row.
-   * @param row Candidate immutable entry.
-   * @returns Whether the original identity and payload match.
-   */
-  sameRow(
-    prior: {
-      agent_id: Buffer;
-      entry_kind: number;
-      record_id: Buffer;
-      conversation_id: Buffer | null;
-      when_seconds: string;
-      when_nanos: number;
-      bytes: Buffer;
-    },
-    row: ReturnType<typeof AgentHistorySql.row>,
-  ): boolean {
-    return (
-      prior.agent_id.equals(row.agentId) &&
-      prior.entry_kind === row.entryKind &&
-      prior.record_id.equals(row.recordId) &&
-      (row.conversationId === null
-        ? prior.conversation_id === null
-        : prior.conversation_id?.equals(row.conversationId) === true) &&
-      BigInt(prior.when_seconds) === row.whenSeconds &&
-      prior.when_nanos === row.whenNanos &&
-      prior.bytes.equals(row.bytes)
-    );
   },
 };

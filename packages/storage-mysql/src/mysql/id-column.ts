@@ -63,7 +63,11 @@ export class MysqlIdColumn<I> {
     if (typeof this.type !== "string")
       return MysqlIdTypes.text(this.#stringifiers.forMessage(this.type).toString(id as never));
     MysqlIdTypes.validate(this.type, id);
-    return this.type === "string" ? MysqlIdTypes.text(id as string) : id;
+    return this.type === "binary32"
+      ? Buffer.from(id as Uint8Array)
+      : this.type === "string"
+        ? MysqlIdTypes.text(id as string)
+        : id;
   }
 
   /**
@@ -80,6 +84,10 @@ export class MysqlIdColumn<I> {
       case "string":
         if (typeof value !== "string") throw new Error("MySQL string ID is invalid.");
         return value as I;
+      case "binary32":
+        if (!Buffer.isBuffer(value) || value.length !== 32)
+          throw new Error("MySQL binary32 ID is invalid.");
+        return Uint8Array.from(value) as I;
       case "int32": {
         const number = typeof value === "number" ? value : Number(value);
         MysqlIdTypes.validate("int32", number);
@@ -120,6 +128,8 @@ const MysqlIdTypes = Object.freeze({
     switch (type) {
       case "string":
         return "VARCHAR(512)";
+      case "binary32":
+        return "BINARY(32)";
       case "int32":
         return "INT";
       case "int64":
@@ -137,6 +147,7 @@ const MysqlIdTypes = Object.freeze({
    */
   validate(type: string, value: unknown): void {
     if (type === "string" && typeof value === "string") return;
+    if (type === "binary32" && value instanceof Uint8Array && value.length === 32) return;
     if (
       type === "int32" &&
       typeof value === "number" &&

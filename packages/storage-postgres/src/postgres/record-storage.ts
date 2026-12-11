@@ -346,6 +346,50 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Writes an externally projected immutable record on an active transaction client.
+   *
+   * @param client Active transaction client.
+   * @param id Complete record key in this handle's declared ID format.
+   * @param record Captured original record serialized by this handle.
+   * @param columns Native selector values keyed by physical column name.
+   * @returns Completion after insertion or confirmation of an identical row.
+   */
+  async appendImmutableProjection(
+    client: PoolClient,
+    id: I,
+    record: R,
+    columns: ReadonlyMap<string, PostgresParameter>,
+  ): Promise<void> {
+    const names = this.table.columns.map((column) => column.name);
+    const values = names.map((name) =>
+      name === "ID"
+        ? this.id(id)
+        : name === "bytes"
+          ? toBinary(this.recordSpec.recordType, record)
+          : columns.get(name),
+    );
+    if (
+      names.some(
+        (name, index) =>
+          name !== "ID" && name !== "bytes" && (!columns.has(name) || values[index] === undefined),
+      )
+    )
+      throw new PostgresStorageOperationError("PostgreSQL immutable projection is incomplete.");
+    const fields = names.map(quote).join(", ");
+    const inserted = await client.query(this.immutableInsertSql(names), values);
+    if (inserted.rowCount === 1) return;
+    const prior = await client.query<Record<string, unknown>>(
+      `SELECT ${fields} FROM ${this.qualified()} WHERE "ID"=$1`,
+      [this.id(id)],
+    );
+    if (
+      prior.rows[0] === undefined ||
+      names.some((name, index) => !sameNativeValue(prior.rows[0]?.[name], values[index]))
+    )
+      throw new PostgresStorageOperationError("Immutable record identity or payload conflict.");
+  }
+
+  /**
    * Reads two independently keyed record families in one PostgreSQL data statement.
    *
    * @typeParam J Other family identifier.
@@ -1100,7 +1144,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   private async appendImmutableOn(client: PoolClient, record: R): Promise<void> {
     const id = this.recordSpec.idValueIn(record);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const inserted = await client.query(this.immutableSql(), this.values(record));
+      const inserted = await client.query(
+        this.immutableInsertSql([
+          "ID",
+          "bytes",
+          ...this.recordSpec.columns.map(({ name }) => name),
+        ]),
+        this.values(record),
+      );
       if (inserted.rowCount === 1) return;
       const existing = await this.readOn(client, id);
       if (existing === undefined) continue;
@@ -1469,10 +1520,13 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   /**
    * Builds the conflict-tolerant immutable insert statement.
    *
+   * @param names Physical column names in insertion order.
    * @returns Parameterized immutable-insert SQL.
    */
-  private immutableSql(): string {
-    return `${this.insertSql()} ON CONFLICT ("ID") DO NOTHING`;
+  private immutableInsertSql(names: readonly string[]): string {
+    const fields = names.map(quote).join(", ");
+    const values = names.map((_, index) => `$${String(index + 1)}`).join(", ");
+    return `INSERT INTO ${this.qualified()} (${fields}) VALUES (${values}) ON CONFLICT ("ID") DO NOTHING`;
   }
 
   /**
@@ -1627,4 +1681,18 @@ function operationError(error: unknown): PostgresStorageOperationError {
   return error instanceof PostgresStorageOperationError || error instanceof PostgresStorageDataError
     ? error
     : new PostgresStorageOperationError("PostgreSQL record operation failed.", { cause: error });
+}
+
+/**
+ * Compares a selected SQL value with the exact submitted immutable value.
+ * @param actual Selected native value.
+ * @param expected Submitted native value.
+ * @returns Whether both values represent the same original value.
+ */
+function sameNativeValue(actual: unknown, expected: unknown): boolean {
+  if (actual === null || expected === null) return actual === expected;
+  if (Buffer.isBuffer(actual) && (Buffer.isBuffer(expected) || expected instanceof Uint8Array))
+    return actual.equals(expected);
+  if (typeof expected === "bigint") return BigInt(actual as number | bigint | string) === expected;
+  return actual === expected;
 }
