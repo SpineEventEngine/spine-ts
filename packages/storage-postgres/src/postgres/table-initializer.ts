@@ -13,6 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
+import type { Message } from "@bufbuild/protobuf";
 import type { PoolClient } from "pg";
 import type { StoragePreparationMode } from "@spine-event-engine/storage/provider";
 
@@ -92,7 +93,7 @@ export class PostgresTableInitializer {
       }
       await client.query("BEGIN");
       await this.lock(client);
-      await client.query(this.customCreate?.() ?? this.create());
+      await client.query(this.customCreate?.() ?? PostgresTableDdl.create(this.table, this.schema));
       await this.verify(client);
       for (const index of this.table.indexes ?? [])
         await PostgresRecordIndexes.ensure(client, this.schema, this.table.tableName, index, mode);
@@ -120,18 +121,6 @@ export class PostgresTableInitializer {
     return client.query("SELECT pg_advisory_xact_lock($1)", [
       PostgresLocks.key(this.lifecycle.lockIdentity ?? "", this.schema, this.table.tableName),
     ]);
-  }
-
-  /**
-   * Builds the default idempotent table-creation statement.
-   *
-   * @returns Schema-qualified PostgreSQL DDL.
-   */
-  private create(): string {
-    const columns = this.table.columns.map(PostgresSql.column).join(", ");
-    const primary = this.table.primaryKey.map(PostgresSql.identifier).join(", ");
-    const qualified = PostgresSql.qualified(this.schema, this.table.tableName);
-    return `CREATE TABLE IF NOT EXISTS ${qualified} (${columns}, PRIMARY KEY (${primary}))`;
   }
 
   /**
@@ -172,6 +161,36 @@ interface KeyRow {
 interface UniqueRow extends KeyRow {
   readonly constraint_name: string;
 }
+
+/**
+ * Renders ordinary and Agent history tables from one resolved physical specification.
+ */
+export const PostgresTableDdl: Readonly<{
+  /**
+   * Renders one resolved PostgreSQL table specification.
+   * @param table Resolved table and physical columns.
+   * @param schema Resolved schema selected by the initializer.
+   * @returns Schema-qualified create-table SQL.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(table: PostgresTableSpec<I, R>, schema: string): string;
+}> = Object.freeze({
+  /**
+   * Returns canonical schema-qualified idempotent table creation SQL.
+   * @param table Resolved table and physical columns.
+   * @param schema Resolved schema selected by the initializer.
+   * @returns Create-table SQL for the supplied specification.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(table: PostgresTableSpec<I, R>, schema: string): string {
+    const columns = table.columns.map(PostgresSql.column).join(", ");
+    const primary = table.primaryKey.map(PostgresSql.identifier).join(", ");
+    const qualified = PostgresSql.qualified(schema, table.tableName);
+    return `CREATE TABLE IF NOT EXISTS ${qualified} (${columns}, PRIMARY KEY (${primary}))`;
+  },
+});
 
 const PostgresSql = Object.freeze({
   /**

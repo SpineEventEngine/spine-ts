@@ -934,7 +934,7 @@ export class MysqlStorageFactory extends StorageFactory {
       this.attemptPreparation(boundary, table.tableName, (connection) =>
         MysqlAgentHistorySql.prepare(
           connection,
-          table.tableName,
+          table,
           mode,
           mode === "create" ? this.createOperation?.(table).sql : undefined,
         ),

@@ -548,9 +548,9 @@ describe("MySQL Agent history native boundary", () => {
         ]);
       return Promise.resolve([[], []]);
     });
-    await expect(
-      MysqlAgentHistorySql.prepare({ query } as never, "history", "check"),
-    ).rejects.toThrow(/table is incompatible/i);
+    await expect(MysqlAgentHistorySql.checkColumns({ query } as never, "history")).rejects.toThrow(
+      /table is incompatible/i,
+    );
     expect(query.mock.calls.every(([sql]) => sql.startsWith("SELECT"))).toBe(true);
   });
 });

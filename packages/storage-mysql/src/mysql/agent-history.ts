@@ -27,7 +27,13 @@ import {
   type StoragePreparationMode,
 } from "@spine-event-engine/storage/provider";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import { MysqlRecordStorage, type OnPublicOperation } from "./record-storage.js";
+import {
+  MysqlIndexMetadata,
+  MysqlRecordStorage,
+  MysqlTableDdl,
+  type OnPublicOperation,
+} from "./record-storage.js";
+import type { MysqlTableSpec } from "./table-spec.js";
 import { MysqlAgentTransaction } from "./agent-transaction.js";
 
 /**
@@ -88,14 +94,14 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * @param records Tenant-bound connection and table resolver.
    * @param onAdmit Admits the operation while the factory is open.
    * @param transaction Runs a batch on one connection with rollback on failure.
-   * @param onPrepare Prepares the table through the factory when supplied.
+   * @param onPrepare Prepares the table through the factory.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
     private readonly records: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    private readonly onAdmit: OnPublicOperation = (work) => work(),
-    private readonly transaction?: MysqlAgentTransaction | undefined,
-    private readonly onPrepare?: ((mode: StoragePreparationMode) => Promise<void>) | undefined,
+    private readonly onAdmit: OnPublicOperation,
+    private readonly transaction: MysqlAgentTransaction | undefined,
+    private readonly onPrepare: (mode: StoragePreparationMode) => Promise<void>,
   ) {}
 
   /**
@@ -206,11 +212,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * @returns Completion after the table and indexes are available.
    */
   private async initialize(): Promise<void> {
-    if (this.onPrepare !== undefined) await this.onPrepare("create");
-    else
-      await this.records.historyUsing((connection) =>
-        MysqlAgentHistorySql.prepare(connection, this.records.tableName, "create"),
-      );
+    await this.onPrepare("create");
   }
 
   /**
@@ -350,25 +352,19 @@ export const MysqlAgentHistorySql = {
    * Creates or validates the exact columns, primary key and indexes.
    *
    * @param connection MySQL-family connection for this operation.
-   * @param table Physical table selected for this Agent state type.
+   * @param spec Resolved physical table selected for this Agent state type.
    * @param mode Whether to create missing storage or validate existing storage.
    * @param customCreate Optional native-table create statement from the configured factory.
    * @returns Completion after the requested storage preparation.
    */
   async prepare(
     connection: PoolConnection,
-    table: string,
+    spec: MysqlTableSpec<Uint8Array, AgentHistoryEntry>,
     mode: StoragePreparationMode,
     customCreate?: string,
   ): Promise<void> {
-    if (mode === "create")
-      await connection.query(
-        customCreate ??
-          `CREATE TABLE IF NOT EXISTS \`${table}\` (` +
-            "agent_id BLOB NOT NULL, entry_kind SMALLINT UNSIGNED NOT NULL, record_id BLOB NOT NULL, " +
-            "conversation_id BLOB NULL, when_seconds BIGINT NOT NULL, when_nanos INT NOT NULL, " +
-            "ID BINARY(32) NOT NULL PRIMARY KEY, bytes LONGBLOB NOT NULL) ENGINE=InnoDB",
-      );
+    const table = spec.tableName;
+    if (mode === "create") await connection.query(customCreate ?? MysqlTableDdl.create(spec));
     await this.checkColumns(connection, table);
     await this.checkPrimary(connection, table);
     await this.checkUnique(connection, table);
@@ -486,25 +482,20 @@ export const MysqlAgentHistorySql = {
           .catch((error: unknown) => {
             if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
           });
-      const [indexes] = await connection.query<
-        (RowDataPacket & {
-          column_name: string;
-          sub_part: number | null;
-          non_unique: number | string;
-        })[]
-      >(
-        "SELECT column_name AS column_name, sub_part AS sub_part, non_unique AS non_unique " +
-          "FROM information_schema.statistics WHERE table_schema=DATABASE() " +
-          "AND table_name=? AND index_name=? ORDER BY seq_in_index",
-        [table, name],
-      );
+      const indexes = await MysqlIndexMetadata.read(connection, table, name);
       const actual = indexes.map(
         (index) =>
           `${index.column_name}${index.sub_part === null ? "" : `(${String(index.sub_part)})`}`,
       );
       if (
         JSON.stringify(actual) !== JSON.stringify(columns) ||
-        indexes.some((index) => Number(index.non_unique) !== 1)
+        indexes.some(
+          (index) =>
+            Number(index.non_unique) !== 1 ||
+            index.is_visible === "NO" ||
+            index.ignored === "YES" ||
+            (index.expression !== undefined && index.expression !== null),
+        )
       )
         throw new Error("MySQL Agent history index is incompatible.");
     }

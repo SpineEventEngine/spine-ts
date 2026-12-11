@@ -886,7 +886,7 @@ export class PostgresStorageFactory extends StorageFactory {
       this.tableSpec(boundary, table, binding.schema, spec, group),
     );
     const custom = mode === "create" ? this.operation?.(native).sql : undefined;
-    await PostgresAgentHistorySql.prepare(client, qualified, mode, custom);
+    await PostgresAgentHistorySql.prepare(client, qualified, native, mode, custom);
     if (mode === "create") await client.query("COMMIT");
   }
 

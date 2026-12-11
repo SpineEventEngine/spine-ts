@@ -13,7 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { fromBinary } from "@bufbuild/protobuf";
+import { fromBinary, type Message } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,
   type AgentHistoryEntry,
@@ -33,6 +33,8 @@ import {
 } from "@spine-event-engine/storage/provider";
 import type { PoolClient } from "pg";
 import { PostgresRecordStorage, type OnPublicOperation } from "./record-storage.js";
+import { PostgresTableDdl } from "./table-initializer.js";
+import type { PostgresTableSpec } from "./storage-factory.js";
 
 /**
  * Hashes stable auxiliary SQL identities.
@@ -70,13 +72,13 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * @param input Registered state type and conversions for its Agent ID.
    * @param records Tenant-bound connection and table resolver.
    * @param onAdmit Admits the operation while the factory is open.
-   * @param onPrepare Prepares the table through the factory when supplied.
+   * @param onPrepare Prepares the table through the factory.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
     private readonly records: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation,
-    private readonly onPrepare?: (mode: StoragePreparationMode) => Promise<void>,
+    private readonly onPrepare: (mode: StoragePreparationMode) => Promise<void>,
   ) {}
 
   /**
@@ -188,11 +190,7 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
   private async initialize(): Promise<void> {
     const executor = this.records.historyExecutor();
     await executor.prepare();
-    if (this.onPrepare !== undefined) await this.onPrepare("create");
-    else
-      await executor.using((client) =>
-        PostgresAgentHistorySql.prepare(client, executor.table(), "create"),
-      );
+    await this.onPrepare("create");
   }
 
   /**
@@ -317,24 +315,22 @@ export const PostgresAgentHistorySql = {
    *
    * @param client PostgreSQL connection for this operation.
    * @param table Physical table selected for this Agent state type.
+   * @param spec Resolved physical table passed to the custom creation callback.
    * @param mode Whether to create missing storage or validate existing storage.
    * @param customCreate Optional native-table create statement from the configured factory.
    * @returns Completion after the requested storage preparation.
+   * @typeParam I Physical record identifier type.
+   * @typeParam R Stored Protobuf record type.
    */
-  async prepare(
+  async prepare<I, R extends Message>(
     client: PoolClient,
     table: string,
+    spec: PostgresTableSpec<I, R>,
     mode: StoragePreparationMode,
     customCreate?: string,
   ): Promise<void> {
     if (mode === "create")
-      await client.query(
-        customCreate ??
-          `CREATE TABLE IF NOT EXISTS ${table} (` +
-            `agent_id bytea NOT NULL, entry_kind smallint NOT NULL, record_id bytea NOT NULL, ` +
-            `conversation_id bytea, when_seconds bigint NOT NULL, when_nanos integer NOT NULL, ` +
-            `"ID" bytea NOT NULL PRIMARY KEY, bytes bytea NOT NULL)`,
-      );
+      await client.query(customCreate ?? PostgresTableDdl.create(spec, spec.schema));
     await this.checkColumns(client, table);
     await this.checkPrimary(client, table);
     await this.checkUnique(client, table);

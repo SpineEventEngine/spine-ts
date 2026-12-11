@@ -206,7 +206,9 @@ The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
 entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
 kind, record ID, conversation ID, timestamp, and payload. Three per-table
-indexes support full, kind-filtered, and conversation pages. Selector indexes
+indexes support full, kind-filtered, and conversation pages. Schema preparation
+rejects a required index marked `INVISIBLE` on MySQL or `IGNORED` on MariaDB.
+Restore its visibility to make it available to the optimizer. Selector indexes
 use a 128-byte prefix and SQL compares the complete original bytes before
 applying `LIMIT`. The prefix affects index selectivity, not accepted ID length.
 

@@ -243,7 +243,8 @@ describe("PostgreSQL Entity commit", () => {
         "bytes",
       ]);
       expect(table?.primaryKey).toEqual(["ID"]);
-      expect(prepare.mock.calls[0]?.[3]).toContain("custom_native_layout");
+      expect(prepare.mock.calls[0]?.[2]).toBe(table);
+      expect(prepare.mock.calls[0]?.[4]).toContain("custom_native_layout");
       const sql = driver.query.mock.calls.map(([statement]) => statement);
       expect(sql.indexOf("BEGIN")).toBeLessThan(sql.indexOf("SELECT pg_advisory_xact_lock($1)"));
       expect(sql.indexOf("SELECT pg_advisory_xact_lock($1)")).toBeLessThan(sql.indexOf("COMMIT"));
@@ -283,7 +284,7 @@ describe("PostgreSQL Entity commit", () => {
             statement !== "BEGIN" && statement !== "COMMIT" && !statement.includes("pg_advisory"),
         ),
       ).toBe(true);
-      expect(prepare.mock.calls.at(-1)?.[2]).toBe("check");
+      expect(prepare.mock.calls.at(-1)?.[3]).toBe("check");
     } finally {
       prepare.mockRestore();
       await factory.close();
@@ -335,11 +336,11 @@ describe("PostgreSQL Entity commit", () => {
     };
     try {
       await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
-      expect(historyPrepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check"]);
+      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
       const failure = new Error("final transaction failed");
       driver.failCommit(failure);
       await expect(commits.commitAgent(input)).rejects.toBe(failure);
-      expect(historyPrepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check"]);
+      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
       expect(driver.durableWrites()).toBe(0);
       await commits.commitAgent(input);
       expect(driver.durableWrites()).toBe(2);

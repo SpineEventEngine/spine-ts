@@ -470,7 +470,7 @@ describe("PostgresStorageFactory connection", () => {
       const port = StoragePreparations.for(factory);
       await expect(port.prepareAgentHistory(agentScope, "check")).rejects.toBe(failure);
       await expect(port.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check", "check"]);
+      expect(prepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check", "check"]);
       expect(driver.end).toHaveBeenCalledTimes(driver.Pool.mock.calls.length);
       expect(driver.release).toHaveBeenCalledTimes(driver.connect.mock.calls.length);
     } finally {
@@ -485,7 +485,7 @@ describe("PostgresStorageFactory connection", () => {
     let checks = 0;
     const prepare = vi
       .spyOn(PostgresAgentHistorySql, "prepare")
-      .mockImplementation(async (_client, _table, mode) => {
+      .mockImplementation(async (_client, _table, _spec, mode) => {
         if (mode === "create") {
           entered.resolve(undefined);
           await release.promise;
@@ -508,7 +508,7 @@ describe("PostgresStorageFactory connection", () => {
       await expect(checking).rejects.toThrow("index temporarily incompatible");
       await expect(joining).rejects.toThrow("index temporarily incompatible");
       await expect(port.prepareAgentHistory(agentScope, "check")).resolves.toBeUndefined();
-      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["create", "check", "check"]);
+      expect(prepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["create", "check", "check"]);
       expect(driver.end).toHaveBeenCalledTimes(driver.Pool.mock.calls.length);
     } finally {
       release.resolve(undefined);
@@ -550,7 +550,7 @@ describe("PostgresStorageFactory connection", () => {
       await expect(port.prepareAgentHistory(agentScope, "check")).rejects.toBe(failure);
       await port.prepareAgentHistory(agentScope, "check");
       expect(driver.Pool).toHaveBeenCalledTimes(poolCount);
-      expect(prepare.mock.calls.map(([, , mode]) => mode)).toEqual(["check", "check", "check"]);
+      expect(prepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check", "check", "check"]);
     } finally {
       records.close();
       await factory.close();

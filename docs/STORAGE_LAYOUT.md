@@ -4701,8 +4701,9 @@ queries use. Renaming a required column only in the SQL would break that
 agreement. Use the table-name setters for naming changes and the stringifier
 registry for supported message-to-string changes.
 
-When an application supplies `useOperationFactory()`, it receives the per-type
-history table's eight columns and its `ID` primary key. For example,
+The default SQL table creator and the callback supplied through
+`useOperationFactory()` receive the same description of the per-type history
+table, including its eight columns and its `ID` primary key. For example,
 a PostgreSQL callback can place `support_reply_history` in an application
 tablespace. The adapter checks the resulting columns and prepares the three
 history read indexes.

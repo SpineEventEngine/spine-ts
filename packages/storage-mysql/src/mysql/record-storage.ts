@@ -1601,27 +1601,14 @@ export class MysqlTableInitializer<I, R extends Message> {
     connection: import("mysql2/promise").PoolConnection,
     mode: StoragePreparationMode,
   ): Promise<void> {
-    if (mode === "create") await connection.query(this.customCreate?.() ?? this.createSql());
+    if (mode === "create")
+      await connection.query(this.customCreate?.() ?? MysqlTableDdl.create(this.spec));
     const nativeMetadata = await this.inspectColumns(connection);
     await this.inspectPrimary(connection, nativeMetadata);
     await this.inspectUnique(connection);
     await this.inspectEngine(connection);
     for (const index of this.spec.indexes ?? [])
       await this.ensureRecordIndex(connection, index.name, index.columns, mode);
-  }
-
-  /**
-   * Builds default table creation SQL.
-   *
-   * @returns Canonical create-if-absent SQL.
-   */
-  private createSql(): string {
-    const columns = this.spec.columns.map(mysqlColumnDefinition).join(", ");
-    const primary = this.spec.primaryKey.map((name) => `\`${name}\``).join(", ");
-    return (
-      `CREATE TABLE IF NOT EXISTS \`${this.table.tableName}\` ` +
-      `(${columns}, PRIMARY KEY (${primary})) ENGINE=InnoDB`
-    );
   }
 
   /**
@@ -1776,7 +1763,7 @@ export class MysqlTableInitializer<I, R extends Message> {
     columns: readonly string[],
     mode: StoragePreparationMode,
   ): Promise<void> {
-    let rows = await this.historyIndex(connection, name);
+    let rows = await MysqlIndexMetadata.read(connection, this.table.tableName, name);
     if (rows.length === 0) {
       if (mode === "check") throw new MysqlStorageSchemaError("MySQL record index is missing.");
       const quoted = columns.map((column) => `\`${column.replaceAll("`", "``")}\``).join(", ");
@@ -1788,7 +1775,7 @@ export class MysqlTableInitializer<I, R extends Message> {
       } catch (error) {
         if ((error as { code?: string }).code !== "ER_DUP_KEYNAME") throw error;
       }
-      rows = await this.historyIndex(connection, name);
+      rows = await MysqlIndexMetadata.read(connection, this.table.tableName, name);
     }
     this.assertHistoryIndex(rows, columns);
     if (
@@ -1800,39 +1787,6 @@ export class MysqlTableInitializer<I, R extends Message> {
       )
     )
       throw new MysqlStorageSchemaError("MySQL record index is incompatible.");
-  }
-
-  /**
-   * Reads a fixed Agent audit index definition.
-   *
-   * @param connection Active preparation connection.
-   * @param name Fixed index name.
-   * @returns Ordered native index components.
-   */
-  private async historyIndex(
-    connection: import("mysql2/promise").PoolConnection,
-    name: string,
-  ): Promise<readonly IndexRow[]> {
-    const [available] = await connection.query<{ column_name: string }[] & RowDataPacket[]>(
-      "SELECT column_name AS column_name FROM information_schema.columns WHERE table_schema='information_schema' " +
-        "AND table_name='STATISTICS' AND column_name IN ('IS_VISIBLE', 'IGNORED', 'EXPRESSION')",
-    );
-    const fields = new Set(available.map(({ column_name }) => column_name.toUpperCase()));
-    const optional = [
-      ...(fields.has("IS_VISIBLE") ? ["is_visible AS is_visible"] : []),
-      ...(fields.has("IGNORED") ? ["ignored AS ignored"] : []),
-      ...(fields.has("EXPRESSION") ? ["expression AS expression"] : []),
-    ];
-    const [rows] = await connection.query<IndexRow[]>(
-      "SELECT index_name AS index_name, non_unique AS non_unique, " +
-        "column_name AS column_name, seq_in_index AS seq_in_index, " +
-        "sub_part AS sub_part, collation AS collation, index_type AS index_type" +
-        (optional.length === 0 ? " " : `, ${optional.join(", ")} `) +
-        "FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? " +
-        "AND index_name=? ORDER BY seq_in_index",
-      [this.table.tableName, name],
-    );
-    return rows;
   }
 
   /**
@@ -1909,6 +1863,88 @@ interface IndexRow extends RowDataPacket {
   ignored?: string;
   expression?: string | null;
 }
+
+/**
+ * Renders ordinary and Agent history tables from one resolved physical specification.
+ */
+export const MysqlTableDdl: Readonly<{
+  /**
+   * Renders one resolved table specification.
+   * @param spec Resolved table and physical columns.
+   * @returns Idempotent InnoDB creation SQL.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(spec: MysqlTableSpec<I, R>): string;
+}> = Object.freeze({
+  /**
+   * Returns canonical idempotent InnoDB table creation SQL.
+   * @param spec Resolved table and physical columns.
+   * @returns Create-table SQL for the supplied specification.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf record type.
+   */
+  create<I, R extends Message>(spec: MysqlTableSpec<I, R>): string {
+    const columns = spec.columns.map(mysqlColumnDefinition).join(", ");
+    const primary = spec.primaryKey.map((name) => `\`${name}\``).join(", ");
+    return (
+      `CREATE TABLE IF NOT EXISTS \`${spec.tableName}\` ` +
+      `(${columns}, PRIMARY KEY (${primary})) ENGINE=InnoDB`
+    );
+  },
+});
+
+/**
+ * Reads MySQL and MariaDB index metadata including server-specific visibility fields.
+ */
+export const MysqlIndexMetadata: Readonly<{
+  /**
+   * Reads one physical index with available server-specific metadata.
+   * @param connection Active preparation connection.
+   * @param table Physical table name.
+   * @param name Index name.
+   * @returns Ordered native index components.
+   */
+  read(
+    connection: import("mysql2/promise").PoolConnection,
+    table: string,
+    name: string,
+  ): Promise<readonly IndexRow[]>;
+}> = Object.freeze({
+  /**
+   * Returns ordered native index components for one physical table.
+   * @param connection Active preparation connection.
+   * @param table Physical table name.
+   * @param name Index name.
+   * @returns Native components with available visibility and expression metadata.
+   */
+  async read(
+    connection: import("mysql2/promise").PoolConnection,
+    table: string,
+    name: string,
+  ): Promise<readonly IndexRow[]> {
+    const [available] = await connection.query<{ column_name: string }[] & RowDataPacket[]>(
+      "SELECT column_name AS column_name FROM information_schema.columns WHERE table_schema='information_schema' " +
+        "AND table_name='STATISTICS' AND column_name IN ('IS_VISIBLE', 'IGNORED', 'EXPRESSION')",
+    );
+    const fields = new Set(available.map(({ column_name }) => column_name.toUpperCase()));
+    const optional = [
+      ...(fields.has("IS_VISIBLE") ? ["is_visible AS is_visible"] : []),
+      ...(fields.has("IGNORED") ? ["ignored AS ignored"] : []),
+      ...(fields.has("EXPRESSION") ? ["expression AS expression"] : []),
+    ];
+    const [rows] = await connection.query<IndexRow[]>(
+      "SELECT index_name AS index_name, non_unique AS non_unique, " +
+        "column_name AS column_name, seq_in_index AS seq_in_index, " +
+        "sub_part AS sub_part, collation AS collation, index_type AS index_type" +
+        (optional.length === 0 ? " " : `, ${optional.join(", ")} `) +
+        "FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? " +
+        "AND index_name=? ORDER BY seq_in_index",
+      [table, name],
+    );
+    return rows;
+  },
+});
 
 function mysqlColumnDefinition(
   column: MysqlTableSpec<unknown, Message>["columns"][number],

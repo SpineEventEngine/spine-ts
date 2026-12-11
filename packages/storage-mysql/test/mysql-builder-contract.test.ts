@@ -167,14 +167,12 @@ describe("MysqlStorageFactory builder contract", () => {
       await expect(preparation.prepareAgentHistory(scope, "check")).rejects.toMatchObject({
         cause: { message: "MySQL Agent history table is incompatible." },
       });
-      const before = query.mock.calls.filter(([sql]) =>
-        sql.includes("information_schema.columns"),
-      ).length;
+      const columnChecks = () =>
+        query.mock.calls.filter(([sql]) => sql.includes("column_type AS column_type")).length;
+      const before = columnChecks();
       repaired = true;
       await preparation.prepareAgentHistory(scope, "check");
-      expect(
-        query.mock.calls.filter(([sql]) => sql.includes("information_schema.columns")),
-      ).toHaveLength(before + 1);
+      expect(columnChecks()).toBe(before + 1);
       expect(query.mock.calls.every(([sql]) => sql.trimStart().startsWith("SELECT"))).toBe(true);
     } finally {
       await factory.close();

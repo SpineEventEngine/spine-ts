@@ -13,7 +13,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { createPool } from "mysql2/promise";
+import { createPool, type RowDataPacket } from "mysql2/promise";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnyPacker } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
@@ -282,7 +282,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     }
   }, 120_000);
 
-  it("rejects an incomplete per-type index during a read-only schema check", async () => {
+  it("rejects a hidden or incomplete per-type index during a read-only schema check", async () => {
     const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
@@ -291,6 +291,16 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const pool = createPool(required(url));
     try {
       await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      const [version] = await pool.query<(RowDataPacket & { version: string })[]>(
+        "SELECT VERSION() AS version",
+      );
+      const hidden = version[0]?.version.includes("MariaDB") ? "IGNORED" : "INVISIBLE";
+      await pool.query(`ALTER TABLE \`${table}\` ALTER INDEX agent_history_full ${hidden}`);
+      await expect(
+        StoragePreparations.for(factory).prepareAgentHistory(scope, "check"),
+      ).rejects.toMatchObject({
+        cause: { message: "MySQL Agent history index is incompatible." },
+      });
       await pool.query(`DROP INDEX \`agent_history_full\` ON \`${table}\``);
       await pool.query(`CREATE INDEX \`agent_history_full\` ON \`${table}\` (agent_id(8))`);
       const failure: unknown = await StoragePreparations.for(factory)
