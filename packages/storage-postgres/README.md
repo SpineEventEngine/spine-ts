@@ -96,6 +96,9 @@ status and retention deadline. It uses
 PostgreSQL `BYTEA`, parameterized `$1`-style values, and PostgreSQL's configured
 text collation. Collation ordering can differ from JavaScript ordering, so
 applications should choose and document their database collation deliberately.
+Filters and sort fields must name declared columns. The physical `ID` is
+queried through the IDs filter or cursor; a declared lowercase `id` column
+uses its own type. Offset-only reads use native PostgreSQL `OFFSET`.
 
 `google.protobuf.Timestamp` columns are epoch nanoseconds in `BIGINT`, and
 `spine.core.Version` columns are numeric `INT`. Indexed timestamp values must

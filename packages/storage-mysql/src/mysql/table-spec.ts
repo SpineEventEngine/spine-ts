@@ -224,9 +224,17 @@ function mysqlColumnSpec<R extends Message>(
   column: RecordColumn<R>,
 ): MysqlColumnSpec {
   const entityDefault = entityAttributeDefault(recordType, groupName, column);
+  // A history selector identifies one Entity even under a case-insensitive database collation.
+  const historyId =
+    groupName !== undefined &&
+    (recordType.typeName === "spine.server.entity.EntityRecord" ||
+      recordType.typeName === "spine.core.Event") &&
+    column.name === "entity_id" &&
+    column.type.kind === "message" &&
+    column.type.message.typeName === "google.protobuf.Any";
   return {
     name: column.name,
-    mysqlType: mysqlColumnType(column.type),
+    mysqlType: historyId ? "LONGBLOB" : mysqlColumnType(column.type),
     nullable: entityDefault === undefined,
     ...(entityDefault === undefined ? {} : { defaultSql: entityDefault }),
   };

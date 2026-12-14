@@ -1113,7 +1113,7 @@ const HistoryPaging = {
       return entries.map(({ record }) => record);
     }
     const selected: R[] = [];
-    await this.scan(records, builder, Math.min(pageSize, depth), (page) => {
+    await this.scan(records, builder, pageSize, (page) => {
       for (const { record } of page) {
         if (acceptsVersion === undefined || acceptsVersion(record)) selected.push(record);
         if (selected.length === depth) return false;

@@ -214,18 +214,19 @@ CREATE TABLE spine_examples_messageboard_MessageView (
 revision. The `board` and `author` columns exist only because those Proto fields
 use `(column)`; `text` stays inside `bytes` because it is not a query column.
 
-For `board == BoardId("board-7")`, Spine uses the same reversible stringifier
-as the write and sends parameterized SQL equivalent to:
+A query for all active messages on board `board-7` supplies the board as its
+only condition. The adapter binds the same text used for the stored BoardId.
+Without an explicit ID or lifecycle predicate the query also requires active
+messages. The following SQL shows the selection with those defaults.
 
 ```sql
 SELECT ID, bytes
 FROM spine_examples_messageboard_MessageView
-WHERE board = ?
-ORDER BY ID ASC;
+WHERE board = ? AND archived = FALSE AND deleted = FALSE;
 -- bound value: {"value":"board-7"}
 ```
 
-MySQL compares the materialized column, then Spine decodes each matching
+The query requests no order. MySQL selects the rows and Spine decodes each matching
 authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 

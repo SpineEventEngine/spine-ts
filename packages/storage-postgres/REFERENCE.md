@@ -85,6 +85,10 @@ plans use only the requested order. Without one, PostgreSQL receives no
 a cursor traversal. Starting on the first page, PostgreSQL compares storage keys
 in ascending order to resolve ties. An omitted result
 limit has no application row cap.
+Comparison filters and sort fields must name declared columns. The storage
+`ID` is selected through the IDs predicate or a cursor, while a separately
+declared lowercase `id` column uses its declared type. Ordinary offset-only
+queries use PostgreSQL `OFFSET` without adding a result limit.
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column

@@ -652,7 +652,7 @@ describe("PostgreSQL live storage acceptance", () => {
       const table = (storage as unknown as { tableName: string }).tableName;
       for (const limit of [undefined, 1]) {
         const { rows } = await pool.query<{ value: string }>(
-          `SELECT "value" FROM ${quoted(table)} WHERE "value" < $1 ORDER BY "value" DESC, "ID" ASC` +
+          `SELECT "value" FROM ${quoted(table)} WHERE "value" < $1 ORDER BY "value" DESC` +
             (limit === undefined ? "" : " LIMIT 1"),
           ["\uE000"],
         );

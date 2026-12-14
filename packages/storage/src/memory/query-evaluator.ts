@@ -18,6 +18,7 @@ import type {
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
 } from "../query/query-policy.js";
+import { CanonicalValueKey } from "./canonical-value-key.js";
 
 /**
  * Filters and orders records in memory before applying the requested limit.
@@ -290,15 +291,7 @@ const QueryOrdering = {
    * @returns Deterministic equality representation.
    */
   stableKey(value: unknown): string {
-    if (value instanceof Uint8Array) return `bytes:${[...value].join(".")}`;
-    if (typeof value === "bigint") return `bigint:${value.toString()}`;
-    if (typeof value !== "object" || value === null) return `${typeof value}:${String(value)}`;
-    if (Array.isArray(value))
-      return `array:[${value.map((item) => QueryOrdering.stableKey(item)).join(",")}]`;
-    return `object:{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${QueryOrdering.stableKey(Reflect.get(value, key))}`)
-      .join(",")}}`;
+    return CanonicalValueKey.of(value);
   },
 
   /**

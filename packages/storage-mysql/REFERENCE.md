@@ -156,6 +156,11 @@ filter and ordering patterns.
 ## Entity history
 
 The Entity storage handle reads current records and retained history.
+Both history tables store the stringified packed Entity ID as bytes in
+`entity_id LONGBLOB`. The database compares the full identifier, including
+case, when selecting an Entity's history. For example, pruning `TaskA` leaves
+`Taska` intact. Application text columns still use their MySQL collation.
+
 Both state and Event history use the same backward query. For example,
 `states.backward(id, 1, 7n)` asks MySQL for one state of this Entity at
 version 7 or earlier. The physical table name here illustrates a Task.

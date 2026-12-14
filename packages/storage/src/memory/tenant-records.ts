@@ -26,6 +26,7 @@ import type { RecordEntry } from "../record/record-storage.js";
 import type { NormalizedQueryPlan } from "../query/query-policy.js";
 import { StorageQueryEvaluator } from "./query-evaluator.js";
 import { CanonicalUtf8 } from "./canonical-utf8.js";
+import { CanonicalValueKey } from "./canonical-value-key.js";
 
 /**
  * Record slice for one tenant of an in-memory record storage.
@@ -691,7 +692,7 @@ const StoredValues = {
    * @returns A canonical key for the value.
    */
   key(value: unknown): string {
-    return JSON.stringify(StoredValues.encoded(value));
+    return CanonicalValueKey.of(value);
   },
 
   /**
@@ -963,32 +964,6 @@ const StoredValues = {
   },
 
   /**
-   * Converts a raw value to its tagged JSON representation.
-   * @param value Supplies the raw value.
-   * @returns The tagged JSON representation.
-   */
-  encoded(value: unknown): EncodedValue {
-    if (value === undefined) return ["undefined"];
-    if (value === null) return ["null"];
-    if (typeof value === "boolean") return ["boolean", value];
-    if (typeof value === "number") return ["number", String(value)];
-    if (typeof value === "string") return ["string", value];
-    if (typeof value === "bigint") return ["bigint", value.toString()];
-    if (value instanceof Uint8Array) return ["bytes", [...value]];
-    if (Array.isArray(value))
-      return ["array", ...value.map((entry) => StoredValues.encoded(entry))];
-    if (typeof value !== "object") return ["undefined"];
-
-    // Evaluate fields in lexical order, then use native numeric-name enumeration.
-    const entries = Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, StoredValues.encoded(Reflect.get(value, key))]),
-    );
-    return ["object", ...Object.entries(entries)];
-  },
-
-  /**
    * Returns the kind of a normalized value.
    * @param value Supplies the normalized value.
    * @returns The normalized value kind.
@@ -1077,8 +1052,6 @@ interface NormalizedObject {
 
 type ValueKind =
   "undefined" | "null" | "boolean" | "number" | "string" | "bigint" | "bytes" | "array" | "object";
-
-type EncodedValue = readonly unknown[];
 
 type TaggedValueKind = "bigint" | "bytes";
 

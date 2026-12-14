@@ -1256,11 +1256,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
       where(clauses) +
       (order === "" ? "" : ` ORDER BY ${order}`);
     if (query.limit !== undefined) sql += ` LIMIT ${bind.add(query.limit)}`;
-    if (query.offset !== undefined)
-      sql +=
-        query.limit === undefined
-          ? this.offsetSql(bind, query.offset)
-          : ` OFFSET ${bind.add(query.offset)}`;
+    if (query.offset !== undefined) sql += ` OFFSET ${bind.add(query.offset)}`;
     return bind.done(sql);
   }
 
@@ -1495,7 +1491,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @returns The quoted PostgreSQL identifier.
    */
   private column(name: string): string {
-    if (name === "ID") return '"ID"';
     if (!this.recordSpec.columns.some((column) => column.name === name))
       throw new PostgresStorageOperationError(`PostgreSQL query column is not declared: ${name}`);
     return quote(name);
@@ -1504,12 +1499,11 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   /**
    * Converts one query value to its database representation.
    *
-   * @param name Names the ID or declared column.
+   * @param name Names the declared column.
    * @param value Supplies the logical value.
    * @returns The PostgreSQL parameter value.
    */
   private value(name: string, value: unknown): PostgresParameter {
-    if (name === "id" || name === "ID") return this.id(value as I);
     const column = this.recordSpec.columns.find((candidate) => candidate.name === name);
     if (column === undefined)
       throw new PostgresStorageOperationError(`PostgreSQL query column is not declared: ${name}`);
@@ -1596,17 +1590,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     const columns = names.map(quote).join(", ");
     const values = names.map((_, index) => `$${String(index + 1)}`).join(", ");
     return `INSERT INTO ${this.qualified()} (${columns}) VALUES (${values})`;
-  }
-
-  /**
-   * Builds PostgreSQL's unbounded-limit form for an offset-only query.
-   *
-   * @param bind Collects parameter values.
-   * @param offset Supplies the requested row offset.
-   * @returns The limit and offset clause.
-   */
-  private offsetSql(bind: Binds, offset: number): string {
-    return ` LIMIT ${bind.add(9_223_372_036_854_775_807n)} OFFSET ${bind.add(offset)}`;
   }
 }
 

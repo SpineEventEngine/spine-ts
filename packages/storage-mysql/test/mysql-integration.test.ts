@@ -757,7 +757,7 @@ live("MySQL-family record layout", () => {
       ] as const) {
         for (const limit of [undefined, 1]) {
           const [rows] = await pool.query<(RowDataPacket & { value: string })[]>(
-            `SELECT value FROM \`${table}\` WHERE value ${sqlOperator} ? ORDER BY value ASC, ID ASC` +
+            `SELECT value FROM \`${table}\` WHERE value ${sqlOperator} ? ORDER BY value ASC` +
               (limit === undefined ? "" : " LIMIT 1"),
             ["A"],
           );
@@ -766,7 +766,16 @@ live("MySQL-family record layout", () => {
             order: [{ column: "value", direction: "asc" }],
             ...(limit === undefined ? {} : { limit }),
           });
-          expect(selected.map((item) => item.value)).toEqual(rows.map((row) => row.value));
+          const actual = selected.map((item) => item.value);
+          const expected = rows.map((row) => row.value);
+          if (operator === "equal" && limit === 1) {
+            // All four spellings of A compare equal under utf8mb4_general_ci.
+            expect(actual).toHaveLength(1);
+            expect(["A", "a", "á", "a "]).toContain(actual[0]);
+          } else {
+            expect(new Set(actual)).toEqual(new Set(expected));
+            expect(actual).toHaveLength(expected.length);
+          }
         }
       }
     } finally {
@@ -799,7 +808,7 @@ live("MySQL-family record layout", () => {
       },
     );
     const first = `task-${randomUUID()}`;
-    const other = `task-${randomUUID()}`;
+    const other = first.toUpperCase();
     const history = storage.states;
     try {
       for (const [id, number] of [
@@ -839,6 +848,10 @@ live("MySQL-family record layout", () => {
       await expect(
         history.stateAt(first, create(TimestampSchema, { seconds: 1n, nanos: 1 })),
       ).resolves.toMatchObject({ title: "state-1" });
+      await expect(history.backward(first, 1)).resolves.toMatchObject([{ version: { number: 2 } }]);
+      await expect(
+        history.stateAt(first, create(TimestampSchema, { seconds: 2n })),
+      ).resolves.toMatchObject({ title: "state-2" });
       await history.trim(first, 1);
       await expect(history.backward(first, 2)).resolves.toMatchObject([{ version: { number: 2 } }]);
       await expect(history.backward(other, 2)).resolves.toMatchObject([{ version: { number: 3 } }]);

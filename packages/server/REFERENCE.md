@@ -547,42 +547,58 @@ Server shutdown drains admitted handlers across contexts before closing any
 target read-side; failed startup validation participates in context and
 resource cleanup.
 
+### Process Manager reads by Projection ID
+
+The [Orders handler](README.md) calls `select(query).read()` with a generated
+`SkuCatalogQuery`. The same lookup can use the generated Projection schema
+and columns directly. This alternative handler keeps the Process Manager's
+`OrderReviewSchema` separate from the Projection's `SkuCatalogSchema`.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
+
 ```ts
-import type { Message } from "@bufbuild/protobuf";
-import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { EntityQuery, Ordering, type EntityColumn } from "@spine-event-engine/core";
-import { ProcessManager } from "@spine-event-engine/server";
+import { create } from "@bufbuild/protobuf";
+import { ProcessManager, React } from "@spine-event-engine/server";
+import { OrderReviewSchema } from "../generated/spine/examples/orders/entities_pb.js";
+import {
+  type OrderCreated,
+  type OrderReviewed,
+  OrderReviewedSchema,
+} from "../generated/spine/examples/orders/events_pb.js";
+import { SkuCatalogSchema } from "../generated/spine/examples/orders/read_models_pb.js";
+import { SkuCatalogQueryColumns } from "../generated/spine/examples/orders/read_models_query.js";
 
-type RequestView = Message<"RequestView"> & {
-  id: string;
-  status: string;
-  createdAt: number;
-};
+/**
+ * Records a review using the catalog entry for the ordered SKU.
+ */
+export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
+  /**
+   * Reads one catalog entry by its SKU ID.
+   *
+   * @param event The order that triggered the review.
+   * @returns The review with the current catalog name, if available.
+   */
+  @React async onOrderCreated(event: OrderCreated): Promise<OrderReviewed> {
+    const sku = await this.select(SkuCatalogSchema, SkuCatalogQueryColumns).findById(event.skuId);
+    const skuName = sku?.value ?? "";
 
-declare const RequestViewSchema: GenMessage<RequestView>;
-declare const RequestViewColumns: {
-  readonly status: EntityColumn<typeof RequestViewSchema, "status", string, "equal">;
-  readonly createdAt: EntityColumn<
-    typeof RequestViewSchema,
-    "createdAt",
-    number,
-    "equal" | "greaterThan"
-  >;
-};
+    this.update((draft) => {
+      Object.assign(
+        draft,
+        create(OrderReviewSchema, { id: event.id, skuId: event.skuId, skuName }),
+      );
+    });
 
-abstract class RequestCoordinator extends ProcessManager<string, typeof RequestViewSchema> {
-  protected async pendingRequests(requestId: string): Promise<void> {
-    const matching = await this.select(RequestViewSchema, RequestViewColumns)
-      .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, Ordering.ascending)
-      .limit(10)
-      .read();
-    const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);
-    const everyVisible = await this.select(RequestViewSchema, RequestViewColumns).all();
-    void [matching, one, everyVisible];
+    return create(OrderReviewedSchema, { id: event.id, skuId: event.skuId, skuName });
   }
 }
 ```
+
+`findById(event.skuId)` returns one visible state or `undefined`.
+`this.select(SkuCatalogSchema, SkuCatalogQueryColumns).all()` would read
+all visible catalog entries, which this handler does not need.
+
+### Command handlers in Process Managers and Agents
 
 A command-input `@Command` method is a command substitution receptor: it is
 the one effective receptor for that Command type (instead of an `@Assign`),
@@ -866,7 +882,7 @@ Active records have no framework TTL. Cancellation physically deletes the
 definition; no tombstone remains. A stored definition is at most 1 MiB
 (1,048,576 bytes). Its physical provider columns are `status` and
 `when_activation_expires`. `cleanup()` asks the provider for 26 pending rows
-ordered by `when_activation_expires` then ID, validates that finite result,
+ordered by `when_activation_expires`, validates that finite result,
 deletes at most 25 expired definitions, and reports `more` only when its
 observed 26th row is expired. Cleanup can run idempotently on every node.
 

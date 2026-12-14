@@ -813,17 +813,20 @@ describe("MysqlRecordStorage", () => {
 
   it("executes normalized IDs and the exact limit in MySQL", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
-    const storage = stringStorage(readyConnection(calls));
-
+    const storage = schemaStorage(
+      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
+    );
     await storage.queryPlan({
       predicate: { kind: "ids", ids: ["one", "two"] },
-      order: [{ column: "ID", direction: "asc" }],
+      order: [{ column: "value", direction: "asc" }],
       limit: 1,
     });
-
     const query = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE ID IN (?, ?) ORDER BY ID ASC LIMIT ?");
+    expect(query?.sql).toContain("WHERE ID IN (?, ?) ORDER BY `value` ASC LIMIT ?");
     expect(query?.values).toEqual(["one", "two", 1]);
+    await expect(
+      storage.queryPlan({ order: [{ column: "ID", direction: "asc" }] }),
+    ).rejects.toThrow(/not declared/);
   });
 
   it("lazily creates one resolved family table before the first write", async () => {

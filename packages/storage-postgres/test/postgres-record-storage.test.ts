@@ -1788,7 +1788,7 @@ describe("Postgres record storage", () => {
     expect(query?.values).toEqual(["one", "two", 1]);
   });
 
-  it("uses the PostgreSQL finite offset window when no explicit record limit is supplied", async () => {
+  it("uses a native PostgreSQL offset when no record limit is supplied", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
     vi.clearAllMocks();
@@ -1797,9 +1797,10 @@ describe("Postgres record storage", () => {
     await storage.query({ offset: 4 });
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain("LIMIT $1 OFFSET $2");
+    expect(query?.sql).toContain(" OFFSET $1");
+    expect(query?.sql).not.toContain("LIMIT");
     expect(query?.sql).not.toContain("ORDER BY");
-    expect(query?.values).toEqual([9_223_372_036_854_775_807n, 4]);
+    expect(query?.values).toEqual([4]);
   });
 
   it("returns no records for an empty ID filter without acquiring a client", async () => {
@@ -1828,6 +1829,75 @@ describe("Postgres record storage", () => {
     expect(driver.calls).toEqual([]);
   });
 
+  it.each(["ID", "id"])("rejects undeclared %s query columns", async (name) => {
+    const storage = await recordStorage();
+    vi.clearAllMocks();
+    driver.calls.length = 0;
+
+    await expect(
+      storage.queryPlan({
+        predicate: { kind: "comparison", column: name, operator: "equal", value: "one" },
+      }),
+    ).rejects.toThrow("not declared");
+    await expect(
+      storage.queryPlan({ order: [{ column: name, direction: "asc" }] }),
+    ).rejects.toThrow("not declared");
+
+    expect(driver.connect).not.toHaveBeenCalled();
+    expect(driver.calls).toEqual([]);
+  });
+
+  it("queries a declared lowercase id column independently of its numeric storage ID", async () => {
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .build();
+    const spec = new RecordSpec<number, StringValue>({
+      recordType: StringValueSchema,
+      idKind: "int32",
+      extractId: (record) => Number(record.value.slice("ticket-".length)),
+      columns: [
+        new RecordColumn("id", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
+      ],
+    });
+    const storage = factory.createRecordStorage(
+      { name: "lowercase-id", multitenant: false },
+      spec,
+      undefined,
+      { prepareOnAccess: false },
+    );
+    try {
+      await storage.queryPlan({
+        predicate: { kind: "comparison", column: "id", operator: "equal", value: "ticket-2" },
+        order: [{ column: "id", direction: "asc" }],
+      });
+      expect(driver.calls.at(-1)?.sql).toContain(
+        'WHERE "id" IS NOT DISTINCT FROM $1 ORDER BY "id" ASC',
+      );
+      expect(driver.calls.at(-1)?.values).toEqual(["ticket-2"]);
+
+      const idColumn = spec.column("id");
+      const query = spec
+        .queryBuilder()
+        .byId(2)
+        .where(idColumn)
+        .isEqualTo("ticket-2")
+        .orderBy(idColumn, Ordering.ascending)
+        .build();
+      await storage.query(query);
+      expect(driver.calls.at(-1)?.sql).toContain(
+        'WHERE "ID" IN ($1) AND "id" IS NOT DISTINCT FROM $2',
+      );
+      expect(driver.calls.at(-1)?.values).toEqual([2, "ticket-2"]);
+
+      await storage.query({ after: { values: [], id: 2 }, limit: 1 });
+      expect(driver.calls.at(-1)?.sql).toContain('WHERE (("ID" > $1)) ORDER BY "ID" ASC LIMIT $2');
+      expect(driver.calls.at(-1)?.values).toEqual([2, 1]);
+    } finally {
+      storage.close();
+      await factory.close();
+    }
+  });
+
   it("uses null-safe filters and an explicit null continuation predicate", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
@@ -1852,7 +1922,7 @@ describe("Postgres record storage", () => {
     expect(query?.values).toEqual([null, null, "one", 2]);
   });
 
-  it("uses PostgreSQL's finite offset window and descending null order", async () => {
+  it("combines an explicit limit and offset with descending null order", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
     vi.clearAllMocks();

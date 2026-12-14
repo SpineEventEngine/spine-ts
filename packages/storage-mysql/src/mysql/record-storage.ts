@@ -1480,7 +1480,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * @returns The column's SQL spelling.
    */
   private planColumn(column: string): string {
-    if (column === "ID") return "ID";
     this.assertColumn(column);
     return `\`${column}\``;
   }
@@ -1533,7 +1532,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * @param name Specifies the physical column name.
    */
   private assertColumn(name: string): void {
-    if (name !== "ID" && !this.recordSpec.columns.some((column) => column.name === name))
+    if (!this.recordSpec.columns.some((column) => column.name === name))
       throw new MysqlStorageOperationError(`MySQL query column is not declared: ${name}`);
   }
 
