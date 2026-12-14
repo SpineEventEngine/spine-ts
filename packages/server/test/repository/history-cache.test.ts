@@ -78,13 +78,18 @@ describe("repository state-history cache", () => {
     expect(calls).toEqual([undefined, 6n, 5n]);
   });
 
-  it("continues exclusively from the oldest complete version", async () => {
+  it("requests the version before the oldest cached state", async () => {
     const calls: (bigint | undefined)[] = [];
     const cache = RepositoryHistory.createCache(
-      (_depth, startingFromVersion) => {
+      (depth, startingFromVersion) => {
         calls.push(startingFromVersion);
+        const states = [record(5n), record(4n), record(3n)];
         return Promise.resolve(
-          startingFromVersion === undefined ? [record(5n), record(4n)] : [record(3n)],
+          states
+            .filter(
+              (entry) => startingFromVersion === undefined || entry.version <= startingFromVersion,
+            )
+            .slice(0, depth),
         );
       },
       (value) => value.version,
@@ -93,7 +98,7 @@ describe("repository state-history cache", () => {
 
     await expect(cache.read(2)).resolves.toHaveLength(2);
     await expect(cache.read(3)).resolves.toHaveLength(3);
-    expect(calls).toEqual([undefined, 4n]);
+    expect(calls).toEqual([undefined, 3n]);
   });
 
   it("does not reread after a short provider result", async () => {
@@ -127,7 +132,7 @@ describe("repository state-history cache", () => {
 
     await cache.read(2);
     await expect(cache.read(3)).resolves.toEqual([record(5n), record(4n), record(2n)]);
-    expect(calls).toEqual([undefined, 4n]);
+    expect(calls).toEqual([undefined, 3n]);
   });
 
   it("clears cached records when a continuation is not strictly older", async () => {

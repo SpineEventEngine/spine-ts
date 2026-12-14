@@ -28,7 +28,7 @@ import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage
 import { TenantRecords } from "../../src/memory/tenant-records.js";
 import { ColumnTypes } from "../../src/record/column-type.js";
 import { RecordColumn } from "../../src/record/record-column.js";
-import type { RecordQuery, ResolvedRecordQuery } from "../../src/record/record-query.js";
+import { RecordQuery, type ResolvedRecordQuery } from "../../src/record/record-query.js";
 import { RecordSpec } from "../../src/record/record-spec.js";
 import { RecordStorage, type RecordEntry } from "../../src/record/record-storage.js";
 import type { NormalizedQueryPlan } from "../../src/query/query-policy.js";
@@ -71,6 +71,41 @@ function recordQuery<I, R extends Message>(
 }
 
 describe("InMemoryRecordStorage", () => {
+  it("keeps array equality distinct from membership through a typed column codec", async () => {
+    const tokens = new RecordColumn<Event, string, readonly string[]>(
+      "tokens",
+      ColumnTypes.scalar(ScalarType.STRING),
+      (event) => event.message?.typeUrl ?? "",
+      (value) => value.join("/"),
+    );
+    const spec = new RecordSpec({
+      recordType: EventSchema,
+      idSchema: EventIdSchema,
+      extractId: (event) => {
+        if (event.id === undefined) throw new Error("Expected Event ID.");
+        return event.id;
+      },
+      columns: [tokens],
+    });
+    const storage = new InMemoryRecordStorage({ name: "Tokens", multitenant: false }, spec);
+    await storage.writeAll([
+      createEvent("joined", "red/blue", 1n),
+      createEvent("single", "red", 2n),
+    ]);
+    const equal = spec.queryBuilder().where(tokens).isEqualTo(["red", "blue"]).build();
+    const member = spec
+      .queryBuilder()
+      .where(tokens)
+      .isIn([["red"], ["blue"]])
+      .build();
+    const emptyEqual = spec.queryBuilder().where(tokens).isEqualTo([]).build();
+    const emptyMember = spec.queryBuilder().where(tokens).isIn([]).build();
+    expect(RecordQuery.resolve(equal, spec).filters).toMatchObject([{ value: "red/blue" }]);
+    expect((await storage.query(equal)).map((event) => event.id?.value)).toEqual(["joined"]);
+    expect((await storage.query(member)).map((event) => event.id?.value)).toEqual(["single"]);
+    expect((await storage.query(emptyEqual)).map((event) => event.id?.value)).toEqual([]);
+    expect((await storage.query(emptyMember)).map((event) => event.id?.value)).toEqual([]);
+  });
   it("checks fixed bytes after encoding equality, membership and page values", async () => {
     const suffix = new RecordColumn<Event, Uint8Array, string>(
       "suffix",
@@ -134,6 +169,7 @@ describe("InMemoryRecordStorage", () => {
       recordQuery(storage, {
         sort: [{ field: "when_received", direction: "asc" }],
         limit: 1,
+        paged: true,
       }),
     );
     expect(firstPage.map((entry) => entry.id.value)).toEqual(["earlier"]);
@@ -1113,17 +1149,18 @@ describe("InMemoryRecordStorage", () => {
     const storage = createStorage();
     const copiedId = create(EventIdSchema, { value: "event-1-copy" });
 
+    await storage.write(createEvent("event-2", "type.spine.io/tasks.TaskClosed", 1n));
     await storage.compareAndSet(
       copiedId,
       undefined,
       createEvent("event-z", "type.spine.io/tasks.TaskCreated", 1n),
     );
-    await storage.write(createEvent("event-2", "type.spine.io/tasks.TaskClosed", 1n));
 
     const page1 = await storage.queryEntries(
       recordQuery(storage, {
         sort: [{ field: "timestamp", direction: "asc" }],
         limit: 1,
+        paged: true,
       }),
     );
     const page2 = await storage.queryEntries(
@@ -1196,20 +1233,6 @@ describe("InMemoryRecordStorage", () => {
     const result = await storage.queryPlan({});
 
     expect(result).toHaveLength(10_002);
-    expect(storage.queries).toEqual([{}]);
-  });
-
-  it("returns every row through the base provider fallback with an omitted result limit", async () => {
-    const records = Array.from({ length: 10_002 }, (_, index) =>
-      createEvent(`event-${String(index)}`, "type.spine.io/tasks.TaskCreated", BigInt(index)),
-    );
-    const storage = new QueryEntriesStorage(
-      { name: "Tasks", multitenant: false },
-      createSpec(),
-      records,
-    );
-
-    expect(await storage.queryPlan({})).toHaveLength(10_002);
     expect(storage.queries).toEqual([{}]);
   });
 

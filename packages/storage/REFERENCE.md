@@ -9,8 +9,9 @@ Import public types from `@spine-event-engine/storage`. The entry point exports
 `RecordColumn`, `RecordIndex`, `RecordQuery`, `RecordQueryBuilder`, `RecordCriterion`,
 `StorageGroup`, `ColumnTypes`, `ColumnMappings`, the exported
 column-mapping contracts, `InMemoryStorageFactory`,
-`InMemoryStorageBackend`, event-store types, normalized query policy/evaluator
-types, and entity history interfaces.
+`InMemoryStorageBackend`, event-store types, normalized query plans and policy,
+and Entity history interfaces. The query evaluator is internal to the
+in-memory implementation.
 
 ## Provider SPI
 
@@ -264,16 +265,19 @@ ports. Current Entity state is a generated `spine.server.entity.EntityRecord`.
 Retained state history stores generated `EntityStateKey`/`EntityRecord` rows in
 a `StorageGroup` named after the Entity state type. Retained diagnostic event
 history stores generated `EventId`/`Event` rows in that same state-type-named
-group. The framework Event Store is a separate, ungrouped `EventId`/`Event`
-record family. A backward history read for one Entity orders Events by
+group. The Event Store uses a separate group for its Bounded Context and
+store role. State and Event history include the upper version when supplied.
+For example, `states.backward(id, 1, 7n)` returns version 7 if present, or
+the newest earlier state. An absent state timestamp leaves the `created`
+column empty. A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.
 
 Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
 to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
 and `type` from the packed message's full type URL. For example, an Event
-packed as `type.spine.io/spine.test.TaskAdded` matches that exact URL.
-The bare name `spine.test.TaskAdded` does not match it.
+packed as `type.spine.examples.todo/spine.examples.todo.TaskCreated` matches that exact URL.
+The bare name `spine.examples.todo.TaskCreated` does not match it.
 
 `EventStore.append()` and `appendAll()` store immutable complete Events. An
 identical Event ID and envelope is a successful retry without rewriting; a

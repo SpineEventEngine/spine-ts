@@ -15,7 +15,7 @@
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { eventHistoryColumns, stateHistoryColumns } from "../entity/entity-history-record-spec.js";
 import type { RecordQueryBuilder } from "../record/record-query.js";
 import type { Any } from "@bufbuild/protobuf/wkt";
@@ -504,70 +504,25 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
   ): Promise<readonly Event[]> {
     this.requireOpen();
     HistoryLimits.requireDepth(depth);
-    const selected: Event[] = [];
-    await HistoryPaging.scan(
+    const builder = this.#records.recordSpec
+      .queryBuilder()
+      .where(eventHistoryColumns.entityId)
+      .isEqualTo(this.#id.pack(entityId))
+      .orderBy(eventHistoryColumns.version, Ordering.descending)
+      .orderBy(eventHistoryColumns.created, Ordering.descending);
+    const selected = await HistoryPaging.backward(
       this.#records,
-      this.#records.recordSpec
-        .queryBuilder()
-        .where(eventHistoryColumns.entityId)
-        .isEqualTo(this.#id.pack(entityId))
-        .orderBy(eventHistoryColumns.version, Ordering.descending)
-        .orderBy(eventHistoryColumns.created, Ordering.descending),
-      Math.min(this.pageSize(), depth),
-      (page) => this.acceptEventPage(page, selected, depth, startingFromVersion),
+      builder,
+      this.pageSize(),
+      depth,
+      startingFromVersion === undefined
+        ? undefined
+        : (record) => {
+            const version = record.context?.version?.number;
+            return version !== undefined && BigInt(version) <= startingFromVersion;
+          },
     );
-    return this.orderedEvents(selected, depth);
-  }
-
-  /**
-   * Collects one page within the requested inclusive version and depth.
-   *
-   * @param page Selected provider entries.
-   * @param selected Events already collected.
-   * @param depth Maximum result size.
-   * @param startingFromVersion Inclusive producer version, when supplied.
-   * @returns Whether scanning should continue.
-   */
-  private acceptEventPage(
-    page: readonly { readonly record: Event }[],
-    selected: Event[],
-    depth: number,
-    startingFromVersion?: bigint,
-  ): boolean {
-    for (const { record } of page) {
-      const version = record.context?.version?.number;
-      if (
-        startingFromVersion === undefined ||
-        (version !== undefined && BigInt(version) <= startingFromVersion)
-      ) {
-        selected.push(record);
-        if (selected.length === depth) return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Returns independent Event snapshots in deterministic newest-first order.
-   *
-   * @param selected Collected Events.
-   * @param depth Maximum result size.
-   * @returns Immutable ordered Event snapshots.
-   */
-  private orderedEvents(selected: Event[], depth: number): readonly Event[] {
-    return Object.freeze(
-      selected
-        .sort(
-          (left, right) =>
-            (right.context?.version?.number ?? 0) - (left.context?.version?.number ?? 0) ||
-            HistoryOrdering.compareTime(
-              right.context?.timestamp ?? create(TimestampSchema),
-              left.context?.timestamp ?? create(TimestampSchema),
-            ),
-        )
-        .slice(0, depth)
-        .map((record) => Object.freeze(clone(EventSchema, record))),
-    );
+    return Object.freeze(selected.map((record) => Object.freeze(clone(EventSchema, record))));
   }
 
   /**
@@ -782,7 +737,7 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
    *
    * @param entityId Supplies the entity identifier to inspect.
    * @param depth Limits the number of state records returned.
-   * @param startingFromVersion Excludes records at or after this version.
+   * @param startingFromVersion Includes states at or below this version.
    * @returns Resolves to cloned generated Entity records.
    */
   async backward(
@@ -792,30 +747,23 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
   ): Promise<readonly EntityRecord[]> {
     this.requireOpen();
     HistoryLimits.requireDepth(depth);
-    const selected: EntityRecord[] = [];
-    await HistoryPaging.scan(
+    const builder = this.#records.recordSpec
+      .queryBuilder()
+      .where(stateHistoryColumns.entityId)
+      .isEqualTo(this.#id.pack(entityId))
+      .orderBy(stateHistoryColumns.version, Ordering.descending)
+      .orderBy(stateHistoryColumns.created, Ordering.descending);
+    const selected = await HistoryPaging.backward(
       this.#records,
-      this.#records.recordSpec
-        .queryBuilder()
-        .where(stateHistoryColumns.entityId)
-        .isEqualTo(this.#id.pack(entityId))
-        .orderBy(stateHistoryColumns.version, Ordering.descending)
-        .orderBy(stateHistoryColumns.created, Ordering.descending),
+      builder,
       this.pageSize(),
-      (page) => {
-        for (const { record } of page) {
-          const version = record.version?.number;
-          if (
-            startingFromVersion === undefined ||
-            BigInt(version ?? 0) < startingFromVersion ||
-            version === undefined
-          ) {
-            selected.push(record);
-            if (selected.length === depth) return false;
-          }
-        }
-        return true;
-      },
+      depth,
+      startingFromVersion === undefined
+        ? undefined
+        : (record) => {
+            const version = record.version?.number;
+            return version === undefined || BigInt(version) <= startingFromVersion;
+          },
     );
     const copies = selected.map((record) => Object.freeze(clone(EntityRecordSchema, record)));
     return Object.freeze(copies);
@@ -1141,6 +1089,40 @@ const HistoryOrdering = {
  * Traverses finite RecordStorage windows with an exact stable keyset continuation.
  */
 const HistoryPaging = {
+  /**
+   * Reads one limited result unless the requested depth or version requires a scan.
+   *
+   * @typeParam I Storage identifier type.
+   * @typeParam R History record type.
+   * @param records Storage for one history family.
+   * @param builder Selection in reverse history order.
+   * @param pageSize Number of rows per storage page.
+   * @param depth Maximum number of matching records to return.
+   * @param acceptsVersion Checks the caller's starting version when supplied.
+   * @returns Selected records in provider order.
+   */
+  async backward<I, R extends Message>(
+    records: RecordStorage<I, R>,
+    builder: RecordQueryBuilder<I, R>,
+    pageSize: number,
+    depth: number,
+    acceptsVersion?: (record: R) => boolean,
+  ): Promise<readonly R[]> {
+    if (acceptsVersion === undefined && depth <= pageSize) {
+      const entries = await records.queryEntries(builder.limit(depth).build());
+      return entries.map(({ record }) => record);
+    }
+    const selected: R[] = [];
+    await this.scan(records, builder, Math.min(pageSize, depth), (page) => {
+      for (const { record } of page) {
+        if (acceptsVersion === undefined || acceptsVersion(record)) selected.push(record);
+        if (selected.length === depth) return false;
+      }
+      return true;
+    });
+    return selected;
+  },
+
   /**
    * Reads finite record pages and visits each page using stable keyset continuation.
    *

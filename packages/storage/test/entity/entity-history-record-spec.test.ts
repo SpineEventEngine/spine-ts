@@ -57,7 +57,7 @@ describe("stateHistorySpec", () => {
     expect(() => history.spec.materialize(create(EntityRecordSchema))).toThrow(/entityId/);
     const entityId = create(AnySchema, { typeUrl: "type.spine.io/tasks.TaskId" });
     const materialized = history.spec.materialize(create(EntityRecordSchema, { entityId }));
-    expect([...materialized.columns.values()]).toEqual([entityId, create(TimestampSchema), 0]);
+    expect([...materialized.columns.values()]).toEqual([entityId, undefined, 0]);
   });
 });
 

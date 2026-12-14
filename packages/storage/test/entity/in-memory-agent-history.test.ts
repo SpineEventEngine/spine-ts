@@ -257,6 +257,35 @@ describe("in-memory Agent history", () => {
     }
   });
 
+  it("keeps distinct Agent identities separate when configured ID text folds case", async () => {
+    const factory = new InMemoryStorageFactory();
+    const history = AgentHistoryStorageFactories.create(factory, {
+      ...scope,
+      idText: (id) => id.toLowerCase(),
+    });
+    try {
+      const upper = conversation("same-record", "upper", occurredAt(1n));
+      const lower = conversation("same-record", "lower", occurredAt(2n));
+      const request = modelRequest("same-call", occurredAt(3n));
+      await history.append("T-A", upper);
+      await history.append("t-a", lower);
+      await history.append("T-A", request);
+      expect(
+        (await history.read({ entityId: "T-A", view: { kind: "full" }, count: 2 })).entries,
+      ).toContainEqual(AgentHistoryRecords.capture(scope.agent("T-A"), upper));
+      expect(
+        (await history.read({ entityId: "t-a", view: { kind: "full" }, count: 2 })).entries,
+      ).toEqual([AgentHistoryRecords.capture(scope.agent("t-a"), lower)]);
+      expect(await history.readModelRequest("t-a", "same-call")).toBeUndefined();
+      expect(await history.readModelRequest("T-A", "same-call")).toEqual(
+        AgentHistoryRecords.capture(scope.agent("T-A"), request),
+      );
+    } finally {
+      history.close();
+      await factory.close();
+    }
+  });
+
   it("passes reusable provider history conformance", async () => {
     const factory = new InMemoryStorageFactory();
     await AgentHistoryConformance.check({

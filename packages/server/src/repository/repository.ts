@@ -12208,7 +12208,12 @@ class RepositoryHistoryCache<T> {
    * @returns Undefined because accepted entries are read from the updated cache.
    */
   async #extendVersioned(depth: number, requested: number, generation: number): Promise<undefined> {
-    const loaded = await this.#load(requested, this.#nextVersion);
+    // State history includes the requested version. The cache already has the last state.
+    const from =
+      this.#requireDescendingVersions && this.#nextVersion !== undefined
+        ? this.#nextVersion - 1n
+        : this.#nextVersion;
+    const loaded = await this.#load(requested, from);
     if (generation !== this.#generation) return undefined;
     const latest = loaded[0] === undefined ? undefined : this.#versionOf(loaded[0]);
     if (this.#hasInvalidPage(loaded)) {

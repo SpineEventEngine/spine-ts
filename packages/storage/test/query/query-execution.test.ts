@@ -131,6 +131,32 @@ describe("StorageQueryEvaluator", () => {
     }
   });
 
+  it("matches canonical IDs in nested predicates", () => {
+    const result = StorageQueryEvaluator.evaluate(
+      [
+        entry({ value: "a" }, { priority: 1 }),
+        entry({ value: "b" }, { priority: 2 }),
+        entry({ value: "c" }, { priority: 3 }),
+      ],
+      {
+        predicate: {
+          kind: "all",
+          predicates: [
+            {
+              kind: "either",
+              predicates: [
+                { kind: "ids", ids: [{ value: "b" }] },
+                { kind: "ids", ids: [{ value: "c" }] },
+              ],
+            },
+            { kind: "comparison", column: "priority", operator: "lessThan", value: 3 },
+          ],
+        },
+      },
+    );
+    expect(result.map(({ id }) => id)).toEqual([{ value: "b" }]);
+  });
+
   it("compares ordered protobuf values, bigints, and stable structured values", () => {
     const typedRows = [
       entry("a", {

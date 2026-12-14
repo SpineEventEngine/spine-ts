@@ -135,8 +135,10 @@ the first page, MySQL compares storage keys in ascending order to resolve ties. 
 
 For an application-defined `LONGBLOB` sort column, the server can sort only
 a prefix while a continuation compares the full value. Two payloads with the
-same prefix may therefore resume out of order. Use a declared sort column
-whose complete values the database can order, such as a timestamp.
+same prefix can then appear in either order. If the first page ends with
+the larger value, a continuation asking for greater values skips the smaller
+one. For cursor reads, select a column the database can order in full,
+such as a timestamp.
 Serialized record bytes are separate from the query columns.
 
 Normalized projection plans compile IDs, equality, all five comparisons,
@@ -151,14 +153,24 @@ Record query offsets remain a separate provider-side pagination feature.
 The primary key serves ID queries; applications can add indexes for their
 filter and ordering patterns.
 
-## Entity history seam
+## Entity history
 
-The provider/framework Entity handle returns current records plus immutable
-state and event history. It is not a remote application history API. State and
-diagnostic append use immutable per-record insertion. Trim and truncate use
-fixed-size chunks. A failed chunk can leave earlier chunks durable, so callers
-retry maintenance. Current-record and history actions are separate calls, not
-one cross-storage transaction.
+The Entity storage handle reads current records and retained history.
+Both state and Event history use the same backward query. For example,
+`states.backward(id, 1, 7n)` asks MySQL for one state of this Entity at
+version 7 or earlier. The physical table name here illustrates a Task.
+
+```sql
+SELECT bytes FROM task_states
+WHERE entity_id = ? AND version <= ?
+ORDER BY version DESC, created DESC LIMIT 1
+```
+
+`stateAt(id, time)` selects the latest state at or before the timestamp.
+`trim(id, keep)` asks MySQL to skip the newest `keep` states of that Entity
+and deletes the remaining records individually. Timestamp truncation reads
+the history family to identify expired records. A failed deletion can leave
+earlier deletions in effect. Current state and history use separate writes.
 
 The internal Entity commit port writes state history, diagnostic Events,
 framework delivery Events, then current state as independent records. A failure

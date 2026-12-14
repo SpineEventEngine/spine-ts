@@ -239,7 +239,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       return this.agentFamilies().queue.run(agentKey, () =>
         this.commitAgentLocked(
           entityId,
-          agentKey,
+          AgentHistoryRecords.scope(key),
           slot,
           input.expectedVersion,
           expected,
@@ -276,7 +276,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   /**
    * Records final audit and preference replacements inside the Entity mutation.
    * @param entityId Captured Agent identifier.
-   * @param agentKey Configured instance key within the state type.
+   * @param historyKey Complete typed Agent identity for history lookup.
    * @param slot Bounded preference record slot.
    * @param expectedVersion Initial Entity Version.
    * @param expected Initial preference image.
@@ -287,7 +287,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    */
   private commitAgentLocked(
     entityId: unknown,
-    agentKey: string,
+    historyKey: string,
     slot: string,
     expectedVersion: number,
     expected: ActiveAgentRecord | undefined,
@@ -295,7 +295,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
     entityCommit: EntityCommitInput<unknown, Message> | undefined,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
-    const priorIndex = this.agentFamilies().history.get(agentKey);
+    const priorIndex = this.agentFamilies().history.get(historyKey);
     const index = priorIndex ?? new AgentHistoryIndex();
     const staged = index.withEntries(history);
     const prior = this.agentFamilies().attributes.get(slot);
@@ -304,7 +304,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       next,
       expected,
       prior,
-      agentKey,
+      historyKey,
       index,
       priorIndex,
       staged,
@@ -318,7 +318,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    * @param next Complete next preference record.
    * @param expected Initial preference image.
    * @param prior Previously retained preference record.
-   * @param agentKey Canonical Agent identifier.
+   * @param historyKey Complete Agent history scope.
    * @param index Current or new audit index.
    * @param priorIndex Previously retained audit index.
    * @param staged Reversible final audit batch.
@@ -329,7 +329,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
     next: ActiveAgentRecord,
     expected: ActiveAgentRecord | undefined,
     prior: ActiveAgentRecord | undefined,
-    agentKey: string,
+    historyKey: string,
     index: AgentHistoryIndex,
     priorIndex: AgentHistoryIndex | undefined,
     staged: ReturnType<AgentHistoryIndex["withEntries"]>,
@@ -342,12 +342,12 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
         if (!AgentAttributes.same(prior, expected))
           throw new Error("Agent attributes image conflict.");
         staged.apply();
-        this.agentFamilies().history.set(agentKey, index);
+        this.agentFamilies().history.set(historyKey, index);
         this.agentFamilies().attributes.set(slot, next);
       },
       restore: () => {
         staged.restore();
-        if (priorIndex === undefined) this.agentFamilies().history.delete(agentKey);
+        if (priorIndex === undefined) this.agentFamilies().history.delete(historyKey);
         if (prior === undefined) this.agentFamilies().attributes.delete(slot);
         else this.agentFamilies().attributes.set(slot, prior);
       },

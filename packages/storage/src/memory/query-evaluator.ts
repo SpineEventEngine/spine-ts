@@ -48,7 +48,7 @@ export const StorageQueryEvaluator: Readonly<{
     const matching =
       predicate === undefined
         ? [...entries]
-        : entries.filter((entry) => QueryPredicateMatcher.matches(entry, predicate));
+        : entries.filter(QueryPredicateMatcher.prepare<Id, Record>(predicate));
     const ordered =
       plan.order === undefined || plan.order.length === 0
         ? matching
@@ -82,32 +82,33 @@ const QueryPredicateMatcher = {
   // prettier-ignore
 
   /**
-   * Matches a row against one normalized predicate.
+   * Prepares each ID selection once before examining any records.
    *
-   * @param entry Materialized storage row.
-   * @param predicate Normalized query predicate.
-   * @returns Whether the row matches the predicate.
    * @typeParam Id Record identifier type.
    * @typeParam Record Stored record type.
+   * @param predicate Normalized predicate for this part of the query.
+   * @returns A test for one materialized row.
    */
-  matches<Id, Record>(
-    entry: NormalizedQueryEntry<Id, Record>,
+  prepare<Id, Record>(
     predicate: NormalizedQueryPredicate<Id>,
-  ): boolean {
-    switch (predicate.kind) {
-      case "ids":
-        return predicate.ids.some((id) => QueryPredicateMatcher.equalValues(id, entry.id));
-      case "comparison":
-        return QueryPredicateMatcher.comparePredicate(
-          entry.columns.get(predicate.column),
-          predicate.operator,
-          predicate.value,
-        );
-      case "all":
-        return predicate.predicates.every((child) => QueryPredicateMatcher.matches(entry, child));
-      case "either":
-        return predicate.predicates.some((child) => QueryPredicateMatcher.matches(entry, child));
+  ): (entry: NormalizedQueryEntry<Id, Record>) => boolean {
+    if (predicate.kind === "ids") {
+      const keys = new Set(predicate.ids.map((id) => QueryOrdering.stableKey(id)));
+      return (entry) => keys.has(QueryOrdering.stableKey(entry.id));
     }
+    if (predicate.kind === "comparison") {
+      return (entry) => QueryPredicateMatcher.comparePredicate(
+        entry.columns.get(predicate.column),
+        predicate.operator,
+        predicate.value,
+      );
+    }
+    const tests = predicate.predicates.map((child) =>
+      QueryPredicateMatcher.prepare<Id, Record>(child),
+    );
+    return predicate.kind === "all"
+      ? (entry) => tests.every((matches) => matches(entry))
+      : (entry) => tests.some((matches) => matches(entry));
   },
 
   /**

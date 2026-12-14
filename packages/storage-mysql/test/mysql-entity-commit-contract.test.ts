@@ -26,6 +26,7 @@ import {
   RecordColumn,
   RecordSpec,
   type RecordQuery,
+  type NormalizedQueryPlan,
 } from "@spine-event-engine/storage";
 import { stateHistorySpec, type EntityStorageInput } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
@@ -213,6 +214,9 @@ describe("MysqlEntityStorage independent histories", () => {
       { version: { number: 2 } },
       { version: { number: 1 } },
     ]);
+    await expect(storage.states.backward(taskId("task"), 1, 1n)).resolves.toEqual([
+      record("task", 1, 1n),
+    ]);
     await expect(
       storage.states.stateAt(taskId("task"), create(TimestampSchema, { seconds: 1n })),
     ).resolves.toEqual(create(TaskSchema, { id: taskId("task"), title: "state-1" }));
@@ -357,28 +361,38 @@ function fakeRecords(values: object[]) {
     },
     query: (query: RecordQuery<unknown> = {}) => {
       const producer = query.filters?.find((filter) => filter.column.name === "entity_id")?.value;
-      const matching = values.filter((value) => {
-        if (producer === undefined) return true;
-        if (!isMessage(producer, AnySchema)) return false;
-        const stored = isMessage(value, EventSchema) ? value.context?.producerId : undefined;
-        return (
-          AnyPacker.tryUnpack(stored, TaskIdSchema)?.value ===
-          AnyPacker.tryUnpack(producer, TaskIdSchema)?.value
-        );
-      });
-      matching.sort((a, b) => versionOf(b) - versionOf(a));
-      return Promise.resolve(query.limit === undefined ? matching : matching.slice(0, query.limit));
+      if (producer === undefined) return Promise.resolve([...values]);
+      return Promise.resolve(historyFor(values, producer).slice(query.offset));
     },
-    queryEntityEvents(producer: object, depth: number, startingFromVersion?: bigint) {
-      const filtered = values.filter((value) => {
-        if (!isMessage(value, EventSchema) || !isMessage(producer, AnySchema)) return false;
+    queryEntityHistory(producer: object, depth: number, startingFromVersion?: bigint) {
+      return Promise.resolve(
+        historyFor(values, producer)
+          .filter(
+            (record) =>
+              startingFromVersion === undefined || BigInt(versionOf(record)) <= startingFromVersion,
+          )
+          .slice(0, depth),
+      );
+    },
+    queryPlan(plan: NormalizedQueryPlan<unknown>) {
+      if (plan.predicate?.kind !== "all") throw new Error("Missing state-at filters.");
+      const [id, time] = plan.predicate.predicates;
+      if (
+        id?.kind !== "comparison" ||
+        time?.kind !== "comparison" ||
+        !isMessage(time.value, TimestampSchema)
+      )
+        throw new Error("Invalid state-at filters.");
+      const cutoff = time.value;
+      const matches = historyFor(values, id.value).filter((value) => {
+        const created = isMessage(value, EntityRecordSchema) && value.version?.timestamp;
         return (
-          AnyPacker.tryUnpack(value.context?.producerId, TaskIdSchema)?.value ===
-            AnyPacker.tryUnpack(producer, TaskIdSchema)?.value &&
-          (startingFromVersion === undefined || BigInt(versionOf(value)) <= startingFromVersion)
+          created &&
+          (created.seconds < cutoff.seconds ||
+            (created.seconds === cutoff.seconds && created.nanos <= cutoff.nanos))
         );
       });
-      return Promise.resolve(filtered.sort((a, b) => versionOf(b) - versionOf(a)).slice(0, depth));
+      return Promise.resolve(matches.slice(0, plan.limit));
     },
     delete: (key: object) => {
       const index = values.findIndex((value) => {
@@ -406,4 +420,21 @@ function versionOf(value: object): number {
     context?: { version?: { number?: number } };
   };
   return record.version?.number ?? record.context?.version?.number ?? 0;
+}
+
+function historyFor(values: object[], producer: unknown) {
+  if (!isMessage(producer, AnySchema)) throw new Error("Missing Entity ID.");
+  return values
+    .filter((value) => {
+      const stored = isMessage(value, EventSchema)
+        ? value.context?.producerId
+        : isMessage(value, EntityRecordSchema)
+          ? value.entityId
+          : undefined;
+      return (
+        AnyPacker.tryUnpack(stored, TaskIdSchema)?.value ===
+        AnyPacker.tryUnpack(producer, TaskIdSchema)?.value
+      );
+    })
+    .sort((a, b) => versionOf(b) - versionOf(a));
 }

@@ -79,7 +79,7 @@ Fixed byte columns retain exact-width stored and query validation.
 Ordinary record queries add no `__key__` order, even with a limit.
 For cursor pages, call `forPaging()` on the first read. A supported
 equality-plus-ID page pushes equality, ascending key order, continuation, and
-requested limit to Datastore without the local scan overflow sentinel.
+requested limit to Datastore.
 
 `createRecordStorage(..., undefined, { prepareOnAccess: false })` rejects when
 record resolution selects a custom creator, even if that creator has an explicit
@@ -138,7 +138,7 @@ default Proto JSON stringifier looks up an enclosed message through `KnownTypes`
 
 Entity current records use `EntityRecord`; enabled state history uses grouped
 `EntityStateKey`/`EntityRecord`; diagnostic history uses grouped
-`EventId`/`Event`; Event Store is a separate ungrouped Event family. Disabled
+`EventId`/`Event`; the Event Store uses a separate group for the Bounded Context and store role. Disabled
 histories allocate no record handle or Datastore row.
 
 ## Queries and commits

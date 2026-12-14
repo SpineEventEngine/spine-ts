@@ -582,18 +582,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly EntityRecord[]> {
-    const all = await this.records.query(
-      this.spec.queryBuilder().orderBy(this.spec.columns.version, Ordering.descending).build(),
-    );
-    return all
-      .filter(
-        (record) =>
-          record.entityId !== undefined &&
-          sameEntityId(this.input, record.entityId, id) &&
-          (startingFromVersion === undefined ||
-            BigInt(record.version?.number ?? 0) <= startingFromVersion),
-      )
-      .slice(0, depth);
+    return this.records.queryEntityHistory(this.input.id.pack(id), depth, startingFromVersion);
   }
 
   /**
@@ -615,14 +604,25 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns State at the requested time.
    */
   private async stateAtAdmitted(id: I, time: Timestamp): Promise<S | undefined> {
-    const records = await this.backwardAdmitted(id, Number.MAX_SAFE_INTEGER);
-    const found = records.find((record) => {
-      const timestamp = record.version?.timestamp;
-      return (
-        timestamp !== undefined &&
-        (timestamp.seconds < time.seconds ||
-          (timestamp.seconds === time.seconds && timestamp.nanos <= time.nanos))
-      );
+    const { entityId, created, version } = this.spec.columns;
+    const [found] = await this.records.queryPlan({
+      predicate: {
+        kind: "all",
+        predicates: [
+          {
+            kind: "comparison",
+            column: entityId.name,
+            operator: "equal",
+            value: this.input.id.pack(id),
+          },
+          { kind: "comparison", column: created.name, operator: "lessOrEqual", value: time },
+        ],
+      },
+      order: [
+        { column: created.name, direction: "desc" },
+        { column: version.name, direction: "desc" },
+      ],
+      limit: 1,
     });
     return found?.state === undefined
       ? undefined
@@ -648,8 +648,16 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns Completion after older states are removed.
    */
   private async trimAdmitted(id: I, keep: number): Promise<void> {
-    const records = await this.backwardAdmitted(id, Number.MAX_SAFE_INTEGER);
-    for (const record of records.slice(keep)) {
+    const { entityId, version } = this.spec.columns;
+    const query = this.spec
+      .queryBuilder()
+      .where(entityId)
+      .isEqualTo(this.input.id.pack(id))
+      .orderBy(version, Ordering.descending)
+      .offset(keep)
+      .build();
+    const records = await this.records.query(query);
+    for (const record of records) {
       if (record.entityId !== undefined)
         await this.records.delete(
           create(EntityStateKeySchema, {
@@ -801,7 +809,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly Event[]> {
-    return this.records.queryEntityEvents(this.input.id.pack(id), depth, startingFromVersion);
+    return this.records.queryEntityHistory(this.input.id.pack(id), depth, startingFromVersion);
   }
 
   /**
@@ -886,23 +894,4 @@ function disabledEvents<I>(onAdmit: OnPublicOperation): EntityEventHistoryPort<I
     truncate: () => onAdmit(() => Promise.resolve()),
     close: () => undefined,
   };
-}
-
-/**
- * Compares a packed producer ID with an Entity identifier.
- *
- * @typeParam I Entity identifier type.
- * @typeParam S Entity state message type.
- * @param input Supplies the Entity ID codec.
- * @param packed Supplies the stored producer ID.
- * @param expected Supplies the requested Entity ID.
- * @returns Whether both IDs address the same Entity.
- */
-function sameEntityId<I, S extends Message>(
-  input: EntityStorageInput<I, S>,
-  packed: NonNullable<EntityRecord["entityId"]>,
-  expected: I,
-): boolean {
-  const decoded = input.id.unpack(packed);
-  return decoded !== undefined && input.id.key(decoded) === input.id.key(expected);
 }

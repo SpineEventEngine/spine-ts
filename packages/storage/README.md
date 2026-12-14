@@ -212,24 +212,42 @@ behavior.
 
 ## Event Store queries by message type and creation time
 
-A Bounded Context can store several Event types together. To read only
-`TaskAdded` Events, use the complete type URL from the packed message.
-The store exposes both query columns directly. The following example opens
-an empty store, so the first read returns an empty list. With matching Events
-in the store, the same query returns their envelopes in creation order.
+The Todo example defines `TaskCreated` in
+[task_events.proto](../../examples/todo/proto/spine/examples/todo/task_events.proto).
+The following code runs from `examples/todo/src`. It appends a Task creation
+Event to the store, then reads Events of that type in creation order.
+
+<!-- docs-snippet-path: examples/todo/src/index.ts -->
 
 ```ts
-import { Ordering } from "@spine-event-engine/core";
+import { create } from "@bufbuild/protobuf";
+import { AnyPacker, Ordering, TypeUrls } from "@spine-event-engine/core";
+import { EventSchema } from "@spine-event-engine/proto";
 import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
+import { TaskCreatedSchema } from "../generated/spine/examples/todo/task_events_pb.js";
 
 const factory = new InMemoryStorageFactory();
 const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
 try {
+  const taskCreated = create(TaskCreatedSchema, {
+    id: { value: "task-1" },
+    title: "Check the invoice",
+    taskListId: { value: "list-1" },
+  });
+
+  await store.append(
+    create(EventSchema, {
+      id: { value: "event-1" },
+      message: AnyPacker.pack(TaskCreatedSchema, taskCreated),
+      context: { timestamp: { seconds: 1_800_000_000n, nanos: 300 } },
+    }),
+  );
+
   const query = store
     .queryBuilder()
     .where(store.columns.type)
-    .isEqualTo("type.spine.io/spine.test.TaskAdded")
+    .isEqualTo(TypeUrls.derive(TaskCreatedSchema))
     .orderBy(store.columns.created, Ordering.ascending)
     .build();
 
@@ -240,9 +258,12 @@ try {
 }
 ```
 
-The `type` column retains the prefix from `Any.type_url`. A bare message
-name such as `spine.test.TaskAdded` will miss these Events. The `created`
-column retains the timestamp from the Event context, including nanoseconds.
+The query returns the envelope with ID `event-1`. Both `AnyPacker.pack()`
+and `TypeUrls.derive()` use the prefix declared in the Todo Proto. The
+`type` column therefore contains
+`type.spine.examples.todo/spine.examples.todo.TaskCreated`. A comparison
+with only `spine.examples.todo.TaskCreated` would miss this Event.
+The `created` column retains the Event timestamp including its 300 nanoseconds.
 
 ## 🧩 Keep compatible record families separate
 
@@ -274,8 +295,10 @@ const auditStates = factory.createRecordStorage(
 await auditStates.write(create(StringValueSchema, { value: "first" }));
 ```
 
-Use a group only when otherwise compatible records must not share rows. The
-ordinary Event Store is intentionally ungrouped.
+Use a group only when otherwise compatible records must not share rows. By
+default, the Event Store selects a group using the Bounded Context name
+and the store's role. For example, the `Tasks` store above uses the domain
+Event group for `Tasks`. The System Event Store uses a separate group.
 
 ## 🗄️ Choose a durable adapter
 

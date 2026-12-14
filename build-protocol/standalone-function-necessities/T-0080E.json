@@ -172,15 +172,6 @@
   },
   {
     "rule": "standalone-function",
-    "file": "packages/storage-mysql/src/mysql/entity-history.ts",
-    "kind": "function-declaration",
-    "identity": "sameEntityId()#1",
-    "name": "sameEntityId",
-    "disposition": "necessity",
-    "reason": "TypeScript MySQL history boundary: sameEntityId remains standalone because state and event history ports share the exact same entity id operation."
-  },
-  {
-    "rule": "standalone-function",
     "file": "packages/storage-mysql/src/mysql/errors.ts",
     "kind": "function-declaration",
     "identity": "mysqlError()#1",

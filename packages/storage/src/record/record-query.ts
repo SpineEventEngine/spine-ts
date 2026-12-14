@@ -100,11 +100,13 @@ export class RecordFilter {
   /**
    * Captures a column and the choices supplied by the criterion.
    * @param column Declared column.
-   * @param value One comparison value or a list of alternatives.
+   * @param value The literal equality operand or membership choices.
+   * @param operator Declared equality or membership operation.
    */
   private constructor(
     readonly column: QueryColumn,
     readonly value: unknown,
+    readonly operator: "equal" | "in",
   ) {}
 
   /**
@@ -126,7 +128,7 @@ export class RecordFilter {
        * @returns The calling builder.
        */
       isEqualTo(value: V): B {
-        return add(new RecordFilter(column, value));
+        return add(new RecordFilter(column, value, "equal"));
       },
 
       /**
@@ -135,7 +137,7 @@ export class RecordFilter {
        * @returns The calling builder.
        */
       isIn(values: readonly V[]): B {
-        return add(new RecordFilter(column, [...values]));
+        return add(new RecordFilter(column, [...values], "in"));
       },
     };
   }
@@ -358,13 +360,14 @@ export const RecordQuery: Readonly<{
   ): ResolvedRecordQuery<I> {
     RecordQuery.validate(query);
     const { filters, sort, after, ...options } = query;
-    const resolved = filters?.map(({ column, value }) => {
+    const resolved = filters?.map(({ column, value, operator }) => {
       spec?.requireColumn(column);
       return {
         column: column.name,
-        value: Array.isArray(value)
-          ? value.map((choice) => column.queryValue(choice))
-          : column.queryValue(value),
+        value:
+          operator === "in"
+            ? (value as readonly unknown[]).map((choice) => column.queryValue(choice))
+            : column.queryValue(value),
       };
     });
     const orders = sort?.map(({ column, direction }): ResolvedRecordOrder => {

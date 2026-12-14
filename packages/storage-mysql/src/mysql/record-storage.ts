@@ -548,20 +548,20 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Reads one producer's newest retained Events with the version bound in SQL.
+   * Reads one Entity's retained states or Events from the requested version backward.
    *
    * @param producer Packed Entity ID stored in the history column.
-   * @param depth Maximum number of Events to return.
+   * @param depth Maximum number of history records to return.
    * @param startingFromVersion Inclusive version ceiling, when continuing history.
-   * @returns Decoded Events in reverse Entity version order.
+   * @returns Decoded records in reverse Entity version order.
    */
-  queryEntityEvents(
+  queryEntityHistory(
     producer: unknown,
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly R[]> {
     if (!Number.isSafeInteger(depth) || depth <= 0)
-      throw new RangeError("Entity Event history depth must be a positive safe integer.");
+      throw new RangeError("Entity history depth must be a positive safe integer.");
     return this.using(async (connection) => {
       const values: unknown[] = [this.queryValue("entity_id", producer)];
       const bound = startingFromVersion === undefined ? "" : " AND version <= ?";

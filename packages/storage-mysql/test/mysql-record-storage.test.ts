@@ -1501,8 +1501,8 @@ describe("MysqlRecordStorage", () => {
       stringifiers,
     );
     try {
-      expect(await history.queryEntityEvents(producer, 3)).toEqual([emitted]);
-      await history.queryEntityEvents(producer, 2, 7n);
+      expect(await history.queryEntityHistory(producer, 3)).toEqual([emitted]);
+      await history.queryEntityHistory(producer, 2, 7n);
       const reads = calls.filter(({ sql }) => sql.startsWith("SELECT bytes"));
       expect(reads.map(({ sql }) => sql)).toEqual([
         `SELECT bytes FROM \`${table.tableName}\` WHERE entity_id = ? ` +

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { create, type Message, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
 import {
   StringValueSchema,
@@ -61,6 +61,8 @@ import { createPool } from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MysqlStorageFactory } from "../src/index.js";
+import { MysqlEntityStorage } from "../src/mysql/entity-history.js";
+import { MysqlRecordStorage } from "../src/mysql/record-storage.js";
 import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 
 const preparationTrace = vi.hoisted(() => ({
@@ -783,6 +785,66 @@ live("MySQL-family record layout", () => {
       expect(rows).toBeDefined();
     } finally {
       await pool.end();
+    }
+  });
+
+  it("selects retained Task states by Entity, version, time and depth in SQL", async () => {
+    const context: StorageContext = { name: `tasks_${randomUUID()}`, multitenant: false };
+    const storage = new MysqlEntityStorage(
+      entityInput(context),
+      <Id, R extends Message>(spec: RecordSpec<Id, R>, group?: StorageGroup) => {
+        const records = factory.createRecordStorage(context, spec, group);
+        if (!(records instanceof MysqlRecordStorage)) throw new Error("Expected MySQL storage.");
+        return records as MysqlRecordStorage<Id, R>;
+      },
+    );
+    const first = `task-${randomUUID()}`;
+    const other = `task-${randomUUID()}`;
+    const history = storage.states;
+    try {
+      for (const [id, number] of [
+        [first, 1],
+        [first, 2],
+        [other, 3],
+      ] as const) {
+        const record = current(id);
+        record.version = create(VersionSchema, {
+          number,
+          timestamp: { seconds: 1n, nanos: number },
+        });
+        record.state = AnyPacker.pack(
+          TaskSchema,
+          create(TaskSchema, {
+            id: { value: id },
+            title: `state-${String(number)}`,
+            taskListId: { value: "list-1" },
+          }),
+        );
+        await history.append(record);
+      }
+      const undatedId = `undated-${randomUUID()}`;
+      const undated = current(undatedId);
+      await history.append(undated);
+      await expect(history.stateAt(undatedId, create(TimestampSchema))).resolves.toBeUndefined();
+      preparationTrace.statements.length = 0;
+      preparationTrace.active = true;
+      await expect(history.backward(first, 1, 1n)).resolves.toMatchObject([
+        { version: { number: 1 } },
+      ]);
+      expect(preparationTrace.statements).toContainEqual(
+        expect.stringContaining(
+          "WHERE entity_id = ? AND version <= ? ORDER BY version DESC, created DESC LIMIT 1",
+        ),
+      );
+      await expect(
+        history.stateAt(first, create(TimestampSchema, { seconds: 1n, nanos: 1 })),
+      ).resolves.toMatchObject({ title: "state-1" });
+      await history.trim(first, 1);
+      await expect(history.backward(first, 2)).resolves.toMatchObject([{ version: { number: 2 } }]);
+      await expect(history.backward(other, 2)).resolves.toMatchObject([{ version: { number: 3 } }]);
+    } finally {
+      preparationTrace.active = false;
+      storage.close();
     }
   });
 

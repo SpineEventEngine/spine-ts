@@ -26,7 +26,7 @@ kind mapping and required history indexes.
 - ✅ Stores Spine records in Google Cloud Datastore or Firestore in Datastore mode.
 - ✅ Pushes supported filters and ordering to Datastore.
 - ✅ Preserves atomic compare-and-set writes through provider transactions.
-- ✅ Reads provider cursor pages until legacy filters and ordering have a complete result.
+- ✅ Follows Datastore continuations until the result is complete or reaches the requested limit.
 
 ## 🚀 First snapshot success
 
@@ -230,9 +230,12 @@ them automatically.
 
 For an inbox page, the query orders messages by receive seconds, nanoseconds,
 inbox version and UUID. Datastore applies the continuation and page size.
-The newest-pending query asks Datastore for one matching message. A custom record provider can
-set a limit on the number of rows it examines. Normalized queries use the
-scan policy described in the package reference.
+The newest-pending query asks Datastore for one matching message.
+
+For an ordinary Entity query, Datastore applies the requested filters,
+ordering and limit. With no limit, the adapter follows Datastore cursors
+until it has read every match. If Datastore cannot execute the query, the
+adapter reports the unsupported query. See the [native query restrictions](REFERENCE.md#native-reads-and-writes).
 
 Ordinary `write()` and `writeAll()` calls are independent provider writes. Use
 compare-and-set for an atomic conditional record update. An Entity commit
@@ -262,8 +265,8 @@ Deploy every composite index used by the application, select quotas and retry
 policy for its workload, and keep Google credentials outside source control.
 Pending inbox delivery works with Datastore. Expired delivered messages remain stored
 because Datastore cannot delete by shard, status and deadline in a single database
-operation. A general record query that requires local sorting can use memory
-proportional to its matching data.
+operation. An unlimited read holds its result in memory. When only the newest
+records are needed, request the order and limit together.
 
 ## 🔗 Learn more
 

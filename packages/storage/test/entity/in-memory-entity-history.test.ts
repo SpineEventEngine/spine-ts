@@ -189,7 +189,7 @@ describe("InMemoryEntityHistory", () => {
 
     expect(
       (await storage.states.backward("task", 5, 2n)).map((entry) => state(entry).title),
-    ).toEqual(["first"]);
+    ).toEqual(["second", "first"]);
     await storage.states.trim("task", 1);
     expect((await storage.states.backward("task", 5)).map((entry) => state(entry).title)).toEqual([
       "second",
@@ -246,7 +246,7 @@ describe("InMemoryEntityHistory", () => {
     await expect(history.append(record("task", "changed", 1))).rejects.toThrow(/divergent/);
   });
 
-  it("uses version as the time-tie breaker and preserves exclusive continuations", async () => {
+  it("uses version to break time ties and includes the starting version", async () => {
     const history = createHistory();
     await history.append(record("task", "one", 1, 5));
     await history.append(record("task", "two", 2, 5));
@@ -256,6 +256,7 @@ describe("InMemoryEntityHistory", () => {
       stateValue("task", "two"),
     );
     expect((await history.backward("task", 10, 3n)).map((entry) => state(entry).title)).toEqual([
+      "three",
       "two",
       "one",
     ]);
@@ -316,6 +317,8 @@ describe("InMemoryEntityHistory", () => {
     const queryEntries = vi.spyOn(records, "queryEntries");
 
     await history.backward("task", 1);
+    expect(queryEntries.mock.calls[0]?.[0]?.paged).toBeUndefined();
+    expect(queryEntries.mock.calls[0]?.[0]?.sort).toHaveLength(2);
     await history.stateAt("task", create(TimestampSchema, { seconds: 2n }));
     await history.trim("task", 1);
     await history.truncate(create(TimestampSchema, { seconds: 5n }));
@@ -332,9 +335,9 @@ describe("InMemoryEntityHistory", () => {
     }
 
     expect((await history.backward("task", 3, 5n)).map((entry) => state(entry).title)).toEqual([
+      "5",
       "4",
       "3",
-      "2",
     ]);
     expect(await history.stateAt("task", create(TimestampSchema, { seconds: 3n }))).toEqual(
       stateValue("task", "3"),
@@ -461,6 +464,7 @@ describe("InMemoryEntityHistory", () => {
       "created",
     ]);
     expect(queries.mock.calls[0]?.[0]?.limit).toBe(1);
+    expect(queries.mock.calls[0]?.[0]?.paged).toBeUndefined();
   });
 
   it("continues a one-Event page until the requested producer version", async () => {

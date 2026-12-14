@@ -89,7 +89,7 @@ export function eventHistorySpec(stateType: GenMessage<Message>): {
 export const stateHistoryColumns: Readonly<{
   entityId: RecordColumn<EntityRecord, Any | undefined>;
 
-  created: RecordColumn<EntityRecord, Timestamp>;
+  created: RecordColumn<EntityRecord, Timestamp | undefined>;
 
   version: RecordColumn<EntityRecord, number>;
 }> = Object.freeze({
@@ -98,10 +98,10 @@ export const stateHistoryColumns: Readonly<{
     ColumnTypes.message(AnySchema),
     (record) => record.entityId,
   ),
-  created: new RecordColumn<EntityRecord, Timestamp>(
+  created: new RecordColumn<EntityRecord, Timestamp | undefined>(
     "created",
     ColumnTypes.message(TimestampSchema),
-    (record) => record.version?.timestamp ?? create(TimestampSchema),
+    (record) => record.version?.timestamp,
   ),
   version: new RecordColumn<EntityRecord, number>(
     "version",

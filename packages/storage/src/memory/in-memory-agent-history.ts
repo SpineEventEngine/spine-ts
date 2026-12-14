@@ -133,7 +133,7 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Writes atomically adds an immutable group after validating all rows and indexes.
+   * Validates all rows and indexes before appending the group atomically.
    *
    * @param entityId Typed Entity identifier.
    * @param entries Complete immutable history group.
@@ -142,10 +142,11 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
   async appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
     this.#requireOpen();
     const agent = this.#verifiedAgent(entityId);
-    const key = this.#key(entityId);
+    const key = AgentHistoryRecords.scope(agent);
+    const queueKey = this.#idText(entityId);
     const captured = entries.map((entry) => AgentHistoryRecords.capture(agent, entry));
     if (captured.length === 0) return;
-    await this.#queue.run(key, () => {
+    await this.#queue.run(queueKey, () => {
       const existing = this.#records.get(key);
       const index = existing ?? new AgentHistoryIndex();
       index.withEntries(captured).apply();
@@ -163,8 +164,8 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
     return Promise.resolve().then(() => {
       this.#requireOpen();
       this.#validateRead(request);
-      this.#verifiedAgent(request.entityId);
-      const index = this.#records.get(this.#key(request.entityId)) ?? new AgentHistoryIndex();
+      const agent = this.#verifiedAgent(request.entityId);
+      const index = this.#records.get(AgentHistoryRecords.scope(agent)) ?? new AgentHistoryIndex();
       return index.read(request.view, request.after, request.count, request.maxBytes);
     });
   }
@@ -180,8 +181,8 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
     return Promise.resolve().then(() => {
       this.#requireOpen();
       if (!callId) throw new TypeError("Model call ID is required.");
-      this.#verifiedAgent(entityId);
-      return this.#records.get(this.#key(entityId))?.modelRequest(callId);
+      const agent = this.#verifiedAgent(entityId);
+      return this.#records.get(AgentHistoryRecords.scope(agent))?.modelRequest(callId);
     });
   }
 
@@ -208,16 +209,6 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
     const category = request.view.kind;
     if (request.after !== undefined && category !== "full" && request.after.category !== category)
       throw new TypeError("Agent history boundary category does not match the view.");
-  }
-
-  /**
-   * Maps a typed Agent ID to its canonical storage key.
-   *
-   * @param entityId Typed Agent identifier.
-   * @returns Canonical storage key.
-   */
-  #key(entityId: Id): string {
-    return this.#idText(entityId);
   }
 
   /**
