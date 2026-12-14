@@ -195,13 +195,16 @@ describe.each([
   ],
 ] as const)("%s subscription registry", (_name, make) => {
   afterEach(() => vi.useRealTimers());
-  it("returns a snapshot in subscription ID order regardless of creation order", async () => {
+  it("includes each registered subscription once in the snapshot", async () => {
     const registry = make();
     try {
       await registry.create(subscription("z"));
       await registry.create(subscription("a"));
       const entries = await registry.snapshot();
-      expect(entries.map((entry) => entry.subscription.id?.value)).toEqual(["a", "z"]);
+      expect(entries).toHaveLength(2);
+      expect(new Set(entries.map((entry) => entry.subscription.id?.value))).toEqual(
+        new Set(["z", "a"]),
+      );
     } finally {
       await registry.close();
     }

@@ -294,9 +294,9 @@ export interface StandSubscriptionRegistry {
   get(id: SubscriptionId): Promise<StandSubscriptionEntry | undefined>;
 
   /**
-   * Returns isolated definitions in identifier order.
+   * Returns isolated definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   snapshot(): Promise<readonly StandSubscriptionEntry[]>;
 
@@ -424,18 +424,14 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Returns isolated in-memory definitions in identifier order.
+   * Returns isolated in-memory definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     await Promise.resolve();
     this.#open();
-    return Promise.resolve(
-      [...this.#entries.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([, entry]) => copy(entry)),
-    );
+    return Array.from(this.#entries.values(), copy);
   }
 
   /**
@@ -448,10 +444,7 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
     this.#open();
     const candidates = [...this.#entries.entries()]
       .filter(([, entry]) => entry.phase === "pending")
-      .sort(
-        ([leftId, left], [rightId, right]) =>
-          expiresAt(left) - expiresAt(right) || leftId.localeCompare(rightId),
-      )
+      .sort(([, left], [, right]) => expiresAt(left) - expiresAt(right))
       .slice(0, cleanupPageSize + 1);
     const page = candidates
       .slice(0, cleanupPageSize)
@@ -690,18 +683,14 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Returns isolated durable definitions in identifier order.
+   * Returns isolated durable definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     this.#open();
     const rows = await this.#storage.queryEntries();
-    return rows
-      .map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))))
-      .sort((left, right) =>
-        subscriptionId(left.subscription).localeCompare(subscriptionId(right.subscription)),
-      );
+    return rows.map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))));
   }
 
   /**

@@ -904,8 +904,11 @@ the client must create a new subscription.
 
 Entries and nested subscriptions returned by create, activate, get, and
 snapshot are clone-safe views. Protobuf byte arrays remain mutable runtime
-views but are cloned so they never alias caller storage. Snapshots are ordered
-by identifier. A durable provider must implement atomic compare-and-set for
+views but are cloned so they never alias caller storage. A snapshot includes every
+registered subscription. Use the subscription ID to find an entry because
+the registry does not guarantee a particular order.
+
+A durable provider must implement atomic compare-and-set for
 `SubscriptionRecord`; construction rejects a provider that cannot. MySQL table
 configuration and Datastore custom record storage registered for
 `SubscriptionRecord` are used by the registry. The registry uses one

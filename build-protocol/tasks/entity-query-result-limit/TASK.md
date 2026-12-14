@@ -55,6 +55,11 @@ When the caller orders by priority, apply only that order, including for
 Only a traversal that continues by key needs the same final key comparison
 from its first page onward. Preserve all matches across those page boundaries.
 
+On December 14 the maintainer also removed the guarantee that subscription
+snapshots are sorted by ID. Stand reconciles each subscription by its ID
+and needs the complete set of definitions in any order. Pending subscription
+cleanup selects the earliest expiration times without comparing IDs.
+
 On December 14 the maintainer approved the following high-risk extension to
 the public record API and SQL history readers. Shared runtime changes require
 the release verification profile and CI at the final branch commit.
