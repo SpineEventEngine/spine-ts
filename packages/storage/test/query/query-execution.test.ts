@@ -122,6 +122,15 @@ describe("StorageQueryEvaluator", () => {
     }
   });
 
+  it("distinguishes composite IDs containing the same delimiters in different fields", () => {
+    const selected = { number: "x", queue: 'y,"queue":string:z' };
+    const other = { number: 'x,"queue":string:y', queue: "z" };
+    const result = StorageQueryEvaluator.evaluate([entry(selected, {}), entry(other, {})], {
+      predicate: { kind: "ids", ids: [{ ...selected }] },
+    });
+    expect(result.map(({ id }) => id)).toEqual([selected]);
+  });
+
   it("matches canonical IDs in nested predicates", () => {
     const result = StorageQueryEvaluator.evaluate(
       [

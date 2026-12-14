@@ -36,11 +36,6 @@ import {
   ProjectStateSchema,
   type ProjectState,
 } from "../../../core/test-fixtures/generated/project_states_pb.js";
-import {
-  TicketIdSchema,
-  TicketSchema,
-  type TicketId,
-} from "../../../server-blackbox-tests/generated/example/support/storage_layout_pb.js";
 
 import type { EntityStorageConformance } from "../../src/entity/history-conformance.js";
 import { EntityHistoryConformance } from "../../src/entity/history-conformance.js";
@@ -143,32 +138,6 @@ describe("InMemoryEntityHistory", () => {
     await expect(
       current.write(create(EntityRecordSchema, { entityId: create(AnySchema) })),
     ).rejects.toThrow(/ID schema/);
-  });
-
-  it("selects only the requested generated Ticket ID when field text contains key delimiters", async () => {
-    const current = new MemoryEntityRecordStorage<TicketId>({
-      idKey: (id) => JSON.stringify([id.queue, id.number]),
-      unpackId: (id) => AnyPacker.tryUnpack(id, TicketIdSchema),
-      columns: [],
-    });
-    const selected = create(TicketIdSchema, { number: "x", queue: 'y,"queue":string:z' });
-    const other = create(TicketIdSchema, { number: 'x,"queue":string:y', queue: "z" });
-    for (const [id, title] of [
-      [selected, "selected"],
-      [other, "other"],
-    ] as const) {
-      const ticket = create(TicketSchema, { id, subject: title });
-      await current.write(
-        create(EntityRecordSchema, {
-          entityId: AnyPacker.pack(TicketIdSchema, id),
-          state: AnyPacker.pack(TicketSchema, ticket),
-          version: { number: 1, timestamp: { seconds: 1n } },
-        }),
-      );
-    }
-
-    const result = await current.query({ predicate: { kind: "ids", ids: [selected] } });
-    expect(result.map(({ id }) => id)).toEqual([selected]);
   });
 
   it("does not open grouped state storage when state history is disabled", async () => {
