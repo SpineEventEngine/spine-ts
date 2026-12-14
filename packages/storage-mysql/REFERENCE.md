@@ -132,6 +132,12 @@ resolved filter and continuation value through the column descriptor. It uses
 the storage ID as the implicit ascending tie order. Large offsets can be
 expensive.
 
+For an application-defined `LONGBLOB` sort column, the server can sort only
+a prefix while a continuation compares the full value. Two payloads with the
+same prefix may therefore resume out of order. Use a declared sort column
+whose complete values the database can order, such as a timestamp.
+Serialized record bytes are separate from the query columns.
+
 Normalized projection plans compile IDs, equality, all five comparisons,
 nested `all` / `either`, ordering, and limits into one parameterized SQL
 statement. The selected tenant pool is acquired before the resolved family
@@ -212,8 +218,9 @@ use a 128-byte prefix and SQL compares the complete original bytes before
 applying `LIMIT`. The prefix affects index selectivity, not accepted ID length.
 
 SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
-record ID ascending. A statement-local sort setting uses the native BLOB maximum, so MySQL and
-MariaDB compare complete IDs without changing a pooled connection.
+record ID ascending. The statement reserves 65,535 bytes for sorting each
+native `BLOB` ID. MariaDB needs two more bytes for its length, so the
+statement uses 65,537 there. The setting does not persist on the pooled connection.
 A page continuation compares those original fields.
 
 ## Agent live persistence

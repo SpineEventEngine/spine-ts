@@ -62,6 +62,10 @@ it("continues a partial native reply and uses its revisions when a handler finis
       .mockResolvedValueOnce([
         { batch: { entityResults: [results[1]], moreResults: "NO_MORE_RESULTS" } },
       ] as never);
+    await expect(
+      inbox.read(ShardIndex.single(), { limit: 2, offset: 0x1_0000_0000 }),
+    ).rejects.toThrow(/offset.*signed 32-bit/);
+    expect(query).not.toHaveBeenCalled();
     const page = await inbox.read(ShardIndex.single(), { limit: 2 });
     expect(page.map(({ id }) => id.value)).toEqual([first.id.value, second.id.value]);
     expect(query.mock.calls[1]?.[0]).toMatchObject({

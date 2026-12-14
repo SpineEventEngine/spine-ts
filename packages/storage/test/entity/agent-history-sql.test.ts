@@ -144,6 +144,26 @@ describe("SQL Agent history entries", () => {
     }).toThrow(/direction/);
   });
 
+  it("rejects a cursor with the right values in the wrong column order", () => {
+    const spec = AgentHistoryRecords.sqlSpec(() => "agent");
+    const { columns } = spec;
+    const query = spec
+      .queryBuilder()
+      .orderBy(columns.whenSeconds, Ordering.descending)
+      .orderBy(columns.recordId, Ordering.ascending);
+    expect(() =>
+      query
+        .after({
+          id: new Uint8Array(32),
+          values: [
+            { column: columns.recordId, value: "first" },
+            { column: columns.whenSeconds, value: 1n },
+          ],
+        })
+        .build(),
+    ).toThrow(/continuation must match the sort order/);
+  });
+
   it("rejects foreign columns even when their storage names match", () => {
     const first = AgentHistoryRecords.sqlSpec(() => "agent");
     const other = AgentHistoryRecords.sqlSpec(() => "other");

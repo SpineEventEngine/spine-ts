@@ -150,7 +150,7 @@ export interface RecordLayout {
  * @param context The storage context.
  * @param recordSpec The record-family contract.
  * @param client The caller-owned Datastore client.
- * @param maxClientSideScan Factory scan setting passed to custom providers.
+ * @param maxClientSideScan Always undefined. The factory imposes no scan limit.
  * @returns The customized storage handle.
  * @typeParam R Stored record message type.
  */
@@ -162,7 +162,7 @@ export interface CreateRecordStorage<R extends Message = Message> {
    * @param context Identifies the storage context.
    * @param recordSpec Defines the record family.
    * @param client Supplies the Datastore client.
-   * @param maxClientSideScan Factory scan setting passed to this provider.
+   * @param maxClientSideScan Always undefined. The factory imposes no scan limit.
    * @returns The custom record handle.
    */
   // eslint-disable-next-line @typescript-eslint/prefer-function-type -- Documented generic call signature.

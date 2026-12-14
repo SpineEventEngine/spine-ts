@@ -494,6 +494,14 @@ describe("DatastoreRecordStorage", () => {
     await expect(records.queryPlan({})).resolves.toHaveLength(150_000);
   });
 
+  it("rejects an offset that would wrap to the first Datastore page", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.write(message("first"));
+    await expect(records.query({ offset: 0x1_0000_0000 })).rejects.toThrow(/offset.*signed 32-bit/);
+    expect(client.queries).toEqual([]);
+  });
+
   it("represents a uint32 Entity limit in Datastore's signed limit field", async () => {
     const client = new FlatDatastore();
     const records = storage(client);

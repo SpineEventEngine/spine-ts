@@ -182,7 +182,11 @@ local filtering or sorting.
 
 This is deliberately the overlap, not MySQL parity: nested or disjunctive
 predicates and provider-illegal inequality/order shapes reject before provider
-access. Normalized plans have no offset; `RecordQuery.offset` is separate.
+access. Normalized plans have no offset. A record query can skip rows with
+`offset(n)`. The native `google.datastore.v1.Query.offset` is a signed 32-bit
+integer. The adapter rejects values above 2,147,483,647 before sending the
+query because they cannot be represented in that field. This restriction
+does not limit how many matches a query can return.
 
 The provider Entity commit writes state history, diagnostic Events, delivery
 Events, and current state as independent records in that order. A later failure

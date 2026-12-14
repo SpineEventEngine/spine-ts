@@ -53,8 +53,8 @@ import {
   type NamespaceConverter,
 } from "./namespace.js";
 const payloadProperty = "bytes";
-// google.datastore.v1.Query.limit is a google.protobuf.Int32Value.
-const maximumNativeQueryLimit = 0x7fff_ffff;
+// google.datastore.v1.Query uses signed int32 for offset and Int32Value for limit.
+const maximumNativeQueryInteger = 0x7fff_ffff;
 const maxMutationsPerBatch = 500;
 const maxCasAttempts = 3;
 const casRetryDelayMs = 100;
@@ -501,7 +501,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @param context Storage tenancy and naming context.
    * @param recordSpec Schema, identifier, and column materialization contract.
    * @param client Injected Datastore client owned by the factory.
-   * @param maxClientSideScan Factory scan setting, unused by native query execution.
+   * @param maxClientSideScan Unused by native queries. The factory supplies undefined.
    * @param group The optional generated storage group.
    * @param kind The optional physical Datastore kind override.
    * @param namespaceConverter Converts complete tenants to native namespaces.
@@ -746,7 +746,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     );
     if (request.limit === undefined) throw new TypeError("An inbox page needs a page size.");
     query.limit(request.limit);
-    if (request.offset !== undefined) query.offset(request.offset);
+    if (request.offset !== undefined) this.applyOffset(query, request.offset);
     const messages = await this.provider(() => inbox.page(query));
     return messages.map((item) => this.#codec.inboxEntry(item));
   }
@@ -852,6 +852,18 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
+   * Rejects offsets that would wrap when encoded as google.datastore.v1.Query.offset.
+   *
+   * @param query Native query for the first page.
+   * @param offset Non-negative number of results to skip.
+   */
+  private applyOffset(query: ReturnType<Datastore["createQuery"]>, offset: number): void {
+    if (offset > maximumNativeQueryInteger)
+      throw new RangeError("Datastore Query.offset must fit a signed 32-bit integer.");
+    query.offset(offset);
+  }
+
+  /**
    * Reads consecutive Datastore pages and applies the remaining limit to each request.
    *
    * @param limit Maximum result count supplied by the caller.
@@ -870,9 +882,9 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     for (;;) {
       const query = this.#codec.createQuery(this.client);
       onConfigure(query);
-      if (offset !== undefined && cursor === undefined) query.offset(offset);
+      if (offset !== undefined && cursor === undefined) this.applyOffset(query, offset);
       if (limit !== undefined)
-        query.limit(Math.min(limit - entries.length, maximumNativeQueryLimit));
+        query.limit(Math.min(limit - entries.length, maximumNativeQueryInteger));
       if (cursor !== undefined) query.start(cursor);
       const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
       for (const entity of DatastoreResults.entities(response)) {

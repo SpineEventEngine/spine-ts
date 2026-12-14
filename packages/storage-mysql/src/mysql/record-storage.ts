@@ -60,6 +60,10 @@ import type {
  */
 export type OnPublicOperation = <T>(work: () => Promise<T>) => Promise<T>;
 
+// A native BLOB uses a two-byte length and holds up to 65,535 payload bytes.
+const blobBytes = 65_535;
+const mariaDbSortBytes = blobBytes + 2;
+
 /**
  * Describes the private connection lifecycle for a record-family handle.
  */
@@ -196,7 +200,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       if (
         column.mysqlType.toUpperCase() === "BLOB" &&
         value instanceof Uint8Array &&
-        value.length > 65_535
+        value.length > blobBytes
       )
         throw new MysqlStorageOperationError("MySQL BLOB selector exceeds native capacity.");
     }
@@ -794,8 +798,8 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         throw error;
       }));
     return mariaDb
-      ? `SET STATEMENT max_sort_length=65535 FOR ${sql}`
-      : sql.replace("SELECT ", "SELECT /*+ SET_VAR(max_sort_length=65535) */ ");
+      ? `SET STATEMENT max_sort_length=${String(mariaDbSortBytes)} FOR ${sql}`
+      : sql.replace("SELECT ", `SELECT /*+ SET_VAR(max_sort_length=${String(blobBytes)}) */ `);
   }
 
   /**

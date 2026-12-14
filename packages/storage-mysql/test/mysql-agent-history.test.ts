@@ -321,6 +321,41 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     }
   }, 120_000);
 
+  it("continues after the last byte of a full-width history record ID", async () => {
+    const table = "history_" + randomUUID().replaceAll("-", "");
+    const factory = await MysqlStorageFactory.newBuilder()
+      .setOptions({ url: required(url) })
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .build();
+    const pool = createPool(required(url));
+    const history = AgentHistoryStorageFactories.create(factory, {
+      ...scope,
+      idText: (id: string) => id,
+    });
+    const request = { entityId: "T", view: { kind: "full" as const }, count: 1 };
+    const prefix = "x".repeat(65_534);
+    const entries = ["a", "b", "c", "d"].map((suffix) =>
+      conversation(prefix + suffix, "dialog", occurredAt(6n)),
+    );
+    try {
+      await history.appendAll("T", entries);
+      let page = await history.read(request);
+      for (const suffix of ["a", "b", "c", "d"]) {
+        const first = page.entries[0];
+        if (!first) throw new Error("Missing history entry after " + suffix);
+        const after = AgentHistoryKeys.fromEntry(first);
+        expect(after.recordId.slice(-1)).toBe(suffix);
+        expect(page.hasMore).toBe(suffix !== "d");
+        if (page.hasMore) page = await history.read({ ...request, after });
+      }
+    } finally {
+      history.close();
+      await factory.close();
+      await pool.query("DROP TABLE IF EXISTS " + table);
+      await pool.end();
+    }
+  });
+
   it("preserves distinct long record IDs beyond the former index width", async () => {
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })

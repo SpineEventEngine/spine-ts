@@ -495,10 +495,10 @@ relative order.
 
 Direct storage callers can also set a result limit on a normalized plan. With
 no limit, that plan requests every match. The native Datastore query path uses
-provider cursors internally. Its native query path ignores the
-`maxClientSideScan` setting passed to a custom handle factory.
-Normalized plans do not support offset (`RecordQuery.offset` remains a separate
-API). Datastore supports only its provider-legal overlap; see the storage
+provider cursors internally. The factory passes `undefined` for the custom
+handle's scan-limit argument. There is no configurable client-side scan limit.
+Normalized plans have no offset. A separate record query can use `offset(n)`
+up to the maximum signed 32-bit value in Datastore's native offset field. Datastore supports only its provider-legal overlap; see the storage
 provider references before selecting indexes or query shapes.
 
 Queries can push supported filters, sort order, IDs, and caller-selected limits

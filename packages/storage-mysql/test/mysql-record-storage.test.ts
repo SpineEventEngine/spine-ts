@@ -1578,7 +1578,7 @@ describe("MysqlRecordStorage", () => {
 
   it.each([
     ["8.4.0", "SELECT /*+ SET_VAR(max_sort_length=65535) */ ID, bytes"],
-    ["11.4-MariaDB", "SET STATEMENT max_sort_length=65535 FOR SELECT ID, bytes"],
+    ["11.4-MariaDB", "SET STATEMENT max_sort_length=65537 FOR SELECT ID, bytes"],
   ])("sorts a complete BLOB record key on %s", async (version, prefix) => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const base = readyConnection(calls, { columns: ["ID", "bytes", "record_id"] });

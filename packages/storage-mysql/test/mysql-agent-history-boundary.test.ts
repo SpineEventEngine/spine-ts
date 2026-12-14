@@ -212,7 +212,7 @@ describe("MySQL Agent history native boundary", () => {
       count: 2,
     });
     const statement = calls.find(({ sql }) => sql.includes("FROM `history`"));
-    expect(statement?.sql).toContain("SET STATEMENT max_sort_length=65535 FOR SELECT");
+    expect(statement?.sql).toContain("SET STATEMENT max_sort_length=65537 FOR SELECT");
     expect(statement?.sql).toContain("`conversation_id` <=> ?");
     expect(statement?.sql).toContain("LIMIT ?");
     history.close();
