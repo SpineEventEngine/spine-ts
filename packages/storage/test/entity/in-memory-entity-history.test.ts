@@ -430,26 +430,48 @@ describe("InMemoryEntityHistory", () => {
       await storage.events.append(event(id, "task", 2, 2));
     }
     await storage.events.append(event("old", "task", 1, 1));
-    expect((await storage.events.backward("task", 5)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
-      "old",
-    ]);
-    expect((await storage.events.backward("task", 5, 2n)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
-      "old",
-    ]);
+    const expected = ["a", "é", "\uE000", "\u{10000}", "old"];
+    expect((await storage.events.backward("task", 5)).map((entry) => entry.id?.value)).toEqual(
+      expected,
+    );
+    expect((await storage.events.backward("task", 5, 2n)).map((entry) => entry.id?.value)).toEqual(
+      expected,
+    );
 
     const layout = eventHistorySpec(ProjectStateSchema);
     const raw = factory.createRecordStorage(entity.context, layout.spec, layout.group);
     expect((await raw.query()).map((entry) => entry.id?.value).sort()).toEqual(
       ["a", "old", "é", "\uE000", "\u{10000}"].sort(),
     );
+  });
+
+  it("orders a single backward Event by version and creation time", async () => {
+    const factory = new InMemoryStorageFactory();
+    const entity = input(false);
+    const layout = eventHistorySpec(ProjectStateSchema);
+    const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
+    const storage = new MemoryEntityEventHistory({ id: entity.id, records });
+    const queries = vi.spyOn(records, "queryEntries");
+    await storage.append(event("older", "task", 2, 1));
+    await storage.append(event("newer", "task", 2, 2));
+
+    expect((await storage.backward("task", 1)).map((entry) => entry.id?.value)).toEqual(["newer"]);
+    expect(queries.mock.calls[0]?.[0]?.sort?.map((order) => order.column.name)).toEqual([
+      "version",
+      "created",
+    ]);
+    expect(queries.mock.calls[0]?.[0]?.limit).toBe(1);
+  });
+
+  it("continues a one-Event page until the requested producer version", async () => {
+    const history = createEventHistory({ pageSize: 2 });
+    await history.append(event("first", "task", 1, 1));
+    await history.append(event("second", "task", 2, 2));
+    await history.append(event("third", "task", 3, 3));
+
+    expect((await history.backward("task", 1, 1n)).map((entry) => entry.id?.value)).toEqual([
+      "first",
+    ]);
   });
 
   it("validates event IDs and producer IDs, clones reads, and detects divergent retries", async () => {
@@ -536,31 +558,24 @@ describe("InMemoryEntityHistory", () => {
     ]);
   });
 
-  it("continues equal event ordering ties with non-BMP IDs across pages", async () => {
+  it("continues equal Event ordering ties across pages", async () => {
     const history = createEventHistory({ batchSize: 2, pageSize: 2 });
-    for (const id of ["a", "é", "\uE000", "\u{10000}", "\u{10001}"]) {
-      await history.append(event(id, "task", 7, 7));
-    }
-    expect((await history.backward("task", 5)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10001}",
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
-    ]);
+    const ids = ["one", "two", "three", "four", "five"];
+    for (const id of ids) await history.append(event(id, "task", 7, 7));
+    const page = await history.backward("task", ids.length);
+    expect(page).toHaveLength(ids.length);
+    expect(new Set(page.map((entry) => entry.id?.value))).toEqual(new Set(ids));
     await history.truncate(create(TimestampSchema, { seconds: 8n }));
     expect(await history.backward("task", 5)).toEqual([]);
   });
 
-  it("selects the canonical UTF-8 event ID from the first tied page", async () => {
+  it("selects one Event from the first tied page", async () => {
     const history = createEventHistory({ batchSize: 2, pageSize: 2 });
-    for (const id of ["\uE000", "\u{10000}", "\u{10001}"]) {
-      await history.append(event(id, "task", 7, 7));
-    }
-
-    expect((await history.backward("task", 1)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10001}",
-    ]);
+    const ids = ["first", "second", "third"];
+    for (const id of ids) await history.append(event(id, "task", 7, 7));
+    const page = await history.backward("task", 1);
+    expect(page).toHaveLength(1);
+    expect(ids).toContain(page[0]?.id?.value);
   });
 
   it("resumes event truncation after a chunk failure and preserves an event appended after selection", async () => {

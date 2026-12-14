@@ -27,13 +27,58 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { MysqlRecordStorage } from "../src/mysql/record-storage.js";
+import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 import {
   AgentHistoryIndexes,
   MysqlAgentHistory,
   MysqlAgentHistorySql,
 } from "../src/mysql/agent-history.js";
 
+const historySpec = AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(scope), scope.idText);
+
 describe("MySQL Agent history native boundary", () => {
+  function sqlHistory(
+    version: string,
+    select: (sql: string, values: readonly unknown[]) => readonly object[] = () => [],
+  ) {
+    const calls: { sql: string; values: readonly unknown[] }[] = [];
+    const spec = historySpec;
+    const table = resolvedMysqlTableSpec({
+      tableName: "history",
+      sourceType: spec.sourceType,
+      recordType: spec.recordType,
+      idType: spec.idType,
+      declaredColumns: spec.columns,
+    });
+    const connection = {
+      query: (sql: string, values: readonly unknown[] = []) => {
+        calls.push({ sql, values });
+        return Promise.resolve([
+          sql === "SELECT VERSION() AS version" ? [{ version }] : select(sql, values),
+          [],
+        ] as never);
+      },
+    };
+    const records = new MysqlRecordStorage(
+      scope.context,
+      spec,
+      { tableName: "history" },
+      { acquire: () => Promise.resolve(connection as never), release: () => undefined },
+      () => undefined,
+      undefined,
+      {
+        ...table,
+        columns: table.columns.map((column) =>
+          column.name === "record_id" ? { ...column, mysqlType: "BLOB" } : column,
+        ),
+      },
+      undefined,
+      false,
+      false,
+    );
+    return { calls, records, spec };
+  }
+
   it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
     let columns: { index_name: string; column_name: string; sub_part: number | null }[] = [
       { index_name: "unique_time", column_name: "when_seconds", sub_part: null },
@@ -135,6 +180,7 @@ describe("MySQL Agent history native boundary", () => {
     const records = { tableName: "history", close: vi.fn() };
     const history = new MysqlAgentHistory(
       scope,
+      historySpec,
       records as never,
       (work) => work(),
       undefined,
@@ -148,22 +194,11 @@ describe("MySQL Agent history native boundary", () => {
   });
 
   it("uses a MariaDB statement-local sort setting with a conversation selector", async () => {
-    const query = vi.fn(() => Promise.resolve([[{ version: "11.4-MariaDB" }], []]));
-    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
-      void sql;
-      void values;
-      return Promise.resolve([]);
-    });
-    const records = {
-      tableName: "history",
-      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
-        work({ query }),
-      historyPage,
-      close: vi.fn(),
-    };
+    const { calls, records } = sqlHistory("11.4-MariaDB");
     const history = new MysqlAgentHistory(
       scope,
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       () => Promise.resolve(),
@@ -176,37 +211,28 @@ describe("MySQL Agent history native boundary", () => {
       },
       count: 2,
     });
-    expect(historyPage.mock.calls[0]?.[0]).toContain(
-      "SET STATEMENT max_sort_length=65535 FOR SELECT",
-    );
-    expect(historyPage.mock.calls[0]?.[0]).toContain("conversation_id=?");
+    const statement = calls.find(({ sql }) => sql.includes("FROM `history`"));
+    expect(statement?.sql).toContain("SET STATEMENT max_sort_length=65535 FOR SELECT");
+    expect(statement?.sql).toContain("`conversation_id` <=> ?");
+    expect(statement?.sql).toContain("LIMIT ?");
     history.close();
   });
 
   it("filters a MySQL system view before LIMIT when the server omits its version row", async () => {
-    const query = vi.fn(() => Promise.resolve([[], []]));
-    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
-      void sql;
-      void values;
-      return Promise.resolve([]);
-    });
-    const records = {
-      tableName: "history",
-      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
-        work({ query }),
-      historyPage,
-      close: vi.fn(),
-    };
+    const { calls, records } = sqlHistory("8.4.0");
     const history = new MysqlAgentHistory(
       scope,
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       () => Promise.resolve(),
     );
     await history.read({ entityId: "ticket-a", view: { kind: "system" }, count: 1 });
-    expect(historyPage.mock.calls[0]?.[0]).toContain("entry_kind=?");
-    expect(historyPage.mock.calls[0]?.[0]).toContain("LIMIT ?");
+    const statement = calls.find(({ sql }) => sql.includes("FROM `history`"));
+    expect(statement?.sql).toContain("`entry_kind` <=> ?");
+    expect(statement?.sql).toContain("LIMIT ?");
+    expect(statement?.sql).toContain("SET_VAR(max_sort_length=65535)");
     history.close();
   });
 
@@ -218,6 +244,7 @@ describe("MySQL Agent history native boundary", () => {
     const records = { read, close: vi.fn() };
     const history = new MysqlAgentHistory(
       scope,
+      historySpec,
       records as never,
       (work) => work(),
       undefined,
@@ -238,26 +265,14 @@ describe("MySQL Agent history native boundary", () => {
 
   it("retries failed readiness and server-family probes", async () => {
     let prepareFails = true;
-    let versionFails = true;
     const prepare = vi.fn(() =>
       prepareFails ? Promise.reject(new Error("prepare failed")) : Promise.resolve(),
     );
-    const query = vi.fn(() =>
-      versionFails
-        ? Promise.reject(new Error("version failed"))
-        : Promise.resolve([[{ version: "8.4.0" }], []]),
-    );
-    const historyPage = vi.fn(() => Promise.resolve([]));
-    const records = {
-      tableName: "history",
-      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
-        work({ query }),
-      historyPage,
-      close: vi.fn(),
-    };
+    const { calls, records } = sqlHistory("8.4.0");
     const history = new MysqlAgentHistory(
       scope,
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       prepare,
@@ -265,28 +280,18 @@ describe("MySQL Agent history native boundary", () => {
     const read = () => history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
     await expect(read()).rejects.toThrow("prepare failed");
     prepareFails = false;
-    await expect(read()).rejects.toThrow("version failed");
-    versionFails = false;
     await read();
     expect(prepare).toHaveBeenCalledTimes(2);
-    expect(query).toHaveBeenCalledTimes(2);
-    expect(historyPage).toHaveBeenCalledOnce();
+    expect(calls.some(({ sql }) => sql === "SELECT VERSION() AS version")).toBe(true);
     history.close();
   });
 
   it("rejects mismatched registration and invalid view boundaries before SQL reads", async () => {
-    const query = vi.fn(() => Promise.resolve([[{ version: "8.4.0" }], []]));
-    const historyPage = vi.fn(() => Promise.resolve([]));
-    const records = {
-      tableName: "history",
-      historyUsing: (work: (connection: { query: typeof query }) => Promise<unknown>) =>
-        work({ query }),
-      historyPage,
-      close: vi.fn(),
-    };
+    const { calls, records } = sqlHistory("8.4.0");
     const history = new MysqlAgentHistory(
       scope,
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       () => Promise.resolve(),
@@ -306,7 +311,8 @@ describe("MySQL Agent history native boundary", () => {
     ).rejects.toThrow(/boundary category/);
     const wrong = new MysqlAgentHistory(
       { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       () => Promise.resolve(),
@@ -314,7 +320,7 @@ describe("MySQL Agent history native boundary", () => {
     await expect(
       wrong.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 }),
     ).rejects.toThrow(/state type differs/);
-    expect(historyPage).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
     history.close();
     wrong.close();
   });
@@ -489,21 +495,18 @@ describe("MySQL Agent history native boundary", () => {
     const agent = scope.agent("ticket-a");
     const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
     const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
-    const query = vi.fn(() => Promise.resolve([[{ version: "8.4.0" }], []]));
-    const historyPage = vi.fn((sql: string, values: readonly unknown[]) => {
-      void values;
-      return Promise.resolve(sql.includes("when_seconds <") ? [second] : [first, second]);
+    const spec = historySpec;
+    const row = (entry: typeof first) => ({
+      ID: Buffer.from(spec.materialize(entry).id),
+      bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
     });
-    const records = {
-      tableName: "history",
-      historyUsing: async (work: (connection: { query: typeof query }) => Promise<unknown>) =>
-        work({ query }),
-      historyPage,
-      close: vi.fn(),
-    };
+    const { calls, records } = sqlHistory("8.4.0", (sql) =>
+      sql.includes("`when_seconds` < ?") ? [row(second)] : [row(first), row(second)],
+    );
     const history = new MysqlAgentHistory(
       scope,
-      records as never,
+      historySpec,
+      records,
       (work) => work(),
       undefined,
       () => Promise.resolve(),
@@ -523,16 +526,16 @@ describe("MySQL Agent history native boundary", () => {
       expect(next.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
         "second",
       ]);
-      const statement = historyPage.mock.calls.at(-1);
-      expect(statement?.[0]).toContain("agent_id=?");
-      expect(statement?.[0]).toContain("record_id > ?");
-      expect(statement?.[0]).toContain(
-        "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT",
+      const statement = calls.filter(({ sql }) => sql.includes("FROM `history`")).at(-1);
+      expect(statement?.sql).toContain("`agent_id` <=> ?");
+      expect(statement?.sql).toContain("`record_id` > ?");
+      expect(statement?.sql).toContain(
+        "ORDER BY `when_seconds` DESC, `when_nanos` DESC, `entry_kind` ASC, `record_id` ASC, ID ASC LIMIT",
       );
-      expect(statement?.[1]?.[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
-      expect(query).toHaveBeenCalledExactlyOnceWith("SELECT VERSION() AS version");
+      expect(statement?.values[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
+      expect(calls.filter(({ sql }) => sql === "SELECT VERSION() AS version")).toHaveLength(1);
       expect(
-        historyPage.mock.calls.filter(([sql]) => sql.includes("SET_VAR(max_sort_length=65535)")),
+        calls.filter(({ sql }) => sql.includes("SET_VAR(max_sort_length=65535)")),
       ).toHaveLength(2);
     } finally {
       history.close();

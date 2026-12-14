@@ -13,7 +13,7 @@
  */
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
 import {
   InboxLabel,
@@ -288,19 +288,27 @@ describe("MysqlRecordStorage", () => {
       ),
     ).rejects.toThrow(/index is incompatible/i);
   });
-  it("binds each legacy scalar-list member and makes an empty list match no rows", async () => {
+  it("binds each scalar-list member and makes an empty list match no rows", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = schemaStorage(
       readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
     );
 
-    await storage.queryEntries({ filters: [{ column: "value", value: ["one", "two", "one"] }] });
+    await storage.queryEntries(
+      storage.recordSpec
+        .queryBuilder()
+        .where(storage.recordSpec.column("value"))
+        .isIn(["one", "two", "one"])
+        .build(),
+    );
     const listed = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(listed?.sql).toContain("(`value` <=> ? OR `value` <=> ? OR `value` <=> ?)");
     expect(listed?.values?.slice(0, 3)).toEqual(["one", "two", "one"]);
 
     calls.length = 0;
-    await storage.queryEntries({ filters: [{ column: "value", value: [] }] });
+    await storage.queryEntries(
+      storage.recordSpec.queryBuilder().where(storage.recordSpec.column("value")).isIn([]).build(),
+    );
     const empty = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(empty?.sql).toContain("WHERE 1=0");
     expect(empty?.values).not.toContain([]);
@@ -933,7 +941,9 @@ describe("MysqlRecordStorage", () => {
       () => undefined,
     );
 
-    await storage.queryEntries({ filters: [{ column: "value", value: "one" }], limit: 1 });
+    await storage.queryEntries(
+      spec.queryBuilder().where(spec.column("value")).isEqualTo("one").limit(1).build(),
+    );
 
     expect(calls[0]).toMatch(/`value` LONGTEXT NULL/);
     expect(calls.at(-1)).toMatch(/WHERE `value` <=> \?/);
@@ -1389,20 +1399,16 @@ describe("MysqlRecordStorage", () => {
     expect(calls.some(({ sql }) => sql === "BEGIN" || sql === "ROLLBACK")).toBe(false);
   });
 
-  it("pushes ID filtering, descending ID order, and offset-only windows into SQL", async () => {
+  it("pushes ID filtering and offset-only windows into SQL", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const connection = readyConnection(calls);
     const storage = stringStorage(connection);
 
-    await storage.queryEntries({
-      filters: [{ column: "id", value: "two" }],
-      sort: [{ field: "id", direction: "desc" }],
-      offset: 3,
-    });
+    await storage.queryEntries({ ids: ["two"], offset: 3 });
 
     const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("`ID` <=> ?");
-    expect(query?.sql).toContain("`ID` DESC, ID ASC");
+    expect(query?.sql).toContain("ID IN (?)");
+    expect(query?.sql).toContain("ORDER BY ID ASC");
     expect(query?.sql).toContain("LIMIT 18446744073709551615 OFFSET ?");
     expect(query?.values?.at(-1)).toBe(3);
   });
@@ -1413,9 +1419,7 @@ describe("MysqlRecordStorage", () => {
     let acquired = 0;
     const storage = stringStorage(connection, () => acquired++);
 
-    await expect(
-      storage.queryEntries({ filters: [{ column: "missing", value: "x" }] }),
-    ).rejects.toThrow(/not declared/i);
+    expect(() => storage.recordSpec.column("missing")).toThrow(/Unknown record column/i);
     await expect(
       storage.write(create(StringValueSchema, { value: "x".repeat(513) })),
     ).rejects.toThrow(/identifier is too large/i);
@@ -1464,10 +1468,7 @@ describe("MysqlRecordStorage", () => {
       () => undefined,
     );
 
-    await storage.query({
-      sort: [{ field: "id" }],
-      after: { values: [{ field: "id", value: "a" }], id: "a" },
-    });
+    await storage.query(spec.queryBuilder().after({ values: [], id: "a" }).build());
 
     expect(calls.at(-1)).toContain("ID > ?");
   });
@@ -1542,40 +1543,91 @@ describe("MysqlRecordStorage", () => {
       () => undefined,
     );
 
-    await storage.query({
-      sort: [
-        { field: "received", direction: "asc" },
-        { field: "id", direction: "desc" },
-      ],
-      after: {
-        values: [
-          { field: "received", value: event.context?.timestamp },
-          { field: "id", value: event.id?.value },
-        ],
-        id: "middle",
-      },
-      limit: 2,
-    });
+    const receivedColumn = spec.column("received");
+    await storage.query(
+      spec
+        .queryBuilder()
+        .orderBy(receivedColumn)
+        .after({
+          values: [{ column: receivedColumn, value: event.context?.timestamp }],
+          id: "middle",
+        })
+        .limit(2)
+        .build(),
+    );
 
     const query = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain(
-      "WHERE (`received` > ? OR `received` <=> ? AND `ID` < ? OR " +
-        "`received` <=> ? AND `ID` <=> ? AND ID > ?)",
-    );
-    expect(query?.sql).toContain("ORDER BY `received` ASC, `ID` DESC, ID ASC LIMIT ?");
+    expect(query?.sql).toContain("WHERE (`received` > ? OR `received` <=> ? AND ID > ?)");
+    expect(query?.sql).toContain("ORDER BY `received` ASC, ID ASC LIMIT ?");
     const nanos = 1_789_000_000_123_500_000n;
-    expect(query?.values).toEqual([nanos, nanos, "middle", nanos, "middle", "middle", 2]);
+    expect(query?.values).toEqual([nanos, nanos, "middle", 2]);
   });
 
   it("continues an unsorted record page by ID alone", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = stringStorage(readyConnection(calls));
 
-    await storage.query({ after: { values: [], id: "middle" }, limit: 2 });
+    await storage.query(
+      storage.recordSpec.queryBuilder().after({ values: [], id: "middle" }).limit(2).build(),
+    );
 
     const query = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
     expect(query?.sql).toContain("WHERE (ID > ?) ORDER BY ID ASC LIMIT ?");
     expect(query?.values).toEqual(["middle", 2]);
+  });
+
+  it.each([
+    ["8.4.0", "SELECT /*+ SET_VAR(max_sort_length=65535) */ ID, bytes"],
+    ["11.4-MariaDB", "SET STATEMENT max_sort_length=65535 FOR SELECT ID, bytes"],
+  ])("sorts a complete BLOB record key on %s", async (version, prefix) => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const base = readyConnection(calls, { columns: ["ID", "bytes", "record_id"] });
+    const connection = {
+      ...base,
+      query: (sql: string, values?: readonly unknown[]) =>
+        sql === "SELECT VERSION() AS version"
+          ? Promise.resolve([[{ version }], []] as never)
+          : base.query(sql, values),
+    };
+    const recordId = new RecordColumn<StringValue, Uint8Array>(
+      "record_id",
+      ColumnTypes.scalar(ScalarType.BYTES),
+      (value) => new TextEncoder().encode(value.value),
+    );
+    const spec = new RecordSpec<string, StringValue, { recordId: typeof recordId }>({
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: (value) => value.value,
+      namedColumns: { recordId },
+    });
+    const table = new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined);
+    const storage = new MysqlRecordStorage(
+      { name: "records", multitenant: false },
+      spec,
+      table,
+      lifecycle(connection),
+      () => undefined,
+      undefined,
+      {
+        ...resolvedMysqlTableSpec({
+          tableName: table.tableName,
+          sourceType: spec.sourceType,
+          recordType: spec.recordType,
+          idType: spec.idType,
+          declaredColumns: spec.columns,
+        }),
+        columns: [
+          { name: "ID", mysqlType: "VARBINARY(512)", nullable: false },
+          { name: "bytes", mysqlType: "LONGBLOB", nullable: false },
+          { name: "record_id", mysqlType: "BLOB", nullable: true },
+        ],
+      },
+    );
+
+    await storage.query(spec.queryBuilder().orderBy(spec.columns.recordId).build());
+
+    expect(calls.at(-1)?.sql).toContain(prefix);
+    expect(calls.at(-1)?.sql).toContain("ORDER BY `record_id` ASC, ID ASC");
   });
 
   it("continues nullable Task assignee order after NULL and before the NULL tail", async () => {
@@ -1609,14 +1661,18 @@ describe("MysqlRecordStorage", () => {
     const unassigned = task("a");
     const assigned = task("c", "user-2");
 
-    await storage.query({
-      sort: [{ field: "assignee", direction: "asc" }],
-      after: {
-        values: [{ field: "assignee", value: unassigned.assignee?.value ?? null }],
-        id: "a",
-      },
-      limit: 2,
-    });
+    const assignee = spec.column("assignee");
+    await storage.query(
+      spec
+        .queryBuilder()
+        .orderBy(assignee)
+        .after({
+          values: [{ column: assignee, value: unassigned.assignee?.value ?? null }],
+          id: "a",
+        })
+        .limit(2)
+        .build(),
+    );
     const ascending = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
     expect(ascending?.sql).toContain(
       "WHERE (`assignee` IS NOT NULL OR `assignee` <=> ? AND ID > ?)",
@@ -1624,21 +1680,27 @@ describe("MysqlRecordStorage", () => {
     expect(ascending?.values).toEqual([null, "a", 2]);
 
     calls.length = 0;
-    await storage.query({
-      sort: [{ field: "assignee", direction: "desc" }],
-      after: { values: [{ field: "assignee", value: assigned.assignee?.value }], id: "c" },
-      limit: 2,
-    });
+    await storage.query(
+      spec
+        .queryBuilder()
+        .orderBy(assignee, Ordering.descending)
+        .after({ values: [{ column: assignee, value: assigned.assignee?.value }], id: "c" })
+        .limit(2)
+        .build(),
+    );
     const descending = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
     expect(descending?.sql).toContain(
       "WHERE ((`assignee` < ? OR `assignee` IS NULL) OR `assignee` <=> ? AND ID > ?)",
     );
     expect(descending?.values).toEqual(["user-2", "user-2", "c", 2]);
-    await storage.query({
-      sort: [{ field: "assignee", direction: "desc" }],
-      after: { values: [{ field: "assignee", value: null }], id: "a" },
-      limit: 2,
-    });
+    await storage.query(
+      spec
+        .queryBuilder()
+        .orderBy(assignee, Ordering.descending)
+        .after({ values: [{ column: assignee, value: null }], id: "a" })
+        .limit(2)
+        .build(),
+    );
     const tail = calls.at(-1);
     expect(tail?.sql).toContain("WHERE (1=0 OR `assignee` <=> ? AND ID > ?)");
     expect(tail?.values).toEqual([null, "a", 2]);

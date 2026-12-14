@@ -358,12 +358,14 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
     let raced = false;
     for (;;) {
       signal?.throwIfAborted();
-      const entries = await this.#storage.queryEntries({
-        filters: [{ column: "expires_order", value: key }],
-        sort: [{ field: "id" }],
-        limit: defaultQueryCandidateLimit,
-        ...(after === undefined ? {} : { after }),
-      });
+      const layout = this.#storage.recordSpec;
+      const builder = layout
+        .queryBuilder()
+        .where(expiresOrder)
+        .isEqualTo(key)
+        .limit(defaultQueryCandidateLimit);
+      if (after) builder.after(after);
+      const entries = await this.#storage.queryEntries(builder.build());
       signal?.throwIfAborted();
       this.#checkOpen();
       if (entries.length === 0) return [removed, raced];
@@ -374,7 +376,7 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = { id: last.id, values: [] };
     }
   }
 
@@ -518,11 +520,17 @@ const RevocationKeys = Object.freeze({
   },
 });
 
+const expiresOrder = new RecordColumn<TokenRevocation, Uint8Array>(
+  "expires_order",
+  ColumnTypes.fixedBytes(44),
+  RevocationKeys.order,
+);
+
 const context: StorageContext = { name: "__AUTH_TOKEN_REVOCATIONS__", multitenant: false };
 const spec = new RecordSpec<string, TokenRevocation>({
   recordType: TokenRevocationSchema,
   idKind: "string",
   extractId: (record) => record.id,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), RevocationKeys.order)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });

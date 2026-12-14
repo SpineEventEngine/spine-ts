@@ -47,7 +47,7 @@ import {
   type StorageContext,
 } from "../../src/index.js";
 import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
-import { eventStoreAccess, EventStoreGroups } from "../../src/provider.js";
+import { eventStoreAccess, EventStoreGroups, eventStoreRecordSpec } from "../../src/provider.js";
 
 describe("EventStore", () => {
   it("uses the selected Bounded Context name while retaining the Event Store role", () => {
@@ -337,9 +337,19 @@ describe("EventStore", () => {
 
     await store.appendAll([later, earlier]);
 
-    const read = await store.read({
-      sort: [{ field: "created", direction: "asc" }],
-    });
+    const { columns } = eventStoreRecordSpec;
+    const read = await store.read(
+      eventStoreRecordSpec.queryBuilder().orderBy(columns.created).build(),
+    );
+    const fullType = earlier.message?.typeUrl;
+    if (!fullType) throw new Error("Missing Event type URL.");
+    const byType = eventStoreRecordSpec.queryBuilder().where(columns.type).isEqualTo(fullType);
+    await expect(store.read(byType.build())).resolves.toEqual([earlier]);
+    const shortType = eventStoreRecordSpec
+      .queryBuilder()
+      .where(columns.type)
+      .isEqualTo(TaskCreatedSchema.typeName);
+    await expect(store.read(shortType.build())).resolves.toEqual([]);
 
     expect(read.map((event) => event.id?.value)).toEqual(["event-1", "event-2"]);
     expect(read[0]).not.toBe(earlier);

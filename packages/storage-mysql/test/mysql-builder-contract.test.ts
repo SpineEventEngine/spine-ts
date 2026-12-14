@@ -1683,11 +1683,15 @@ describe("MysqlStorageFactory builder contract", () => {
     const id = create(UserIdSchema, { value: "42" });
 
     await records.write(id);
-    await records.query({ filters: [{ column: "owner", value: id }] });
-    await records.query({
-      sort: [{ field: "owner" }],
-      after: { values: [{ field: "owner", value: id }], id },
-    });
+    const owner = spec.column("owner");
+    await records.query(spec.queryBuilder().where(owner).isEqualTo(id).build());
+    await records.query(
+      spec
+        .queryBuilder()
+        .orderBy(owner)
+        .after({ values: [{ column: owner, value: id }], id })
+        .build(),
+    );
 
     const selects = calls.filter((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(selects[0]?.values).toContain("user:42");

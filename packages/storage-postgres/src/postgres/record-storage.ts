@@ -33,6 +33,7 @@ import {
   type StorageContext,
   type StorageQueryCapabilities,
 } from "@spine-event-engine/storage";
+import type { ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
 import type { PoolClient } from "pg";
 import { createHash } from "node:crypto";
 
@@ -43,6 +44,7 @@ import {
   PostgresClientDisposal,
 } from "./errors.js";
 import { PostgresIdColumn } from "./id-column.js";
+import { PostgresDataTypes } from "./data-type.js";
 import type { PostgresParameter } from "./parameter.js";
 import type { PostgresTableSpec } from "./storage-factory.js";
 
@@ -755,10 +757,13 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   /**
    * Returns query records from one parameterized PostgreSQL statement.
    *
-   * @param query Defines IDs, filters, order, continuation, and bounds.
+   * @param selection Defines IDs, filters, order, continuation, and bounds.
    * @returns The decoded records admitted by the query.
    */
-  protected async queryRecordEntries(query: RecordQuery<I>): Promise<readonly RecordEntry<I, R>[]> {
+  protected async queryRecordEntries(
+    selection: RecordQuery<I>,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    const query = RecordQuery.resolve(selection, this.recordSpec);
     if (query.ids?.length === 0) return [];
     return this.using((client) => this.entries(client, this.recordQuery(query)));
   }
@@ -1241,7 +1246,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @param query Defines filters, ordering, continuation, and bounds.
    * @returns The compiled statement.
    */
-  private recordQuery(query: RecordQuery<I>): Compiled {
+  private recordQuery(query: ResolvedRecordQuery<I>): Compiled {
     const bind = new Binds();
     const clauses = this.recordClauses(query, bind);
     const order = this.recordOrder(query);
@@ -1300,17 +1305,15 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @param bind Collects parameter values.
    * @returns SQL predicate fragments.
    */
-  private recordClauses(query: RecordQuery<I>, bind: Binds): string[] {
+  private recordClauses(query: ResolvedRecordQuery<I>, bind: Binds): string[] {
     const clauses: string[] = [];
     if (query.ids !== undefined)
       clauses.push(`"ID" IN (${query.ids.map((id) => bind.add(this.id(id))).join(", ")})`);
     for (const filter of query.filters ?? []) {
-      const column = this.column(filter.column === "id" ? "ID" : filter.column);
+      const column = this.column(filter.column);
       const accepted = RecordQuery.acceptedValues(filter);
-      const alternatives = accepted.map(
-        (value) =>
-          `${column} ${this.equalityOperator(filter.column, value)} ` +
-          bind.add(this.value(filter.column, value)),
+      const alternatives = accepted.map((value) =>
+        this.recordEquality(filter.column, column, value, bind),
       );
       clauses.push(
         accepted.length === 0
@@ -1324,16 +1327,39 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Builds indexed byte equality with an exact comparison for hash collisions.
+   *
+   * @param name Declared logical column name.
+   * @param column Quoted physical column name.
+   * @param value Comparison value.
+   * @param bind Bound PostgreSQL values.
+   * @returns SQL equality predicate.
+   */
+  private recordEquality(name: string, column: string, value: unknown, bind: Binds): string {
+    const physical = this.value(name, value);
+    const parameter = bind.add(physical);
+    const indexed = this.table.columns.some(
+      (candidate) =>
+        candidate.name === name &&
+        candidate.md5Index &&
+        candidate.postgresType === PostgresDataTypes.bytea,
+    );
+    if (indexed && physical instanceof Uint8Array)
+      return `(md5(${column})=md5(${parameter}::bytea) AND ${column}=${parameter})`;
+    return `${column} ${this.equalityOperator(name, value)} ${parameter}`;
+  }
+
+  /**
    * Builds deterministic ordering for one record query.
    *
    * @param query Supplies the requested sort order.
    * @returns The PostgreSQL order expression.
    */
-  private recordOrder(query: RecordQuery<I>): string {
+  private recordOrder(query: ResolvedRecordQuery<I>): string {
     return [
       ...(query.sort ?? []).map(
         (item) =>
-          this.column(item.field === "id" ? "ID" : item.field) +
+          this.column(item.field) +
           ` ${item.direction === "desc" ? "DESC NULLS LAST" : "ASC NULLS FIRST"}`,
       ),
       '"ID" ASC',
@@ -1347,7 +1373,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @param bind Collects parameter values.
    * @returns The continuation predicate.
    */
-  private continuation(query: RecordQuery<I>, bind: Binds): string {
+  private continuation(query: ResolvedRecordQuery<I>, bind: Binds): string {
     const sort = query.sort ?? [];
     const after = query.after;
     if (after === undefined) return "FALSE";
@@ -1355,15 +1381,15 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     for (let index = 0; index < sort.length; index += 1) {
       const current = sort[index];
       if (current === undefined) continue;
-      const field = current.field === "id" ? "ID" : current.field;
+      const field = current.field;
       const prefix = sort
         .slice(0, index)
         .map(
           (item, previous) =>
-            `${this.column(item.field === "id" ? "ID" : item.field)} ` +
+            `${this.column(item.field)} ` +
             `IS NOT DISTINCT FROM ${bind.add(this.value(item.field, after.values[previous]?.value))}`,
         );
-      const value = this.value(field, field === "ID" ? after.id : after.values[index]?.value);
+      const value = this.value(field, after.values[index]?.value);
       terms.push(
         `(${[
           ...prefix,
@@ -1373,7 +1399,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     }
     const equal = sort.map(
       (item, index) =>
-        `${this.column(item.field === "id" ? "ID" : item.field)} ` +
+        `${this.column(item.field)} ` +
         `IS NOT DISTINCT FROM ${bind.add(this.value(item.field, after.values[index]?.value))}`,
     );
     terms.push(`(${[...equal, `"ID" > ${bind.add(this.id(after.id))}`].join(" AND ")})`);

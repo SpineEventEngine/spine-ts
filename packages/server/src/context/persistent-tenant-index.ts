@@ -243,7 +243,6 @@ export class PersistentTenantIndex implements TenantIndex {
     TenantCatalogReads.require(request);
     const after = this.#continuation(request.after);
     const rows = await this.#storage.queryEntries({
-      sort,
       limit: request.count,
       ...(after && { after }),
     });
@@ -253,7 +252,7 @@ export class PersistentTenantIndex implements TenantIndex {
     const next = this.#after(last);
     const more =
       rows.length === request.count &&
-      (await this.#storage.queryEntries({ sort, limit: 1, after: next })).length > 0;
+      (await this.#storage.queryEntries({ limit: 1, after: next })).length > 0;
     request.signal.throwIfAborted();
     return {
       ids: rows.map((row) => TenantIds.copy(TenantIds.required(row.record.id))),
@@ -283,7 +282,7 @@ export class PersistentTenantIndex implements TenantIndex {
    */
   #after(row: RecordEntry<TenantId, Tenant>): RecordContinuation<TenantId> {
     const id = TenantIds.copy(row.id);
-    return { values: [{ field: "id", value: id }], id };
+    return { values: [], id };
   }
 
   /**
@@ -363,7 +362,7 @@ class TenantCursor implements TenantIndexCursor {
   read(identity: object): RecordContinuation<TenantId> {
     if (identity !== this.#identity) throw new TypeError("TenantIndex continuation is invalid.");
     const id = TenantIds.copy(this.#after.id);
-    return { values: [{ field: "id", value: id }], id };
+    return { values: [], id };
   }
 }
 
@@ -394,7 +393,6 @@ const TenantIds = Object.freeze({
 });
 
 const context: StorageContext = { name: "__SYSTEM_TENANTS__", multitenant: false };
-const sort = [{ field: "id" }] as const;
 const spec = new RecordSpec<TenantId, Tenant>({
   recordType: TenantSchema,
   idSchema: TenantIdSchema,

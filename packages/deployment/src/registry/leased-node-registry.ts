@@ -38,14 +38,19 @@ const maximumTimestampMilliseconds = 253_402_300_799_999;
 const readPageSize = 256;
 
 /**
- * Stores and reads live application-node leases in one caller-owned storage namespace.
+ * Stores and reads live application-node leases in the configured storage namespace.
  */
 export class LeasedNodeRegistry {
   readonly #storage: RecordStorage<NodeId, ApplicationNodeLease>;
+
   readonly #cleanupBatchSize: number;
+
   #closed = false;
+
   #closing: Promise<void> | undefined;
+
   readonly #operations = new Set<Promise<unknown>>();
+
   #cleanupAfter: RecordContinuation<NodeId> | undefined;
 
   /**
@@ -201,7 +206,6 @@ export class LeasedNodeRegistry {
       signal?.throwIfAborted();
       LeaseRecords.requireTime(now);
       const records = await this.#storage.queryEntries({
-        sort: [{ field: "id" }],
         ...(this.#cleanupAfter === undefined ? {} : { after: this.#cleanupAfter }),
         limit: this.#cleanupBatchSize,
       });
@@ -235,10 +239,19 @@ export class LeasedNodeRegistry {
     return this.#closing;
   }
 
+  /**
+   * Checks that new lease operations are still accepted.
+   */
   private requireOpen(): void {
     if (this.#closed) throw new Error("Leased node registry is closed.");
   }
 
+  /**
+   * Starts a lease operation and tracks it until it settles.
+   * @typeParam Result Value returned by the operation.
+   * @param operation Lease work to start.
+   * @returns Completion of the admitted operation.
+   */
   private start<Result>(operation: () => Promise<Result>): Promise<Result> {
     try {
       this.requireOpen();
@@ -254,6 +267,11 @@ export class LeasedNodeRegistry {
     return pending;
   }
 
+  /**
+   * Reads all lease pages in storage key order.
+   * @param signal Optional cancellation between pages.
+   * @returns The lease entries across all pages.
+   */
   private async readAll(
     signal: AbortSignal | undefined,
   ): Promise<readonly RecordEntry<NodeId, ApplicationNodeLease>[]> {
@@ -262,7 +280,6 @@ export class LeasedNodeRegistry {
     for (;;) {
       signal?.throwIfAborted();
       const page = await this.#storage.queryEntries({
-        sort: [{ field: "id" }],
         ...(after === undefined ? {} : { after }),
         limit: readPageSize,
       });
@@ -271,7 +288,7 @@ export class LeasedNodeRegistry {
       if (page.length < readPageSize) return records;
       const last = page.at(-1);
       if (last === undefined) throw new Error("Lease page has no continuation row.");
-      after = { values: [{ field: "id", value: last.id }], id: last.id };
+      after = { values: [], id: last.id };
     }
   }
 }
@@ -335,17 +352,33 @@ export const leaseRecordSpec: RecordSpec<NodeId, ApplicationNodeLease> = new Rec
 });
 
 const LeaseRecords = Object.freeze({
+  /**
+   * Returns the required node ID.
+   * @param record Persisted application lease.
+   * @returns The nonempty node ID.
+   */
   id(record: ApplicationNodeLease): NodeId {
     if (!record.nodeId?.value.trim())
       throw new Error("Application node lease record has no node ID.");
     return record.nodeId;
   },
 
+  /**
+   * Creates a node identifier from a nonblank value.
+   * @param value Application node name.
+   * @returns The generated identifier.
+   */
   nodeId(value: string): NodeId {
     if (!value.trim()) throw new Error("Application node lease record has no node ID.");
     return create(NodeIdSchema, { value });
   },
 
+  /**
+   * Reads and validates a persisted lease.
+   * @param record Generated lease message.
+   * @param expectedId Optional ID of the selected storage slot.
+   * @returns The application node and lease details.
+   */
   read(record: ApplicationNodeLease, expectedId?: NodeId): NodeLease {
     const id = this.id(record);
     const endpoint = record.endpoint?.origin;
@@ -371,6 +404,11 @@ const LeaseRecords = Object.freeze({
     }
   },
 
+  /**
+   * Creates the persisted lease message.
+   * @param lease Current application node registration.
+   * @returns The complete record to store.
+   */
   write(lease: NodeLease): ApplicationNodeLease {
     this.requireTime(lease.expiresAt);
     if (!lease.registrationId.trim())
@@ -393,6 +431,11 @@ const LeaseRecords = Object.freeze({
     });
   },
 
+  /**
+   * Converts an exact lease timestamp to epoch milliseconds.
+   * @param timestamp Recorded expiration time.
+   * @returns The expiry in whole milliseconds.
+   */
   milliseconds(timestamp: Timestamp | undefined): number {
     if (
       timestamp === undefined ||
@@ -409,6 +452,11 @@ const LeaseRecords = Object.freeze({
     return Number(milliseconds);
   },
 
+  /**
+   * Converts epoch milliseconds to a timestamp.
+   * @param milliseconds Validated lease expiry.
+   * @returns The precise expiry timestamp.
+   */
   timestamp(milliseconds: number): Timestamp {
     return create(TimestampSchema, {
       seconds: BigInt(Math.floor(milliseconds / 1_000)),
@@ -416,6 +464,10 @@ const LeaseRecords = Object.freeze({
     });
   },
 
+  /**
+   * Checks the supported Protobuf range for lease expiry.
+   * @param value Expiry in epoch milliseconds.
+   */
   requireTime(value: number): void {
     if (!Number.isSafeInteger(value) || value < 0 || value > maximumTimestampMilliseconds)
       throw new RangeError("Lease expiry must be within the supported Protobuf Timestamp range.");
@@ -423,10 +475,15 @@ const LeaseRecords = Object.freeze({
 });
 
 const LeasePages = Object.freeze({
+  /**
+   * Returns a key-only boundary for the next page.
+   * @param entry Last lease on the previous page.
+   * @returns An exclusive continuation after that storage key.
+   */
   continuation(
     entry: RecordEntry<NodeId, ApplicationNodeLease> | undefined,
   ): RecordContinuation<NodeId> {
     if (entry === undefined) throw new Error("Lease page has no continuation row.");
-    return { values: [{ field: "id", value: entry.id }], id: entry.id };
+    return { values: [], id: entry.id };
   },
 });

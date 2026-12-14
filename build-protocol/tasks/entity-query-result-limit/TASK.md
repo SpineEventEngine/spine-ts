@@ -48,6 +48,25 @@ unsupported query. See the [Datastore reference](../../../packages/storage-datas
 
 ## Human-imposed requirements ledger
 
+On December 14 the maintainer approved the following high-risk extension to
+the public record API and SQL history readers. Shared runtime changes require
+the release verification profile and CI at the final branch commit.
+
+- Use the JVM builder form `where(column).isEqualTo(value)`, named Ordering
+  directions and declared RecordColumn objects for ordering and continuation.
+  The Agent column accepts the repository's concrete ID and the conversation
+  column accepts ConversationId. The storage mapping encodes query values.
+- Use the existing RecordStorage query mechanism for both SQL history readers.
+  Preserve exact selection, indexed predicates, time precision, mixed ordering,
+  tenant and Agent scope, continuation and full Proto payloads. No migration.
+- Keep primary keys separate from sortable columns. Backward Event history
+  for one Entity uses descending producer version then creation time, as in
+  JVM HistoryStorage. Remove the additional EventId comparisons in memory.
+- Keep the full type URL in Event Store and use it in queries. This deliberate
+  difference from JVM EventColumn preserves the prefix in Any. Projection
+  catch-up remains future work. The current local rebuild helper does not
+  set the storage schema.
+
 The following decisions govern the Entity query implementation.
 This high-risk milestone changes the public ordering API, Entity query
 selection and immutable Agent history persistence.

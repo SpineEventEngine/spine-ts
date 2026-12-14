@@ -5016,7 +5016,7 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Reads stored events in deterministic timestamp, producer, version, and ID order.
+   * Reads stored Events in ascending creation order.
    *
    * @param context Event-store storage context.
    * @param storageFactory Event storage provider.
@@ -5029,14 +5029,11 @@ const ContextParts = Object.freeze({
     const eventStore = new EventStore(context, storageFactory);
 
     try {
-      return await eventStore.read({
-        sort: [
-          { field: "timestamp", direction: "asc" },
-          { field: "context.producerId.value", direction: "asc" },
-          { field: "context.version.number", direction: "asc" },
-          { field: "id.value", direction: "asc" },
-        ],
-      });
+      const query = eventStoreRecordSpec
+        .queryBuilder()
+        .orderBy(eventStoreRecordSpec.columns.created)
+        .build();
+      return await eventStore.read(query);
     } finally {
       await eventStore.close();
     }

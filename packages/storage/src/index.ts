@@ -41,10 +41,11 @@ export {
 export type {
   RecordContinuation,
   RecordContinuationValue,
+  RecordCriterion,
   RecordFilter,
   RecordOrder,
 } from "./record/record-query.js";
-export { RecordQuery } from "./record/record-query.js";
+export { RecordQuery, RecordQueryBuilder } from "./record/record-query.js";
 export { RecordSpec, type RecordSpecOptions } from "./record/record-spec.js";
 export type { RecordIndex } from "./record/record-index.js";
 export { RecordStorage } from "./record/record-storage.js";

@@ -246,6 +246,12 @@ export interface PostgresColumnSpec {
   readonly byteLength?: number;
 
   /**
+   * Indicates that the table has a PostgreSQL md5 expression index for byte equality.
+   * The provider also compares the complete bytes.
+   */
+  readonly md5Index?: boolean;
+
+  /**
    * Specifies the canonical native PostgreSQL type.
    */
   readonly postgresType: PostgresDdlType;
@@ -467,9 +473,13 @@ export class PostgresStorageFactory extends StorageFactory {
     AgentHistoryStorageFactories.register(this, {
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
-        const spec = AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(input));
+        const spec = AgentHistoryRecords.sqlSpec(
+          AgentHistoryRecords.sqlIdText(input),
+          input.idText,
+        );
         return new PostgresAgentHistory(
           input,
+          spec,
           this.createPostgresRecordStorage(
             input.context,
             spec,
@@ -904,10 +914,20 @@ export class PostgresStorageFactory extends StorageFactory {
     return {
       ...table,
       columns: [
-        { name: "agent_id", postgresType: PostgresDataTypes.bytea, nullable: false },
+        {
+          name: "agent_id",
+          postgresType: PostgresDataTypes.bytea,
+          md5Index: true,
+          nullable: false,
+        },
         { name: "entry_kind", postgresType: PostgresDataTypes.smallInt, nullable: false },
         { name: "record_id", postgresType: PostgresDataTypes.bytea, nullable: false },
-        { name: "conversation_id", postgresType: PostgresDataTypes.bytea, nullable: true },
+        {
+          name: "conversation_id",
+          postgresType: PostgresDataTypes.bytea,
+          md5Index: true,
+          nullable: true,
+        },
         { name: "when_seconds", postgresType: PostgresDataTypes.bigInt, nullable: false },
         { name: "when_nanos", postgresType: PostgresDataTypes.integer, nullable: false },
         { name: "ID", postgresType: PostgresDataTypes.bytea, nullable: false },

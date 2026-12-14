@@ -23,6 +23,7 @@ import {
 import { timestampFromDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { InboxMessageSchema, InboxMessageStatus } from "@spine-event-engine/proto/delivery";
 import type { google } from "@google-cloud/datastore/build/protos/protos.js";
+import type { ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
 import type { DatastoreInboxMutations } from "./inbox-mutations.js";
 import { and, Datastore, or, PropertyFilter } from "@google-cloud/datastore";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
@@ -34,7 +35,7 @@ import {
   type NormalizedQueryPredicate,
   type RecordEntry,
   type InboxRecordEntry,
-  type RecordQuery,
+  RecordQuery,
   type RecordSpec,
   type StorageContext,
   type StorageGroup,
@@ -738,7 +739,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     const query = this.#codec.createQuery(this.client);
     DatastoreQueryPushdown.translate(
       query,
-      request,
+      RecordQuery.resolve(request, this.recordSpec),
       (id) => this.transactionKey(id),
       (name) => this.#codec.columnProperty(name),
       (name, value) => this.#codec.columnValue(name, value),
@@ -790,12 +791,13 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   /**
    * Executes a legacy record query in Datastore order.
    *
-   * @param request The record query.
+   * @param selection The record query.
    * @returns Provider-selected storage entries.
    */
   protected async queryRecordEntries(
-    request: RecordQuery<I>,
+    selection: RecordQuery<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
+    const request = RecordQuery.resolve(selection, this.recordSpec);
     if (
       request.ids?.length === 0 ||
       request.filters?.some((filter) => Array.isArray(filter.value) && filter.value.length === 0)
@@ -1106,29 +1108,29 @@ class DatastoreQueryPushdownHelper {
    */
   translate<I>(
       query: ReturnType<Datastore["createQuery"]>,
-      recordQuery: RecordQuery<I>,
+      recordQuery: ResolvedRecordQuery<I>,
       keyFor: (id: I) => ReturnType<Datastore["key"]>,
       columnProperty: (column: string) => string,
       columnValue: (column: string, value: unknown) => unknown,
     ): void {
       this.translateFilters(query, recordQuery, keyFor, columnProperty, columnValue);
       for (const order of recordQuery.sort ?? []) {
-        query.order(order.field === "id" ? "__key__" : columnProperty(order.field), {
+        query.order(columnProperty(order.field), {
           descending: order.direction === "desc",
         });
       }
-      if (!(recordQuery.sort ?? []).some((order) => order.field === "id")) query.order("__key__");
+      query.order("__key__");
       if (recordQuery.after !== undefined) {
         const fields = (recordQuery.sort ?? []).map((item) => ({
-          property: item.field === "id" ? "__key__" : columnProperty(item.field),
+          property: columnProperty(item.field),
           direction: item.direction ?? "asc",
         }));
         const values = recordQuery.after.values.map((item) =>
-          item.field === "id" ? keyFor(item.value as I) : columnValue(item.field, item.value),
+          columnValue(item.field, item.value),
         );
         const cursor = { values, key: keyFor(recordQuery.after.id) };
-        if (fields.length === 1 && fields[0]?.property === "__key__") {
-          query.filter(new PropertyFilter("__key__", fields[0].direction === "desc" ? "<" : ">", cursor.key));
+        if (fields.length === 0) {
+          query.filter(new PropertyFilter("__key__", ">", cursor.key));
         } else {
           query.filter(keysetFilter(fields, cursor, "asc"));
         }
@@ -1146,7 +1148,7 @@ class DatastoreQueryPushdownHelper {
    */
   private translateFilters<I>(
     query: ReturnType<Datastore["createQuery"]>,
-    recordQuery: RecordQuery<I>,
+    recordQuery: ResolvedRecordQuery<I>,
     keyFor: (id: I) => ReturnType<Datastore["key"]>,
     columnProperty: (column: string) => string,
     columnValue: (column: string, value: unknown) => unknown,
@@ -1166,13 +1168,10 @@ class DatastoreQueryPushdownHelper {
     }
     for (const filter of recordQuery.filters ?? []) {
       const values = Array.isArray(filter.value) ? filter.value : [filter.value];
-      const providerValues =
-        filter.column === "id"
-          ? values.map((value) => keyFor(value as I))
-          : values.map((value) => columnValue(filter.column, value));
+      const providerValues = values.map((value) => columnValue(filter.column, value));
       query.filter(
         new PropertyFilter(
-          filter.column === "id" ? "__key__" : columnProperty(filter.column),
+          columnProperty(filter.column),
           values.length === 1 ? "=" : "IN",
           values.length === 1 ? providerValues[0] : providerValues,
         ),

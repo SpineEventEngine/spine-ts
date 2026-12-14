@@ -13,9 +13,11 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { eventHistoryColumns, stateHistoryColumns } from "../entity/entity-history-record-spec.js";
+import type { RecordQueryBuilder } from "../record/record-query.js";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { Event } from "@spine-event-engine/proto";
 import { EventSchema } from "@spine-event-engine/proto";
@@ -39,11 +41,9 @@ import {
 import type { EntityRecordStorage } from "../entity/entity-record.js";
 import type { RecordStorage } from "../record/record-storage.js";
 import type { RecordEntry } from "../record/record-storage.js";
-import type { RecordOrder, RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { StorageContext } from "../storage/storage.js";
 import { TenantBoundary } from "../internal/tenancy.js";
-import { CanonicalUtf8 } from "./canonical-utf8.js";
 import { InMemoryStorageBackend } from "./in-memory-storage-backend.js";
 import { RecordColumn } from "../record/record-column.js";
 import { StorageQueryEvaluator } from "./query-evaluator.js";
@@ -507,17 +507,13 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
     const selected: Event[] = [];
     await HistoryPaging.scan(
       this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "version", direction: "desc" },
-        { field: "created", direction: "desc" },
-        { field: "id", direction: "desc" },
-      ],
-      this.pageSize(),
-      (record, field) =>
-        field === "version" ? record.context?.version?.number : record.context?.timestamp,
+      this.#records.recordSpec
+        .queryBuilder()
+        .where(eventHistoryColumns.entityId)
+        .isEqualTo(this.#id.pack(entityId))
+        .orderBy(eventHistoryColumns.version, Ordering.descending)
+        .orderBy(eventHistoryColumns.created, Ordering.descending),
+      Math.min(this.pageSize(), depth),
       (page) => this.acceptEventPage(page, selected, depth, startingFromVersion),
     );
     return this.orderedEvents(selected, depth);
@@ -567,8 +563,7 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
             HistoryOrdering.compareTime(
               right.context?.timestamp ?? create(TimestampSchema),
               left.context?.timestamp ?? create(TimestampSchema),
-            ) ||
-            CanonicalUtf8.compare(right.id?.value ?? "", left.id?.value ?? ""),
+            ),
         )
         .slice(0, depth)
         .map((record) => Object.freeze(clone(EventSchema, record))),
@@ -587,14 +582,11 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
       await this.afterSelection();
       await HistoryPaging.scan(
         this.#records,
-        {},
-        [
-          { field: "created", direction: "asc" },
-          { field: "version", direction: "asc" },
-        ],
+        this.#records.recordSpec
+          .queryBuilder()
+          .orderBy(eventHistoryColumns.created, Ordering.ascending)
+          .orderBy(eventHistoryColumns.version, Ordering.ascending),
         this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.context?.version?.number : record.context?.timestamp,
         async (page) => {
           const selected = page.filter((entry) => {
             const created = entry.record.context?.timestamp;
@@ -803,22 +795,20 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
     const selected: EntityRecord[] = [];
     await HistoryPaging.scan(
       this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "version", direction: "desc" },
-        { field: "created", direction: "desc" },
-      ],
+      this.#records.recordSpec
+        .queryBuilder()
+        .where(stateHistoryColumns.entityId)
+        .isEqualTo(this.#id.pack(entityId))
+        .orderBy(stateHistoryColumns.version, Ordering.descending)
+        .orderBy(stateHistoryColumns.created, Ordering.descending),
       this.pageSize(),
-      (record, field) => (field === "version" ? record.version?.number : record.version?.timestamp),
       (page) => {
         for (const { record } of page) {
           const version = record.version?.number;
           if (
             startingFromVersion === undefined ||
-            version === undefined ||
-            BigInt(version) < startingFromVersion
+            BigInt(version ?? 0) < startingFromVersion ||
+            version === undefined
           ) {
             selected.push(record);
             if (selected.length === depth) return false;
@@ -827,9 +817,8 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
         return true;
       },
     );
-    return Object.freeze(
-      selected.map((record) => Object.freeze(clone(EntityRecordSchema, record))),
-    );
+    const copies = selected.map((record) => Object.freeze(clone(EntityRecordSchema, record)));
+    return Object.freeze(copies);
   }
 
   /**
@@ -844,15 +833,13 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
     let selected: EntityRecord | undefined;
     await HistoryPaging.scan(
       this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "created", direction: "desc" },
-        { field: "version", direction: "desc" },
-      ],
+      this.#records.recordSpec
+        .queryBuilder()
+        .where(stateHistoryColumns.entityId)
+        .isEqualTo(this.#id.pack(entityId))
+        .orderBy(stateHistoryColumns.created, Ordering.descending)
+        .orderBy(stateHistoryColumns.version, Ordering.descending),
       this.pageSize(),
-      (record, field) => (field === "version" ? record.version?.number : record.version?.timestamp),
       (page) => {
         selected = page
           .map((entry) => entry.record)
@@ -883,14 +870,13 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
       await this.afterSelection();
       await HistoryPaging.scan(
         this.#records,
-        { filters: [{ column: "entity_id", value: this.#id.pack(entityId) }] },
-        [
-          { field: "version", direction: "desc" },
-          { field: "created", direction: "desc" },
-        ],
+        this.#records.recordSpec
+          .queryBuilder()
+          .where(stateHistoryColumns.entityId)
+          .isEqualTo(this.#id.pack(entityId))
+          .orderBy(stateHistoryColumns.version, Ordering.descending)
+          .orderBy(stateHistoryColumns.created, Ordering.descending),
         this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.version?.number : record.version?.timestamp,
         async (page) => {
           const selected = page.slice(Math.max(keepMostRecent - skipped, 0));
           skipped += page.length;
@@ -913,14 +899,11 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
       await this.afterSelection();
       await HistoryPaging.scan(
         this.#records,
-        {},
-        [
-          { field: "created", direction: "asc" },
-          { field: "version", direction: "asc" },
-        ],
+        this.#records.recordSpec
+          .queryBuilder()
+          .orderBy(stateHistoryColumns.created, Ordering.ascending)
+          .orderBy(stateHistoryColumns.version, Ordering.ascending),
         this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.version?.number : record.version?.timestamp,
         async (page) => {
           const selected = page.filter((entry) => {
             const created = entry.record.version?.timestamp;
@@ -1164,42 +1147,32 @@ const HistoryPaging = {
    * @typeParam I Record identifier type used by the storage query.
    * @typeParam R Generated record message type in each page.
    * @param records Storage queried in pages.
-   * @param query Filters applied to every page.
-   * @param sort Stable field order used by the continuation.
+   * @param builder Typed filters and ordering for every page.
    * @param pageSize Maximum records requested per page.
-   * @param valueIn Reads an ordered field from a record.
    * @param visit Processes a page and returns whether scanning should continue.
    * @returns Completes after all pages or an early visitor stop.
    */
   async scan<I, R extends Message>(
     records: RecordStorage<I, R>,
-    query: Omit<RecordQuery<I>, "after" | "limit" | "sort">,
-    sort: readonly RecordOrder[],
+    builder: RecordQueryBuilder<I, R>,
     pageSize: number,
-    valueIn: (record: R, field: string) => unknown,
     visit: (page: readonly RecordEntry<I, R>[]) => boolean | Promise<boolean>,
   ): Promise<void> {
-    let after: RecordQuery<I>["after"];
-    do {
-      const page = await records.queryEntries({
-        ...query,
-        sort,
-        limit: pageSize,
-        ...(after === undefined ? {} : { after }),
-      });
-      const last = page.at(-1);
-      after =
-        last === undefined
-          ? undefined
-          : {
-              id: last.id,
-              values: sort.map((order) => ({
-                field: order.field,
-                value: order.field === "id" ? last.id : valueIn(last.record, order.field),
-              })),
-            };
+    builder.limit(pageSize);
+    for (;;) {
+      const query = builder.build();
+      const page = await records.queryEntries(query);
       if (!(await visit(page)) || page.length < pageSize) return;
-    } while (after !== undefined);
+      const last = page.at(-1);
+      if (!last) return;
+      builder.after({
+        id: last.id,
+        values: (query.sort ?? []).map(({ column }) => ({
+          column,
+          value: records.recordSpec.column(column.name).valueIn(last.record),
+        })),
+      });
+    }
   },
 };
 

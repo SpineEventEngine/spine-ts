@@ -13,18 +13,13 @@
  */
 
 import { createHash } from "node:crypto";
-import { fromBinary, type Message } from "@bufbuild/protobuf";
-import {
-  AgentHistoryEntrySchema,
-  type AgentHistoryEntry,
-  type AgentId,
-} from "@spine-event-engine/proto/agent";
+import { type Message } from "@bufbuild/protobuf";
+import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
 import {
   AgentHistoryPages,
   AgentHistoryRecords,
   AgentHistorySql,
   type AgentHistoryCapacity,
-  type AgentHistoryOrderKey,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
@@ -70,12 +65,14 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * Binds a repository to its tenant and per-type history table.
    *
    * @param input Registered state type and conversions for its Agent ID.
+   * @param spec History columns for the registered Agent ID type.
    * @param records Tenant-bound connection and table resolver.
    * @param onAdmit Admits the operation while the factory is open.
    * @param onPrepare Prepares the table through the factory.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
+    private readonly spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
     private readonly records: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation,
     private readonly onPrepare: (mode: StoragePreparationMode) => Promise<void>,
@@ -152,12 +149,8 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
     return this.onAdmit(async () => {
       this.requireOpen();
       await this.ready();
-      this.validateView(request);
       const agent = this.agent(request.entityId);
-      const idText = this.input.idText(request.entityId);
-      return AgentHistoryPages.readByKey(request, agent, (after, limit) =>
-        this.fetch(idText, request, after, limit),
-      );
+      return AgentHistoryPages.readSql(this.spec, this.records, this.input, request, agent);
     });
   }
 
@@ -191,98 +184,6 @@ export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
     const executor = this.records.historyExecutor();
     await executor.prepare();
     await this.onPrepare("create");
-  }
-
-  /**
-   * Applies exact selectors before the native page limit.
-   *
-   * @param idText Instance ID converted by the registered repository.
-   * @param request Agent instance, history view, boundary and page size.
-   * @param after Exclusive boundary in native history order.
-   * @param limit Number of rows requested by the page reader.
-   * @returns Decoded entries in database order.
-   */
-  private async fetch(
-    idText: string,
-    request: AgentHistoryRead<Id>,
-    after: AgentHistoryOrderKey | undefined,
-    limit: number,
-  ): Promise<readonly AgentHistoryEntry[]> {
-    const executor = this.records.historyExecutor();
-    const values: unknown[] = [Buffer.from(idText)];
-    const clauses = ["md5(agent_id)=md5($1::bytea)", "agent_id=$1"];
-    this.viewPredicate(request, values, clauses);
-    if (after !== undefined) this.cursorPredicate(after, values, clauses);
-    values.push(limit);
-    const limitParameter = `$${String(values.length)}`;
-    const sql =
-      `SELECT bytes FROM ${executor.table()} WHERE ${clauses.join(" AND ")} ` +
-      "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC " +
-      `LIMIT ${limitParameter}`;
-    return executor.using(async (client) => {
-      const result = await client.query<{ bytes: Buffer }>(sql, values);
-      return result.rows.map((row) =>
-        fromBinary(AgentHistoryEntrySchema, Uint8Array.from(row.bytes)),
-      );
-    });
-  }
-
-  /**
-   * Adds the exact view selector before the native limit.
-   *
-   * @param request Selected history view.
-   * @param values Bound SQL values.
-   * @param clauses SQL predicates.
-   */
-  private viewPredicate(request: AgentHistoryRead<Id>, values: unknown[], clauses: string[]): void {
-    if (request.view.kind === "conversation") {
-      values.push(Buffer.from(request.view.conversation.value));
-      const parameter = `$${String(values.length)}`;
-      clauses.push(`md5(conversation_id)=md5(${parameter}::bytea)`, `conversation_id=${parameter}`);
-    } else if (request.view.kind !== "full") {
-      values.push(AgentHistorySql.kind(request.view.kind));
-      clauses.push(`entry_kind=$${String(values.length)}`);
-    }
-  }
-
-  /**
-   * Adds the exclusive native order boundary.
-   *
-   * @param after Original key of the previous entry.
-   * @param values Bound SQL values.
-   * @param clauses SQL predicates.
-   */
-  private cursorPredicate(after: AgentHistoryOrderKey, values: unknown[], clauses: string[]): void {
-    values.push(
-      after.occurredAt.seconds.toString(),
-      after.occurredAt.nanos,
-      AgentHistorySql.kind(after.category),
-      Buffer.from(after.recordId),
-    );
-    const n = values.length;
-    const seconds = `$${String(n - 3)}`;
-    const nanos = `$${String(n - 2)}`;
-    const kind = `$${String(n - 1)}`;
-    const record = `$${String(n)}`;
-    clauses.push(
-      `(when_seconds < ${seconds} OR (when_seconds = ${seconds} AND when_nanos < ${nanos}) OR ` +
-        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind > ${kind}) OR ` +
-        `(when_seconds = ${seconds} AND when_nanos = ${nanos} AND entry_kind = ${kind} ` +
-        `AND record_id > ${record}))`,
-    );
-  }
-
-  /**
-   * Checks the view and continuation category.
-   *
-   * @param request Agent instance, history view, boundary and page size.
-   */
-  private validateView(request: AgentHistoryRead<Id>): void {
-    const kind = request.view.kind;
-    if (kind === "conversation" && request.view.conversation.value.length === 0)
-      throw new TypeError("Conversation history requires a ConversationId.");
-    if (request.after !== undefined && kind !== "full" && request.after.category !== kind)
-      throw new TypeError("Agent history boundary category does not match the view.");
   }
 
   /**

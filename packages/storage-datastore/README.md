@@ -154,10 +154,11 @@ payload remains authoritative.
 The same identity and value mapping is used at each step: `Identifiers` turn
 the record ID into the key name, while the configured `StringifierRegistry`
 turns message-valued IDs and `(column)` values into reversible text. Do not
-pre-stringify a query value in application code. `RecordQuery<I>` statically
-types IDs only; Datastore checks the string filter name and `unknown` value
-against the record descriptor and column mapping, then applies the registry
-mapping used on write.
+pre-stringify a query value in application code. Build a query with
+`spec.queryBuilder().where(column).isEqualTo(value)`. Use a declared
+`RecordColumn` for both filtering and ordering. The column determines the
+comparison type. Datastore maps that value through the same conversion used
+when writing the record.
 
 Message-valued IDs and columns use compact Proto JSON by default. The generated
 application catalog lets Proto JSON expand packed application types in `Any`.

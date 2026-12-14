@@ -33,7 +33,7 @@ import {
   type StorageContext,
   type StorageMode,
 } from "@spine-event-engine/storage";
-import { TenantBoundary } from "@spine-event-engine/storage/provider";
+import { TenantBoundary, type ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
 import type { StorageFactory } from "@spine-event-engine/storage";
 import type { EntityRecordStorage, EntityStorageInput } from "@spine-event-engine/storage/provider";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -511,7 +511,7 @@ export class Stand {
     const finish = this.#beginPublicOperation();
     try {
       const captured = Stand.#snapshotRead(options);
-      const copiedQuery = ReadSideMessages.copy(query);
+      const copiedQuery = ReadSideMessages.copy(RecordQuery.resolve(query));
       const registration = this.#registration(schema, "read", true);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
       const storage = this.#leaseCurrent(registration, tenantId);
@@ -1499,34 +1499,33 @@ export class Stand {
   /**
    * Translates a supported RecordQuery into the normalized storage query plan.
    */
-  static #legacyPlan(query: RecordQuery<unknown>): NormalizedQueryPlan<unknown> {
-    RecordQuery.validate(query);
+  static #legacyPlan(query: ResolvedRecordQuery<unknown>): NormalizedQueryPlan<unknown> {
     if (query.after !== undefined) {
       throw new Error("Stand query continuations require the normalized entity query API.");
     }
     const predicates = [
       ...(query.ids === undefined ? [] : [{ kind: "ids" as const, ids: query.ids }]),
-      ...(query.filters ?? []).map((filter) => ({
-        kind: "comparison" as const,
-        column: filter.column,
-        operator: "equal" as const,
-        value: filter.value,
-      })),
+      ...(query.filters ?? []).map((filter) => {
+        const choices = RecordQuery.acceptedValues(filter).map((value) => ({
+          kind: "comparison" as const,
+          column: filter.column,
+          operator: "equal" as const,
+          value,
+        }));
+        return choices.length === 1 && choices[0]
+          ? choices[0]
+          : { kind: "either" as const, predicates: choices };
+      }),
     ];
+    const order = query.sort?.map(({ field, direction }) => ({
+      column: field,
+      direction: direction ?? ("asc" as const),
+    }));
+    const predicate =
+      predicates.length === 1 ? predicates[0] : { kind: "all" as const, predicates };
     return {
-      ...(predicates.length === 0
-        ? {}
-        : {
-            predicate:
-              predicates.length === 1 ? predicates[0] : { kind: "all" as const, predicates },
-          }),
-      ...(query.sort === undefined
-        ? {}
-        : {
-            order: query.sort
-              .map((sort) => ({ field: sort.field, direction: sort.direction ?? "asc" }))
-              .map(({ field, direction }) => ({ column: field, direction })),
-          }),
+      ...(predicates.length && predicate ? { predicate } : {}),
+      ...(order && { order }),
       ...(query.limit === undefined ? {} : { limit: query.limit }),
     };
   }

@@ -14,7 +14,11 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AgentHistoryEntrySchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
-import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
+import {
+  AgentHistoryKeys,
+  AgentHistoryPages,
+  AgentHistoryRecords,
+} from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import {
   event,
@@ -28,6 +32,8 @@ import {
   PostgresAgentHistorySql,
   PostgresAgentIndexes,
 } from "../src/postgres/agent-history.js";
+
+const historySpec = AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(scope), scope.idText);
 
 describe("PostgreSQL Agent history native boundary", () => {
   it("rejects a restrictive extra unique index while allowing a full entry-key unique index", async () => {
@@ -76,7 +82,13 @@ describe("PostgreSQL Agent history native boundary", () => {
       appendImmutableRow: vi.fn().mockResolvedValue(undefined),
     };
     const onPrepare = vi.fn(() => Promise.resolve());
-    const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
+    const history = new PostgresAgentHistory(
+      scope,
+      historySpec,
+      records as never,
+      (work) => work(),
+      onPrepare,
+    );
     await history.appendAll("ticket-a", [entry]);
     expect(transaction).toHaveBeenCalledOnce();
     const row = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")).materialize(entry);
@@ -96,17 +108,22 @@ describe("PostgreSQL Agent history native boundary", () => {
   it("retries failed per-type preparation and rejects mismatched view boundaries", async () => {
     let fail = true;
     const prepare = vi.fn(() => Promise.resolve());
-    const query = vi.fn(() => Promise.resolve({ rows: [] }));
-    const executor = {
-      prepare,
-      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
-      table: () => '"spine"."history"',
+    const records = {
+      historyExecutor: () => ({ prepare }),
+      recordSpec: AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a"), scope.idText),
+      query: vi.fn().mockResolvedValue([]),
+      close: vi.fn(),
     };
-    const records = { historyExecutor: () => executor, close: vi.fn() };
     const onPrepare = vi.fn(() =>
       fail ? Promise.reject(new Error("prepare failed")) : Promise.resolve(),
     );
-    const history = new PostgresAgentHistory(scope, records as never, (work) => work(), onPrepare);
+    const history = new PostgresAgentHistory(
+      scope,
+      historySpec,
+      records as never,
+      (work) => work(),
+      onPrepare,
+    );
     const read = () => history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
     await expect(read()).rejects.toThrow("prepare failed");
     fail = false;
@@ -134,6 +151,7 @@ describe("PostgreSQL Agent history native boundary", () => {
     const records = { historyExecutor: () => ({ prepare }), close: vi.fn() };
     const history = new PostgresAgentHistory(
       scope,
+      historySpec,
       records as never,
       (work) => work(),
       () => Promise.resolve(),
@@ -142,6 +160,7 @@ describe("PostgreSQL Agent history native boundary", () => {
     expect(prepare).not.toHaveBeenCalled();
     const wrong = new PostgresAgentHistory(
       { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
+      historySpec,
       records as never,
       (work) => work(),
       () => Promise.resolve(),
@@ -153,35 +172,48 @@ describe("PostgreSQL Agent history native boundary", () => {
     wrong.close();
   });
 
-  it("keeps PostgreSQL conversation and kind selectors inside native SQL", async () => {
-    const query = vi.fn((sql: string, values: readonly unknown[]) => {
-      void sql;
-      void values;
-      return Promise.resolve({ rows: [] });
+  it("passes conversation and kind selectors to the shared SQL reader", async () => {
+    const readSql = vi.spyOn(AgentHistoryPages, "readSql").mockResolvedValue({
+      entries: [],
+      hasMore: false,
     });
-    const executor = {
-      prepare: () => Promise.resolve(),
-      using: (work: (client: { query: typeof query }) => Promise<unknown>) => work({ query }),
-      table: () => '"spine"."history"',
+    const records = {
+      historyExecutor: () => ({ prepare: () => Promise.resolve() }),
+      close: vi.fn(),
     };
     const history = new PostgresAgentHistory(
       scope,
-      { historyExecutor: () => executor, close: vi.fn() } as never,
+      historySpec,
+      records as never,
       (work) => work(),
       () => Promise.resolve(),
     );
-    await history.read({
+    const conversation = {
       entityId: "ticket-a",
       view: {
-        kind: "conversation",
+        kind: "conversation" as const,
         conversation: create(ConversationIdSchema, { value: "support" }),
       },
       count: 1,
-    });
-    expect(query.mock.calls[0]?.[0]).toContain("md5(conversation_id)=md5($2::bytea)");
-    expect(query.mock.calls[0]?.[0]).toContain("conversation_id=$2");
-    await history.read({ entityId: "ticket-a", view: { kind: "system" }, count: 1 });
-    expect(query.mock.calls[1]?.[0]).toContain("entry_kind=$2");
+    };
+    await history.read(conversation);
+    expect(readSql).toHaveBeenCalledWith(
+      historySpec,
+      records,
+      scope,
+      conversation,
+      scope.agent("ticket-a"),
+    );
+    const system = { entityId: "ticket-a", view: { kind: "system" as const }, count: 1 };
+    await history.read(system);
+    expect(readSql).toHaveBeenCalledWith(
+      historySpec,
+      records,
+      scope,
+      system,
+      scope.agent("ticket-a"),
+    );
+    readSql.mockRestore();
     history.close();
   });
 
@@ -195,7 +227,7 @@ describe("PostgreSQL Agent history native boundary", () => {
     };
     const records = new PostgresRecordStorage(
       scope.context,
-      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a")),
+      AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a"), scope.idText),
       table.tableName,
       () => table as never,
       {
@@ -462,57 +494,36 @@ describe("PostgreSQL Agent history native boundary", () => {
     expect(query.mock.calls.every(([, values]) => values?.[1]?.startsWith("ah_"))).toBe(true);
   });
 
-  it("passes the complete native key to a later page and filters before LIMIT", async () => {
+  it("passes the typed history request to the shared SQL page reader", async () => {
     const agent = scope.agent("ticket-a");
     const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
-    const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
-    const query = vi.fn((sql: string, values: readonly unknown[]) =>
-      Promise.resolve({
-        rows: (sql.includes("when_seconds <") ? [second] : [first, second]).map((entry) => ({
-          bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),
-        })),
-        values,
-      }),
-    );
-    const client = { query };
+    const readSql = vi.spyOn(AgentHistoryPages, "readSql").mockResolvedValue({
+      entries: [first],
+      hasMore: true,
+    });
     const records = {
       historyExecutor: () => ({
         prepare: () => Promise.resolve(),
-        using: (work: (connection: { query: typeof query }) => Promise<unknown>) => work(client),
-        table: () => '"spine"."history"',
       }),
       close: vi.fn(),
     };
     const history = new PostgresAgentHistory(
       scope,
+      historySpec,
       records as never,
       (work) => work(),
       () => Promise.resolve(),
     );
     try {
-      const page = await history.read({ entityId: "ticket-a", view: { kind: "full" }, count: 1 });
+      const request = { entityId: "ticket-a", view: { kind: "full" } as const, count: 1 };
+      const page = await history.read(request);
       expect(page.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
         "first",
       ]);
       expect(page.hasMore).toBe(true);
-      const next = await history.read({
-        entityId: "ticket-a",
-        view: { kind: "full" },
-        count: 1,
-        after: AgentHistoryKeys.fromEntry(first),
-      });
-      expect(next.entries.map((entry) => AgentHistoryKeys.fromEntry(entry).recordId)).toEqual([
-        "second",
-      ]);
-      const [sql, values] = query.mock.calls.at(-1) ?? [];
-      expect(sql).toContain("agent_id=$1");
-      expect(sql).toContain("record_id >");
-      expect(sql).toContain(
-        "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT",
-      );
-      expect(values?.[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
-      expect(values?.at(-1)).toBe(2);
+      expect(readSql).toHaveBeenCalledWith(historySpec, records, scope, request, agent);
     } finally {
+      readSql.mockRestore();
       history.close();
     }
   });

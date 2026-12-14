@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { Ordering } from "@spine-event-engine/core";
 import { toBinary } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,
@@ -23,13 +24,86 @@ import {
   AgentHistoryKeys,
   type AgentHistoryPage,
   type AgentHistoryOrderKey,
+  type AgentHistoryRead,
+  type AgentHistoryStorageInput,
 } from "./agent-history.js";
+import type { RecordQueryBuilder } from "../record/record-query.js";
+import type { RecordStorage } from "../record/record-storage.js";
+import { AgentHistorySql } from "./agent-history-sql.js";
 import { AgentHistoryRecords } from "./agent-history-record-spec.js";
 
 /**
  * Combines native query chunks into one entry-count or byte-bounded history page.
  */
 export const AgentHistoryPages = {
+  /**
+   * Reads one history view through the repository's typed SQL record layout.
+   * @typeParam Id Concrete Agent identifier.
+   * @param spec History columns bound to the repository ID type.
+   * @param records Tenant-scoped record handle.
+   * @param input Repository ID conversion.
+   * @param request Requested view, page size and optional cursor.
+   * @param agent Expected complete identity for returned entries.
+   * @returns A page in native database order.
+   */
+  readSql<Id>(
+    spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
+    records: RecordStorage<Uint8Array, AgentHistoryEntry>,
+    input: AgentHistoryStorageInput<Id>,
+    request: AgentHistoryRead<Id>,
+    agent: AgentId,
+  ): Promise<AgentHistoryPage> {
+    const columns = spec.columns;
+    const builder = this.sqlQuery(spec, request);
+    return this.readByKey(request, agent, (after, limit) => {
+      if (after)
+        builder.after({
+          id: AgentHistorySql.entryKey(
+            input.idText(request.entityId),
+            after.category,
+            after.recordId,
+          ),
+          values: [
+            { column: columns.whenSeconds, value: after.occurredAt.seconds },
+            { column: columns.whenNanos, value: after.occurredAt.nanos },
+            { column: columns.entryKind, value: AgentHistoryKeys.kind(after.category) },
+            { column: columns.recordId, value: after.recordId },
+          ],
+        });
+      return records.query(builder.limit(limit).build());
+    });
+  },
+
+  /**
+   * Builds a typed selection for a history view before reading any pages.
+   * @typeParam Id Concrete repository identifier.
+   * @param spec History record layout.
+   * @param request Requested Agent and history view.
+   * @returns An ordered builder without the page boundary.
+   */
+  sqlQuery<Id>(
+    spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
+    request: AgentHistoryRead<Id>,
+  ): RecordQueryBuilder<Uint8Array, AgentHistoryEntry> {
+    const kind = request.view.kind;
+    if (kind === "conversation" && request.view.conversation.value.length === 0)
+      throw new TypeError("Conversation history requires a ConversationId.");
+    if (request.after !== undefined && kind !== "full" && request.after.category !== kind)
+      throw new TypeError("Agent history boundary category does not match the view.");
+    const columns = spec.columns;
+    const builder = spec.queryBuilder().where(columns.agentId).isEqualTo(request.entityId);
+    const view = request.view;
+    if (view.kind === "conversation")
+      builder.where(columns.conversationId).isEqualTo(view.conversation);
+    else if (view.kind !== "full")
+      builder.where(columns.entryKind).isEqualTo(AgentHistoryKeys.kind(view.kind));
+    return builder
+      .orderBy(columns.whenSeconds, Ordering.descending)
+      .orderBy(columns.whenNanos, Ordering.descending)
+      .orderBy(columns.entryKind, Ordering.ascending)
+      .orderBy(columns.recordId, Ordering.ascending);
+  },
+
   /**
    * Reads complete-key native query chunks until a count or byte boundary.
    *

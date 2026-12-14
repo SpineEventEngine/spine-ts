@@ -16,6 +16,7 @@ import { clone } from "@bufbuild/protobuf";
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 
+import { RecordQueryBuilder } from "./record-query.js";
 import { RecordColumn } from "./record-column.js";
 import type { RecordIndex } from "./record-index.js";
 
@@ -35,9 +36,10 @@ const storageHost = globalThis as typeof globalThis & {
  *
  * @typeParam I Record identifier type.
  * @typeParam R Stored Protobuf record type.
+ * @typeParam C Named column declarations, when supplied.
  */
 // prettier-ignore
-export type RecordSpecOptions<I, R extends Message> = {
+export type RecordSpecOptions<I, R extends Message, C extends Record<keyof C, RecordColumn<R>> = object> = {
 
   /**
    * Original message type represented by the stored records.
@@ -61,6 +63,11 @@ export type RecordSpecOptions<I, R extends Message> = {
    * Declared query columns materialized from each record.
    */
   readonly columns?: readonly RecordColumn<R>[];
+
+  /**
+   * Column objects exposed under their typed property names.
+   */
+  readonly namedColumns?: C;
 
   /**
    * Optional complete non-unique ascending physical lookup requirements.
@@ -94,9 +101,10 @@ interface RuntimeRecordSpecInput {
  *
  * @typeParam I Record identifier type.
  * @typeParam R Stored Protobuf record type.
+ * @typeParam C Named column declarations, when supplied.
  */
-export class RecordSpec<I, R extends Message> {
-  readonly #columns: readonly RecordColumn<R>[];
+export class RecordSpec<I, R extends Message, C extends Record<keyof C, RecordColumn<R>> = object> {
+  readonly #columns: readonly RecordColumn<R>[] & C;
 
   readonly #indexes: readonly RecordIndex[];
 
@@ -116,9 +124,9 @@ export class RecordSpec<I, R extends Message> {
    * @throws Error if the ID type, declared columns, or index requirements are invalid.
    * @param input The source, record, identity, and column definitions.
    */
-  constructor(input: RecordSpecOptions<I, R>) {
+  constructor(input: RecordSpecOptions<I, R, C>) {
     const runtimeInput = input as RuntimeRecordSpecInput;
-    this.#columns = input.columns ?? [];
+    this.#columns = RecordSpec.declaredColumns(input);
     const names = new Set<string>();
     for (const column of this.#columns) {
       if (names.has(column.name)) {
@@ -145,6 +153,28 @@ export class RecordSpec<I, R extends Message> {
     this.#idKind = input.idKind ?? "";
     this.#recordType = input.recordType;
     this.#sourceType = input.sourceType ?? input.recordType;
+  }
+
+  /**
+   * Returns the declared columns in materialization order and by their typed names.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored message type.
+   * @typeParam C Named column declarations.
+   * @param input Record layout supplied by the caller.
+   * @returns The ordered collection for the specification.
+   */
+  private static declaredColumns<I, R extends Message, C extends Record<keyof C, RecordColumn<R>>>(
+    input: RecordSpecOptions<I, R, C>,
+  ): readonly RecordColumn<R>[] & C {
+    const named = input.namedColumns;
+    if (
+      named &&
+      (input.columns || Object.keys(named).some((key) => key in [] || /^\d+$/.test(key)))
+    )
+      throw new TypeError("Named record columns must use distinct non-array properties.");
+    return (
+      named ? Object.freeze(Object.assign(Object.values(named), named)) : (input.columns ?? [])
+    ) as readonly RecordColumn<R>[] & C;
   }
 
   /**
@@ -175,8 +205,36 @@ export class RecordSpec<I, R extends Message> {
    * Returns the columns materialized from stored records.
    * @returns The declared record columns.
    */
-  get columns(): readonly RecordColumn<R>[] {
+  get columns(): readonly RecordColumn<R>[] & C {
     return this.#columns;
+  }
+
+  /**
+   * Creates a query scoped to these declared columns.
+   * @returns A fresh record query builder.
+   */
+  queryBuilder(): RecordQueryBuilder<I, R> {
+    return new RecordQueryBuilder(this);
+  }
+
+  /**
+   * Finds a declared column for schema-driven queries.
+   * @param name Name declared by the record layout.
+   * @returns The original column object.
+   */
+  column(name: keyof C extends never ? string : never): RecordColumn<R> {
+    const found = this.#columns.find((column) => column.name === name);
+    if (!found) throw new Error(`Unknown record column "${name}".`);
+    return found;
+  }
+
+  /**
+   * Ensures a query uses the exact declared column and its conversion.
+   * @param column Column supplied by the caller.
+   */
+  requireColumn(column: RecordColumn<never>): void {
+    if (!this.#columns.some((declared) => declared === column))
+      throw new TypeError("Record query column is not declared by this specification.");
   }
 
   /**

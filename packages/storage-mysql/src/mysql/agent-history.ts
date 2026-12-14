@@ -19,7 +19,6 @@ import {
   AgentHistoryRecords,
   AgentHistorySql,
   type AgentHistoryCapacity,
-  type AgentHistoryOrderKey,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
@@ -85,12 +84,11 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
 
   #ready: Promise<void> | undefined;
 
-  #mariaDb: Promise<boolean> | undefined;
-
   /**
    * Binds one typed repository to its tenant table.
    *
    * @param input Registered state type and conversions for its Agent ID.
+   * @param spec History columns for the registered Agent ID type.
    * @param records Tenant-bound connection and table resolver.
    * @param onAdmit Admits the operation while the factory is open.
    * @param transaction Runs a batch on one connection with rollback on failure.
@@ -98,6 +96,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
+    private readonly spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
     private readonly records: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onAdmit: OnPublicOperation,
     private readonly transaction: MysqlAgentTransaction | undefined,
@@ -176,12 +175,8 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
     return this.onAdmit(async () => {
       this.requireOpen();
       await this.ready();
-      this.validateView(request);
       const agent = this.agent(request.entityId);
-      const idText = this.input.idText(request.entityId);
-      return AgentHistoryPages.readByKey(request, agent, (after, limit) =>
-        this.fetch(idText, request, after, limit),
-      );
+      return AgentHistoryPages.readSql(this.spec, this.records, this.input, request, agent);
     });
   }
 
@@ -213,114 +208,6 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   private async initialize(): Promise<void> {
     await this.onPrepare("create");
-  }
-
-  /**
-   * Applies full selectors before the native limit.
-   *
-   * @param idText Instance ID converted by the registered repository.
-   * @param request Agent instance, history view, boundary and page size.
-   * @param after Exclusive boundary in native history order.
-   * @param limit Number of rows requested by the page reader.
-   * @returns Decoded entries in database order.
-   */
-  private async fetch(
-    idText: string,
-    request: AgentHistoryRead<Id>,
-    after: AgentHistoryOrderKey | undefined,
-    limit: number,
-  ): Promise<readonly AgentHistoryEntry[]> {
-    const values: unknown[] = [Buffer.from(idText)];
-    const clauses = ["agent_id=?"];
-    this.viewPredicate(request, values, clauses);
-    if (after !== undefined) this.cursorPredicate(after, values, clauses);
-    values.push(limit);
-    const mariaDb = await this.isMariaDb();
-    const select =
-      `SELECT ${mariaDb ? "" : "/*+ SET_VAR(max_sort_length=65535) */ "}` +
-      `bytes FROM \`${this.records.tableName}\` WHERE ${clauses.join(" AND ")} ` +
-      "ORDER BY when_seconds DESC, when_nanos DESC, entry_kind ASC, record_id ASC LIMIT ?";
-    const sql = mariaDb ? `SET STATEMENT max_sort_length=65535 FOR ${select}` : select;
-    return this.records.historyPage(sql, values);
-  }
-
-  /**
-   * Adds the exact view selector before the database limit.
-   *
-   * @param request Selected history view.
-   * @param values Bound SQL values.
-   * @param clauses SQL predicates.
-   */
-  private viewPredicate(request: AgentHistoryRead<Id>, values: unknown[], clauses: string[]): void {
-    if (request.view.kind === "conversation") {
-      values.push(Buffer.from(request.view.conversation.value));
-      clauses.push("conversation_id=?");
-    } else if (request.view.kind !== "full") {
-      values.push(AgentHistorySql.kind(request.view.kind));
-      clauses.push("entry_kind=?");
-    }
-  }
-
-  /**
-   * Adds the exclusive native order boundary.
-   *
-   * @param after Original key of the previous entry.
-   * @param values Bound SQL values.
-   * @param clauses SQL predicates.
-   */
-  private cursorPredicate(after: AgentHistoryOrderKey, values: unknown[], clauses: string[]): void {
-    const seconds = after.occurredAt.seconds.toString();
-    const nanos = after.occurredAt.nanos;
-    const kind = AgentHistorySql.kind(after.category);
-    values.push(
-      seconds,
-      seconds,
-      nanos,
-      seconds,
-      nanos,
-      kind,
-      seconds,
-      nanos,
-      kind,
-      Buffer.from(after.recordId),
-    );
-    clauses.push(
-      "(when_seconds < ? OR (when_seconds = ? AND when_nanos < ?) OR " +
-        "(when_seconds = ? AND when_nanos = ? AND entry_kind > ?) OR " +
-        "(when_seconds = ? AND when_nanos = ? AND entry_kind = ? AND record_id > ?))",
-    );
-  }
-
-  /**
-   * Checks the selected MySQL-family server once for statement-local sort configuration.
-   *
-   * @returns Whether this connection pool uses MariaDB.
-   */
-  private isMariaDb(): Promise<boolean> {
-    return (this.#mariaDb ??= this.records
-      .historyUsing(async (connection) => {
-        const [rows] = await connection.query<(RowDataPacket & { version: string })[]>(
-          "SELECT VERSION() AS version",
-        );
-        return rows[0]?.version.toLowerCase().includes("mariadb") ?? false;
-      })
-      .catch((error: unknown) => {
-        this.#mariaDb = undefined;
-        throw error;
-      }));
-  }
-
-  /**
-   * Checks the view and continuation category.
-   *
-   * @param request Agent instance, history view, boundary and page size.
-   */
-  private validateView(request: AgentHistoryRead<Id>): void {
-    const kind = request.view.kind;
-    if (kind === "conversation" && request.view.conversation.value.length === 0)
-      throw new TypeError("Conversation history requires a ConversationId.");
-    if (request.after !== undefined && kind !== "full" && request.after.category !== kind)
-      throw new TypeError("Agent history boundary category does not match the view.");
   }
 
   /**

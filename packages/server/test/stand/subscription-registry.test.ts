@@ -451,9 +451,9 @@ describe("storage registry compare-and-set retries", () => {
 
       await expect(registry.cleanup()).resolves.toEqual({ scanned: 25, deleted: 25, more: false });
       expect(query).toMatchObject({
-        filters: [{ column: "status", value: SubscriptionStatus.PENDING }],
+        filters: [{ column: { name: "status" }, value: SubscriptionStatus.PENDING }],
         limit: 26,
-        sort: [{ field: "when_activation_expires" }, { field: "id" }],
+        sort: [{ column: { name: "when_activation_expires" } }],
       });
     } finally {
       await registry.close();

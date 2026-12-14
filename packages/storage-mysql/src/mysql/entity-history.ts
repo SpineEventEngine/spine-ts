@@ -13,7 +13,7 @@
  */
 
 import { create, type Message } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId } from "@spine-event-engine/proto";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -171,7 +171,8 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
     try {
       if (wantStates && this.#states === undefined) {
         const layout = stateHistorySpec(this.input.stateSchema);
-        states = new States(this.input, this.open(layout.spec, layout.group), this.onAdmit);
+        const records = this.open(layout.spec, layout.group);
+        states = new States(this.input, records, layout.spec, this.onAdmit);
       }
       if (wantEvents && this.#events === undefined) {
         const layout = eventHistorySpec(this.input.stateSchema);
@@ -498,11 +499,13 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param input Defines the Entity ID and state schemas.
    * @param records Stores immutable state-history records.
+   * @param spec Declares the columns for this state history.
    * @param onAdmit Admits complete public state-history operations.
    */
   constructor(
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: MysqlRecordStorage<EntityStateKey, EntityRecord>,
+    private readonly spec: ReturnType<typeof stateHistorySpec>["spec"],
     private readonly onAdmit: OnPublicOperation,
   ) {}
 
@@ -579,7 +582,9 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly EntityRecord[]> {
-    const all = await this.records.query({ sort: [{ field: "version", direction: "desc" }] });
+    const all = await this.records.query(
+      this.spec.queryBuilder().orderBy(this.spec.columns.version, Ordering.descending).build(),
+    );
     return all
       .filter(
         (record) =>

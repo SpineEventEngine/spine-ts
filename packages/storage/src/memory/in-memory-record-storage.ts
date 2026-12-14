@@ -22,7 +22,7 @@ import {
 } from "@spine-event-engine/proto/delivery";
 
 import type { RecordEntry } from "../record/record-storage.js";
-import type { RecordQuery } from "../record/record-query.js";
+import { RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import { RecordStorage } from "../record/record-storage.js";
 import type { StorageContext } from "../storage/storage.js";
@@ -168,12 +168,13 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
 
   /**
    * Returns records matching a query.
-   * @param query The record query.
+   * @param selection The record query.
    * @returns The matching storage entries.
    */
   protected override queryRecordEntries(
-    query: RecordQuery<I>,
+    selection: RecordQuery<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
+    const query = RecordQuery.resolve(selection, this.recordSpec);
     return Promise.resolve(this.records().queryEntries(this.recordSpec, query));
   }
 

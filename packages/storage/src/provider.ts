@@ -31,3 +31,9 @@ export * from "./internal/tenancy.js";
  * documentation without changing its type.
  */
 export type EntityRecord = EntityRecordValue;
+
+export type {
+  ResolvedRecordQuery,
+  ResolvedRecordFilter,
+  ResolvedRecordOrder,
+} from "./record/record-query.js";

@@ -13,7 +13,7 @@
  */
 
 import { clone, create, equals, ScalarType } from "@bufbuild/protobuf";
-import { TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId, TenantId } from "@spine-event-engine/proto";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 
@@ -650,20 +650,33 @@ const EventContexts = {
  *
  * @internal
  */
-export const eventStoreRecordSpec: RecordSpec<EventId, Event> = new RecordSpec<EventId, Event>({
+export const eventStoreRecordSpec: RecordSpec<EventId, Event, EventStoreColumns> = new RecordSpec<
+  EventId,
+  Event,
+  EventStoreColumns
+>({
   recordType: EventSchema,
   idSchema: EventIdSchema,
   extractId: (event) => EventIds.require(event),
-  columns: [
-    new RecordColumn(
+  namedColumns: {
+    created: new RecordColumn(
       "created",
       ColumnTypes.message(TimestampSchema),
       (event) => event.context?.timestamp ?? create(TimestampSchema),
     ),
-    new RecordColumn(
+    type: new RecordColumn(
       "type",
       ColumnTypes.scalar(ScalarType.STRING),
       (event) => event.message?.typeUrl,
     ),
-  ],
+  },
 });
+
+/**
+ * Searchable metadata from the stored Event envelope.
+ */
+interface EventStoreColumns {
+  readonly created: RecordColumn<Event, Timestamp>;
+
+  readonly type: RecordColumn<Event, string | undefined>;
+}

@@ -27,7 +27,7 @@ import {
   RecordSpec,
   type RecordQuery,
 } from "@spine-event-engine/storage";
-import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
+import { stateHistorySpec, type EntityStorageInput } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
 import {
   TaskIdSchema,
@@ -346,6 +346,7 @@ function event(id: string, value: string, version: number, seconds: bigint, nano
 
 function fakeRecords(values: object[]) {
   return {
+    recordSpec: stateHistorySpec(TaskSchema).spec,
     values,
     immutable: [] as object[],
     read: () => Promise.resolve(undefined),
@@ -355,7 +356,7 @@ function fakeRecords(values: object[]) {
       return Promise.resolve();
     },
     query: (query: RecordQuery<unknown> = {}) => {
-      const producer = query.filters?.find((filter) => filter.column === "entity_id")?.value;
+      const producer = query.filters?.find((filter) => filter.column.name === "entity_id")?.value;
       const matching = values.filter((value) => {
         if (producer === undefined) return true;
         if (!isMessage(producer, AnySchema)) return false;

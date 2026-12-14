@@ -52,11 +52,10 @@ snapshots it so later caller changes do not alter stored or queried values.
 table for the exact bounded-context name and domain or system role.
 `Identifiers` choose the storage ID representation; the configured
 `StringifierRegistry` supplies the matching reversible representation for
-message-valued IDs and declared message columns. `RecordQuery<I>` statically
-types IDs only. Filter names and values are runtime inputs: MySQL checks the
-name against the declared columns and maps each value through the corresponding
-descriptor/column mapping, rather than accepting an application-constructed
-provider string.
+message-valued IDs and declared message columns. A record specification's
+`queryBuilder()` accepts its declared `RecordColumn` objects for filters and
+ordering. MySQL receives their resolved names and values after the storage
+boundary checks them against that specification.
 Without explicit preparation, per-family tables are created and verified lazily
 on first use. Options support
 `connectionLimit`, `connectTimeoutMs`, and TLS material. Failure to validate
@@ -127,11 +126,11 @@ range does not expand the SQL range. `Version` uses its number. Floating-point
 record columns are not supported by Spine JVM JDBC and are rejected here.
 
 Queries execute ID filters, ANDed column filters, materialized-column sorts,
-keyset continuations, offsets, and limits in MySQL. Before executing, MySQL
-validates each ID encoding, requires every filter and sort name to be `ID` or a
-declared materialized column, and maps each filter/continuation value through
-that column's descriptor. Missing materialized columns do not match; dotted
-payload paths are rejected. Large offsets can be expensive.
+keyset continuations, offsets, and limits in MySQL. Build public filters and
+orders from declared columns. MySQL validates each ID encoding and maps each
+resolved filter and continuation value through the column descriptor. It uses
+the storage ID as the implicit ascending tie order. Large offsets can be
+expensive.
 
 Normalized projection plans compile IDs, equality, all five comparisons,
 nested `all` / `either`, ordering, and limits into one parameterized SQL
@@ -140,7 +139,7 @@ table is accessed. Only the validated table and declared columns are
 interpolated; IDs, operands, and limits are bound. MySQL executes the complete
 query and returns rows in its order, including for case-insensitive text and
 `BLOB` columns. An omitted result limit requests all matching rows.
-`RecordQuery.offset` remains a separate provider-side pagination feature.
+Record query offsets remain a separate provider-side pagination feature.
 The primary key serves ID queries; applications can add indexes for their
 filter and ordering patterns.
 

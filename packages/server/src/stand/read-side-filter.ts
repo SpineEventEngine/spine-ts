@@ -17,7 +17,8 @@ import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { ActorContext, TenantId } from "@spine-event-engine/proto";
 import type { AppQuery, Query, Subscription, Topic } from "@spine-event-engine/proto/client";
 import type { TrustedReaderContext } from "@spine-event-engine/core/spi/trusted-reader";
-import type { NormalizedQueryPlan, RecordQuery } from "@spine-event-engine/storage";
+import type { ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
+import type { NormalizedQueryPlan } from "@spine-event-engine/storage";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { HistoryRead } from "@spine-event-engine/ai";
 import type { AgentHistoryView } from "@spine-event-engine/storage/provider";
@@ -129,7 +130,7 @@ export type ReadSideOperation =
       /**
        * Detached caller-supplied record query.
        */
-      query: Readonly<RecordQuery<unknown>>;
+      query: Readonly<ResolvedRecordQuery<unknown>>;
     }>
   | Readonly<{
       /**

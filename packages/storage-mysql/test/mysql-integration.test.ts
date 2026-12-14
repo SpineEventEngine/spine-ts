@@ -28,7 +28,7 @@ import {
   UserIdSchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -159,11 +159,15 @@ live("MySQL-family record layout", () => {
           create(StringValueSchema, { value: `${String(i % 3)}:${String(i).padStart(4, "0")}` }),
         ),
       );
-      const equal = await records.queryEntries({
-        filters: [{ column: "lookup", value: key(create(StringValueSchema, { value: "2:0000" })) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 2,
-      });
+      const lookup = spec.column("lookup");
+      const equal = await records.queryEntries(
+        spec
+          .queryBuilder()
+          .where(lookup)
+          .isEqualTo(key(create(StringValueSchema, { value: "2:0000" })))
+          .limit(2)
+          .build(),
+      );
       expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
       const skippedFactory = await MysqlStorageFactory.newBuilder().setOptions({ url }).build();
       try {
@@ -176,11 +180,9 @@ live("MySQL-family record layout", () => {
           const extra = create(StringValueSchema, { value: "2:9999" });
           await skipped.write(extra);
           await skipped.read(extra.value);
-          await skipped.queryEntries({
-            filters: [{ column: "lookup", value: key(extra) }],
-            sort: [{ field: "id", direction: "asc" }],
-            limit: 1,
-          });
+          await skipped.queryEntries(
+            spec.queryBuilder().where(lookup).isEqualTo(key(extra)).limit(1).build(),
+          );
           await skipped.compareAndSet(extra.value, extra, extra);
           await skipped.delete(extra.value);
         } finally {
@@ -520,7 +522,8 @@ live("MySQL-family record layout", () => {
       expect(stored === undefined ? undefined : toBinary(EventSchema, stored)).toEqual(
         toBinary(EventSchema, firstEvent),
       );
-      const ordered = await storage.query({ sort: [{ field: "received" }] });
+      const receivedColumn = spec.column("received");
+      const ordered = await storage.query(spec.queryBuilder().orderBy(receivedColumn).build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),
       );
@@ -528,10 +531,13 @@ live("MySQL-family record layout", () => {
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
         events.map((event) => toBinary(EventSchema, event)),
       );
-      const continued = await storage.query({
-        sort: [{ field: "received" }],
-        after: { id: "z-first", values: [{ field: "received", value: first }] },
-      });
+      const continued = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(receivedColumn)
+          .after({ id: "z-first", values: [{ column: receivedColumn, value: first }] })
+          .build(),
+      );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
@@ -567,22 +573,29 @@ live("MySQL-family record layout", () => {
     const storage = factory.createRecordStorage(context, spec, new StorageGroup(context.name));
     try {
       await storage.writeAll([...records].reverse());
+      const assignee = spec.column("assignee");
       expect(
-        (await storage.query({ sort: [{ field: "assignee", direction: "asc" }] })).map(
+        (await storage.query(spec.queryBuilder().orderBy(assignee).build())).map(
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query({
-        sort: [{ field: "assignee", direction: "asc" }],
-        after: { values: [{ field: "assignee", value: null }], id: "a" },
-        limit: 2,
-      });
+      const afterNull = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(assignee)
+          .after({ values: [{ column: assignee, value: null }], id: "a" })
+          .limit(2)
+          .build(),
+      );
       expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query({
-        sort: [{ field: "assignee", direction: "desc" }],
-        after: { values: [{ field: "assignee", value: "user-2" }], id: "c" },
-        limit: 2,
-      });
+      const afterHighest = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(assignee, Ordering.descending)
+          .after({ values: [{ column: assignee, value: "user-2" }], id: "c" })
+          .limit(2)
+          .build(),
+      );
       expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
     } finally {
       storage.close();
@@ -618,11 +631,15 @@ live("MySQL-family record layout", () => {
     ]);
     await otherGroup.write(create(StringValueSchema, { value: "other" }));
     await expect(
-      storage.query({
-        filters: [{ column: "value", value: "a" }],
-        sort: [{ field: "value" }],
-        limit: 1,
-      }),
+      storage.query(
+        spec
+          .queryBuilder()
+          .where(spec.column("value"))
+          .isEqualTo("a")
+          .orderBy(spec.column("value"))
+          .limit(1)
+          .build(),
+      ),
     ).resolves.toEqual([create(StringValueSchema, { value: "a" })]);
     await expect(
       storage.queryPlan({

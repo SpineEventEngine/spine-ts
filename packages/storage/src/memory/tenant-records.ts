@@ -14,7 +14,12 @@
 
 import type { Message } from "@bufbuild/protobuf";
 
-import type { RecordContinuation, RecordFilter, RecordOrder } from "../record/record-query.js";
+import type {
+  ResolvedRecordContinuation,
+  ResolvedRecordFilter,
+  ResolvedRecordOrder,
+  ResolvedRecordQuery,
+} from "../record/record-query.js";
 import { RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { RecordEntry } from "../record/record-storage.js";
@@ -77,7 +82,10 @@ export class TenantRecords<I, R extends Message> {
    * @param query Specifies filters, ordering, continuation, and windowing.
    * @returns The matching logical record entries in query order.
    */
-  queryEntries(spec: RecordSpec<I, R>, query: RecordQuery<I>): readonly RecordEntry<I, R>[] {
+  queryEntries(
+    spec: RecordSpec<I, R>,
+    query: ResolvedRecordQuery<I>,
+  ): readonly RecordEntry<I, R>[] {
     return TenantRecordQuery.entries(this.#records.values(), spec, query);
   }
 
@@ -247,7 +255,7 @@ const TenantRecordQuery = {
   entries<I, R extends Message>(
     entries: Iterable<StoredEntry<I, R>>,
     spec: RecordSpec<I, R>,
-    query: RecordQuery<I>,
+    query: ResolvedRecordQuery<I>,
   ): readonly RecordEntry<I, R>[] {
     const bounded = TenantRecordQuery.selectBounded(entries, spec, query);
     if (bounded !== undefined) {
@@ -279,7 +287,7 @@ const TenantRecordQuery = {
   selectBounded<I, R extends Message>(
     entries: Iterable<StoredEntry<I, R>>,
     spec: RecordSpec<I, R>,
-    query: RecordQuery<I>,
+    query: ResolvedRecordQuery<I>,
   ): readonly StoredEntry<I, R>[] | undefined {
     const windowSize = TenantRecordQuery.boundedWindowSize(query.limit, query.offset);
     if (windowSize === undefined) return undefined;
@@ -328,7 +336,7 @@ const TenantRecordQuery = {
    * @returns Canonical expected values for each filter.
    */
   prepareFilters(
-    filters: readonly RecordFilter[] | undefined,
+    filters: readonly ResolvedRecordFilter[] | undefined,
   ): readonly PreparedFilter[] | undefined {
     return filters?.map((filter) => ({
       column: filter.column,
@@ -364,16 +372,14 @@ const TenantRecordQuery = {
    */
   prepareEntry<I, R extends Message>(
     entry: StoredEntry<I, R>,
-    orders: readonly RecordOrder[],
+    orders: readonly ResolvedRecordOrder[],
   ): PreparedEntry<I, R> {
     const id = StoredValues.normalize(entry.slotId);
     return {
       entry,
       id,
       values: orders.map((order) =>
-        order.field === "id"
-          ? id
-          : StoredValues.normalize(TenantRecordQuery.resolveValue(entry.stored, order.field)),
+        StoredValues.normalize(TenantRecordQuery.resolveValue(entry.stored, order.field)),
       ),
     };
   },
@@ -384,7 +390,7 @@ const TenantRecordQuery = {
    * @param after Supplies the keyset position.
    * @returns The prepared continuation values.
    */
-  prepareContinuation<I>(after: RecordContinuation<I>): PreparedContinuation {
+  prepareContinuation<I>(after: ResolvedRecordContinuation<I>): PreparedContinuation {
     return {
       id: StoredValues.normalize(after.id),
       values: after.values.map((value) => StoredValues.normalize(value.value)),
@@ -403,15 +409,12 @@ const TenantRecordQuery = {
   comparePrepared<I, R extends Message>(
     left: PreparedEntry<I, R>,
     right: PreparedEntry<I, R>,
-    orders: readonly RecordOrder[],
+    orders: readonly ResolvedRecordOrder[],
   ): number {
     for (let index = 0; index < orders.length; index += 1) {
       const order = orders[index];
       if (order === undefined) throw new Error("Record query sort order is invalid.");
-      const comparison =
-        order.field === "id"
-          ? StoredValues.compareIdentityNormalized(left.id, right.id)
-          : StoredValues.compareNormalized(left.values[index], right.values[index]);
+      const comparison = StoredValues.compareNormalized(left.values[index], right.values[index]);
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
     return StoredValues.compareIdentityNormalized(left.id, right.id);
@@ -428,16 +431,13 @@ const TenantRecordQuery = {
    */
   comparePreparedAfter<I, R extends Message>(
     entry: PreparedEntry<I, R>,
-    orders: readonly RecordOrder[],
+    orders: readonly ResolvedRecordOrder[],
     after: PreparedContinuation,
   ): number {
     for (let index = 0; index < orders.length; index += 1) {
       const order = orders[index];
       if (order === undefined) throw new Error("Record query continuation sort order is invalid.");
-      const comparison =
-        order.field === "id"
-          ? StoredValues.compareIdentityNormalized(entry.id, after.values[index])
-          : StoredValues.compareNormalized(entry.values[index], after.values[index]);
+      const comparison = StoredValues.compareNormalized(entry.values[index], after.values[index]);
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
     return StoredValues.compareIdentityNormalized(entry.id, after.id);
@@ -456,7 +456,7 @@ const TenantRecordQuery = {
     selected: PreparedEntry<I, R>[],
     entry: PreparedEntry<I, R>,
     windowSize: number,
-    orders: readonly RecordOrder[],
+    orders: readonly ResolvedRecordOrder[],
   ): void {
     const comparison = (candidate: PreparedEntry<I, R>): number =>
       TenantRecordQuery.comparePrepared(candidate, entry, orders);
@@ -502,8 +502,8 @@ const TenantRecordQuery = {
    */
   continueAfter<I, R extends Message>(
     records: readonly StoredEntry<I, R>[],
-    orders: readonly RecordOrder[],
-    after: RecordContinuation<I> | undefined,
+    orders: readonly ResolvedRecordOrder[],
+    after: ResolvedRecordContinuation<I> | undefined,
   ): readonly StoredEntry<I, R>[] {
     return after === undefined
       ? records
@@ -524,16 +524,13 @@ const TenantRecordQuery = {
   compareEntries<I, R extends Message>(
     left: StoredEntry<I, R>,
     right: StoredEntry<I, R>,
-    orders: readonly RecordOrder[],
+    orders: readonly ResolvedRecordOrder[],
   ): number {
     for (const order of orders) {
-      const comparison =
-        order.field === "id"
-          ? StoredValues.compareIdentity(left.slotId, right.slotId)
-          : StoredValues.compare(
-              TenantRecordQuery.resolveValue(left.stored, order.field),
-              TenantRecordQuery.resolveValue(right.stored, order.field),
-            );
+      const comparison = StoredValues.compare(
+        TenantRecordQuery.resolveValue(left.stored, order.field),
+        TenantRecordQuery.resolveValue(right.stored, order.field),
+      );
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
     return StoredValues.compareIdentity(left.slotId, right.slotId);
@@ -550,19 +547,16 @@ const TenantRecordQuery = {
    */
   compareToContinuation<I, R extends Message>(
     entry: StoredEntry<I, R>,
-    orders: readonly RecordOrder[],
-    after: RecordContinuation<I>,
+    orders: readonly ResolvedRecordOrder[],
+    after: ResolvedRecordContinuation<I>,
   ): number {
     for (let index = 0; index < orders.length; index += 1) {
       const order = orders[index];
       if (order === undefined) throw new Error("Record query continuation sort order is invalid.");
-      const comparison =
-        order.field === "id"
-          ? StoredValues.compareIdentity(entry.slotId, after.values[index]?.value)
-          : StoredValues.compare(
-              TenantRecordQuery.resolveValue(entry.stored, order.field),
-              after.values[index]?.value,
-            );
+      const comparison = StoredValues.compare(
+        TenantRecordQuery.resolveValue(entry.stored, order.field),
+        after.values[index]?.value,
+      );
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
     return StoredValues.compareIdentity(entry.slotId, after.id);
@@ -580,7 +574,7 @@ const TenantRecordQuery = {
   matches<I, R extends Message>(
     spec: RecordSpec<I, R>,
     entry: StoredEntry<I, R>,
-    query: RecordQuery<I>,
+    query: ResolvedRecordQuery<I>,
   ): boolean {
     return (
       TenantRecordQuery.matchesIds(spec, entry, query.ids) &&
@@ -598,7 +592,7 @@ const TenantRecordQuery = {
    */
   matchesFilters<I, R extends Message>(
     entry: StoredRecord<I, R>,
-    filters: readonly RecordFilter[] | undefined,
+    filters: readonly ResolvedRecordFilter[] | undefined,
   ): boolean {
     if (filters === undefined || filters.length === 0) return true;
     return filters.every((filter) => {
@@ -627,18 +621,15 @@ const TenantRecordQuery = {
   },
 
   /**
-   * Resolves an ID, materialized column, or record path value.
+   * Resolves a materialized column value.
    * @typeParam I Record identifier type.
    * @typeParam R Stored Protobuf message type.
    * @param entry Supplies the materialized record.
-   * @param field Names the ID, column, or record path to read.
+   * @param field Names the declared column to read.
    * @returns The resolved field value.
    */
   resolveValue<I, R extends Message>(entry: StoredRecord<I, R>, field: string): unknown {
-    if (field === "id") return entry.id;
-    return entry.columns.has(field)
-      ? entry.columns.get(field)
-      : StoredValues.readPath(entry.record, field);
+    return entry.columns.get(field);
   },
 };
 
@@ -681,21 +672,6 @@ const StoredValues = {
       StoredValues.normalize(left),
       StoredValues.normalize(right),
     );
-  },
-
-  /**
-   * Reads a dot-separated path from an object value.
-   * @param value Supplies the value to inspect.
-   * @param path Names the dot-separated property path.
-   * @returns The value at the path, or undefined when absent.
-   */
-  readPath(value: unknown, path: string): unknown {
-    let current = value;
-    for (const segment of path.split(".").filter((part) => part.length > 0)) {
-      if (typeof current !== "object" || current === null) return undefined;
-      current = Reflect.get(current, segment);
-    }
-    return current;
   },
 
   /**

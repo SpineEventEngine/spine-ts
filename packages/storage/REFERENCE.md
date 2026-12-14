@@ -6,7 +6,7 @@ This reference is for coding agents working with the Spine TS storage contract.
 
 Import public types from `@spine-event-engine/storage`. The entry point exports
 `StorageFactory`, `RecordStorage`, `RecordStorageOptions`, `RecordSpec`, `RecordSpecOptions`,
-`RecordColumn`, `RecordIndex`, `RecordQuery`,
+`RecordColumn`, `RecordIndex`, `RecordQuery`, `RecordQueryBuilder`, `RecordCriterion`,
 `StorageGroup`, `ColumnTypes`, `ColumnMappings`, the exported
 column-mapping contracts, `InMemoryStorageFactory`,
 `InMemoryStorageBackend`, event-store types, normalized query policy/evaluator
@@ -19,6 +19,14 @@ Storage-adapter implementers import the complete provider-only contract set from
 history and Entity commit contracts, tenant boundaries/catalogs,
 and record access. The storage root intentionally does not export
 these provider seams; application code uses its root storage contracts instead.
+
+An adapter receives the typed selection in `queryRecordEntries(query)`.
+Call `RecordQuery.resolve(query, this.recordSpec)` to check the selected
+columns and convert each comparison and boundary value once. The result is a
+`ResolvedRecordQuery`. Its `ResolvedRecordFilter` and `ResolvedRecordOrder`
+terms carry the declared column names for the provider's query compiler.
+A wrapper forwarding a query to another record handle passes the original
+query through unchanged.
 
 Current-Entity adapters use `EntityCurrentPlans.visible(plan)` before querying storage.
 An ordinary collection query selects `archived == false AND deleted == false`.
@@ -110,6 +118,14 @@ operation remains available to callers requiring the complete catalog.
 
 ## Agent live persistence and history
 
+SQL history pages use `RecordStorage.query()`. The history reader filters
+by the repository's Agent ID. A conversation read adds a `ConversationId`,
+and a system or domain Event read adds the corresponding entry kind. The
+column conversion encodes these arguments. The database orders seconds and
+nanoseconds descending, then entry kind and record ID ascending. For a page
+of 25 the reader asks for 26 entries. If a 26th exists, the cursor resumes
+after entry 25. An ordinary Entity query with `limit(25)` requests only 25.
+
 Providers retain indexed Agent history separately from Entity state. Memory
 partitions history by registered Agent state type and then by the configured
 instance ID text. Durable providers select a separate physical history family
@@ -198,10 +214,19 @@ An explicit ID set or lifecycle predicate, including one nested in a compound
 predicate, stays as written. Outward read policies can remove selected states
 without replenishing the result limit.
 
-Record queries validate positive limits, non-negative offsets, and
-continuations matching the requested sort fields. `RecordQuery.ids` names
-physical storage slots. A normalized plan has no offset; the existing
-`RecordQuery.offset` path is separate.
+A [record query](README.md#-store-a-protobuf-record-in-memory) starts with
+`spec.queryBuilder()`. Select keys with `byId(...ids)`. For a declared column,
+`where(column).isEqualTo(value)` accepts one value and
+`where(column).isIn(values)` accepts alternatives. An empty list selects
+nothing. Multiple conditions must all match. Each `orderBy(column, direction)`
+adds a term. The default is `Ordering.ascending`.
+
+To continue an ordered read, pass `after({ id, values })` the last returned
+storage key and one `{ column, value }` pair per ordering term in the same
+order. A key-only continuation uses `values: []`. The provider uses the key
+to resume among equal values. A caller cannot order by a special key name.
+A positive `limit` bounds one read. A non-negative `offset` skips rows before
+that limit. Normalized Entity plans have no offset.
 
 MySQL and PostgreSQL support IDs, all five comparisons, nested `all` and
 `either` predicates, declared-column ordering, and positive limits. Datastore
@@ -233,7 +258,14 @@ Retained state history stores generated `EntityStateKey`/`EntityRecord` rows in
 a `StorageGroup` named after the Entity state type. Retained diagnostic event
 history stores generated `EventId`/`Event` rows in that same state-type-named
 group. The framework Event Store is a separate, ungrouped `EventId`/`Event`
-record family.
+record family. A backward history read for one Entity orders Events by
+descending producer version and then descending creation time. Equal version
+and time imply no application-visible Event ID ordering contract.
+
+The Event Store materializes `created` from the complete Event timestamp
+and `type` from the packed message's full type URL. For example, an Event
+packed as `type.spine.io/spine.test.TaskAdded` matches that exact URL.
+The bare name `spine.test.TaskAdded` does not match it.
 
 `EventStore.append()` and `appendAll()` store immutable complete Events. An
 identical Event ID and envelope is a successful retry without rewriting; a

@@ -444,12 +444,14 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
     let raced = false;
     for (;;) {
       signal?.throwIfAborted();
-      const entries = await storage.queryEntries({
-        filters: [{ column: "expires_order", value: key }],
-        sort: [{ field: "id" }],
-        limit: defaultQueryCandidateLimit,
-        ...(after === undefined ? {} : { after }),
-      });
+      const layout = storage.recordSpec;
+      const builder = layout
+        .queryBuilder()
+        .where(expiresOrder)
+        .isEqualTo(key)
+        .limit(defaultQueryCandidateLimit);
+      if (after) builder.after(after);
+      const entries = await storage.queryEntries(builder.build());
       signal?.throwIfAborted();
       if (entries.length === 0) return [removed, raced];
       for (const entry of entries) {
@@ -459,7 +461,7 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = { id: last.id, values: [] };
     }
   }
 
@@ -522,18 +524,24 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
   }
 }
 
+const expiresOrder = new RecordColumn<FlowRecord, Uint8Array>(
+  "expires_order",
+  ColumnTypes.fixedBytes(44),
+  OidcFlowKeys.orderKey,
+);
+
 const context: StorageContext = { name: "__AUTH_OIDC_FLOW__", multitenant: false };
 const transactionSpec = new RecordSpec<string, OidcLoginTransaction>({
   recordType: OidcLoginTransactionSchema,
   idKind: "string",
   extractId: (record) => record.lookupDigest,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), OidcFlowKeys.orderKey)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });
 const grantSpec = new RecordSpec<string, OidcLoginGrant>({
   recordType: OidcLoginGrantSchema,
   idKind: "string",
   extractId: (record) => record.lookupDigest,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), OidcFlowKeys.orderKey)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });

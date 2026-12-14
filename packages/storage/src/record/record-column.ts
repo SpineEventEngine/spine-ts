@@ -19,9 +19,12 @@ import { FixedByteWidthValidation, type RecordColumnType } from "./column-type.j
  * Queryable column calculated from a stored record.
  *
  * @typeParam R Stored Protobuf record type.
- * @typeParam V Declared column value type.
+ * @typeParam V Stored column value type.
+ * @typeParam Q Value accepted in query conditions and continuations.
  */
-export class RecordColumn<R extends object, V = unknown> {
+export class RecordColumn<R extends object, V = unknown, Q = V> {
+  readonly #codec?: { encode(value: Q): V };
+
   readonly #read: (record: R) => V;
 
   /**
@@ -29,6 +32,7 @@ export class RecordColumn<R extends object, V = unknown> {
    * @param name The stable column name.
    * @param type The generated Protobuf value type.
    * @param read The record value reader.
+   * @param encode Maps a typed query argument to its stored representation.
    * @throws TypeError when a non-byte descriptor declares a byte width.
    * @throws RangeError when a byte width is not a positive safe integer.
    */
@@ -36,6 +40,7 @@ export class RecordColumn<R extends object, V = unknown> {
     readonly name: string,
     readonly type: RecordColumnType<V>,
     read: (record: R) => V,
+    encode?: (value: Q) => V,
   ) {
     const byteLength: unknown = Reflect.get(type, "byteLength");
     if (byteLength !== undefined && (type.kind !== "scalar" || type.scalar !== ScalarType.BYTES))
@@ -46,6 +51,16 @@ export class RecordColumn<R extends object, V = unknown> {
     )
       throw new RangeError("Fixed-byte width must be a positive safe integer.");
     this.#read = read;
+    if (encode) this.#codec = { encode };
+  }
+
+  /**
+   * Converts a query argument using this column's storage representation.
+   * @param value The typed comparison value.
+   * @returns The value to pass to the provider.
+   */
+  queryValue(value: Q): unknown {
+    return this.#codec === undefined ? value : this.#codec.encode(value);
   }
 
   /**

@@ -165,11 +165,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
           if (record.id === undefined) throw new Error("Authenticated subscription has no ID.");
           return record.id;
         },
-        columns: [
-          new RecordColumn("when_expires", ColumnTypes.scalar(ScalarType.INT64), (record) =>
-            DurableSubscriptionValues.expiryMs(record.whenExpires),
-          ),
-        ],
+        columns: [whenExpires],
       }),
     );
     if (!this.#storage.atomicCompareAndSet) {
@@ -416,10 +412,9 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    * @param nowMs The current time in milliseconds.
    * @returns Completion after the operation settles.
    */ async #purgeExpired(nowMs: number): Promise<void> {
-    const records = await this.#storage.queryEntries({
-      sort: [{ field: "when_expires" }, { field: "id" }],
-      limit: expiryBatchSize,
-    });
+    const layout = this.#storage.recordSpec;
+    const query = layout.queryBuilder().orderBy(whenExpires).limit(expiryBatchSize);
+    const records = await this.#storage.queryEntries(query.build());
     for (const { id: slotId, record } of records) {
       DurableSubscriptionValues.validate(record, slotId);
       if (!this.#expired(record, nowMs)) break;
@@ -460,12 +455,11 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
     let after:
       | {
           readonly id: SubscriptionId;
-          readonly values: readonly [{ readonly field: "id"; readonly value: SubscriptionId }];
+          readonly values: readonly [];
         }
       | undefined;
     for (;;) {
       const page = await this.#storage.queryEntries({
-        sort: [{ field: "id" }],
         limit: expiryBatchSize,
         ...(after === undefined ? {} : { after }),
       });
@@ -474,7 +468,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
       const last = page.at(-1);
       if (last === undefined)
         throw new Error("Authenticated subscription recovery page is invalid.");
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = { id: last.id, values: [] };
     }
   }
 
@@ -920,3 +914,9 @@ const DurableSubscriptionValues = Object.freeze({
       throw new Error("Authenticated subscription record is invalid.");
   },
 });
+
+const whenExpires = new RecordColumn<GatewayAuthenticatedSubscription, number>(
+  "when_expires",
+  ColumnTypes.scalar(ScalarType.INT64),
+  (record) => DurableSubscriptionValues.expiryMs(record.whenExpires),
+);

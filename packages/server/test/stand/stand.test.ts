@@ -1124,11 +1124,17 @@ describe("Stand", () => {
       version: create(VersionSchema, { number: 3 }),
     });
 
-    const results = await stand.queryVersioned(ProjectOverviewStateSchema, {
-      filters: [{ column: "priority", value: 1 }],
-      sort: [{ field: "name", direction: "asc" }],
-      limit: 2,
-    });
+    const spec = projectDescriptor().recordSpec;
+    const results = await stand.queryVersioned(
+      ProjectOverviewStateSchema,
+      spec
+        .queryBuilder()
+        .where(spec.column("priority"))
+        .isEqualTo(1)
+        .orderBy(spec.column("name"))
+        .limit(2)
+        .build(),
+    );
 
     expect(results).toEqual([
       {
@@ -1335,19 +1341,17 @@ describe("Stand", () => {
           limit: 1,
         }),
       ).resolves.toEqual([deletedRow]);
+      const spec = projectDescriptor().recordSpec;
+      const query = spec
+        .queryBuilder()
+        .byId(deleted.id, archived.id)
+        .orderBy(spec.column("version"));
       await expect(
-        stand.queryVersioned(ProjectOverviewStateSchema, {
-          ids: [deleted.id, archived.id],
-          sort: [{ field: "version", direction: "asc" }],
-        }),
+        stand.queryVersioned(ProjectOverviewStateSchema, query.build()),
       ).resolves.toEqual([archivedRow, deletedRow]);
+      query.where(spec.column("archived")).isEqualTo(true).limit(1);
       await expect(
-        stand.queryVersioned(ProjectOverviewStateSchema, {
-          ids: [deleted.id, archived.id],
-          filters: [{ column: "archived", value: true }],
-          sort: [{ field: "version" }],
-          limit: 1,
-        }),
+        stand.queryVersioned(ProjectOverviewStateSchema, query.build()),
       ).resolves.toEqual([archivedRow]);
     } finally {
       await stand.close();
@@ -1952,13 +1956,8 @@ async function postStateChange(
   );
 }
 
-async function writeStandCurrent(
-  factory: InMemoryStorageFactory,
-  state: ProjectOverviewState,
-  version: bigint,
-  lifecycle: { readonly archived: boolean; readonly deleted: boolean },
-): Promise<void> {
-  const input = standEntityStorageDescriptor(
+function projectDescriptor() {
+  return standEntityStorageDescriptor(
     { name: "Tasks", multitenant: false },
     ProjectOverviewStateSchema,
     ProjectOverviewStateSchema.fields.map(
@@ -1970,6 +1969,15 @@ async function writeStandCurrent(
         ),
     ),
   );
+}
+
+async function writeStandCurrent(
+  factory: InMemoryStorageFactory,
+  state: ProjectOverviewState,
+  version: bigint,
+  lifecycle: { readonly archived: boolean; readonly deleted: boolean },
+): Promise<void> {
+  const input = projectDescriptor();
   const storage = factory.createEntityStorage(input) as {
     readonly current: {
       write(record: Message): Promise<void>;

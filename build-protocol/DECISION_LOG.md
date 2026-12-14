@@ -7569,3 +7569,14 @@ to the database. The result count on an unlimited report follows from its
 matching rows.
 Applications choose their page sizes. The user approved this change in the
 [Entity query result limit task](tasks/entity-query-result-limit/TASK.md).
+
+## Typed record queries and Event type URLs (2026-12-14)
+
+The maintainer approved the JVM-style builder comparison
+`where(column).isEqualTo(value)`. The column determines the argument type.
+Adapters apply the storage encoding declared for that column. Record IDs
+select keys separately from ordering by declared columns.
+
+The maintainer explicitly retained the complete type URL, including its
+prefix, in the Event Store's `type` column. A query uses that same URL.
+The JVM stores the Proto name there. See the [record query requirements](tasks/entity-query-result-limit/TASK.md#human-imposed-requirements-ledger).

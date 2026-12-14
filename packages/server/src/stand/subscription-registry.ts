@@ -55,6 +55,22 @@ export const subscriptionRecordGroup = (contextName: string): StorageGroup => {
   return new StorageGroup(`sub_${digest}`);
 };
 
+const subscriptionColumns = {
+  status: new RecordColumn<SubscriptionRecord, SubscriptionStatus>(
+    "status",
+    ColumnTypes.fromField(StandSubscriptionRecords.schema.field.status),
+    (record) => record.status,
+  ),
+  whenActivationExpires: new RecordColumn<SubscriptionRecord, number>(
+    "when_activation_expires",
+    ColumnTypes.scalar(ScalarType.INT64),
+    (record) =>
+      record.whenActivationExpires === undefined
+        ? Number.MAX_SAFE_INTEGER
+        : time(record.whenActivationExpires),
+  ),
+};
+
 /**
  * Exact durable subscription layout shared by the registry and preparation.
  */
@@ -63,18 +79,7 @@ export const subscriptionRecordSpec: RecordSpec<SubscriptionId, SubscriptionReco
     recordType: StandSubscriptionRecords.schema,
     idSchema: SubscriptionIdSchema,
     extractId: (record) => record.id ?? fail("Stand subscription record is invalid."),
-    columns: [
-      new RecordColumn(
-        "status",
-        ColumnTypes.fromField(StandSubscriptionRecords.schema.field.status),
-        (record) => record.status,
-      ),
-      new RecordColumn("when_activation_expires", ColumnTypes.scalar(ScalarType.INT64), (record) =>
-        record.whenActivationExpires === undefined
-          ? Number.MAX_SAFE_INTEGER
-          : time(record.whenActivationExpires),
-      ),
-    ],
+    namedColumns: subscriptionColumns,
   });
 
 /**
@@ -684,7 +689,7 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
    */
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     this.#open();
-    const rows = await this.#storage.queryEntries({ sort: [{ field: "id" }] });
+    const rows = await this.#storage.queryEntries();
     return rows.map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))));
   }
 
@@ -695,11 +700,14 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
    */
   async cleanup(): Promise<StandCleanupResult> {
     this.#open();
-    const rows = await this.#storage.queryEntries({
-      filters: [{ column: "status", value: SubscriptionStatus.PENDING }],
-      sort: [{ field: "when_activation_expires" }, { field: "id" }],
-      limit: cleanupPageSize + 1,
-    });
+    const spec = this.#storage.recordSpec;
+    const query = spec
+      .queryBuilder()
+      .where(subscriptionColumns.status)
+      .isEqualTo(SubscriptionStatus.PENDING)
+      .orderBy(subscriptionColumns.whenActivationExpires)
+      .limit(cleanupPageSize + 1);
+    const rows = await this.#storage.queryEntries(query.build());
     const candidates = rows.map((row) => ({
       row,
       entry: StandSubscriptionRecords.read(row.record, idValue(row.id)),

@@ -121,6 +121,7 @@ columns. Its source type defaults to the record type. Pass it to an
 ```ts
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import { Ordering } from "@spine-event-engine/core";
 import {
   ColumnTypes,
   InMemoryStorageFactory,
@@ -128,26 +129,46 @@ import {
   RecordSpec,
 } from "@spine-event-engine/storage";
 
-const records = new InMemoryStorageFactory().createRecordStorage(
-  { name: "Users", multitenant: false },
-  new RecordSpec<string, StringValue>({
-    recordType: StringValueSchema,
-    idKind: "string",
-    extractId: (user) => user.value,
-    columns: [
-      new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (user) => user.value),
-    ],
-  }),
+const value = new RecordColumn<StringValue, string>(
+  "value",
+  ColumnTypes.scalar(ScalarType.STRING),
+  (record) => record.value,
 );
 
-await records.write(create(StringValueSchema, { value: "ava" }));
-const user = await records.read("ava");
-const users = await records.query({
-  filters: [{ column: "value", value: "ava" }],
-  sort: [{ field: "value", direction: "asc" }],
-  limit: 20,
+const spec = new RecordSpec<string, StringValue, { value: typeof value }>({
+  recordType: StringValueSchema,
+  idKind: "string",
+  extractId: (record) => record.value,
+  namedColumns: { value },
 });
+
+const records = new InMemoryStorageFactory().createRecordStorage(
+  { name: "Labels", multitenant: false },
+  spec,
+);
+
+await records.write(create(StringValueSchema, { value: "urgent" }));
+await records.write(create(StringValueSchema, { value: "draft" }));
+
+const query = spec
+  .queryBuilder()
+  .where(spec.columns.value)
+  .isIn(["urgent", "draft"])
+  .orderBy(spec.columns.value, Ordering.ascending)
+  .limit(1);
+
+const first = await records.query(query.build());
+const selected = await records.query(spec.queryBuilder().byId("urgent").build());
 ```
+
+Here the wrapper stores a single string label. Both labels match the filter.
+Ascending order puts `draft` first, so the first query returns just that label.
+Omit `limit(1)` to read both. The second query selects the storage key
+`urgent` directly. A storage key is separate from the sortable columns.
+
+A column supplies the comparison type. For example,
+`where(spec.columns.value).isEqualTo(42)` fails to compile because the label
+is a string. The provider converts accepted values to its storage format.
 
 `RecordSpec.indexes` can require ordered, non-unique physical lookup indexes;
 `id` names the storage slot ID in an index. Use
@@ -159,12 +180,9 @@ validation still applies.
 
 `InMemoryStorageFactory` creates a fresh backend by default. Pass the same
 `InMemoryStorageBackend` to separate factories only when they intentionally
-need to share rows. Query named columns, sort them, and limit the result; the
-column names come from the declared `RecordSpec`/Proto mapping. `RecordQuery<I>`
-types its IDs. Providers apply their documented runtime mapping and validation
-to filter names and values: MySQL checks declared columns, while other adapters
-can support different query shapes. A provider can push down supported ID and
-declared-column query parts while preserving the common result semantics.
+need to share rows. Each provider checks which query shapes it can execute.
+Use the column objects from the specification passed to the storage handle.
+A column from another specification cannot substitute for one with the same name.
 
 `await factory.checkConnection()` checks the configured shared destination. The
 in-memory factory validates this locally without admitting a tenant or creating

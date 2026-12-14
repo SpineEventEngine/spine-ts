@@ -18,6 +18,7 @@ import {
   AgentIdSchema,
   type AgentHistoryEntry,
   type AgentId,
+  type ConversationId,
 } from "@spine-event-engine/proto/agent";
 
 import { AgentIdentity } from "../internal/agent-identity.js";
@@ -42,6 +43,42 @@ interface AgentSqlIdConversion<Id> {
    * Restores a typed repository ID from the Agent identity when available.
    */
   readonly unpackId?: (packed: NonNullable<AgentId["entityId"]>) => Id | undefined;
+}
+
+/**
+ * Typed selectors for a single Agent repository's SQL history.
+ * @typeParam Id Concrete repository ID.
+ */
+export interface AgentSqlColumns<Id> {
+  /**
+   * Concrete Agent identifier encoded by the repository.
+   */
+  readonly agentId: RecordColumn<AgentHistoryEntry, Uint8Array, Id>;
+
+  /**
+   * Numeric kind of the enclosed history item.
+   */
+  readonly entryKind: RecordColumn<AgentHistoryEntry, number>;
+
+  /**
+   * Original record ID compared as UTF-8 bytes.
+   */
+  readonly recordId: RecordColumn<AgentHistoryEntry, Uint8Array, string>;
+
+  /**
+   * Conversation identifier of an exchange.
+   */
+  readonly conversationId: RecordColumn<AgentHistoryEntry, Uint8Array | null, ConversationId>;
+
+  /**
+   * Whole seconds of the history timestamp.
+   */
+  readonly whenSeconds: RecordColumn<AgentHistoryEntry, bigint>;
+
+  /**
+   * Nanoseconds within the recorded second.
+   */
+  readonly whenNanos: RecordColumn<AgentHistoryEntry, number>;
 }
 
 /**
@@ -121,10 +158,15 @@ interface AgentHistoryLayout {
   /**
    * Returns the SQL history envelope using the repository's Agent ID conversion.
    *
+   * @typeParam Id Concrete repository identifier.
    * @param idText Converts a captured typed Agent identity to the repository's ID text.
+   * @param queryIdText Converts a typed query argument using the repository codec.
    * @returns The internal SQL record specification.
    */
-  sqlSpec(idText: (agent: AgentId) => string): RecordSpec<Uint8Array, AgentHistoryEntry>;
+  sqlSpec<Id = never>(
+    idText: (agent: AgentId) => string,
+    queryIdText?: (id: Id) => string,
+  ): RecordSpec<Uint8Array, AgentHistoryEntry, AgentSqlColumns<Id>>;
 
   /**
    * Builds the configured converter for a captured Agent identity.
@@ -275,10 +317,15 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
 
   /**
    * Returns a binary SQL ID and complete selectors for the common record adapter.
+   * @typeParam Id Concrete repository identifier.
    * @param idText Converts a captured typed Agent identity to repository ID text.
+   * @param queryIdText Converts a typed query argument using the repository codec.
    * @returns The SQL history record specification.
    */
-  sqlSpec(idText: (agent: AgentId) => string): RecordSpec<Uint8Array, AgentHistoryEntry> {
+  sqlSpec<Id = never>(
+    idText: (agent: AgentId) => string,
+    queryIdText?: (id: Id) => string,
+  ): RecordSpec<Uint8Array, AgentHistoryEntry, AgentSqlColumns<Id>> {
     const key = (entry: AgentHistoryEntry) => {
       const value = AgentHistoryKeys.fromEntry(entry);
       AgentHistoryKeys.validate(value);
@@ -293,7 +340,7 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
         const identity = key(entry);
         return AgentHistorySql.entryKey(agentText(entry), identity.category, identity.recordId);
       },
-      columns: AgentSqlColumns.create(agentText, key),
+      namedColumns: AgentSqlColumns.create(agentText, key, queryIdText),
     });
   },
 
@@ -331,40 +378,67 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
 const AgentSqlColumns = Object.freeze({
   /**
    * Returns complete declared SQL selector readers.
+   * @typeParam Id Concrete repository ID.
    * @param agentText Configured ID text for a captured entry.
    * @param key Validated entry identity and timestamp.
-   * @returns Native selector column declarations.
+   * @param queryIdText Repository conversion used by the query handle.
+   * @returns Typed history column declarations.
    */
-  create(
+  create<Id>(
     agentText: (entry: AgentHistoryEntry) => string,
     key: (entry: AgentHistoryEntry) => ReturnType<typeof AgentHistoryKeys.fromEntry>,
-  ): readonly RecordColumn<AgentHistoryEntry>[] {
-    return [
-      new RecordColumn("agent_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
-        Buffer.from(agentText(entry)),
+    queryIdText?: (id: Id) => string,
+  ): AgentSqlColumns<Id> {
+    return {
+      agentId: new RecordColumn(
+        "agent_id",
+        ColumnTypes.scalar(ScalarType.BYTES),
+        (entry) => Buffer.from(agentText(entry)),
+        (id: Id) => {
+          if (!queryIdText)
+            throw new Error("Agent history query requires the repository ID codec.");
+          return Buffer.from(queryIdText(id));
+        },
       ),
-      new RecordColumn("entry_kind", ColumnTypes.scalar(ScalarType.INT32), (entry) =>
-        AgentHistorySql.kind(key(entry).category),
+      entryKind: new RecordColumn("entry_kind", ColumnTypes.scalar(ScalarType.INT32), (entry) =>
+        AgentHistoryKeys.kind(key(entry).category),
       ),
-      new RecordColumn("record_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
-        Buffer.from(key(entry).recordId),
+      recordId: new RecordColumn(
+        "record_id",
+        ColumnTypes.scalar(ScalarType.BYTES),
+        (entry) => Buffer.from(key(entry).recordId),
+        (id: string) => Buffer.from(id),
       ),
-      new RecordColumn("conversation_id", ColumnTypes.scalar(ScalarType.BYTES), (entry) =>
-        entry.item.case === "conversationRecord" && entry.item.value.conversation !== undefined
-          ? Buffer.from(entry.item.value.conversation.value)
-          : null,
+      ...this.viewColumns(),
+    };
+  },
+
+  /**
+   * Returns conversation and timestamp columns shared by the indexed views.
+   * @returns The conversation selector and both parts of the ordering timestamp.
+   */
+  viewColumns(): Pick<AgentSqlColumns<never>, "conversationId" | "whenSeconds" | "whenNanos"> {
+    return {
+      conversationId: new RecordColumn(
+        "conversation_id",
+        ColumnTypes.scalar(ScalarType.BYTES),
+        (entry) =>
+          entry.item.case === "conversationRecord" && entry.item.value.conversation !== undefined
+            ? Buffer.from(entry.item.value.conversation.value)
+            : null,
+        (id: ConversationId) => Buffer.from(id.value),
       ),
-      new RecordColumn(
+      whenSeconds: new RecordColumn(
         "when_seconds",
         ColumnTypes.scalar(ScalarType.INT64),
         (entry) => this.occurredAt(entry).seconds,
       ),
-      new RecordColumn(
+      whenNanos: new RecordColumn(
         "when_nanos",
         ColumnTypes.scalar(ScalarType.INT32),
         (entry) => this.occurredAt(entry).nanos,
       ),
-    ];
+    };
   },
 
   /**

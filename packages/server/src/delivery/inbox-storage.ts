@@ -15,6 +15,7 @@
 import { Time } from "@spine-event-engine/core/time";
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Ordering } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import type {
   InboxMessage as WireInboxMessage,
@@ -111,24 +112,23 @@ export class InboxStorage {
     const after = Values.after(options.after, requested);
     const storage = this.#storage();
     try {
-      const rows = await this.#queryEntries(storage, {
-        filters: [
-          { column: "shard_index", value: requested.index },
-          { column: "shard_total", value: requested.ofTotal },
-          ...(options.statuses === undefined
-            ? []
-            : [{ column: "status", value: options.statuses.map(Values.status) }]),
-        ],
-        sort: [
-          { field: "when_received_seconds" },
-          { field: "when_received_nanos" },
-          { field: "version" },
-          { field: "message_id" },
-        ],
-        limit,
-        ...(offset === undefined ? {} : { offset }),
-        ...(after === undefined ? {} : { after }),
-      });
+      const columns = inboxRecordSpec.columns;
+      const query = inboxRecordSpec
+        .queryBuilder()
+        .where(columns.shardIndex)
+        .isEqualTo(requested.index)
+        .where(columns.shardTotal)
+        .isEqualTo(requested.ofTotal)
+        .orderBy(columns.whenReceivedSeconds, Ordering.ascending)
+        .orderBy(columns.whenReceivedNanos, Ordering.ascending)
+        .orderBy(columns.version, Ordering.ascending)
+        .orderBy(columns.messageId, Ordering.ascending)
+        .limit(limit);
+      if (options.statuses !== undefined)
+        query.where(columns.status).isIn(options.statuses.map(Values.status));
+      if (offset !== undefined) query.offset(offset);
+      if (after !== undefined) query.after(after);
+      const rows = await this.#queryEntries(storage, query.build());
       return Object.freeze(rows.map((row) => this.#decodeEntry(row)));
     } finally {
       this.#finish();
@@ -145,20 +145,21 @@ export class InboxStorage {
     const requested = Values.shard(shard);
     const storage = this.#storage();
     try {
-      const rows = await this.#queryEntries(storage, {
-        filters: [
-          { column: "shard_index", value: requested.index },
-          { column: "shard_total", value: requested.ofTotal },
-          { column: "status", value: Values.status("TO_DELIVER") },
-        ],
-        sort: [
-          { field: "when_received_seconds", direction: "desc" },
-          { field: "when_received_nanos", direction: "desc" },
-          { field: "version", direction: "desc" },
-          { field: "message_id", direction: "desc" },
-        ],
-        limit: 1,
-      });
+      const columns = inboxRecordSpec.columns;
+      const query = inboxRecordSpec
+        .queryBuilder()
+        .where(columns.shardIndex)
+        .isEqualTo(requested.index)
+        .where(columns.shardTotal)
+        .isEqualTo(requested.ofTotal)
+        .where(columns.status)
+        .isEqualTo(Values.status("TO_DELIVER"))
+        .orderBy(columns.whenReceivedSeconds, Ordering.descending)
+        .orderBy(columns.whenReceivedNanos, Ordering.descending)
+        .orderBy(columns.version, Ordering.descending)
+        .orderBy(columns.messageId, Ordering.descending)
+        .limit(1);
+      const rows = await this.#queryEntries(storage, query.build());
       const row = rows[0];
       return row === undefined ? undefined : this.#decodeEntry(row);
     } finally {
@@ -511,10 +512,10 @@ const Values = Object.freeze({
       throw new InboxMessageError("Inbox read continuation is invalid.");
     return {
       values: [
-        { field: "when_received_seconds", value: value.whenReceived.seconds },
-        { field: "when_received_nanos", value: value.whenReceived.nanos },
-        { field: "version", value: Number(value.version) },
-        { field: "message_id", value: value.messageId },
+        { column: inboxRecordSpec.columns.whenReceivedSeconds, value: value.whenReceived.seconds },
+        { column: inboxRecordSpec.columns.whenReceivedNanos, value: value.whenReceived.nanos },
+        { column: inboxRecordSpec.columns.version, value: Number(value.version) },
+        { column: inboxRecordSpec.columns.messageId, value: value.messageId },
       ],
       id: Values.id({ value: value.messageId, shard }),
     };

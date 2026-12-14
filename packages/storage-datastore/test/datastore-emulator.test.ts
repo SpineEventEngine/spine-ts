@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore, PropertyFilter } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -88,18 +88,15 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       const firstRecord = values[0];
       if (firstRecord === undefined) throw new Error("Expected first indexed record.");
       expect(records.transactionEntity(firstRecord).excludeFromIndexes).toEqual(["bytes"]);
-      const equality = await records.queryEntries({
-        filters: [{ column: "bucket", value: bucket(message("2:a")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 3,
-      });
+      const builder = spec
+        .queryBuilder()
+        .where(spec.column("bucket"))
+        .isEqualTo(bucket(message("2:a")));
+      const equality = await records.queryEntries(builder.limit(3).build());
       expect(equality.map(({ id }) => id)).toEqual(["2:a", "2:b", "2:c"]);
-      const after = await records.queryEntries({
-        filters: [{ column: "bucket", value: bucket(message("2:a")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        after: { id: "2:a", values: [{ field: "id", value: "2:a" }] },
-        limit: 2,
-      });
+      const after = await records.queryEntries(
+        builder.after({ id: "2:a", values: [] }).limit(2).build(),
+      );
       expect(after.map(({ id }) => id)).toEqual(["2:b", "2:c"]);
       const first = await records.queryProviderPage({
         filters: [{ property: "lookup", operator: "<=", value: key(message("2:a")) }],
@@ -176,7 +173,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(stored === undefined ? undefined : toBinary(EventSchema, stored)).toEqual(
         toBinary(EventSchema, firstEvent),
       );
-      const ordered = await storage.query({ sort: [{ field: "received" }] });
+      const received = spec.column("received");
+      const builder = spec.queryBuilder().orderBy(received);
+      const ordered = await storage.query(builder.build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),
       );
@@ -184,10 +183,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
         events.map((event) => toBinary(EventSchema, event)),
       );
-      const continued = await storage.query({
-        sort: [{ field: "received" }],
-        after: { id: "z-first", values: [{ field: "received", value: first }] },
-      });
+      const continued = await storage.query(
+        builder.after({ id: "z-first", values: [{ column: received, value: first }] }).build(),
+      );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
@@ -211,10 +209,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       await records.writeAll(values.map(message));
       await expect(records.read("alpha")).resolves.toMatchObject({ value: "alpha" });
       await expect(
-        records.query({
-          filters: [{ column: "initial", value: "b" }],
-          sort: [{ field: "value", direction: "desc" }],
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("initial"))
+            .isEqualTo("b")
+            .orderBy(records.recordSpec.column("value"), Ordering.descending)
+            .build(),
+        ),
       ).resolves.toMatchObject([{ value: "bravo" }, { value: "beta" }]);
       await expect(
         records.queryPlan({
@@ -230,8 +232,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       ).resolves.toEqual([message("beta"), message("bravo")]);
       await expect(
         records.query({
-          sort: [{ field: "id" }],
-          after: { id: "beta", values: [{ field: "id", value: "beta" }] },
+          after: { id: "beta", values: [] },
         }),
       ).resolves.toMatchObject([{ value: "bravo" }, { value: "charlie" }]);
 
@@ -296,10 +297,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       });
       expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       await expect(
-        records.query({
-          filters: [{ column: "value", value: "item-10001" }],
-          limit: 1,
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("value"))
+            .isEqualTo("item-10001")
+            .limit(1)
+            .build(),
+        ),
       ).resolves.toEqual([message("item-10001")]);
       const range = {
         kind: "comparison",

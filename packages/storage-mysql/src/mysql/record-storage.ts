@@ -28,8 +28,6 @@ import type {
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
   RecordEntry,
-  RecordFilter,
-  RecordOrder,
   RecordSpec,
   StorageQueryCapabilities,
   StorageContext,
@@ -46,7 +44,12 @@ import {
 } from "./errors.js";
 import { MysqlColumnMapping } from "./column-mapping.js";
 import { MysqlIdColumn } from "./id-column.js";
-import type { StoragePreparationMode } from "@spine-event-engine/storage/provider";
+import type {
+  ResolvedRecordFilter,
+  ResolvedRecordOrder,
+  ResolvedRecordQuery,
+  StoragePreparationMode,
+} from "@spine-event-engine/storage/provider";
 
 /**
  * Admits a complete public provider operation before its callbacks run.
@@ -116,6 +119,8 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   override readonly atomicCompareAndSet = true;
 
   #ready: Promise<void> | undefined;
+
+  #mariaDb: Promise<boolean> | undefined;
 
   /**
    * Keeps transaction connections separate across concurrent asynchronous calls.
@@ -229,24 +234,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       )
     )
       throw new MysqlStorageOperationError("Immutable record identity or payload conflict.");
-  }
-
-  /**
-   * Reads a bounded package-local native history page.
-   *
-   * @param sql Parameterized SQL assembled by the Agent history provider.
-   * @param values Bound scope, view, boundary, and limit values.
-   * @returns Decoded original record envelopes.
-   */
-  async historyPage(sql: string, values: readonly unknown[]): Promise<readonly R[]> {
-    return this.using(async (connection) => {
-      const [rows] = await connection.query<PayloadRow[]>(sql, [...values]);
-      try {
-        return rows.map((row) => fromBinary(this.recordSpec.recordType, row.bytes));
-      } catch (error) {
-        throw mysqlError(MysqlStorageDataError, "Stored MySQL history data is invalid.", error);
-      }
-    });
   }
 
   /**
@@ -756,15 +743,19 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   /**
    * Reads stored record entries matching a query.
    *
-   * @param query Specifies the record query.
+   * @param selection Specifies the record query.
    * @returns Resolves to matching record entries.
    */
-  protected async queryRecordEntries(query: RecordQuery<I>): Promise<readonly RecordEntry<I, R>[]> {
+  protected async queryRecordEntries(
+    selection: RecordQuery<I>,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    const query = RecordQuery.resolve(selection, this.recordSpec);
     if (query.ids?.length === 0) return [];
     this.validateQuery(query);
     return this.using(async (connection) => {
       const sql = this.querySql(query);
-      const [rows] = await connection.query<Row[]>(sql.sql, sql.values);
+      const statement = await this.sortedStatement(connection, query, sql.sql);
+      const [rows] = await connection.query<Row[]>(statement, sql.values);
       try {
         return rows.map((row) => ({
           id: this.decodeId(row.ID),
@@ -774,6 +765,37 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
         throw mysqlError(MysqlStorageDataError, "Stored MySQL record data is invalid.", error);
       }
     });
+  }
+
+  /**
+   * Sets the native BLOB maximum when an ordered column can exceed the server's sort prefix.
+   *
+   * @param connection Connection executing the record query.
+   * @param query Resolved record query.
+   * @param sql Parameterized SELECT statement.
+   * @returns Statement-local MySQL or MariaDB sort configuration.
+   */
+  private async sortedStatement(
+    connection: import("mysql2/promise").PoolConnection,
+    query: ResolvedRecordQuery<I>,
+    sql: string,
+  ): Promise<string> {
+    const blobOrder = query.sort?.some((item) =>
+      this.tableSpec.columns.some(
+        (column) => column.name === item.field && column.mysqlType.toUpperCase() === "BLOB",
+      ),
+    );
+    if (!blobOrder) return sql;
+    const mariaDb = await (this.#mariaDb ??= connection
+      .query<(RowDataPacket & { version: string })[]>("SELECT VERSION() AS version")
+      .then(([rows]) => rows[0]?.version.toLowerCase().includes("mariadb") ?? false)
+      .catch((error: unknown) => {
+        this.#mariaDb = undefined;
+        throw error;
+      }));
+    return mariaDb
+      ? `SET STATEMENT max_sort_length=65535 FOR ${sql}`
+      : sql.replace("SELECT ", "SELECT /*+ SET_VAR(max_sort_length=65535) */ ");
   }
 
   /**
@@ -1253,22 +1275,19 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Builds parameterized SQL for a legacy record query.
+   * Builds parameterized SQL for a resolved record query.
    *
-   * @param query Specifies the legacy query.
+   * @param query Specifies the resolved query.
    * @returns The SQL statement and bound values.
    */
-  private querySql(query: RecordQuery<I>): { sql: string; values: unknown[] } {
+  private querySql(query: ResolvedRecordQuery<I>): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
     const clauses = this.recordClauses(query, values);
     const order = query.sort ?? [];
-    for (const item of order) this.assertColumn(item.field === "id" ? "ID" : item.field);
+    for (const item of order) this.assertColumn(item.field);
     if (query.after !== undefined) clauses.push(this.recordContinuation(query, order, values));
     const orders = [
-      ...order.map(
-        (item) =>
-          `\`${item.field === "id" ? "ID" : item.field}\` ${item.direction === "desc" ? "DESC" : "ASC"}`,
-      ),
+      ...order.map((item) => `\`${item.field}\` ${item.direction === "desc" ? "DESC" : "ASC"}`),
       "ID ASC",
     ];
     let sql =
@@ -1290,13 +1309,13 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Builds legacy ID and scalar-column clauses while retaining bind order.
+   * Builds ID and scalar-column clauses while retaining bind order.
    *
-   * @param query The legacy record query.
+   * @param query The resolved record query.
    * @param values Receives the bound values.
    * @returns SQL clauses for IDs and column filters.
    */
-  private recordClauses(query: RecordQuery<I>, values: unknown[]): string[] {
+  private recordClauses(query: ResolvedRecordQuery<I>, values: unknown[]): string[] {
     const clauses: string[] = [];
     if (query.ids !== undefined) {
       clauses.push(`ID IN (${query.ids.map(() => "?").join(", ")})`);
@@ -1307,14 +1326,14 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Builds one legacy scalar-column filter with individually bound choices.
+   * Builds one scalar-column filter with individually bound choices.
    *
    * @param filter The scalar filter.
    * @param values Receives the bound choices.
    * @returns A false predicate, equality, or disjunction.
    */
-  private recordFilter(filter: RecordFilter, values: unknown[]): string {
-    const name = filter.column === "id" ? "ID" : filter.column;
+  private recordFilter(filter: ResolvedRecordFilter, values: unknown[]): string {
+    const name = filter.column;
     this.assertColumn(name);
     const accepted = RecordQuery.acceptedValues(filter);
     values.push(...accepted.map((value) => this.queryValue(name, value)));
@@ -1324,7 +1343,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Builds the legacy lexicographic continuation without changing its bind order.
+   * Builds the lexicographic continuation without changing its bind order.
    *
    * @param query The query with a continuation cursor.
    * @param order The validated sort fields.
@@ -1332,33 +1351,30 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * @returns The continuation SQL predicate.
    */
   private recordContinuation(
-    query: RecordQuery<I>,
-    order: readonly RecordOrder[],
+    query: ResolvedRecordQuery<I>,
+    order: readonly ResolvedRecordOrder[],
     values: unknown[],
   ): string {
     const after = query.after;
     if (after === undefined) return "1=0";
     const terms = order.map((item, index) => {
       const prefix = order.slice(0, index).map((previous, position) => {
-        const field = previous.field === "id" ? "ID" : previous.field;
-        values.push(
-          this.queryValue(field, field === "ID" ? after.id : after.values[position]?.value),
-        );
+        const field = previous.field;
+        values.push(this.queryValue(field, after.values[position]?.value));
         return `\`${field}\` <=> ?`;
       });
-      const field = item.field === "id" ? "ID" : item.field;
-      const value = this.queryValue(field, field === "ID" ? after.id : after.values[index]?.value);
+      const field = item.field;
+      const value = this.queryValue(field, after.values[index]?.value);
       const prior = prefix.length === 0 ? "" : `${prefix.join(" AND ")} AND `;
       if (value === null)
         return `${prior}${item.direction === "desc" ? "1=0" : `\`${field}\` IS NOT NULL`}`;
       values.push(value);
-      if (item.direction === "desc" && field !== "ID")
-        return `${prior}(\`${field}\` < ? OR \`${field}\` IS NULL)`;
-      return `${prior}\`${field}\` ${item.direction === "desc" ? "<" : ">"} ?`;
+      if (item.direction === "desc") return `${prior}(\`${field}\` < ? OR \`${field}\` IS NULL)`;
+      return `${prior}\`${field}\` > ?`;
     });
     const prefixes = order.map((item, index) => {
-      const field = item.field === "id" ? "ID" : item.field;
-      values.push(this.queryValue(field, field === "ID" ? after.id : after.values[index]?.value));
+      const field = item.field;
+      values.push(this.queryValue(field, after.values[index]?.value));
       return `\`${field}\` <=> ?`;
     });
     terms.push(`${prefixes.length === 0 ? "" : `${prefixes.join(" AND ")} AND `}ID > ?`);
@@ -1480,26 +1496,24 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Validates all identifiers and columns in a legacy query.
+   * Validates all identifiers and columns in a resolved query.
    *
    * @param query Specifies the query to validate.
    */
-  private validateQuery(query: RecordQuery<I>): void {
+  private validateQuery(query: ResolvedRecordQuery<I>): void {
     try {
       for (const id of query.ids ?? []) this.idKey(id);
       for (const filter of query.filters ?? []) {
-        const name = filter.column === "id" ? "ID" : filter.column;
+        const name = filter.column;
         this.assertColumn(name);
-        this.queryValue(name, filter.value);
+        for (const value of RecordQuery.acceptedValues(filter)) this.queryValue(name, value);
       }
-      for (const item of query.sort ?? [])
-        this.assertColumn(item.field === "id" ? "ID" : item.field);
+      for (const item of query.sort ?? []) this.assertColumn(item.field);
       if (query.after !== undefined) {
         this.idKey(query.after.id);
         for (let index = 0; index < (query.sort?.length ?? 0); index += 1) {
           const field = query.sort?.[index]?.field;
-          if (field !== undefined && field !== "id")
-            this.queryValue(field, query.after.values[index]?.value);
+          if (field !== undefined) this.queryValue(field, query.after.values[index]?.value);
         }
       }
     } catch (error) {
@@ -1555,14 +1569,13 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Converts a legacy query value for its declared column type.
+   * Converts a resolved query value for its declared column type.
    *
    * @param name Specifies the physical column name.
    * @param value Provides the query value.
    * @returns The value accepted by the MySQL driver.
    */
   private queryValue(name: string, value: unknown): unknown {
-    if (name === "ID") return this.idKey(value as I);
     const column = this.recordSpec.columns.find((candidate) => candidate.name === name);
     if (column === undefined)
       throw new MysqlStorageOperationError(`MySQL query column is not declared: ${name}`);

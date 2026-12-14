@@ -12,12 +12,147 @@
  * the License.
  */
 
-import { describe, expect, it } from "vitest";
+import { create } from "@bufbuild/protobuf";
+import { Ordering } from "@spine-event-engine/core";
+import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
+import {
+  SupportReplyAgentIdSchema,
+  type SupportReplyAgentId,
+} from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+import { InMemoryStorageFactory, RecordQuery } from "../../src/index.js";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { AgentHistoryRecords, AgentHistorySql } from "../../src/provider.js";
+import {
+  AgentHistoryKeys,
+  AgentHistoryPages,
+  AgentHistoryRecords,
+  AgentHistorySql,
+} from "../../src/provider.js";
 import { conversation, event, modelRequest, occurredAt, scope } from "./agent-history-fixtures.js";
 
 describe("SQL Agent history entries", () => {
+  it("reads every SQL view through the same record handle and resumes a conversation", async () => {
+    const entityId = "T-42";
+    const agent = scope.agent(entityId);
+    const spec = AgentHistoryRecords.sqlSpec(() => scope.idText(entityId), scope.idText);
+    const factory = new InMemoryStorageFactory();
+    const records = factory.createRecordStorage(scope.context, spec);
+    const entries = [
+      conversation("older", "draft", occurredAt(1n, 1)),
+      conversation("newer", "draft", occurredAt(1n, 2)),
+      event("system", occurredAt(2n), true),
+      event("domain", occurredAt(3n), false),
+    ].map((entry) => AgentHistoryRecords.capture(agent, entry));
+    const view = {
+      kind: "conversation" as const,
+      conversation: create(ConversationIdSchema, { value: "draft" }),
+    };
+    const request = { entityId, view, count: 1 };
+    try {
+      await records.writeAll(entries);
+      const read = (kind: "full" | "system" | "domain") =>
+        AgentHistoryPages.readSql(
+          spec,
+          records,
+          scope,
+          { entityId, view: { kind }, count: 4 },
+          agent,
+        );
+      expect((await read("full")).entries).toEqual([...entries].reverse());
+      expect((await read("system")).entries).toEqual([entries[2]]);
+      expect((await read("domain")).entries).toEqual([entries[3]]);
+      const page = await AgentHistoryPages.readSql(spec, records, scope, request, agent);
+      expect(page).toEqual({ entries: [entries[1]], hasMore: true });
+      const last = page.entries[0];
+      if (!last) throw new Error("Missing first conversation entry.");
+      const after = AgentHistoryKeys.fromEntry(last);
+      const next = await AgentHistoryPages.readSql(
+        spec,
+        records,
+        scope,
+        { ...request, after },
+        agent,
+      );
+      expect(next).toEqual({ entries: [entries[0]], hasMore: false });
+      expect(() =>
+        AgentHistoryPages.sqlQuery(spec, { ...request, after, view: { kind: "system" } }),
+      ).toThrow(/boundary/);
+      expect(() =>
+        AgentHistoryPages.sqlQuery(spec, {
+          ...request,
+          view: { ...view, conversation: create(ConversationIdSchema) },
+        }),
+      ).toThrow(/ConversationId/);
+    } finally {
+      records.close();
+      await factory.close();
+    }
+  });
+
+  it("binds the registered Agent ID and ConversationId before encoding SQL values", () => {
+    const agent = create(SupportReplyAgentIdSchema, { ticketNumber: "T-42" });
+    const conversationId = create(ConversationIdSchema, { value: "draft" });
+    const spec = AgentHistoryRecords.sqlSpec(
+      () => "ticket/T-42",
+      (id: SupportReplyAgentId) => "ticket/" + id.ticketNumber,
+    );
+    const { columns } = spec;
+    const builder = spec.queryBuilder();
+    const byAgent = builder.where(columns.agentId);
+    const byConversation = builder.where(columns.conversationId);
+    byAgent.isEqualTo(agent);
+    byConversation.isEqualTo(conversationId);
+    builder.orderBy(columns.recordId, Ordering.ascending);
+    const id = new Uint8Array(32);
+    const first = builder.build();
+    const next = builder
+      .after({ id, values: [{ column: columns.recordId, value: "first" }] })
+      .build();
+    expect(first.after).toBeUndefined();
+    expect(first.filters?.[0]?.value).toBe(agent);
+    expect(RecordQuery.resolve(next, spec)).toEqual({
+      filters: [
+        { column: "agent_id", value: Buffer.from("ticket/T-42") },
+        { column: "conversation_id", value: Buffer.from("draft") },
+      ],
+      sort: [{ field: "record_id", direction: "asc" }],
+      after: { id, values: [{ field: "record_id", value: Buffer.from("first") }] },
+    });
+    expectTypeOf<typeof byAgent.isEqualTo>().parameter(0).toEqualTypeOf<SupportReplyAgentId>();
+    expectTypeOf<typeof byConversation.isEqualTo>()
+      .parameter(0)
+      .toEqualTypeOf<typeof conversationId>();
+    expectTypeOf<typeof byConversation.isEqualTo>().parameter(0).not.toExtend<Buffer>();
+    expectTypeOf<{
+      filters: [{ column: typeof columns.conversationId; value: number }];
+    }>().not.toExtend<RecordQuery<Uint8Array>>();
+    expectTypeOf<{
+      after: { id: Uint8Array; values: [{ column: typeof columns.recordId; value: number }] };
+    }>().not.toExtend<RecordQuery<Uint8Array>>();
+    expect(() => {
+      // @ts-expect-error The boundary must contain a record ID string.
+      builder.after({ id, values: [{ column: columns.recordId, value: 42 }] });
+      RecordQuery.resolve(builder.build(), spec);
+    }).toThrow(TypeError);
+    expect(() => {
+      // @ts-expect-error A storage slot is not a sortable column.
+      builder.orderBy("id");
+    }).toThrow(/not declared/);
+    expect(() => {
+      // @ts-expect-error Ordering directions are named constants.
+      builder.orderBy(columns.recordId, "desc");
+    }).toThrow(/direction/);
+  });
+
+  it("rejects foreign columns even when their storage names match", () => {
+    const first = AgentHistoryRecords.sqlSpec(() => "agent");
+    const other = AgentHistoryRecords.sqlSpec(() => "other");
+    expect(() => first.queryBuilder().orderBy(other.columns.recordId)).toThrow(/not declared/);
+    expect(() => first.queryBuilder().orderBy(first.columns.recordId, -1 as Ordering)).toThrow(
+      /direction/,
+    );
+  });
+
   it("uses the same immutable key for an append and a direct model request lookup", () => {
     const id = scope.idText("T-proof");
     const agent = scope.agent("T-proof");

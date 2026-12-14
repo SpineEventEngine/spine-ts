@@ -508,11 +508,16 @@ export class MysqlStorageFactory extends StorageFactory {
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
         const boundary = this.database(input.context);
+        const spec = AgentHistoryRecords.sqlSpec(
+          AgentHistoryRecords.sqlIdText(input),
+          input.idText,
+        );
         return new MysqlAgentHistory(
           input,
+          spec,
           this.createMysqlRecordStorage(
             input.context,
-            AgentHistoryRecords.sqlSpec(AgentHistoryRecords.sqlIdText(input)),
+            spec,
             AgentHistoryRecords.groupFor(input.stateTypeUrl),
             boundary,
             true,

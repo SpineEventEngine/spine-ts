@@ -14,7 +14,7 @@
 
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
@@ -155,10 +155,14 @@ describe("DatastoreRecordStorage", () => {
     const records = storage(client);
     await records.writeAll(["beta", "alpha", "bravo"].map(message));
 
-    const values = await records.query({
-      filters: [{ column: "initial", value: "b" }],
-      sort: [{ field: "value", direction: "desc" }],
-    });
+    const values = await records.query(
+      records.recordSpec
+        .queryBuilder()
+        .where(records.recordSpec.column("initial"))
+        .isEqualTo("b")
+        .orderBy(records.recordSpec.column("value"), Ordering.descending)
+        .build(),
+    );
 
     expect(values.map((record) => record.value)).toEqual(["bravo", "beta"]);
     expect(client.lastQuery?.filters).toMatchObject([{ name: "initial", op: "=" }]);
@@ -195,7 +199,13 @@ describe("DatastoreRecordStorage", () => {
     );
 
     await records.write(message("one"));
-    await records.query({ filters: [{ column: "owner", value: owner }] });
+    await records.query(
+      records.recordSpec
+        .queryBuilder()
+        .where(records.recordSpec.column("owner"))
+        .isEqualTo(owner)
+        .build(),
+    );
 
     expect(client.lastData?.owner).toBe("user:ada");
     expect(client.lastQuery?.filters).toMatchObject([
@@ -203,55 +213,44 @@ describe("DatastoreRecordStorage", () => {
     ]);
   });
 
-  it("pushes direct ID lists, ID filters, and keyset pages to Datastore", async () => {
+  it("pushes ID selections and keyset pages to Datastore", async () => {
     const client = new FlatDatastore();
     const records = storage(client);
     await records.writeAll(["alpha", "bravo", "charlie"].map(message));
 
     await records.query({
       ids: ["alpha", "charlie"],
-      filters: [{ column: "id", value: ["alpha", "charlie"] }],
-      sort: [{ field: "id", direction: "asc" }],
     });
-    expect(client.lastQuery?.filters).toMatchObject([
-      { name: "__key__", op: "IN" },
-      { name: "__key__", op: "IN" },
-    ]);
+    expect(client.lastQuery?.filters).toMatchObject([{ name: "__key__", op: "IN" }]);
 
     await records.query({
       ids: ["alpha"],
-      filters: [{ column: "id", value: "alpha" }],
     });
-    expect(client.lastQuery?.filters).toMatchObject([
-      { name: "__key__", op: "=" },
-      { name: "__key__", op: "=" },
-    ]);
+    expect(client.lastQuery?.filters).toMatchObject([{ name: "__key__", op: "=" }]);
 
     await records.query({
-      sort: [{ field: "id", direction: "asc" }],
-      after: { values: [{ field: "id", value: "alpha" }], id: "alpha" },
+      after: { values: [], id: "alpha" },
       limit: 1,
     });
     expect(client.lastQuery?.limitValue).toBe(1);
     expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
   });
 
-  it("keeps legacy offsets on the first provider page and honors descending ID continuations", async () => {
+  it("applies offsets after the last stored key on the first provider page", async () => {
     const client = new PagingFlatDatastore();
     const records = storage(client);
     await records.writeAll(["alpha", "bravo", "charlie", "delta"].map(message));
 
     const page = await records.queryEntries({
-      sort: [{ field: "id", direction: "desc" }],
-      after: { values: [{ field: "id", value: "delta" }], id: "delta" },
+      after: { values: [], id: "alpha" },
       offset: 1,
       limit: 2,
     });
 
-    expect(page.map(({ id }) => id)).toEqual(["bravo", "alpha"]);
-    expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: "<" });
+    expect(page.map(({ id }) => id)).toEqual(["charlie", "delta"]);
+    expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
     expect(client.lastQuery?.offsetValue).toBe(1);
-    expect(client.lastQuery?.orders).toEqual([{ field: "__key__", descending: true }]);
+    expect(client.lastQuery?.orders).toEqual([{ field: "__key__", descending: false }]);
   });
 
   it("returns empty legacy selections before creating a provider query", async () => {
@@ -261,7 +260,13 @@ describe("DatastoreRecordStorage", () => {
 
     await expect(records.queryEntries({ ids: [] })).resolves.toEqual([]);
     await expect(
-      records.queryEntries({ filters: [{ column: "value", value: [] }] }),
+      records.queryEntries(
+        records.recordSpec
+          .queryBuilder()
+          .where(records.recordSpec.column("value"))
+          .isIn([])
+          .build(),
+      ),
     ).resolves.toEqual([]);
     expect(client.queries).toEqual([]);
   });
@@ -337,16 +342,14 @@ describe("DatastoreRecordStorage", () => {
         2,
       );
       await records.writeAll(["alpha", "apple", "apricot"].map(message));
-      const query = {
-        ...(filtered ? { filters: [{ column: "initial", value: "a" }] } : {}),
-        sort: [{ field: "id", direction: "asc" as const }],
-        limit: 3,
-      };
+      const builder = spec.queryBuilder().limit(3);
+      if (filtered) builder.where(spec.column("initial")).isEqualTo("a");
+      const query = builder.build();
       await expect(records.queryEntries(query)).resolves.toHaveLength(3);
       expect(client.lastQuery?.limitValue).toBe(3);
       await records.queryEntries({
         ...query,
-        after: { values: [{ field: "id", value: "alpha" }], id: "alpha" },
+        after: { values: [], id: "alpha" },
       });
       expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
     },

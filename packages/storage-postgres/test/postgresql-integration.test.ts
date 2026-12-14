@@ -43,7 +43,7 @@ import {
   eventHistorySpec,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -115,11 +115,14 @@ describe("PostgreSQL live storage acceptance", () => {
           value(`${String(i % 3)}:${String(i).padStart(4, "0")}`),
         ),
       );
-      const equal = await records.queryEntries({
-        filters: [{ column: "lookup", value: key(value("2:0000")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 2,
-      });
+      const equal = await records.queryEntries(
+        spec
+          .queryBuilder()
+          .where(spec.column("lookup"))
+          .isEqualTo(key(value("2:0000")))
+          .limit(2)
+          .build(),
+      );
       expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
       const skippedFactory = await postgresBuilder().setOptions({ url }).build();
       const statements: string[] = [];
@@ -142,11 +145,9 @@ describe("PostgreSQL live storage acceptance", () => {
           const extra = value("2:9999");
           await skipped.write(extra);
           await skipped.read(extra.value);
-          await skipped.queryEntries({
-            filters: [{ column: "lookup", value: key(extra) }],
-            sort: [{ field: "id", direction: "asc" }],
-            limit: 1,
-          });
+          await skipped.queryEntries(
+            spec.queryBuilder().where(spec.column("lookup")).isEqualTo(key(extra)).limit(1).build(),
+          );
           await skipped.compareAndSet(extra.value, extra, extra);
           await skipped.delete(extra.value);
         } finally {
@@ -448,9 +449,15 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([value("b"), value("a")]);
       await expect(storage.read("a")).resolves.toEqual(value("a"));
-      await expect(storage.query({ filters: [{ column: "value", value: "a" }] })).resolves.toEqual([
-        value("a"),
-      ]);
+      await expect(
+        storage.query(
+          storage.recordSpec
+            .queryBuilder()
+            .where(storage.recordSpec.column("value"))
+            .isEqualTo("a")
+            .build(),
+        ),
+      ).resolves.toEqual([value("a")]);
       await expect(
         storage.queryPlan({
           predicate: {
@@ -511,12 +518,17 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([...events].reverse());
       await expect(storage.read("z-first")).resolves.toEqual(events[0]);
-      await expect(storage.query({ sort: [{ field: "received" }] })).resolves.toEqual([...events]);
       await expect(
-        storage.query({
-          sort: [{ field: "received" }],
-          after: { id: "z-first", values: [{ field: "received", value: first }] },
-        }),
+        storage.query(spec.queryBuilder().orderBy(spec.column("received")).build()),
+      ).resolves.toEqual([...events]);
+      await expect(
+        storage.query(
+          spec
+            .queryBuilder()
+            .orderBy(spec.column("received"))
+            .after({ id: "z-first", values: [{ column: spec.column("received"), value: first }] })
+            .build(),
+        ),
       ).resolves.toEqual(events.slice(1));
     } finally {
       storage.close();
@@ -552,21 +564,27 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([...records].reverse());
       expect(
-        (await storage.query({ sort: [{ field: "assignee", direction: "asc" }] })).map(
+        (await storage.query(spec.queryBuilder().orderBy(spec.column("assignee")).build())).map(
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query({
-        sort: [{ field: "assignee", direction: "asc" }],
-        after: { values: [{ field: "assignee", value: null }], id: "a" },
-        limit: 2,
-      });
+      const afterNull = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(spec.column("assignee"))
+          .after({ values: [{ column: spec.column("assignee"), value: null }], id: "a" })
+          .limit(2)
+          .build(),
+      );
       expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query({
-        sort: [{ field: "assignee", direction: "desc" }],
-        after: { values: [{ field: "assignee", value: "user-2" }], id: "c" },
-        limit: 2,
-      });
+      const afterHighest = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(spec.column("assignee"), Ordering.descending)
+          .after({ values: [{ column: spec.column("assignee"), value: "user-2" }], id: "c" })
+          .limit(2)
+          .build(),
+      );
       expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
     } finally {
       storage.close();
