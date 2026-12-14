@@ -337,6 +337,10 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
       try {
         await inbox.storage.write(earlier);
         await inbox.storage.write(later);
+        // An unchecked Int32Value would wrap this request to a limit of one.
+        expect(
+          (await inbox.read(shard, { limit: 0x1_0000_0001 })).map((row) => row.id.value),
+        ).toEqual([earlier.id.value, later.id.value]);
         expect((await inbox.read(shard, { limit: 1 })).map((row) => row.id.value)).toEqual([
           earlier.id.value,
         ]);

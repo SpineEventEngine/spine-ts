@@ -1294,8 +1294,6 @@ class DeliveryDrain {
 
   readonly #blockedTargets = new Set<string>();
 
-  readonly #removedInPage = new Set<InboxMessage>();
-
   readonly #settledInPage: InboxMessage[] = [];
 
   readonly #deliveredInPage: { original: InboxMessage; completed: InboxMessage }[] = [];
@@ -1471,7 +1469,6 @@ class DeliveryDrain {
         return this.#complete("STOPPED");
       const messages = await this.#readPage(sinceWhen);
       sawPending ||= messages.some((message) => message.status === "TO_DELIVER");
-      this.#removedInPage.clear();
       if (messages.length === 0) {
         if (this.#emptyPageDrained(deliveredInScan, scanGeneration))
           return this.#complete(this.#drainedStatus(sawPending));
@@ -1829,7 +1826,6 @@ class DeliveryDrain {
         ))
       )
         throw new Error("Inbox duplicate was not removed.");
-      this.#removedInPage.add(message);
       this.#messageOutcomes.set(message, { kind: "acknowledged", agent: false });
       if (!this.#usesRemotePage()) this.input.options.onDuplicateRemoved?.(message);
       else this.#duplicatesInPage.push(message);

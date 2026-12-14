@@ -65,7 +65,7 @@ export const MemoryAgentHistory: MemoryAgentHistoryAccess = Object.freeze({
       backend,
       "entity",
       TenantBoundary.of(input.context),
-      `agent-history:${input.stateTypeUrl}`,
+      `agent-history:${AgentHistoryRecords.groupFor(input.stateTypeUrl).name}`,
       () => new Map<string, AgentHistoryIndex>(),
     );
     return new MemoryAgentHistoryHandle(

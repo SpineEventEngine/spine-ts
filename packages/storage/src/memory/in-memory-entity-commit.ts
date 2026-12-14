@@ -158,7 +158,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
         this.backend,
         "entity",
         tenant,
-        `agent-history:${TypeUrl.from(this.input.stateSchema)}`,
+        `agent-history:${AgentHistoryRecords.groupFor(TypeUrl.from(this.input.stateSchema)).name}`,
         () => new Map<string, AgentHistoryIndex>(),
       ),
       queue: AgentHistoryMutationQueue.bind(this.backend, tenant),

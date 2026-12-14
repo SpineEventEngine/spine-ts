@@ -496,8 +496,8 @@ relative order.
 
 Direct storage callers can also set a result limit on a normalized plan. With
 no limit, that plan requests every match. The native Datastore query path uses
-provider cursors internally. The factory passes `undefined` for the custom
-handle's scan-limit argument. There is no configurable client-side scan limit.
+provider cursors internally. A custom Datastore record creator receives
+three arguments, `context`, `recordSpec` and `client`.
 For an ordered continuation, the caller chooses the boundary. For example,
 the Inbox requests messages received strictly after the last timestamp on
 the previous page. Check the provider references for supported query shapes

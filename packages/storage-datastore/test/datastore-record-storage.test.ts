@@ -129,6 +129,8 @@ describe("DatastoreRecordStorage", () => {
 
     await expect(records.queryProviderPage({ limit: 0 })).rejects.toThrow("positive integer");
     await expect(records.queryProviderPage({ limit: 129 })).resolves.toMatchObject({ entries: [] });
+    await records.queryProviderPage({ limit: 0x8000_0000 });
+    expect(client.lastQuery?.limitValue).toBe(0x7fff_ffff);
     await expect(records.queryProviderPage({ limit: 1.5 })).rejects.toThrow("positive integer");
   });
 

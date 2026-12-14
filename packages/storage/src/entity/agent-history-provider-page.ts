@@ -195,7 +195,9 @@ const HistoryPage = {
     AgentHistoryPages.validate(input);
     const entries: AgentHistoryEntry[] = [];
     let bytes = 0;
-    const records = await fetch(after, input.count + 1);
+    // A JavaScript array cannot fill a page of MAX_SAFE_INTEGER entries.
+    const limit = input.count === Number.MAX_SAFE_INTEGER ? input.count : input.count + 1;
+    const records = await fetch(after, limit);
     for (const record of records) {
       const entry = AgentHistoryPages.entry(record, agent);
       if (entries.length === input.count) return { entries: Object.freeze(entries), hasMore: true };

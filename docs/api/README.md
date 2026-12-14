@@ -753,11 +753,16 @@ reports the error. For example, a handler may already have saved a new Entity
 state while its inbox message still says `TO_DELIVER`. A later delivery can
 invoke the handler again.
 
-`InboxReadOptions.limit` remains the page-size control for a single ordered
-inbox read. Supply a positive safe integer. For example, `limit: 2000` asks
-for up to 2,000 rows.
-Read the current rows through `InboxPage.contents()`. The next page starts
-strictly after the receive time of the last row. Call `next()` to load it.
+`DeliveryInbox.read(shard, { limit: 2000 })` returns an array of up to 2,000
+messages. Omitting `limit` asks for all matches. To continue a nonempty
+result, pass the last message’s full receive timestamp to the next read,
+for example `inbox.read(shard, { sinceWhen: last.whenReceived, limit: 2000 })`.
+This excludes all messages at that timestamp.
+
+Inside the server, `Inbox.readAll(shard, 2000)` returns an `InboxPage`.
+Its `contents()` method returns the current rows and `next()` loads the next
+page using the same exclusive timestamp rule.
+
 `ShardedWorkRegistryOptions.leaseMs` sets the application-storage lease
 in milliseconds and accepts a positive safe integer. When acknowledging a
 message in application-managed storage, the framework checks that its saved contents still match the original

@@ -390,6 +390,18 @@ describe("Agent history native query paging", () => {
     expect(next.hasMore).toBe(false);
   });
 
+  it("can request the largest safe page without overflowing its lookahead", async () => {
+    const page = await AgentHistoryPages.readByKey(
+      { count: Number.MAX_SAFE_INTEGER },
+      scope.agent("ticket"),
+      (_after, limit) => {
+        expect(limit).toBe(Number.MAX_SAFE_INTEGER);
+        return Promise.resolve([]);
+      },
+    );
+    expect(page).toEqual({ entries: [], hasMore: false });
+  });
+
   it("requests the page and one extra entry in a single read", async () => {
     const agent = scope.agent("ticket");
     const rows = Array.from({ length: 141 }, (_, index) =>

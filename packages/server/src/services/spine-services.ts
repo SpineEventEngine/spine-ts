@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { SubscriptionBacklog } from "../stand/subscription-backlog.js";
 import { randomUUID } from "node:crypto";
 import type { ILogLayer } from "loglayer";
 
@@ -2173,7 +2174,7 @@ type SubscriptionShape =
 class SubscriptionDelivery {
   #active: SubscriptionReadWork | undefined;
 
-  readonly #queue: SubscriptionReadWork[] = [];
+  readonly #queue = new SubscriptionBacklog<SubscriptionReadWork>();
 
   readonly #waiters: ((update: SubscriptionReadWork | undefined) => void)[] = [];
 
@@ -2358,7 +2359,7 @@ class SubscriptionDelivery {
     this.#controller.abort();
     if (this.#activationSignal !== undefined && this.#onActivationAbort !== undefined)
       this.#activationSignal.removeEventListener("abort", this.#onActivationAbort);
-    this.#queue.length = 0;
+    this.#queue.clear();
     this.#active = undefined;
     this.#subscription?.unsubscribe();
     this.#subscription = undefined;

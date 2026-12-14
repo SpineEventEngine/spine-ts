@@ -13,12 +13,13 @@
  */
 
 import type { Message } from "@bufbuild/protobuf";
+import { TypeUrl } from "@spine-event-engine/core";
 
 import { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-record-spec.js";
 import { eventStoreRecordSpec, EventStoreGroups } from "../event/event-store.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { RecordStorage } from "../record/record-storage.js";
-import { StorageGroup } from "../record/storage-group.js";
+import type { StorageGroup } from "../record/storage-group.js";
 import type { StorageContext } from "../storage/storage.js";
 import { StorageFactory } from "../storage/storage-factory.js";
 import {
@@ -182,7 +183,7 @@ export class InMemoryStorageFactory extends StorageFactory implements TenantCata
       this.declareRecord(
         input.context,
         AgentHistoryRecords.spec((value) => value),
-        new StorageGroup(`agent_hist_${input.stateSchema.typeName}`),
+        AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
       );
       this.declareRecord(
         input.context,

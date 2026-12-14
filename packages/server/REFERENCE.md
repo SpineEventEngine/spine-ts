@@ -1220,15 +1220,16 @@ with a sanitized technical status.
 
 The operation describes the call that produced the value. `query` includes the
 actual Query and, during an App Query child read, the enclosing AppQuery. `app-query`
-identifies the final application result. `direct` identifies either a typed
-Stand state read by type URL and Entity ID, a record query resolved to
-column names and encoded comparison values, or a normalized query plan. `history` distinguishes an Entity state-at timestamp,
-Entity state/Event history depth, and an Agent view with its page request and
+identifies the final application result. `history` distinguishes a state at a timestamp,
+a state or Event history depth, and an Agent view with its page request and
 optional cursor. Direct callers supply actor metadata, verified reader facts,
-and cancellation separately; they cannot override the operation.
-Direct subscription delivery uses `kind: "direct"` with
-`operation.subscription.typeUrl`, distinct from a one-off Stand read's
-`operation.read`.
+and cancellation separately.
+
+For `kind: "direct"`, check which operation the Stand supplied. For example,
+`stand.queryVersioned(schema, { ids: [id] })` exposes the explicit selection
+through `operation.query.ids`. Column comparisons in `operation.query` carry
+column names and encoded values. A normalized query supplies `operation.plan`.
+Subscription updates supply `operation.subscription.typeUrl`.
 
 This filter uses the generated Project state and can be installed on the Bounded
 Context builder that contains its Repository:

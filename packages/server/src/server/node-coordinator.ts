@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { SubscriptionBacklog } from "../stand/subscription-backlog.js";
 import * as http2 from "node:http2";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -931,7 +932,7 @@ export class NodeCoordinator {
    *
    * @param definition The validated child subscription bytes.
    * @param subscription The logical subscription exposed to callers.
-   * @param updates The bounded caller stream queue.
+   * @param updates The caller stream queue.
    * @param ack The separate activation acknowledgment gate.
    * @param signal Cancels the active child relay.
    * @returns Completion after the backend activation ends.
@@ -1307,7 +1308,11 @@ interface PendingActivation {
 export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate> {
   #active: { update: SubscriptionUpdate; delivered: boolean; resolve: () => void } | undefined;
 
-  readonly #updates: { update: SubscriptionUpdate; delivered: boolean; resolve: () => void }[] = [];
+  readonly #updates = new SubscriptionBacklog<{
+    update: SubscriptionUpdate;
+    delivered: boolean;
+    resolve: () => void;
+  }>();
 
   readonly #waiters: ((value: IteratorResult<SubscriptionUpdate>) => void)[] = [];
 
@@ -1318,7 +1323,7 @@ export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate
   #closed = false;
 
   /**
-   * Creates one terminal bounded update queue.
+   * Creates a subscription queue with an optional waiting limit.
    *
    * @param limit Maximum waiting updates beyond one active update, when configured.
    * @param onOverflow Aborts the public relay when the queue reaches its bound.
@@ -1363,7 +1368,7 @@ export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate
     this.#closed = true;
     this.#active?.resolve();
     this.#active = undefined;
-    for (const update of this.#updates.splice(0)) update.resolve();
+    while (this.#updates.length) this.#updates.shift()?.resolve();
     for (const waiter of this.#waiters.splice(0)) waiter({ value: undefined, done: true });
   }
 

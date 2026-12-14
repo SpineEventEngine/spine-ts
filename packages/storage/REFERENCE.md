@@ -129,8 +129,11 @@ of 25 the reader asks for 26 entries. If a 26th exists, the cursor resumes
 after entry 25. An ordinary Entity query with `limit(25)` requests only 25.
 
 Providers retain indexed Agent history separately from Entity state. Memory
-partitions history by registered Agent state type and then by the configured
-instance ID text. Durable providers select a separate physical history family
+groups history by the qualified Proto state name, for example
+`example.support.ReplyAssistant`. Within a tenant and group, the history
+index uses the full typed Agent identity, including its type URL and packed ID.
+The configured instance ID text serializes concurrent writes to the same Agent.
+Durable providers select a separate physical history family
 for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
 batch; reads use the same scoped indexes and finite cursors as individual
 appends. A complete System audit group is saved before its original Event is

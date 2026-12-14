@@ -44,6 +44,9 @@ describe("Inbox", () => {
 
     const page = await inbox.storage.readAll(ShardIndex.single(), 2);
     expect(page.contents().map((message) => message.id.value)).toEqual(["first", "tied"]);
+    const boundary = page.contents().at(-1);
+    if (!boundary) throw new Error("Expected a second message.");
+    boundary.whenReceived.nanos = 2;
     const next = await page.next();
     expect(next?.contents().map((message) => message.id.value)).toEqual(["later"]);
     expect(await next?.next()).toBeUndefined();

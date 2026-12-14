@@ -20,6 +20,11 @@ import { entity } from "@google-cloud/datastore/build/src/entity.js";
 import { InboxMessageStatus } from "@spine-event-engine/proto/delivery";
 
 /**
+ * Largest limit encodable in google.datastore.v1.Query.limit (Int32Value).
+ */
+export const maximumNativeQueryInteger = 0x7fff_ffff;
+
+/**
  * Data returned by a native inbox page, including its storage revision.
  */
 type NativeMessage = google.datastore.v1.IEntityResult;
@@ -92,6 +97,10 @@ export class DatastoreInboxMutations {
     const messages: NativeMessage[] = [];
     const limit = statement.limit?.value;
     for (;;) {
+      if (limit != null) {
+        const remaining = limit - messages.length;
+        statement.limit = { value: Math.min(remaining, maximumNativeQueryInteger) };
+      }
       const [reply] = await this.client().runQuery({
         ...destination,
         partitionId,
@@ -100,15 +109,12 @@ export class DatastoreInboxMutations {
       const batch = reply.batch;
       if (!batch) throw new Error("Datastore inbox query returned no batch.");
       for (const message of batch.entityResults ?? []) messages.push(message);
-      if (batch.moreResults !== "NOT_FINISHED") break;
+      if (limit != null && messages.length >= limit) break;
+      if (batch.moreResults !== "NOT_FINISHED" && batch.moreResults !== "MORE_RESULTS_AFTER_LIMIT")
+        break;
       if (!batch.endCursor?.length || this.sameCursor(batch.endCursor, statement.startCursor))
         throw new Error("Datastore inbox page did not advance.");
       statement.startCursor = batch.endCursor;
-      if (limit != null) {
-        const remaining = limit - messages.length;
-        if (remaining <= 0) break;
-        statement.limit = { value: remaining };
-      }
     }
     return messages;
   }

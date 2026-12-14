@@ -17,9 +17,11 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { InboxMessage } from "./inbox.js";
 
 /**
- * One immutable Inbox page with a receive-time continuation.
+ * One Inbox page with a receive-time boundary independent of its contents.
  */
 export class InboxPage {
+  readonly #boundary: Timestamp | undefined;
+
   /**
    * Creates a page from a completed read and its next-page lookup.
    * @param rows Messages selected for this page.
@@ -29,12 +31,14 @@ export class InboxPage {
     private readonly rows: readonly InboxMessage[],
     private readonly lookup: (sinceWhen?: Timestamp) => Promise<readonly InboxMessage[]>,
   ) {
+    const last = rows.at(-1);
+    this.#boundary = last && { ...last.whenReceived };
     Object.freeze(this);
   }
 
   /**
    * Returns this page's messages in storage order.
-   * @returns The immutable page contents.
+   * @returns The messages returned by this read.
    */
   contents(): readonly InboxMessage[] {
     return this.rows;
@@ -45,8 +49,7 @@ export class InboxPage {
    * @returns The next nonempty page, or undefined at the end.
    */
   async next(): Promise<InboxPage | undefined> {
-    const last = this.rows.at(-1);
-    const rows = await this.lookup(last?.whenReceived);
+    const rows = await this.lookup(this.#boundary && { ...this.#boundary });
     return rows.length === 0 ? undefined : new InboxPage(rows, this.lookup);
   }
 }

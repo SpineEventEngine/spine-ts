@@ -27,7 +27,7 @@ import type {
   ResolvedRecordPredicate,
   ResolvedRecordQuery,
 } from "@spine-event-engine/storage/provider";
-import type { DatastoreInboxMutations } from "./inbox-mutations.js";
+import { maximumNativeQueryInteger, type DatastoreInboxMutations } from "./inbox-mutations.js";
 import { and, Datastore, or, PropertyFilter } from "@google-cloud/datastore";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
@@ -56,8 +56,6 @@ import {
   type NamespaceConverter,
 } from "./namespace.js";
 const payloadProperty = "bytes";
-// google.datastore.v1.Query uses Int32Value for limit.
-const maximumNativeQueryInteger = 0x7fff_ffff;
 const maxMutationsPerBatch = 500;
 const maxCasAttempts = 3;
 const casRetryDelayMs = 100;
@@ -607,7 +605,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     const order = request.order ?? [];
     for (const item of order) query.order(item.property, { descending: item.direction === "desc" });
     if (request.cursor !== undefined) query.start(request.cursor);
-    query.limit(request.limit);
+    query.limit(Math.min(request.limit, maximumNativeQueryInteger));
     return query;
   }
 

@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { SubscriptionBacklog } from "./subscription-backlog.js";
 import type { MessageShape } from "@bufbuild/protobuf";
 import type { MessageSchema } from "@spine-event-engine/core";
 import type { TenantId, Version } from "@spine-event-engine/proto";
@@ -158,7 +159,7 @@ export class StandSubscriptionCapacityError extends Error {
  * @typeParam Schema The registered state schema.
  */
 export class StandDirectDelivery<Schema extends MessageSchema> {
-  readonly #pending: StandSourceUpdate<Schema>[] = [];
+  readonly #pending = new SubscriptionBacklog<StandSourceUpdate<Schema>>();
 
   readonly #abort = new AbortController();
 
@@ -224,7 +225,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
   readonly close = (): void => {
     if (this.#closed) return;
     this.#closed = true;
-    this.#pending.length = 0;
+    this.#pending.clear();
     this.#abort.abort();
     this.externalSignal?.removeEventListener("abort", this.close);
     this.onClose();
