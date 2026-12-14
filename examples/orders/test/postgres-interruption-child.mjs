@@ -230,10 +230,22 @@ async function recoverWithGate(
       const after = inspectionApplication.contexts()[0];
       try {
         const tenantId = ordersTenants.northwind;
-        const pendingOrder = await after.stand().read(OrderSchema, id, { tenantId });
-        const pendingView = await after.stand().read(OrderSummarySchema, id, { tenantId });
-        const newOrder = await after.stand().read(OrderSchema, newId, { tenantId });
-        const newView = await after.stand().read(OrderSummarySchema, newId, { tenantId });
+        const pendingOrder = await after
+          .stand()
+          .queryVersioned(OrderSchema, { ids: [id] }, { tenantId })
+          .then((rows) => rows[0]?.state);
+        const pendingView = await after
+          .stand()
+          .queryVersioned(OrderSummarySchema, { ids: [id] }, { tenantId })
+          .then((rows) => rows[0]?.state);
+        const newOrder = await after
+          .stand()
+          .queryVersioned(OrderSchema, { ids: [newId] }, { tenantId })
+          .then((rows) => rows[0]?.state);
+        const newView = await after
+          .stand()
+          .queryVersioned(OrderSummarySchema, { ids: [newId] }, { tenantId })
+          .then((rows) => rows[0]?.state);
         return {
           pendingOrder: id,
           pendingSku: pendingOrder?.skuId,

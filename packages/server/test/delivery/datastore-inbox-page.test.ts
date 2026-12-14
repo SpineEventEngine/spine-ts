@@ -62,10 +62,6 @@ it("continues a partial native reply and uses its revisions when a handler finis
       .mockResolvedValueOnce([
         { batch: { entityResults: [results[1]], moreResults: "NO_MORE_RESULTS" } },
       ] as never);
-    await expect(
-      inbox.read(ShardIndex.single(), { limit: 2, offset: 0x1_0000_0000 }),
-    ).rejects.toThrow(/offset.*signed 32-bit/);
-    expect(query).not.toHaveBeenCalled();
     const page = await inbox.read(ShardIndex.single(), { limit: 2 });
     expect(page.map(({ id }) => id.value)).toEqual([first.id.value, second.id.value]);
     expect(query.mock.calls[1]?.[0]).toMatchObject({
@@ -165,7 +161,7 @@ it("reads the current completion deadline when an ordered query spans native rep
         expect(request).toMatchObject({
           databaseId: "orders",
           partitionId: { namespaceId: "orders" },
-          query: { offset: 1, limit: { value: 1 } },
+          query: { limit: { value: 1 } },
         });
         return Promise.resolve([
           { batch: { moreResults: "NOT_FINISHED", endCursor: "gA==", skippedResults: 1 } },
@@ -184,19 +180,14 @@ it("reads the current completion deadline when an ordered query spans native rep
       ] as never);
     const page = await inbox.read(ShardIndex.single(), {
       limit: 1,
-      offset: 1,
       statuses: ["DELIVERED"],
-      after: {
-        messageId: first.id.value,
-        whenReceived: first.whenReceived,
-        version: first.version,
-      },
+      sinceWhen: first.whenReceived,
     });
     expect(page).toMatchObject([
       { id: second.id, status: "DELIVERED", keepUntil: new Date(123_000) },
     ]);
     expect(query.mock.lastCall?.[0]).toMatchObject({
-      query: { offset: 0, startCursor: "gQ==", limit: { value: 1 } },
+      query: { startCursor: "gQ==", limit: { value: 1 } },
     });
 
     const lookups = vi.spyOn(DatastoreClient.prototype, "lookup");
@@ -217,8 +208,6 @@ it("reads the current completion deadline when an ordered query spans native rep
         order: [
           { property: { name: "when_received_seconds" }, direction: "DESCENDING" },
           { property: { name: "when_received_nanos" }, direction: "DESCENDING" },
-          { property: { name: "version" }, direction: "DESCENDING" },
-          { property: { name: "message_id" }, direction: "DESCENDING" },
         ],
       },
     });

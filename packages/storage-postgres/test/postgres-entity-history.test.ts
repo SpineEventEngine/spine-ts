@@ -456,7 +456,7 @@ describe("PostgreSQL Entity history", () => {
       ),
     ).toBe(true);
     expect(
-      calls.some(({ sql }) => sql.includes('"version" <= $2') && sql.includes("LIMIT $3")),
+      calls.some(({ sql }) => sql.includes('"version" < $2') && sql.includes("LIMIT $3")),
     ).toBe(true);
   });
 

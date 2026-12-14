@@ -16,7 +16,7 @@ import { InternalEntityEvents, type FindRegisteredState } from "./internal-entit
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   BoundedContextOnlineSchema,
   ChannelIdSchema,
@@ -147,9 +147,8 @@ export class IntegrationBroker {
     this.#externalSchemas = Object.freeze(
       [...input.externalEventSchemas].filter(
         (schema, index, schemas) =>
-          schemas.findIndex(
-            (candidate) => TypeUrls.derive(candidate) === TypeUrls.derive(schema),
-          ) === index,
+          schemas.findIndex((candidate) => TypeUrl.from(candidate) === TypeUrl.from(schema)) ===
+          index,
       ),
     );
     this.#stateUpdateSchemas = Object.freeze([
@@ -330,7 +329,7 @@ export class IntegrationBroker {
             ? undefined
             : eventBusAccess.schema(this.#input.systemEventBus, messageTypeUrl)) ??
           (messageTypeUrl === stateUpdateType ? EntityStateChangedSchema : undefined) ??
-          (messageTypeUrl === TypeUrls.derive(StringValueSchema) ? StringValueSchema : undefined));
+          (messageTypeUrl === TypeUrl.from(StringValueSchema) ? StringValueSchema : undefined));
     if (schema === undefined || original.message === undefined)
       throw new Error("External event message type is not accepted.");
     AnyPacker.unpack(original.message, schema);
@@ -861,7 +860,7 @@ function channel(targetType: string) {
   return create(ChannelIdSchema, { targetType });
 }
 function typeUrl(schema: MessageSchema): string {
-  return TypeUrls.derive(schema);
+  return TypeUrl.from(schema);
 }
 function unpackOnline(message: ExternalMessage): BoundedContextOnline {
   const originalMessage = controlPayload(BoundedContextOnlineSchema, message);

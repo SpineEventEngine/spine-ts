@@ -1685,18 +1685,12 @@ describe("MysqlStorageFactory builder contract", () => {
     await records.write(id);
     const owner = spec.column("owner");
     await records.query(spec.queryBuilder().where(owner).isEqualTo(id).build());
-    await records.query(
-      spec
-        .queryBuilder()
-        .orderBy(owner)
-        .after({ values: [{ column: owner, value: id }], id })
-        .build(),
-    );
+    await records.query(spec.queryBuilder().where(owner).isGreaterThan(id).orderBy(owner).build());
 
     const selects = calls.filter((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(selects[0]?.values).toContain("user:42");
     expect(selects[1]?.sql).toContain("`owner` > ?");
-    expect(selects[1]?.values).toEqual(["user:42", "user:42", "user:42"]);
+    expect(selects[1]?.values).toEqual(["user:42"]);
     expect(calls.flatMap((call) => call.values ?? [])).not.toContain("changed:42");
     records.close();
     await factory.close();

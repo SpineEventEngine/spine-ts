@@ -70,12 +70,22 @@ it("keeps matching order IDs in separate Datastore emulator tenant namespaces", 
       );
     }
     await ApplicationTests.waitForDelivery(application);
-    expect((await context.stand().read(OrderSchema, id, { tenantId: tenants[0] }))?.skuId).toBe(
-      "northwind-sku",
-    );
-    expect((await context.stand().read(OrderSchema, id, { tenantId: tenants[1] }))?.skuId).toBe(
-      "contoso-sku",
-    );
+    expect(
+      (
+        await context
+          .stand()
+          .queryVersioned(OrderSchema, { ids: [id] }, { tenantId: tenants[0] })
+          .then((rows) => rows[0]?.state)
+      )?.skuId,
+    ).toBe("northwind-sku");
+    expect(
+      (
+        await context
+          .stand()
+          .queryVersioned(OrderSchema, { ids: [id] }, { tenantId: tenants[1] })
+          .then((rows) => rows[0]?.state)
+      )?.skuId,
+    ).toBe("contoso-sku");
   } finally {
     await application.close();
     await setup.close();

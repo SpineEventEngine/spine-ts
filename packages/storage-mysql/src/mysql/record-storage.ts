@@ -45,8 +45,6 @@ import {
 import { MysqlColumnMapping } from "./column-mapping.js";
 import { MysqlIdColumn } from "./id-column.js";
 import type {
-  ResolvedRecordFilter,
-  ResolvedRecordOrder,
   ResolvedRecordQuery,
   StoragePreparationMode,
 } from "@spine-event-engine/storage/provider";
@@ -319,10 +317,40 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
+   * Reads only physical identifiers for maintenance of a grouped record family.
+   * @internal
+   * @param selection Typed selection and order.
+   * @returns Storage IDs without fetching the record payloads.
+   */
+  storedIds(selection: RecordQuery<I>): Promise<readonly I[]> {
+    return this.admit(async () => {
+      const query = RecordQuery.resolve(selection, this.recordSpec);
+      if (RecordQuery.isEmpty(query)) return [];
+      const sql = this.planSql(RecordQuery.plan(query), undefined, true);
+      return this.using(async (connection) => {
+        const statement = await this.sortedStatement(connection, query, sql.sql);
+        const [rows] = await connection.query<Row[]>(statement, sql.values);
+        return rows.map((row) => this.decodeId(row.ID));
+      });
+    });
+  }
+
+  /**
    * @inheritdoc
    */
   override query(query: RecordQuery<I> = {}): Promise<readonly R[]> {
     return this.admit(() => super.query(query));
+  }
+
+  /**
+   * Admits a provider maintenance scan for the lifetime of the read.
+   * @internal
+   * @param query Selection and batch size.
+   * @param after Last visited storage slot.
+   * @returns A detached batch of entries.
+   */
+  override scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => this.readBatch(query, after));
   }
 
   /**
@@ -552,7 +580,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    *
    * @param producer Packed Entity ID stored in the history column.
    * @param depth Maximum number of history records to return.
-   * @param startingFromVersion Inclusive version ceiling, when continuing history.
+   * @param startingFromVersion Exclusive version ceiling, when continuing history.
    * @returns Decoded records in reverse Entity version order.
    */
   queryEntityHistory(
@@ -564,7 +592,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       throw new RangeError("Entity history depth must be a positive safe integer.");
     return this.using(async (connection) => {
       const values: unknown[] = [this.queryValue("entity_id", producer)];
-      const bound = startingFromVersion === undefined ? "" : " AND version <= ?";
+      const bound = startingFromVersion === undefined ? "" : " AND version < ?";
       if (startingFromVersion !== undefined) values.push(startingFromVersion.toString());
       const [rows] = await connection.execute<PayloadRow[]>(
         `SELECT bytes FROM \`${this.table.tableName}\` WHERE entity_id = ?${bound} ` +
@@ -748,16 +776,17 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * Reads stored record entries matching a query.
    *
    * @param selection Specifies the record query.
+   * @param traversal Optional position in an internal maintenance scan.
    * @returns Resolves to matching record entries.
    */
   protected async queryRecordEntries(
     selection: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]> {
     const query = RecordQuery.resolve(selection, this.recordSpec);
-    if (query.ids?.length === 0) return [];
-    this.validateQuery(query);
+    if (RecordQuery.isEmpty(query)) return [];
+    const sql = this.planSql(RecordQuery.plan(query), traversal);
     return this.using(async (connection) => {
-      const sql = this.querySql(query);
       const statement = await this.sortedStatement(connection, query, sql.sql);
       const [rows] = await connection.query<Row[]>(statement, sql.values);
       try {
@@ -1279,130 +1308,32 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Builds parameterized SQL for a resolved record query.
-   *
-   * @param query Specifies the resolved query.
-   * @returns The SQL statement and bound values.
-   */
-  private querySql(query: ResolvedRecordQuery<I>): { sql: string; values: unknown[] } {
-    const values: unknown[] = [];
-    const clauses = this.recordClauses(query, values);
-    const order = query.sort ?? [];
-    for (const item of order) this.assertColumn(item.field);
-    if (query.after !== undefined) clauses.push(this.recordContinuation(query, order, values));
-    const orders = [
-      ...order.map((item) => `\`${item.field}\` ${item.direction === "desc" ? "DESC" : "ASC"}`),
-      ...(query.paged ? ["ID ASC"] : []),
-    ];
-    let sql =
-      `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
-      (clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`) +
-      (orders.length === 0 ? "" : ` ORDER BY ${orders.join(", ")}`);
-    if (query.limit !== undefined) {
-      sql += " LIMIT ?";
-      values.push(query.limit);
-      if (query.offset !== undefined) {
-        sql += " OFFSET ?";
-        values.push(query.offset);
-      }
-    } else if (query.offset !== undefined) {
-      sql += " LIMIT 18446744073709551615 OFFSET ?";
-      values.push(query.offset);
-    }
-    return { sql, values };
-  }
-
-  /**
-   * Builds ID and scalar-column clauses while retaining bind order.
-   *
-   * @param query The resolved record query.
-   * @param values Receives the bound values.
-   * @returns SQL clauses for IDs and column filters.
-   */
-  private recordClauses(query: ResolvedRecordQuery<I>, values: unknown[]): string[] {
-    const clauses: string[] = [];
-    if (query.ids !== undefined) {
-      clauses.push(`ID IN (${query.ids.map(() => "?").join(", ")})`);
-      values.push(...query.ids.map((id) => this.idKey(id)));
-    }
-    for (const filter of query.filters ?? []) clauses.push(this.recordFilter(filter, values));
-    return clauses;
-  }
-
-  /**
-   * Builds one scalar-column filter with individually bound choices.
-   *
-   * @param filter The scalar filter.
-   * @param values Receives the bound choices.
-   * @returns A false predicate, equality, or disjunction.
-   */
-  private recordFilter(filter: ResolvedRecordFilter, values: unknown[]): string {
-    const name = filter.column;
-    this.assertColumn(name);
-    const accepted = RecordQuery.acceptedValues(filter);
-    values.push(...accepted.map((value) => this.queryValue(name, value)));
-    if (accepted.length === 0) return "1=0";
-    if (accepted.length === 1) return `\`${name}\` <=> ?`;
-    return `(${accepted.map(() => `\`${name}\` <=> ?`).join(" OR ")})`;
-  }
-
-  /**
-   * Builds the lexicographic continuation without changing its bind order.
-   *
-   * @param query The query with a continuation cursor.
-   * @param order The validated sort fields.
-   * @param values Receives the bound cursor values.
-   * @returns The continuation SQL predicate.
-   */
-  private recordContinuation(
-    query: ResolvedRecordQuery<I>,
-    order: readonly ResolvedRecordOrder[],
-    values: unknown[],
-  ): string {
-    const after = query.after;
-    if (after === undefined) return "1=0";
-    const terms = order.map((item, index) => {
-      const prefix = order.slice(0, index).map((previous, position) => {
-        const field = previous.field;
-        values.push(this.queryValue(field, after.values[position]?.value));
-        return `\`${field}\` <=> ?`;
-      });
-      const field = item.field;
-      const value = this.queryValue(field, after.values[index]?.value);
-      const prior = prefix.length === 0 ? "" : `${prefix.join(" AND ")} AND `;
-      if (value === null)
-        return `${prior}${item.direction === "desc" ? "1=0" : `\`${field}\` IS NOT NULL`}`;
-      values.push(value);
-      if (item.direction === "desc") return `${prior}(\`${field}\` < ? OR \`${field}\` IS NULL)`;
-      return `${prior}\`${field}\` > ?`;
-    });
-    const prefixes = order.map((item, index) => {
-      const field = item.field;
-      values.push(this.queryValue(field, after.values[index]?.value));
-      return `\`${field}\` <=> ?`;
-    });
-    terms.push(`${prefixes.length === 0 ? "" : `${prefixes.join(" AND ")} AND `}ID > ?`);
-    values.push(this.idKey(after.id));
-    return `(${terms.join(" OR ")})`;
-  }
-
-  /**
    * Builds parameterized SQL for a normalized query plan.
    *
    * @param plan Specifies the normalized query plan.
+   * @param traversal Exclusive storage position for maintenance reads.
+   * @param idsOnly Whether to omit the payload for an identifier scan.
    * @returns The SQL statement and bound values.
    */
-  private planSql(plan: NormalizedQueryPlan<I>): { sql: string; values: unknown[] } {
+  private planSql(
+    plan: NormalizedQueryPlan<I>,
+    traversal?: { readonly after?: I },
+    idsOnly = false,
+  ): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
-    const predicate =
-      plan.predicate === undefined ? undefined : this.planPredicate(plan.predicate, values);
+    const clauses: string[] = [];
+    if (plan.predicate) clauses.push(this.planPredicate(plan.predicate, values));
+    if (traversal?.after !== undefined) {
+      clauses.push("ID > ?");
+      values.push(this.idKey(traversal.after));
+    }
     if (plan.limit !== undefined) values.push(plan.limit);
-    const order = this.planOrder(plan);
+    const order = traversal ? "ID ASC" : this.planOrder(plan);
     const limitClause = plan.limit === undefined ? "" : " LIMIT ?";
     return {
       sql:
-        `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
-        (predicate === undefined ? "" : ` WHERE ${predicate}`) +
+        `SELECT ID${idsOnly ? "" : ", bytes" + this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
+        (clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "") +
         (order === "" ? "" : ` ORDER BY ${order}`) +
         limitClause,
       values,
@@ -1439,7 +1370,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       const column = this.planColumn(predicate.column);
       const operator =
         predicate.operator === "equal"
-          ? "="
+          ? "<=>"
           : predicate.operator === "greaterThan"
             ? ">"
             : predicate.operator === "lessThan"
@@ -1447,7 +1378,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
               : predicate.operator === "greaterOrEqual"
                 ? ">="
                 : "<=";
-      values.push(this.planValue(predicate.column, predicate.value));
+      values.push(this.queryValue(predicate.column, predicate.value));
       return `${column} ${operator} ?`;
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
@@ -1463,48 +1394,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   private planColumn(column: string): string {
     this.assertColumn(column);
     return `\`${column}\``;
-  }
-
-  /**
-   * Converts a normalized query value for its declared column type.
-   *
-   * @param column Specifies the declared column.
-   * @param value Provides the query value.
-   * @returns The value accepted by the MySQL driver.
-   */
-  private planValue(column: string, value: unknown): unknown {
-    const declared = this.recordSpec.columns.find((candidate) => candidate.name === column);
-    if (declared === undefined)
-      throw new MysqlStorageOperationError(`MySQL query column is not declared: ${column}`);
-    return ColumnMappings.value(this.#columnMapping, declared.type, value);
-  }
-
-  /**
-   * Validates all identifiers and columns in a resolved query.
-   *
-   * @param query Specifies the query to validate.
-   */
-  private validateQuery(query: ResolvedRecordQuery<I>): void {
-    try {
-      for (const id of query.ids ?? []) this.idKey(id);
-      for (const filter of query.filters ?? []) {
-        const name = filter.column;
-        this.assertColumn(name);
-        for (const value of RecordQuery.acceptedValues(filter)) this.queryValue(name, value);
-      }
-      for (const item of query.sort ?? []) this.assertColumn(item.field);
-      if (query.after !== undefined) {
-        this.idKey(query.after.id);
-        for (let index = 0; index < (query.sort?.length ?? 0); index += 1) {
-          const field = query.sort?.[index]?.field;
-          if (field !== undefined) this.queryValue(field, query.after.values[index]?.value);
-        }
-      }
-    } catch (error) {
-      if (error instanceof Error && /too large/i.test(error.message))
-        throw new MysqlStorageOperationError("MySQL storage identifier is too large.");
-      throw mysqlError(MysqlStorageOperationError, "MySQL storage identifier is invalid.", error);
-    }
   }
 
   /**

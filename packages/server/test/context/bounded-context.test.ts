@@ -16,7 +16,7 @@ import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { StringValueSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { Identifiers, TypeUrls, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { Identifiers, TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -650,7 +650,10 @@ describe("BoundedContext assembly", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(seen).toEqual([0, 1]);
       await expect(
-        context.stand().read(ProcessManagerStateSchema, "generated-service"),
+        context
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: ["generated-service"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task Ready assigned via client" });
     } finally {
       await context.close();
@@ -848,12 +851,12 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       {
         label: "HANDLE_COMMAND",
-        targetTypeUrl: TypeUrls.derive(ProcessManagerStateSchema),
+        targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
         shard: { index: 0, ofTotal: 1 },
       },
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -863,7 +866,10 @@ describe("BoundedContext assembly", () => {
     await context.commandBus().post(createAggregateCommand("command-attached", "task-attached"));
     await waitForCondition(
       async () =>
-        (await context.stand().read(ProcessManagerStateSchema, "task-attached")) !== undefined,
+        (await context
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: ["task-attached"] })
+          .then((rows) => rows[0]?.state)) !== undefined,
       "shared environment delivery",
     );
   });
@@ -1352,9 +1358,14 @@ describe("BoundedContext assembly", () => {
       await closing;
       const reopened = await build();
       try {
-        expect((await reopened.stand().read(ProjectStateSchema, "pending-task"))?.name).toBe(
-          "Task Ready",
-        );
+        expect(
+          (
+            await reopened
+              .stand()
+              .queryVersioned(ProjectStateSchema, { ids: ["pending-task"] })
+              .then((rows) => rows[0]?.state)
+          )?.name,
+        ).toBe("Task Ready");
       } finally {
         await reopened.close();
       }
@@ -1496,7 +1507,7 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       ...[0, 1, 2].map((index) => ({
         label: "HANDLE_COMMAND" as const,
-        targetTypeUrl: TypeUrls.derive(ProcessManagerStateSchema),
+        targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
         shard: { index, ofTotal: 3 },
       })),
     ]);
@@ -1567,8 +1578,8 @@ describe("BoundedContext assembly", () => {
     );
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = TypeUrls.derive(ProjectStateSchema);
-      const processManagerType = TypeUrls.derive(ProcessManagerStateSchema);
+      const aggregateType = TypeUrl.from(ProjectStateSchema);
+      const processManagerType = TypeUrl.from(ProcessManagerStateSchema);
       const aggregateId = targetForShard(strategy, aggregateType, 1, "aggregate");
       const commandId = targetForShard(strategy, processManagerType, 2, "pm-command");
       const eventId = targetForShard(strategy, processManagerType, 1, "pm-event");
@@ -1614,22 +1625,33 @@ describe("BoundedContext assembly", () => {
       await descriptor.deliver(processManagerCommandRow);
       await descriptor.deliver(processManagerEventRow);
 
-      await expect(context.stand().read(ProjectStateSchema, aggregateId)).resolves.toMatchObject({
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [aggregateId] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         id: aggregateId,
         name: "Task Ready",
       });
       await expect(
-        context.stand().read(ProcessManagerStateSchema, commandId),
+        context
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: [commandId] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: commandId,
         queue: "Task Ready command delivered",
       });
-      await expect(context.stand().read(ProcessManagerStateSchema, eventId)).resolves.toMatchObject(
-        {
-          id: eventId,
-          queue: "Task event delivered",
-        },
-      );
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: [eventId] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
+        id: eventId,
+        queue: "Task event delivered",
+      });
     } finally {
       await context.close();
     }
@@ -1654,8 +1676,8 @@ describe("BoundedContext assembly", () => {
 
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = TypeUrls.derive(ProjectStateSchema);
-      const processManagerType = TypeUrls.derive(ProcessManagerStateSchema);
+      const aggregateType = TypeUrl.from(ProjectStateSchema);
+      const processManagerType = TypeUrl.from(ProcessManagerStateSchema);
       const aggregateId = targetForShard(strategy, aggregateType, 1, "forged-aggregate");
       const processManagerId = targetForShard(strategy, processManagerType, 2, "forged-pm");
       const aggregateRow = await persistDescriptorRow({
@@ -1693,9 +1715,17 @@ describe("BoundedContext assembly", () => {
       await expect(descriptor.deliver(processManagerRow)).rejects.toThrow(
         "Entity Inbox delivery stored shard does not match the routed target.",
       );
-      await expect(context.stand().read(ProjectStateSchema, aggregateId)).resolves.toBeUndefined();
       await expect(
-        context.stand().read(ProcessManagerStateSchema, processManagerId),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [aggregateId] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toBeUndefined();
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: [processManagerId] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
@@ -1720,7 +1750,7 @@ describe("BoundedContext assembly", () => {
         setup,
       );
       const firstDescriptor = internalDeliveryDescriptor(first);
-      const targetTypeUrl = TypeUrls.derive(ProcessManagerStateSchema);
+      const targetTypeUrl = TypeUrl.from(ProcessManagerStateSchema);
       const rows: InboxMessage[] = [];
 
       for (const label of ["HANDLE_COMMAND", "REACT_UPON_EVENT"] as const) {
@@ -1779,10 +1809,10 @@ describe("BoundedContext assembly", () => {
                 rows.map((row) =>
                   recoveryContext
                     .stand()
-                    .read(
-                      ProcessManagerStateSchema,
-                      Identifiers.unpack("string", row.inboxId.targetId),
-                    ),
+                    .queryVersioned(ProcessManagerStateSchema, {
+                      ids: [Identifiers.unpack("string", row.inboxId.targetId)],
+                    })
+                    .then((rows) => rows[0]?.state),
                 ),
               )
             ).every((state) => state !== undefined),
@@ -1845,7 +1875,10 @@ describe("BoundedContext assembly", () => {
         version: 1n,
       });
       await expect(
-        first.stand().read(ProcessManagerStateSchema, "dynamic-task", { tenantId }),
+        first
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await first.close();
       first = undefined;
@@ -1862,11 +1895,15 @@ describe("BoundedContext assembly", () => {
         async () =>
           (await recovered
             ?.stand()
-            .read(ProcessManagerStateSchema, "dynamic-task", { tenantId })) !== undefined,
+            .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+            .then((rows) => rows[0]?.state)) !== undefined,
         "fresh dynamic-tenant recovery",
       );
       await expect(
-        recovered.stand().read(ProcessManagerStateSchema, "dynamic-task", { tenantId }),
+        recovered
+          .stand()
+          .queryVersioned(ProcessManagerStateSchema, { ids: ["dynamic-task"] }, { tenantId })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task Ready recovered" });
       await expect(
         durable.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] }),
@@ -1932,7 +1969,7 @@ describe("BoundedContext assembly", () => {
     const stand = context.stand();
 
     expect(stand).toBe(context.stand());
-    expect(stand.stateTypes()).toEqual([TypeUrls.derive(ProjectOverviewStateSchema)]);
+    expect(stand.stateTypes()).toEqual([TypeUrl.from(ProjectOverviewStateSchema)]);
 
     await stand.update(
       ProjectOverviewStateSchema,
@@ -1943,7 +1980,11 @@ describe("BoundedContext assembly", () => {
       }),
     );
 
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toMatchObject({
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toMatchObject({
       id: "task-1",
       name: "Task",
       priority: 1,
@@ -1997,7 +2038,10 @@ describe("BoundedContext assembly", () => {
     expect(events).toEqual([]);
     context.stand().register(ProjectOverviewStateSchema);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-1", { tenantId: tenant("a") }),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
+        .then((rows) => rows[0]?.state),
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
     await expect(
       context.stand().queryVersioned(ProjectOverviewStateSchema, {}, { tenantId: tenant("a") }),
@@ -2013,7 +2057,10 @@ describe("BoundedContext assembly", () => {
     expect(commands).toEqual(["known"]);
     expect(events).toEqual(["known"]);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-1", { tenantId: tenant("a") }),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] }, { tenantId: tenant("a") })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -2048,7 +2095,7 @@ describe("BoundedContext assembly", () => {
     );
 
     await expect(context.commandBus().post(createProjectionCommand("command-2"))).rejects.toThrow(
-      `No command dispatcher registered for "${TypeUrls.derive(AssignReviewTaskSchema)}".`,
+      `No command dispatcher registered for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
     );
   });
 
@@ -2080,7 +2127,7 @@ describe("BoundedContext assembly", () => {
     );
 
     expect(context.eventBus().acceptedEventTypes()).toEqual([
-      TypeUrls.derive(ReviewTaskAssignedSchema),
+      TypeUrl.from(ReviewTaskAssignedSchema),
     ]);
   });
 
@@ -2088,7 +2135,7 @@ describe("BoundedContext assembly", () => {
     expect(() =>
       boundedContextAccess.subscribeToEvent(
         {} as BoundedContext,
-        TypeUrls.derive(ReviewTaskAssignedSchema),
+        TypeUrl.from(ReviewTaskAssignedSchema),
         { onEvent: () => undefined },
       ),
     ).toThrow("Event subscription requires a built BoundedContext instance.");
@@ -2248,7 +2295,7 @@ describe("BoundedContext assembly", () => {
       TaskProjection,
     ]);
     expect(context.commandBus().acceptedCommandTypes()).toEqual([
-      TypeUrls.derive(AssignReviewTaskSchema),
+      TypeUrl.from(AssignReviewTaskSchema),
     ]);
 
     await expect(context.commandBus().post(createAggregateCommand("command-4"))).resolves.toBe(
@@ -2304,7 +2351,12 @@ describe("BoundedContext assembly", () => {
     ).resolves.toBeUndefined();
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    await expect(context.stand().read(ProcessManagerStateSchema, "generated-pm")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProcessManagerStateSchema, { ids: ["generated-pm"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProcessManagerStateSchema, {
         id: "generated-pm",
         queue: "Generated PM assigned",
@@ -2323,7 +2375,7 @@ describe("BoundedContext assembly", () => {
     if (message === undefined) {
       throw new Error("Expected a generated process-manager produced event.");
     }
-    expect(message.typeUrl).toBe(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(message.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
   });
 
   it("advertises producer-only event schemas without creating external routes", async () => {
@@ -2354,7 +2406,7 @@ describe("BoundedContext assembly", () => {
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, storageFactory);
 
     expect(context.eventBus().acceptedEventTypes()).toEqual([
-      TypeUrls.derive(ReviewTaskAssignedSchema),
+      TypeUrl.from(ReviewTaskAssignedSchema),
     ]);
 
     await context.commandBus().post(
@@ -2377,7 +2429,7 @@ describe("BoundedContext assembly", () => {
       "producer-only event",
     );
     await expect(eventStore.read()).resolves.toMatchObject([
-      { message: { typeUrl: TypeUrls.derive(ReviewTaskAssignedSchema) } },
+      { message: { typeUrl: TypeUrl.from(ReviewTaskAssignedSchema) } },
     ]);
   });
 
@@ -2575,7 +2627,7 @@ describe("BoundedContext assembly", () => {
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = TypeUrls.derive(ProjectStateSchema);
+    const stateType = TypeUrl.from(ProjectStateSchema);
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["Tasks"]);
     await first.close();
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual([]);
@@ -2599,7 +2651,7 @@ describe("BoundedContext assembly", () => {
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = TypeUrls.derive(ProjectStateSchema);
+    const stateType = TypeUrl.from(ProjectStateSchema);
     const closing = first.close();
     await entered.promise;
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["First"]);
@@ -2681,7 +2733,10 @@ describe("BoundedContext assembly", () => {
     try {
       expect(prepareEntity).not.toHaveBeenCalled();
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "task-1"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepareEntity).toHaveBeenCalledOnce();
     } finally {
@@ -2709,7 +2764,10 @@ describe("BoundedContext assembly", () => {
       expect(prepareEntity).toHaveBeenCalledOnce();
       expect(prepareEntity.mock.calls[0]?.[1]).toBe("check");
       expect(registry.snapshotCalls).toBe(0);
-      await context.stand().read(ProjectOverviewStateSchema, "checked-task");
+      await context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["checked-task"] })
+        .then((rows) => rows[0]?.state);
       expect(registry.snapshotCalls).toBe(1);
     } finally {
       await context.close();
@@ -2767,7 +2825,10 @@ describe("BoundedContext assembly", () => {
     if (context === undefined) throw new Error("Expected a Bounded Context.");
     try {
       await applicationFor(setup).checkStructureCompatibility();
-      await context.stand().read(ProjectOverviewStateSchema, "prepared-after-build");
+      await context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["prepared-after-build"] })
+        .then((rows) => rows[0]?.state);
     } finally {
       await context.close();
     }
@@ -3179,7 +3240,10 @@ describe("BoundedContext assembly", () => {
     await expect(context.runtime.createStorageStructures()).resolves.toBeUndefined();
     await expect(context.runtime.startSubscriptionMonitoring()).resolves.toBeUndefined();
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "after-retry"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["after-retry"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -3255,20 +3319,37 @@ describe("BoundedContext assembly", () => {
     try {
       expect(prepareEntity).not.toHaveBeenCalled();
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "unknown", {
-          tenantId: tenant("tenant-missing"),
-        }),
+        context
+          .stand()
+          .queryVersioned(
+            ProjectOverviewStateSchema,
+            { ids: ["unknown"] },
+            {
+              tenantId: tenant("tenant-missing"),
+            },
+          )
+          .then((rows) => rows[0]?.state),
       ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
       expect(prepareEntity).not.toHaveBeenCalled();
       await context
         .stand()
-        .read(ProjectOverviewStateSchema, "task-a", { tenantId: tenant("tenant-a") });
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-a"] },
+          { tenantId: tenant("tenant-a") },
+        )
+        .then((rows) => rows[0]?.state);
       expect(prepareEntity).toHaveBeenCalledOnce();
       expect(prepareEntity.mock.calls[0]?.[0].context.tenantId).toEqual(tenant("tenant-a"));
       await index.keep(tenant("tenant-c"));
       await context
         .stand()
-        .read(ProjectOverviewStateSchema, "task-c", { tenantId: tenant("tenant-c") });
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-c"] },
+          { tenantId: tenant("tenant-c") },
+        )
+        .then((rows) => rows[0]?.state);
       expect(prepareEntity).toHaveBeenCalledTimes(2);
       expect(prepareEntity.mock.calls[1]?.[0].context.tenantId).toEqual(tenant("tenant-c"));
     } finally {
@@ -3405,8 +3486,14 @@ describe("BoundedContext assembly", () => {
       { createStorageStructures: false, startSubscriptionMonitoring: false },
     );
     try {
-      const first = context.stand().read(ProjectOverviewStateSchema, "task-1");
-      const second = context.stand().read(ProjectOverviewStateSchema, "task-2");
+      const first = context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state);
+      const second = context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-2"] })
+        .then((rows) => rows[0]?.state);
       const firstRejected = expect(first).rejects.toBe(failure);
       const secondRejected = expect(second).rejects.toBe(failure);
       await entered.promise;
@@ -3415,7 +3502,10 @@ describe("BoundedContext assembly", () => {
       await firstRejected;
       await secondRejected;
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "task-3"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-3"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepareEntity).toHaveBeenCalledTimes(2);
     } finally {
@@ -3440,10 +3530,18 @@ describe("BoundedContext assembly", () => {
       { createStorageStructures: false, startSubscriptionMonitoring: false },
     );
     try {
-      await expect(context.stand().read(ProjectOverviewStateSchema, "first")).rejects.toBe(failure);
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["first"] })
+          .then((rows) => rows[0]?.state),
+      ).rejects.toBe(failure);
       prepare.mockImplementation(original);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "second"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["second"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(prepare).toHaveBeenCalledTimes(3);
       expect(prepare.mock.calls[0]?.[1].recordType.typeName).toBe(
@@ -3476,7 +3574,10 @@ describe("BoundedContext assembly", () => {
       undefined,
       { createStorageStructures: false, startSubscriptionMonitoring: false },
     );
-    const reading = context.stand().read(ProjectOverviewStateSchema, "task-1");
+    const reading = context
+      .stand()
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .then((rows) => rows[0]?.state);
     await entered.promise;
     const closing = context.close();
     let closed = false;
@@ -3494,7 +3595,12 @@ describe("BoundedContext assembly", () => {
     await expect(reading).resolves.toBeUndefined();
     await closing;
     expect(registry.snapshotCalls).toBe(0);
-    await expect(context.stand().read(ProjectOverviewStateSchema, "task-2")).rejects.toThrow();
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-2"] })
+        .then((rows) => rows[0]?.state),
+    ).rejects.toThrow();
   });
 
   it("does not publish an Application after required eager model preparation fails", async () => {
@@ -3669,9 +3775,12 @@ describe("BoundedContext assembly", () => {
     const rejected = expect(building).rejects.toBe(failure);
     try {
       const sibling = await entered.promise;
-      await expect(sibling.stand().read(ProjectOverviewStateSchema, "task-1")).rejects.toThrow(
-        /closing|closed/,
-      );
+      await expect(
+        sibling
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+          .then((rows) => rows[0]?.state),
+      ).rejects.toThrow(/closing|closed/);
       release.resolve(undefined);
       await rejected;
       expect(setup.applications).toEqual([]);
@@ -3940,9 +4049,12 @@ describe("BoundedContext assembly", () => {
       await entered.promise;
       await closeStarted.promise;
       if (sibling === undefined) throw new Error("Expected partial Bounded Context.");
-      await expect(sibling.stand().read(ProjectOverviewStateSchema, "new-read")).rejects.toThrow(
-        "closing",
-      );
+      await expect(
+        sibling
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["new-read"] })
+          .then((rows) => rows[0]?.state),
+      ).rejects.toThrow("closing");
       expect(closed).not.toHaveBeenCalled();
     } finally {
       release.resolve(undefined);
@@ -4640,7 +4752,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(closingContext),
       storageFactory: factory,
-      targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+      targetTypeUrl: TypeUrl.from(ProjectStateSchema),
       targetId: "pending-close",
       signalId: "pending-close-command",
       label: "HANDLE_COMMAND",
@@ -4662,7 +4774,10 @@ describe("BoundedContext assembly", () => {
         ),
       ).toBe(true);
       expect(
-        await sibling.stand().read(ProjectOverviewStateSchema, "pending-close"),
+        await sibling
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["pending-close"] })
+          .then((rows) => rows[0]?.state),
       ).toBeUndefined();
     } finally {
       release.resolve(undefined);
@@ -4690,7 +4805,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(context),
       storageFactory: factory,
-      targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+      targetTypeUrl: TypeUrl.from(ProjectStateSchema),
       targetId: "pending-preparation",
       signalId: "pending-preparation-command",
       label: "HANDLE_COMMAND",
@@ -4730,7 +4845,7 @@ describe("BoundedContext assembly", () => {
     const command = createAggregateCommand("retained-before-start", "retained-target");
     const written = await seedDelivery.inbox.receive({
       inboxId: {
-        targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectStateSchema),
         targetId: Identifiers.pack("string", "retained-target"),
       },
       signalId: command.id?.uuid ?? "retained-before-start",
@@ -4751,9 +4866,12 @@ describe("BoundedContext assembly", () => {
     const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
     try {
       await delivery.whenIdle();
-      await expect(context.stand().read(ProjectStateSchema, "retained-target")).resolves.toEqual(
-        create(ProjectStateSchema, { id: "retained-target", name: "Task Ready" }),
-      );
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["retained-target"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(create(ProjectStateSchema, { id: "retained-target", name: "Task Ready" }));
       const pending = await delivery.inbox.read(ShardIndex.single(), {
         statuses: ["TO_DELIVER"],
         limit: 100,
@@ -4893,7 +5011,7 @@ describe("BoundedContext assembly", () => {
                   StringValueSchema,
                   create(StringValueSchema, { value: "task-1" }),
                 ),
-                typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
               },
               newState: AnyPacker.pack(
                 ProjectOverviewStateSchema,
@@ -4905,7 +5023,7 @@ describe("BoundedContext assembly", () => {
                     StringValueSchema,
                     create(StringValueSchema, { value: "terminal-command" }),
                   ),
-                  typeUrl: TypeUrls.derive(StringValueSchema),
+                  typeUrl: TypeUrl.from(StringValueSchema),
                 },
               ],
             }),
@@ -5080,26 +5198,16 @@ class DelayingStorageFactory extends InMemoryStorageFactory {
       close(): void;
     };
     const current = storage.current;
-    const delayedCurrent: EntityRecordStorage<unknown> = {
-      read: (id) => current.read(id),
-      query: (plan) => current.query(plan),
-      write: async (record) => {
-        if (!this.#delayed) {
-          this.#delayed = true;
-          this.#startWrite?.();
-          await this.#writeFinished;
-        }
-        await current.write(record);
-      },
-    };
-    return {
-      current: delayedCurrent,
-      events: storage.events,
-      states: storage.states,
-      close: () => {
-        storage.close();
-      },
-    };
+    const write = current.write.bind(current);
+    vi.spyOn(current, "write").mockImplementation(async (record) => {
+      if (!this.#delayed) {
+        this.#delayed = true;
+        this.#startWrite?.();
+        await this.#writeFinished;
+      }
+      await write(record);
+    });
+    return storage;
   }
 }
 
@@ -5430,7 +5538,7 @@ function createEntityStateChangedEvent(schema: GenMessage<Message>, state: Messa
       create(EntityLog.EntityStateChangedSchema, {
         entity: {
           id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "1" })),
-          typeUrl: TypeUrls.derive(schema),
+          typeUrl: TypeUrl.from(schema),
         },
         newState: AnyPacker.pack(schema, state as never),
         signalId: [
@@ -5439,7 +5547,7 @@ function createEntityStateChangedEvent(schema: GenMessage<Message>, state: Messa
               StringValueSchema,
               create(StringValueSchema, { value: "state-change" }),
             ),
-            typeUrl: TypeUrls.derive(StringValueSchema),
+            typeUrl: TypeUrl.from(StringValueSchema),
           },
         ],
       }),

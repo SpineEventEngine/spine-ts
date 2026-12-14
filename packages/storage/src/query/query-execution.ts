@@ -13,12 +13,6 @@
  */
 
 /**
- * Page size used by session, revocation, and tenant-index scans.
- * Scans continue across pages until they exhaust the matching records.
- */
-export const defaultQueryCandidateLimit = 10_000;
-
-/**
  * One materialized record with its identifier and queryable column values.
  *
  * @typeParam Id Record identifier type.

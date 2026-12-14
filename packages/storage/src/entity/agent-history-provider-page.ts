@@ -25,15 +25,13 @@ import {
   type AgentHistoryPage,
   type AgentHistoryOrderKey,
   type AgentHistoryRead,
-  type AgentHistoryStorageInput,
 } from "./agent-history.js";
 import type { RecordQueryBuilder } from "../record/record-query.js";
 import type { RecordStorage } from "../record/record-storage.js";
-import { AgentHistorySql } from "./agent-history-sql.js";
 import { AgentHistoryRecords } from "./agent-history-record-spec.js";
 
 /**
- * Combines native query chunks into one entry-count or byte-bounded history page.
+ * Reads one entry-count or byte-bounded history page.
  */
 export const AgentHistoryPages = {
   /**
@@ -41,7 +39,6 @@ export const AgentHistoryPages = {
    * @typeParam Id Concrete Agent identifier.
    * @param spec History columns bound to the repository ID type.
    * @param records Tenant-scoped record handle.
-   * @param input Repository ID conversion.
    * @param request Requested view, page size and optional cursor.
    * @param agent Expected complete identity for returned entries.
    * @returns A page in native database order.
@@ -49,27 +46,29 @@ export const AgentHistoryPages = {
   readSql<Id>(
     spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
     records: RecordStorage<Uint8Array, AgentHistoryEntry>,
-    input: AgentHistoryStorageInput<Id>,
     request: AgentHistoryRead<Id>,
     agent: AgentId,
   ): Promise<AgentHistoryPage> {
-    const columns = spec.columns;
-    const builder = this.sqlQuery(spec, request).forPaging();
+    const { whenSeconds, whenNanos, entryKind, recordId } = spec.columns;
+    const builder = this.sqlQuery(spec, request);
     return this.readByKey(request, agent, (after, limit) => {
-      if (after)
-        builder.after({
-          id: AgentHistorySql.entryKey(
-            input.idText(request.entityId),
-            after.category,
-            after.recordId,
-          ),
-          values: [
-            { column: columns.whenSeconds, value: after.occurredAt.seconds },
-            { column: columns.whenNanos, value: after.occurredAt.nanos },
-            { column: columns.entryKind, value: AgentHistoryKeys.kind(after.category) },
-            { column: columns.recordId, value: after.recordId },
-          ],
-        });
+      if (after) {
+        const { seconds, nanos } = after.occurredAt;
+        const kind = AgentHistoryKeys.kind(after.category);
+        const sameSecond = (q: typeof builder) => q.where(whenSeconds).isEqualTo(seconds);
+        const sameTime = (q: typeof builder) => sameSecond(q).where(whenNanos).isEqualTo(nanos);
+        builder.anyOf(
+          (q) => q.where(whenSeconds).isLessThan(seconds),
+          (q) => sameSecond(q).where(whenNanos).isLessThan(nanos),
+          (q) => sameTime(q).where(entryKind).isGreaterThan(kind),
+          (q) =>
+            sameTime(q)
+              .where(entryKind)
+              .isEqualTo(kind)
+              .where(recordId)
+              .isGreaterThan(after.recordId),
+        );
+      }
       return records.query(builder.limit(limit).build());
     });
   },
@@ -105,7 +104,7 @@ export const AgentHistoryPages = {
   },
 
   /**
-   * Reads complete-key native query chunks until a count or byte boundary.
+   * Reads a page after the supplied provider boundary.
    *
    * @param input Positive count and byte bounds.
    * @param agent Requested complete Agent identity.
@@ -119,9 +118,7 @@ export const AgentHistoryPages = {
     after: string | undefined,
     fetch: (after: string | undefined, limit: number) => Promise<readonly AgentHistoryEntry[]>,
   ): Promise<AgentHistoryPage> {
-    return HistoryChunks.read(input, agent, after, fetch, (key) =>
-      AgentHistoryKeys.indexValue(key),
-    );
+    return HistoryPage.read(input, agent, after, fetch);
   },
 
   /**
@@ -129,7 +126,7 @@ export const AgentHistoryPages = {
    *
    * @param input Request bounds and optional complete key of the previous entry.
    * @param agent Requested typed Agent identity.
-   * @param fetch Selects a native query chunk strictly after the supplied key.
+   * @param fetch Selects a page strictly after the supplied key.
    * @returns Independent original entries and continuation status.
    */
   async readByKey(
@@ -145,7 +142,7 @@ export const AgentHistoryPages = {
     ) => Promise<readonly AgentHistoryEntry[]>,
   ): Promise<AgentHistoryPage> {
     if (input.after !== undefined) AgentHistoryKeys.validate(input.after);
-    return HistoryChunks.read(input, agent, input.after, fetch, (key) => key);
+    return HistoryPage.read(input, agent, input.after, fetch);
   },
 
   /**
@@ -178,16 +175,15 @@ export const AgentHistoryPages = {
 /**
  * Fills a history page from either native cursor representation.
  */
-const HistoryChunks = {
+const HistoryPage = {
   /**
-   * Reads native chunks until the requested page is complete.
+   * Reads the requested entries and probes for one more in the same query.
    *
    * @typeParam Cursor Provider cursor encoding.
    * @param input Requested number of entries and byte budget.
    * @param agent Complete Agent identity.
    * @param after Exclusive initial boundary.
    * @param fetch Reads the next native chunk.
-   * @param cursor Converts the last entry key into the provider's boundary.
    * @returns The selected entries and whether older entries remain.
    */
   async read<Cursor>(
@@ -195,34 +191,25 @@ const HistoryChunks = {
     agent: AgentId,
     after: Cursor | undefined,
     fetch: (after: Cursor | undefined, limit: number) => Promise<readonly AgentHistoryEntry[]>,
-    cursor: (key: AgentHistoryOrderKey) => Cursor,
   ): Promise<AgentHistoryPage> {
     AgentHistoryPages.validate(input);
     const entries: AgentHistoryEntry[] = [];
     let bytes = 0;
-    let next = after;
-    for (;;) {
-      const limit = Math.min(128, input.count + 1 - entries.length);
-      const records = await fetch(next, limit);
-      const last = records.at(-1);
-      if (last === undefined) return { entries: Object.freeze(entries), hasMore: false };
-      for (const record of records) {
-        const entry = AgentHistoryPages.entry(record, agent);
-        if (entries.length === input.count)
+    const records = await fetch(after, input.count + 1);
+    for (const record of records) {
+      const entry = AgentHistoryPages.entry(record, agent);
+      if (entries.length === input.count) return { entries: Object.freeze(entries), hasMore: true };
+      if (input.maxBytes !== undefined) {
+        const length = toBinary(AgentHistoryEntrySchema, entry).length;
+        if (length > input.maxBytes - bytes) {
+          if (entries.length === 0)
+            throw new RangeError("Agent history first entry exceeds maxBytes.");
           return { entries: Object.freeze(entries), hasMore: true };
-        if (input.maxBytes !== undefined) {
-          const length = toBinary(AgentHistoryEntrySchema, entry).length;
-          if (length > input.maxBytes - bytes) {
-            if (entries.length === 0)
-              throw new RangeError("Agent history first entry exceeds maxBytes.");
-            return { entries: Object.freeze(entries), hasMore: true };
-          }
-          bytes += length;
         }
-        entries.push(entry);
+        bytes += length;
       }
-      if (records.length < limit) return { entries: Object.freeze(entries), hasMore: false };
-      next = cursor(AgentHistoryKeys.fromEntry(last));
+      entries.push(entry);
     }
+    return { entries: Object.freeze(entries), hasMore: false };
   },
 };

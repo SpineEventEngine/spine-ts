@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import { CommandSchema, EventContextSchema, EventSchema } from "@spine-event-engine/proto";
 import { ProjectCreatedSchema } from "../../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
@@ -41,7 +41,7 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const targetId = Identifiers.pack("string", "project-routed");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
@@ -82,7 +82,7 @@ describe("LocalProjectionInbox", () => {
   });
 
   it("rejects a saved Projection row whose shard differs from its routed target", async () => {
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const targetId = Identifiers.pack("string", "project-mismatch");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
@@ -124,8 +124,8 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const overviewType = TypeUrls.derive(ProjectOverviewStateSchema);
-    const publishedType = TypeUrls.derive(PublishedProjectStateSchema);
+    const overviewType = TypeUrl.from(ProjectOverviewStateSchema);
+    const publishedType = TypeUrl.from(PublishedProjectStateSchema);
     const strategy: DeliveryStrategy = {
       shardCount: 8,
       shardFor(_id, type) {
@@ -219,7 +219,7 @@ describe("LocalProjectionInbox", () => {
     };
     const inbox = new LocalProjectionInbox("ExternalProjects", readiness, undefined, strategy);
     const deliverTarget = vi.fn(() => Promise.resolve());
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     inbox.register({ targetTypeUrl, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "project-remote", name: "Remote" });
     const event = SignalEnvelopes.event({
@@ -251,7 +251,7 @@ describe("LocalProjectionInbox", () => {
     const observer = vi.fn();
     const readiness = new DeliveryReadiness(undefined, delivery, undefined, false, observer);
     const inbox = new LocalProjectionInbox("CustomProjects", readiness);
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const deliverTarget = vi.fn(() => Promise.resolve());
     inbox.register({ targetTypeUrl, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "custom-project", name: "Custom" });
@@ -284,7 +284,7 @@ describe("LocalProjectionInbox", () => {
       "UnroutedProjects",
       new DeliveryReadiness(undefined, delivery, undefined, false, observer),
     );
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const project = create(ProjectCreatedSchema, { id: "unrouted-project", name: "Custom" });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -318,7 +318,7 @@ describe("LocalProjectionInbox", () => {
       entered.resolve(undefined);
       await release.promise;
     });
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     inbox.register({ targetTypeUrl, deliver: deliverTarget });
     readiness.configureDirect((message) => inbox.deliver(message));
     const event = SignalEnvelopes.event({

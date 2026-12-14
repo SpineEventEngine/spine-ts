@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { AgentAiOperationStartedSchema } from "@spine-event-engine/proto/agent";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { EventSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   CommandDispatchedToHandlerSchema,
@@ -32,8 +32,8 @@ import {
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import { InternalEntityEvents } from "../../src/integration/internal-entity-events.js";
 
-const internalUrl = TypeUrls.derive(InternalProjectQueueSchema);
-const publicUrl = TypeUrls.derive(PublicQueueStatsSchema);
+const internalUrl = TypeUrl.from(InternalProjectQueueSchema);
+const publicUrl = TypeUrl.from(PublicQueueStatsSchema);
 const registered = (url: string) =>
   url === internalUrl
     ? InternalProjectQueueSchema
@@ -63,7 +63,7 @@ describe("internal Entity System Events", () => {
     const started = create(AgentAiOperationStartedSchema, {
       operation: {
         agent: {
-          typeUrl: TypeUrls.derive(QueueMonitorSchema),
+          typeUrl: TypeUrl.from(QueueMonitorSchema),
           id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "inbound" })),
         },
       },

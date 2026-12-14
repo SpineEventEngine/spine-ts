@@ -25,6 +25,8 @@ declare const entityEventHistoryEntity: unique symbol;
 
 /**
  * Defines retention maintenance for one entity state history.
+ * @typeParam I Entity identifier type.
+ * @typeParam S Entity state message.
  */
 export interface EntityStateHistoryStorage<I, S extends Message> {
   // prettier-ignore
@@ -52,6 +54,7 @@ export interface EntityStateHistoryStorage<I, S extends Message> {
 
 /**
  * Application-managed maintenance for retained diagnostic entity events.
+ * @typeParam I Entity identifier type.
  */
 export interface EntityEventStorage<I> {
   // prettier-ignore
@@ -71,6 +74,8 @@ export interface EntityEventStorage<I> {
 
 /**
  * Internal state-history read and append seam used by repository implementations.
+ * @typeParam I Entity identifier type.
+ * @typeParam S Entity state message.
  */
 export interface EntityStateHistoryPort<I, S extends Message> extends EntityStateHistoryStorage<
   I,
@@ -89,7 +94,7 @@ export interface EntityStateHistoryPort<I, S extends Message> extends EntityStat
    * Reads versioned states backward from an optional version.
    * @param entityId The entity whose history is read.
    * @param depth The maximum number of records to return.
-   * @param startingFromVersion The inclusive version at which to start.
+   * @param startingFromVersion Only versions strictly below this number are read.
    * @returns The matching history records in reverse version order.
    */
   backward(
@@ -114,6 +119,7 @@ export interface EntityStateHistoryPort<I, S extends Message> extends EntityStat
 
 /**
  * Internal diagnostic event-history read and append seam used by repositories.
+ * @typeParam I Entity identifier type.
  */
 export interface EntityEventHistoryPort<I> extends EntityEventStorage<I> {
   // prettier-ignore
@@ -129,7 +135,7 @@ export interface EntityEventHistoryPort<I> extends EntityEventStorage<I> {
    * Reads diagnostic events backward from an optional version.
    * @param entityId The entity whose events are read.
    * @param depth The maximum number of events to return.
-   * @param startingFromVersion The inclusive version at which to start.
+   * @param startingFromVersion Only versions strictly below this number are read.
    * @returns The matching events in reverse version order.
    */
   backward(entityId: I, depth: number, startingFromVersion?: bigint): Promise<readonly Event[]>;
@@ -142,6 +148,8 @@ export interface EntityEventHistoryPort<I> extends EntityEventStorage<I> {
 
 /**
  * Creates a history port that deliberately allocates no backing storage.
+ * @typeParam I Entity identifier type.
+ * @typeParam S Entity state message.
  * @returns The disabled state-history port.
  */
 export function disabledStateHistoryPort<I, S extends Message>(): EntityStateHistoryPort<I, S> {
@@ -157,6 +165,7 @@ export function disabledStateHistoryPort<I, S extends Message>(): EntityStateHis
 
 /**
  * Creates a diagnostic event-history port that deliberately allocates no backing storage.
+ * @typeParam I Entity identifier type.
  * @returns The disabled event-history port.
  */
 export function disabledEventHistoryPort<I>(): EntityEventHistoryPort<I> {

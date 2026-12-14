@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { type MessageSchema, KnownTypes, TypeUrls } from "@spine-event-engine/core";
+import { type MessageSchema, KnownTypes, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventSchema,
@@ -279,7 +279,7 @@ interface Registration<Schema extends MessageSchema = MessageSchema> {
 export class Stand {
   readonly #context: StorageMode;
 
-  readonly #subscriptionQueueCapacity: number;
+  readonly #subscriptionQueueCapacity: number | undefined;
 
   readonly #storageFactory: StorageFactory;
 
@@ -317,7 +317,7 @@ export class Stand {
    * @param options The storage context and factory used for state records.
    */
   constructor(options: StandOptions) {
-    this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity ?? 100;
+    this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity;
     this.#context = Stand.#cloneContext(options.context);
     this.#storageFactory = options.storageFactory;
     deferredUpdates.set(this, (schema, state, updateOptions, metadata) =>
@@ -338,7 +338,7 @@ export class Stand {
    */
   register(schema: MessageSchema, options: StandRegisterOptions = {}): void {
     this.#requireOpen();
-    const typeUrl = TypeUrls.derive(schema);
+    const typeUrl = TypeUrl.from(schema);
     if (this.#registrations.has(typeUrl)) {
       return;
     }
@@ -394,90 +394,6 @@ export class Stand {
   }
 
   /**
-   * Reads the latest state for one entity ID.
-   *
-   * @typeParam Schema The registered state schema.
-   * @param schema The registered entity state schema.
-   * @param id The entity ID to read.
-   * @param options The tenant slice to read.
-   * @returns The latest state, or undefined when no live record exists.
-   * @throws If the registered Entity state is internal to its Bounded Context.
-   */
-  async read<Schema extends MessageSchema>(
-    schema: Schema,
-    id: unknown,
-    options: StandReadOptions = {},
-  ): Promise<MessageShape<Schema> | undefined> {
-    const result = await this.readVersioned(schema, id, options);
-
-    return result?.state;
-  }
-
-  /**
-   * Reads the latest state and its supplied version metadata for one entity ID.
-   *
-   * @typeParam Schema The registered state schema.
-   * @param schema The registered entity state schema.
-   * @param id The entity ID to read.
-   * @param options The tenant slice to read.
-   * @returns The current state and version, or undefined when no live record exists.
-   * @throws If the registered Entity state is internal to its Bounded Context.
-   */
-  async readVersioned<Schema extends MessageSchema>(
-    schema: Schema,
-    id: unknown,
-    options: StandReadOptions = {},
-  ): Promise<StandReadResult<Schema> | undefined> {
-    const finish = this.#beginPublicOperation();
-    try {
-      const captured = Stand.#snapshotRead(options);
-      const copiedId = ReadSideMessages.copy(id);
-      const registration = this.#registration(schema, "read", true);
-      const tenantId = await this.#checkedTenantId(captured.tenantId);
-      const result = await this.#readStored(registration, copiedId, tenantId);
-      return await this.#filteredResult(
-        registration.schema,
-        result,
-        {
-          ...captured,
-          ...(tenantId === undefined ? {} : { tenantId }),
-        },
-        {
-          kind: "direct",
-          read: { typeUrl: registration.typeUrl, id: copiedId },
-        },
-      );
-    } finally {
-      finish();
-    }
-  }
-
-  /**
-   * Captures a current record and releases its provider lease before policy awaits.
-   *
-   * @typeParam Schema Registered state schema.
-   * @param registration State metadata and storage descriptor.
-   * @param id Detached Entity identifier.
-   * @param tenantId Admitted tenant, if multitenant.
-   * @returns Detached live state and version, or undefined.
-   */
-  async #readStored<Schema extends MessageSchema>(
-    registration: Registration<Schema>,
-    id: unknown,
-    tenantId: TenantId | undefined,
-  ): Promise<StandReadResult<Schema> | undefined> {
-    const storage = this.#leaseCurrent(registration, tenantId);
-    try {
-      const stored = await storage.current.read(id);
-      if (stored === undefined || EntityRecords.unpack(registration.schema, stored).deleted)
-        return undefined;
-      return this.#entryResult(registration, stored);
-    } finally {
-      storage.release();
-    }
-  }
-
-  /**
    * Reads all latest states and version metadata in storage query order.
    *
    * @typeParam Schema The registered state schema.
@@ -498,8 +414,7 @@ export class Stand {
    *
    * @typeParam Schema The registered state schema.
    * @param schema The registered entity state schema.
-   * @param query Selection by key, columns, order and limit. Stand cannot apply
-   *   a storage offset or continuation to a normalized Entity plan.
+   * @param query Selection by ID, column predicates, order and limit.
    * @param options The tenant slice to read.
    * @returns The matching current states and versions.
    * @throws If the registered Entity state is internal to its Bounded Context.
@@ -1194,7 +1109,7 @@ export class Stand {
     publicAccess = false,
   ): Registration<Schema> {
     this.#requireOpen();
-    const typeUrl = TypeUrls.derive(schema);
+    const typeUrl = TypeUrl.from(schema);
     const registration = this.#registrations.get(typeUrl);
     if (registration === undefined) {
       throw new StandStateTypeError(typeUrl, operation);
@@ -1505,37 +1420,7 @@ export class Stand {
   static #recordPlan(
     query: ResolvedRecordQuery<unknown>,
   ): NormalizedQueryPlan<unknown> | undefined {
-    if (query.paged || query.offset)
-      throw new Error("Stand does not support cursor paging, continuations or nonzero offsets.");
-    if (
-      query.ids?.length === 0 ||
-      query.filters?.some((filter) => !RecordQuery.acceptedValues(filter).length)
-    )
-      return undefined;
-    const predicates = [
-      ...(query.ids === undefined ? [] : [{ kind: "ids" as const, ids: query.ids }]),
-      ...(query.filters ?? []).map((filter) => {
-        const choices = RecordQuery.acceptedValues(filter).map((value) => ({
-          kind: "comparison" as const,
-          column: filter.column,
-          operator: "equal" as const,
-          value,
-        }));
-        if (choices.length === 1 && choices[0]) return choices[0];
-        return { kind: "either" as const, predicates: choices };
-      }),
-    ];
-    const order = query.sort?.map(({ field, direction }) => ({
-      column: field,
-      direction: direction ?? ("asc" as const),
-    }));
-    const predicate =
-      predicates.length === 1 ? predicates[0] : { kind: "all" as const, predicates };
-    return {
-      ...(predicates.length && predicate ? { predicate } : {}),
-      ...(order && { order }),
-      ...(query.limit === undefined ? {} : { limit: query.limit }),
-    };
+    return RecordQuery.isEmpty(query) ? undefined : RecordQuery.plan(query);
   }
 
   /**

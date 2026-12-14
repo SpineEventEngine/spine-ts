@@ -42,7 +42,7 @@ remain behaviorally immutable for the factory lifetime. `organizeRecords(...)`
 changes a kind. `useRecordStorage(...)` replaces a record-family provider.
 `Identifiers` select the key representation, and the same configured
 stringifier maps a message-valued ID or declared column on write, direct lookup,
-filter, ordering continuation, and read. Build a query with
+filter, ordering, and read. Build a query with
 `spec.queryBuilder().where(column).isEqualTo(value)`. Use a declared
 `RecordColumn` for both filtering and ordering. The column determines the
 comparison type. Datastore maps that value through the same conversion used
@@ -76,10 +76,9 @@ Native record preparation validates local `RecordSpec.indexes` shapes limited
 to the storage ID and one declared single-valued property (optionally followed
 by the ID). It does not deploy Datastore indexes or prove cloud index readiness.
 Fixed byte columns retain exact-width stored and query validation.
-Ordinary record queries add no `__key__` order, even with a limit.
-For cursor pages, call `forPaging()` on the first read. A supported
-equality-plus-ID page pushes equality, ascending key order, continuation, and
-requested limit to Datastore.
+Ordinary record queries add no `__key__` order, even with a limit. A caller
+that continues a read defines a boundary with a declared-column comparison
+and order. Datastore requires supported inequality and order shapes.
 
 `createRecordStorage(..., undefined, { prepareOnAccess: false })` rejects when
 record resolution selects a custom creator, even if that creator has an explicit
@@ -178,17 +177,13 @@ and the next request continues from the provider cursor until the caller’s lim
 or the end of the result. Ties follow Datastore's returned order; the Entity
 query adds no implicit `__key__` sort. For an unbounded result, the adapter
 follows provider continuations and returns the selected records in provider
-order. `RecordQuery` also uses provider filtering, ordering, offsets, limits,
-and continuations. A provider-illegal query fails rather than falling back to
-local filtering or sorting.
+order. `RecordQuery` also uses provider predicates, ordering, and explicit
+limits. A provider-illegal query fails rather than falling back to local
+filtering or sorting.
 
-This is deliberately the overlap, not MySQL parity: nested or disjunctive
-predicates and provider-illegal inequality/order shapes reject before provider
-access. Normalized plans have no offset. A record query can skip rows with
-`offset(n)`. The native `google.datastore.v1.Query.offset` is a signed 32-bit
-integer. The adapter rejects values above 2,147,483,647 before sending the
-query because they cannot be represented in that field. This restriction
-does not limit how many matches a query can return.
+Datastore rejects nested or disjunctive predicates and provider-illegal
+inequality/order shapes before provider access. Native cursor traversal is
+internal to complete result reads and maintenance operations.
 
 The provider Entity commit writes state history, diagnostic Events, delivery
 Events, and current state as independent records in that order. A later failure
@@ -200,7 +195,8 @@ with the same record bytes, versions, and Event IDs; the application handler
 does not run again. Event presence alone does not prove the current record was
 written. Separate saves can interleave, including current-state writes.
 
-History reads use stable finite keyset pages. State history provides backward,
+History reads use the native Datastore cursor to continue in the requested
+order. State history provides backward,
 state-at-time, trim, and truncate behavior; event history provides backward and
 truncate behavior. Timestamp comparisons include seconds and nanoseconds.
 Long maintenance can commit several bounded chunks, so a later failure leaves
@@ -209,12 +205,11 @@ earlier chunks durable and the caller retries the same idempotent operation.
 ## Agent history kinds
 
 Each registered Agent state type uses a separate history kind in the selected tenant
-namespace. The default names start with `spine_agent_history_` and contain the
-registered state type URL encoded with `encodeURIComponent`, so the Proto state
-type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
-limit, the provider uses `spine_agent_history_` plus its SHA-256 digest instead.
-Reads use the current per-type kind. They do not search the former shared Agent
-history kind.
+namespace. The default name is `spine_agent_history_` followed by the qualified
+Proto state name. For example, `example.support.ReplyAssistant` uses
+`spine_agent_history_example.support.ReplyAssistant`. A name above Datastore's
+1,500-byte kind limit fails before a provider operation. Reads use the current
+per-type kind and do not search the former shared Agent history kind.
 
 Each kind contains all instances of that state type. A row retains the complete
 original `AgentHistoryEntry`. SHA-256 digests supply bounded row IDs and indexed
@@ -231,11 +226,12 @@ remain in the payload, so their original strings are not indexed. Reads use
 native pages and sum serialized entry bytes. A fetched chunk can exceed the
 returned byte budget.
 
-The packaged `index.yaml` declares four Inbox composite indexes for shard equality,
-optional status equality, and ascending or descending order by receive
-seconds, nanoseconds, inbox version and inbox UUID. Ascending cursor pages
-use the key to resume. A descending lookup for the newest message ends its
-order at the inbox UUID. If the application maps Inbox
+The packaged `index.yaml` declares three Inbox composite indexes. Two serve
+ascending reads by shard, with and without a status filter. They order by
+receive seconds, nanoseconds and Inbox version. A page resumes strictly after
+the previous receive timestamp. The third index serves the newest pending
+message query, which orders only by receive seconds and nanoseconds descending.
+If the application maps Inbox
 records to another kind, deploy equivalent indexes for that kind.
 
 The inbox asks Datastore for the newest pending message when an application

@@ -460,10 +460,10 @@ describe("persistent OIDC flow store", () => {
         string,
         ReturnType<typeof transaction>
       >;
-      const query = handle.queryEntries.bind(handle);
+      const query = handle.scan.bind(handle);
       const pages: number[] = [];
-      vi.spyOn(handle, "queryEntries").mockImplementation(async (request) => {
-        const result = await query({ ...request, limit: 2 });
+      vi.spyOn(handle, "scan").mockImplementation(async (request, after) => {
+        const result = await query({ ...request, limit: 2 }, after);
         pages.push(result.length);
         return result;
       });

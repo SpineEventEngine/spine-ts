@@ -19,7 +19,7 @@ import {
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -129,10 +129,16 @@ describe("Stand", () => {
         (await standAccess.readCurrent(stand, InternalProjectQueueSchema, "inbound", {}))?.state
           .queue,
       ).toBe("sales");
-      await expect(stand.read(InternalProjectQueueSchema, "inbound")).rejects.toThrow(/internal/);
-      await expect(stand.readVersioned(InternalProjectQueueSchema, "absent")).rejects.toThrow(
-        /internal/,
-      );
+      await expect(
+        stand
+          .queryVersioned(InternalProjectQueueSchema, { ids: ["inbound"] })
+          .then((rows) => rows[0]?.state),
+      ).rejects.toThrow(/internal/);
+      await expect(
+        stand
+          .queryVersioned(InternalProjectQueueSchema, { ids: ["absent"] })
+          .then((rows) => rows[0]),
+      ).rejects.toThrow(/internal/);
       await expect(stand.readAllVersioned(InternalProjectQueueSchema)).rejects.toThrow(/internal/);
       await expect(stand.queryVersioned(InternalProjectQueueSchema, {})).rejects.toThrow(
         /internal/,
@@ -143,7 +149,11 @@ describe("Stand", () => {
       const observer = { next: vi.fn(), error: vi.fn() };
       expect(() => stand.subscribe(InternalProjectQueueSchema, observer)).toThrow(/internal/);
       expect(observer.error).not.toHaveBeenCalled();
-      await expect(stand.read(PublicQueueStatsSchema, "absent")).resolves.toBeUndefined();
+      await expect(
+        stand
+          .queryVersioned(PublicQueueStatsSchema, { ids: ["absent"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toBeUndefined();
     } finally {
       await stand.close();
     }
@@ -212,7 +222,11 @@ describe("Stand", () => {
       describeEntityMetadata(ProjectOverviewStateSchema),
     );
     deferred.cancel();
-    expect(await stand.read(ProjectOverviewStateSchema, "deferred-id")).toBeUndefined();
+    expect(
+      await stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["deferred-id"] })
+        .then((rows) => rows[0]?.state),
+    ).toBeUndefined();
     await expect(
       standAccess.deferUpdate(
         stand,
@@ -222,7 +236,11 @@ describe("Stand", () => {
         describeEntityMetadata(ProjectStateSchema),
       ),
     ).rejects.toThrow(/metadata does not match/);
-    expect(await stand.read(ProjectOverviewStateSchema, "mismatched")).toBeUndefined();
+    expect(
+      await stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["mismatched"] })
+        .then((rows) => rows[0]?.state),
+    ).toBeUndefined();
     await stand.close();
   });
 
@@ -278,7 +296,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -319,7 +337,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -376,7 +394,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -444,7 +462,7 @@ describe("Stand", () => {
         id: create(SubscriptionIdSchema, { value: id }),
         topic: {
           id: { value: id },
-          target: [{ type: TypeUrls.derive(ProjectOverviewStateSchema) }],
+          target: [{ type: TypeUrl.from(ProjectOverviewStateSchema) }],
         },
       });
       if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -488,7 +506,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -536,7 +554,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -585,7 +603,7 @@ describe("Stand", () => {
         id: { value: "first" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -622,7 +640,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -673,7 +691,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -735,7 +753,7 @@ describe("Stand", () => {
         id: { value: "events" },
         target: [
           {
-            type: TypeUrls.derive(ProjectCreatedSchema),
+            type: TypeUrl.from(ProjectCreatedSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -776,8 +794,10 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
     stand.register(ProjectOverviewStateSchema);
 
-    expect(stand.stateTypes()).toEqual([TypeUrls.derive(ProjectOverviewStateSchema)]);
-    await expect(stand.read(ProjectStateSchema, "task-1")).rejects.toThrow(StandStateTypeError);
+    expect(stand.stateTypes()).toEqual([TypeUrl.from(ProjectOverviewStateSchema)]);
+    await expect(
+      stand.queryVersioned(ProjectStateSchema, { ids: ["task-1"] }).then((rows) => rows[0]?.state),
+    ).rejects.toThrow(StandStateTypeError);
     expect(() =>
       stand.subscribe(ProjectStateSchema, {
         next: () => undefined,
@@ -822,7 +842,9 @@ describe("Stand", () => {
     });
     state.name = "mutated outside";
 
-    const stored = await stand.read(ProjectOverviewStateSchema, "task-1");
+    const stored = await stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .then((rows) => rows[0]?.state);
 
     expect(stored).toEqual(
       create(ProjectOverviewStateSchema, {
@@ -834,7 +856,7 @@ describe("Stand", () => {
     expect(stored).not.toBe(state);
     expect(updates).toHaveLength(1);
     expect(updates[0]?.id).toBe("task-1");
-    expect(updates[0]?.typeUrl).toBe(TypeUrls.derive(ProjectOverviewStateSchema));
+    expect(updates[0]?.typeUrl).toBe(TypeUrl.from(ProjectOverviewStateSchema));
     expect(updates[0]?.version).toEqual(create(VersionSchema, { number: 3 }));
     expect(updates[0]).toMatchObject({ kind: "state", state: stored });
     if (updates[0]?.kind !== "state") throw new Error("Expected state delivery.");
@@ -857,7 +879,9 @@ describe("Stand", () => {
 
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "First"));
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "Second"));
-    const current = await stand.read(ProjectOverviewStateSchema, "task-1");
+    const current = await stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .then((rows) => rows[0]?.state);
 
     expect(updates).toHaveLength(2);
     if (updates[0]?.kind !== "state") throw new Error("Expected first state delivery.");
@@ -871,9 +895,11 @@ describe("Stand", () => {
     second.previousState.name = "Mutated previous";
     second.state.name = "Mutated current";
 
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toEqual(
-      createState("task-1", "Second"),
-    );
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(createState("task-1", "Second"));
   });
 
   it("orders overlapping writes for one ID without holding other IDs or tenants", async () => {
@@ -1023,9 +1049,11 @@ describe("Stand", () => {
       stand.update(ProjectOverviewStateSchema, createState("task-1", "Rejected")),
     ).rejects.toThrow("write failed");
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "Second"));
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toEqual(
-      createState("task-1", "Second"),
-    );
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(createState("task-1", "Second"));
     await stand.close();
   });
 
@@ -1076,7 +1104,11 @@ describe("Stand", () => {
     });
     stand.register(ProjectOverviewStateSchema);
 
-    await expect(stand.read(ProjectOverviewStateSchema, "missing-task")).resolves.toBeUndefined();
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["missing-task"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toBeUndefined();
   });
 
   it("reads all stored entity states paired with their versions", async () => {
@@ -1144,17 +1176,6 @@ describe("Stand", () => {
     await expect(stand.queryVersioned(ProjectOverviewStateSchema, { ids: [] })).resolves.toEqual(
       [],
     );
-    const firstPage = spec.queryBuilder().forPaging().limit(1).build();
-    await expect(stand.queryVersioned(ProjectOverviewStateSchema, firstPage)).rejects.toThrow(
-      /paging/,
-    );
-    const offset = spec.queryBuilder().orderBy(spec.column("name")).offset(1).limit(1).build();
-    await expect(stand.queryVersioned(ProjectOverviewStateSchema, offset)).rejects.toThrow(
-      /offset/,
-    );
-    await expect(
-      stand.queryVersioned(ProjectOverviewStateSchema, { after: { id: "task-1", values: [] } }),
-    ).rejects.toThrow(/continuations/);
 
     expect(results).toEqual([
       {
@@ -1271,8 +1292,7 @@ describe("Stand", () => {
     });
 
     await expect(stand.clear(ProjectOverviewStateSchema)).resolves.toBe(2);
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toBeUndefined();
-    await expect(stand.read(ProjectOverviewStateSchema, "task-2")).resolves.toBeUndefined();
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, {})).resolves.toEqual([]);
     await expect(stand.clear(ProjectOverviewStateSchema)).resolves.toBe(0);
     await expect(stand.readAllVersioned(ProjectOverviewStateSchema)).resolves.toEqual([]);
   });
@@ -1319,7 +1339,9 @@ describe("Stand", () => {
     });
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "Second"));
 
-    await expect(stand.readVersioned(ProjectOverviewStateSchema, "task-1")).resolves.toEqual({
+    await expect(
+      stand.queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] }).then((rows) => rows[0]),
+    ).resolves.toEqual({
       state: createState("task-1", "Second"),
     });
   });
@@ -1337,7 +1359,9 @@ describe("Stand", () => {
     });
 
     await expect(
-      stand.readVersioned(ProjectOverviewStateSchema, "task-zero-version"),
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-zero-version"] })
+        .then((rows) => rows[0]),
     ).resolves.toEqual({
       state: createState("task-zero-version", "Current"),
     });
@@ -1378,7 +1402,7 @@ describe("Stand", () => {
     }
   });
 
-  it("keeps deleted durable current records invisible to direct reads", async () => {
+  it("selects a deleted durable record only when its ID is explicit", async () => {
     const storageFactory = new InMemoryStorageFactory();
     const stand = new Stand({
       context: { name: "Tasks", multitenant: false },
@@ -1390,12 +1414,15 @@ describe("Stand", () => {
       deleted: true,
     });
 
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, {})).resolves.toEqual([]);
     await expect(
-      stand.read(ProjectOverviewStateSchema, "task-deleted-current"),
-    ).resolves.toBeUndefined();
-    await expect(
-      stand.readVersioned(ProjectOverviewStateSchema, "task-deleted-current"),
-    ).resolves.toBeUndefined();
+      stand.queryVersioned(ProjectOverviewStateSchema, { ids: ["task-deleted-current"] }),
+    ).resolves.toEqual([
+      {
+        state: createState("task-deleted-current", "Deleted"),
+        version: create(VersionSchema, { number: 4 }),
+      },
+    ]);
   });
 
   it("always derives updates from the state schema's first ID field", async () => {
@@ -1408,7 +1435,11 @@ describe("Stand", () => {
     await expect(
       stand.update(ProjectOverviewStateSchema, createState("task-1", "First")),
     ).resolves.toBeUndefined();
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toMatchObject({
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toMatchObject({
       id: "task-1",
     });
   });
@@ -1491,7 +1522,9 @@ describe("Stand", () => {
     restarted.register(ProjectOverviewStateSchema);
 
     await expect(
-      restarted.readVersioned(ProjectOverviewStateSchema, "task-versioned"),
+      restarted
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-versioned"] })
+        .then((rows) => rows[0]),
     ).resolves.toEqual({
       state: createState("task-versioned", "Persisted"),
       version: create(VersionSchema, {
@@ -1520,9 +1553,7 @@ describe("Stand", () => {
     });
     restarted.register(ProjectOverviewStateSchema);
 
-    await expect(
-      restarted.readVersioned(ProjectOverviewStateSchema, "task-cleared"),
-    ).resolves.toBeUndefined();
+    await expect(restarted.queryVersioned(ProjectOverviewStateSchema, {})).resolves.toEqual([]);
   });
 
   it("cancels a captured subscriber and defers a newly attached subscriber", async () => {
@@ -1576,7 +1607,9 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
 
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "First"));
-    await stand.read(ProjectOverviewStateSchema, "task-1");
+    await stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .then((rows) => rows[0]?.state);
 
     expect(storageFactory.storages).toHaveLength(0);
   });
@@ -1590,7 +1623,9 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
 
     await stand.update(ProjectOverviewStateSchema, createState("task-1", "First"));
-    await stand.readVersioned(ProjectOverviewStateSchema, "task-1");
+    await stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+      .then((rows) => rows[0]);
     await stand.readAllVersioned(ProjectOverviewStateSchema);
 
     expect(storageFactory.openedEntityHandles).toBe(1);
@@ -1608,9 +1643,15 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
 
     for (let index = 0; index < 128; index++) {
-      await stand.read(ProjectOverviewStateSchema, "missing", {
-        tenantId: tenant(`tenant-${String(index)}`),
-      });
+      await stand
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["missing"] },
+          {
+            tenantId: tenant(`tenant-${String(index)}`),
+          },
+        )
+        .then((rows) => rows[0]?.state);
     }
 
     expect(storageFactory.openedEntityHandles).toBe(128);
@@ -1647,9 +1688,15 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
 
     for (let index = 0; index < 128; index++) {
-      await stand.read(ProjectOverviewStateSchema, "missing", {
-        tenantId: tenant(`tenant-${String(index)}`),
-      });
+      await stand
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["missing"] },
+          {
+            tenantId: tenant(`tenant-${String(index)}`),
+          },
+        )
+        .then((rows) => rows[0]?.state);
     }
 
     const error: unknown = await stand.close().catch((failure: unknown) => failure);
@@ -1730,10 +1777,22 @@ describe("Stand", () => {
     });
 
     await expect(
-      stand.read(ProjectOverviewStateSchema, "task-1", { tenantId: tenant("tenant-a") }),
+      stand
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-1"] },
+          { tenantId: tenant("tenant-a") },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({ name: "Tenant A" });
     await expect(
-      stand.read(ProjectOverviewStateSchema, "task-1", { tenantId: tenant("tenant-b") }),
+      stand
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-1"] },
+          { tenantId: tenant("tenant-b") },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({ name: "Tenant B" });
     expect(tenantAUpdates).toEqual(["Tenant A"]);
     expect(tenantBUpdates).toEqual(["Tenant B"]);
@@ -1752,7 +1811,13 @@ describe("Stand", () => {
       }),
     ).rejects.toThrow(/single-tenant/i);
     await expect(
-      stand.read(ProjectOverviewStateSchema, "task-1", { tenantId: tenant("tenant-a") }),
+      stand
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-1"] },
+          { tenantId: tenant("tenant-a") },
+        )
+        .then((rows) => rows[0]?.state),
     ).rejects.toThrow(/single-tenant/i);
     expect(() =>
       stand.subscribe(
@@ -1798,7 +1863,11 @@ describe("Stand", () => {
     if (firstUpdate?.kind !== "state" || secondUpdate?.kind !== "state")
       throw new Error("Expected two state deliveries.");
     expect(secondUpdate.state).not.toBe(firstUpdate.state);
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toMatchObject({
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toMatchObject({
       name: "First",
     });
   });
@@ -1831,7 +1900,11 @@ describe("Stand", () => {
     ).resolves.toBeUndefined();
     expect(delivered).toBe(1);
     expect(errors.map((error) => error.message)).toEqual(["first subscriber failed"]);
-    await expect(stand.read(ProjectOverviewStateSchema, "task-1")).resolves.toMatchObject({
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toMatchObject({
       name: "First",
     });
   });
@@ -1956,7 +2029,7 @@ async function postStateChange(
               ProjectIdSchema,
               create(ProjectIdSchema, { value: String((state as { id?: unknown }).id) }),
             ),
-            typeUrl: TypeUrls.derive(schema),
+            typeUrl: TypeUrl.from(schema),
           },
           newState: AnyPacker.pack(schema, state),
           signalId: [
@@ -1967,7 +2040,7 @@ async function postStateChange(
                   value: `state-change-${String((state as { id?: unknown }).id)}`,
                 }),
               ),
-              typeUrl: TypeUrls.derive(EventIdSchema),
+              typeUrl: TypeUrl.from(EventIdSchema),
             },
           ],
         }),

@@ -21,7 +21,6 @@ export { InMemoryRecordStorage } from "./memory/in-memory-record-storage.js";
 export { InMemoryStorageBackend } from "./memory/in-memory-storage-backend.js";
 export { InMemoryStorageFactory } from "./memory/in-memory-storage-factory.js";
 export { StorageQueryPolicy } from "./query/query-policy.js";
-export { defaultQueryCandidateLimit } from "./query/query-execution.js";
 export type { NormalizedQueryEntry } from "./query/query-execution.js";
 export type {
   NormalizedComparisonOperator,
@@ -39,11 +38,10 @@ export {
   type ColumnTypeMapping,
 } from "./record/column-mapping.js";
 export type {
-  RecordContinuation,
-  RecordContinuationValue,
   RecordCriterion,
   RecordFilter,
   RecordOrder,
+  RecordPredicate,
 } from "./record/record-query.js";
 export { RecordQuery, RecordQueryBuilder } from "./record/record-query.js";
 export { RecordSpec, type RecordSpecOptions } from "./record/record-spec.js";

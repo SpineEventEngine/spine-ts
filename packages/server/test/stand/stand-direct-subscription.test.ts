@@ -87,7 +87,7 @@ describe("direct Stand subscription filtering", () => {
     }
   });
 
-  it("runs one filter and delivery at a time, with 100 waiting updates plus one active", async () => {
+  it("queues more than 100 waiting updates when no capacity is configured", async () => {
     const stand = standWithState();
     const gate = deferred();
     const entered = deferred();
@@ -125,15 +125,19 @@ describe("direct Stand subscription filtering", () => {
     expect(calls).toBe(1);
     expect(errors).toEqual([]);
     expect(handle.closed).toBe(false);
-    await stand.update(ProjectOverviewStateSchema, state("overflow"));
-    expect(errors).toHaveLength(1);
-    expect(errors[0]).toBeInstanceOf(StandSubscriptionCapacityError);
-    expect(handle.closed).toBe(true);
+    await stand.update(ProjectOverviewStateSchema, state("waiting-100"));
+    expect(errors).toEqual([]);
+    expect(handle.closed).toBe(false);
     gate.resolve();
-    await Promise.resolve();
-    expect(delivered).toEqual([]);
-    await expect(stand.read(ProjectOverviewStateSchema, "project-1")).resolves.toMatchObject({
-      name: "overflow",
+    await vi.waitFor(() => {
+      expect(delivered).toHaveLength(102);
+    });
+    await expect(
+      stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toMatchObject({
+      name: "waiting-100",
     });
     await stand.close();
   });

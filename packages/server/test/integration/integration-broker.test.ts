@@ -21,7 +21,7 @@ import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, type MessageSchema } from "@spine-event-engine/core";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -375,7 +375,10 @@ describe("Wave 13 IntegrationBroker", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(singleSource));
       await expect.poll(() => singleSeen.length).toBe(1);
       await expect(
-        singleSource.stand().read(Wave13OriginStateSchema, "single-local"),
+        singleSource
+          .stand()
+          .queryVersioned(Wave13OriginStateSchema, { ids: ["single-local"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "single-local" });
       expect(multiSeen).toEqual([]);
       await multiSource.eventBus().post(event(ReviewTaskAssignedSchema, "multi-local", "tenant-a"));
@@ -618,7 +621,7 @@ describe("Wave 13 IntegrationBroker", () => {
                 StringValueSchema,
                 create(StringValueSchema, { value: "entity-1" }),
               ),
-              typeUrl: TypeUrls.derive(Wave13OriginStateSchema),
+              typeUrl: TypeUrl.from(Wave13OriginStateSchema),
             }),
             kind: EntityOption_Kind.PROJECTION,
           }),
@@ -631,7 +634,7 @@ describe("Wave 13 IntegrationBroker", () => {
           EntityCreatedSchema,
           create(EntityCreatedSchema, {
             entity: {
-              typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+              typeUrl: TypeUrl.from(InternalProjectQueueSchema),
               id: AnyPacker.pack(
                 StringValueSchema,
                 create(StringValueSchema, { value: "inbound" }),
@@ -835,7 +838,7 @@ describe("Wave 13 IntegrationBroker", () => {
       expect(subscriber.calls).toBe(1);
       const wanted = await decodeWantedFrames(factory, "StandaloneExternalConsumer");
       expect(wanted.flatMap(({ message }) => wantedTypeUrls(message))).toContain(
-        TypeUrls.derive(ReviewTaskAssignedSchema),
+        TypeUrl.from(ReviewTaskAssignedSchema),
       );
     } finally {
       await close(producer, consumer);
@@ -917,10 +920,9 @@ describe("Wave 13 IntegrationBroker", () => {
       expect(b[0]).toMatchObject({ id: { value: "a" } });
       expect(
         factory.published.filter(({ channel }) =>
-          [
-            TypeUrls.derive(ReviewTaskAssignedSchema),
-            TypeUrls.derive(ReviewStartedSchema),
-          ].includes((channel as { targetType?: string }).targetType ?? ""),
+          [TypeUrl.from(ReviewTaskAssignedSchema), TypeUrl.from(ReviewStartedSchema)].includes(
+            (channel as { targetType?: string }).targetType ?? "",
+          ),
         ),
       ).toHaveLength(2);
     } finally {
@@ -953,7 +955,7 @@ describe("Wave 13 IntegrationBroker", () => {
       await producer.eventBus().post(event(ReviewStartedSchema, "final"));
       expect(eventPublications(factory).slice(before)).toHaveLength(1);
       expect(eventPublications(factory)[before]).toMatchObject({
-        channel: { targetType: TypeUrls.derive(ReviewStartedSchema) },
+        channel: { targetType: TypeUrl.from(ReviewStartedSchema) },
       });
       expect(eventPublisherCreations(factory, ReviewTaskAssignedSchema)).toHaveLength(1);
       expect(eventPublisherCreations(factory, ReviewStartedSchema)).toHaveLength(1);
@@ -1105,13 +1107,22 @@ describe("Wave 13 IntegrationBroker", () => {
         "tenant-b",
       ]);
       await expect(
-        c.stand().read(Wave13OriginStateSchema, "a", { tenantId: tenantA }),
+        c
+          .stand()
+          .queryVersioned(Wave13OriginStateSchema, { ids: ["a"] }, { tenantId: tenantA })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "external:a" });
       await expect(
-        c.stand().read(Wave13OriginStateSchema, "b", { tenantId: tenantB }),
+        c
+          .stand()
+          .queryVersioned(Wave13OriginStateSchema, { ids: ["b"] }, { tenantId: tenantB })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "external:b" });
       await expect(
-        c.stand().read(Wave13OriginStateSchema, "a", { tenantId: tenantB }),
+        c
+          .stand()
+          .queryVersioned(Wave13OriginStateSchema, { ids: ["a"] }, { tenantId: tenantB })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(p.eventBus().post(event(ReviewTaskAssignedSchema, "missing"))).rejects.toThrow(
         /tenant/u,
@@ -1239,7 +1250,7 @@ async function assertWantedLifecycle(options: {
       ),
     ).toHaveLength(options.expectedPublishers);
     expect(wantedFrames.map((entry) => wantedTypeUrls(entry.message))).toEqual(
-      expect.arrayContaining([expect.arrayContaining([TypeUrls.derive(ReviewTaskAssignedSchema)])]),
+      expect.arrayContaining([expect.arrayContaining([TypeUrl.from(ReviewTaskAssignedSchema)])]),
     );
     if (options.assertCloseOrder) {
       const emptyWithdrawal = required(wantedFrames.at(-1), "final wanted frame");
@@ -1276,16 +1287,16 @@ async function assertFailedReplacementKeepsPriorWantedSet(): Promise<void> {
     await expect(
       publishWanted(factory, "RollbackPeer", [ReviewStartedSchema, ReviewFollowUpScheduledSchema]),
     ).rejects.toThrow(/injected publisher creation failure/u);
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewStartedSchema));
     expect(factory.openPublisherTargets()).not.toContain(
-      TypeUrls.derive(ReviewFollowUpScheduledSchema),
+      TypeUrl.from(ReviewFollowUpScheduledSchema),
     );
     const before = eventPublications(factory).length;
     await producer.eventBus().post(event(ReviewTaskAssignedSchema, "prior-still-active"));
     expect(eventPublications(factory)).toHaveLength(before + 1);
     await publishWanted(factory, "RollbackPeer", []);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
     const afterWithdrawal = eventPublications(factory).length;
     await producer.eventBus().post(event(ReviewTaskAssignedSchema, "withdrawn"));
     expect(eventPublications(factory)).toHaveLength(afterWithdrawal);
@@ -1336,9 +1347,9 @@ function wantedTypeUrls(message: {
 function isEventChannel(channel: unknown): boolean {
   const target = (channel as { targetType?: string }).targetType;
   return [
-    TypeUrls.derive(ReviewTaskAssignedSchema),
-    TypeUrls.derive(ReviewStartedSchema),
-    TypeUrls.derive(ReviewFollowUpScheduledSchema),
+    TypeUrl.from(ReviewTaskAssignedSchema),
+    TypeUrl.from(ReviewStartedSchema),
+    TypeUrl.from(ReviewFollowUpScheduledSchema),
   ].includes(target ?? "");
 }
 
@@ -1358,9 +1369,7 @@ function configPublications(factory: RecordingTransportFactory) {
 }
 
 function isReviewTaskAssignedChannel(channel: unknown): boolean {
-  return (
-    (channel as { targetType?: string }).targetType === TypeUrls.derive(ReviewTaskAssignedSchema)
-  );
+  return (channel as { targetType?: string }).targetType === TypeUrl.from(ReviewTaskAssignedSchema);
 }
 
 function eventPublisherCreations(
@@ -1370,7 +1379,7 @@ function eventPublisherCreations(
   return factory.created.filter(
     ({ kind, channel }) =>
       kind === "publisher" &&
-      (channel as { targetType?: string }).targetType === TypeUrls.derive(schema),
+      (channel as { targetType?: string }).targetType === TypeUrl.from(schema),
   );
 }
 
@@ -1384,7 +1393,7 @@ async function publishWanted(
   )[],
 ): Promise<void> {
   const wanted = create(ExternalEventsWantedSchema, {
-    type: schemas.map((schema) => ({ typeUrl: TypeUrls.derive(schema) })),
+    type: schemas.map((schema) => ({ typeUrl: TypeUrl.from(schema) })),
   });
   const id = create(StringValueSchema, { value: crypto.randomUUID() });
   const packedId = AnyPacker.pack(StringValueSchema, id);
@@ -1414,7 +1423,7 @@ async function publishExternalEvent(
 ): Promise<void> {
   const packedId = AnyPacker.pack(EventIdSchema, required(original.id, "external event identity"));
   const publisher = await factory.createPublisher(
-    create(ChannelIdSchema, { targetType: TypeUrls.derive(ReviewTaskAssignedSchema) }),
+    create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
   );
   try {
     await publisher.publish(

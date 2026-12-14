@@ -23,7 +23,7 @@ import type {
   ContextResolver,
   IncomingRequest,
 } from "@spine-event-engine/auth";
-import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
 import { TargetSchema } from "@spine-event-engine/proto/client";
@@ -69,7 +69,7 @@ const outcomeTypes = new Set(
     PlaceAlreadyExistsSchema,
     PlaceRevisionConflictSchema,
     PlaceUnavailableSchema,
-  ].map((schema) => TypeUrls.derive(schema)),
+  ].map((schema) => TypeUrl.from(schema)),
 );
 
 /**
@@ -148,13 +148,13 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     if (request.kind === "app-query") return Promise.resolve(false);
     if (request.kind === "query")
       return Promise.resolve(
-        request.target.type === TypeUrls.derive(PlaceViewSchema) &&
+        request.target.type === TypeUrl.from(PlaceViewSchema) &&
           this.queryTarget(principal.id, request.target),
       );
     return Promise.resolve(
       request.targets.length > 0 &&
         request.targets.every((target) =>
-          target.type === TypeUrls.derive(PlaceViewSchema)
+          target.type === TypeUrl.from(PlaceViewSchema)
             ? equals(TargetSchema, target, this.authorTarget(principal.id))
             : outcomeTypes.has(target.type),
         ),

@@ -54,7 +54,10 @@ describe("Agent history provider layout", () => {
   it("maps each registered state type to a distinct stable physical group", () => {
     const first = AgentHistoryRecords.groupFor(scope.stateTypeUrl);
     expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
-    expect(first.name).toContain(scope.stateTypeUrl.split("/").at(-1));
+    expect(first.name).toBe(scope.stateTypeUrl.split("/").at(-1));
+    expect(
+      AgentHistoryRecords.groupFor("types.example.org/models/example.support.ReplyAssistant").name,
+    ).toBe("example.support.ReplyAssistant");
     expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
     expect(() => AgentHistoryRecords.groupFor("invalid")).toThrow("state type URL");
     expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type URL");
@@ -387,7 +390,7 @@ describe("Agent history native query paging", () => {
     expect(next.hasMore).toBe(false);
   });
 
-  it("advances SQL through successive chunks with the last entry's original key", async () => {
+  it("requests the page and one extra entry in a single read", async () => {
     const agent = scope.agent("ticket");
     const rows = Array.from({ length: 141 }, (_, index) =>
       AgentHistoryRecords.capture(
@@ -397,11 +400,12 @@ describe("Agent history native query paging", () => {
     );
     const boundaries: (string | undefined)[] = [];
     const result = await AgentHistoryPages.readByKey({ count: 140 }, agent, (after, limit) => {
+      expect(limit).toBe(141);
       boundaries.push(after?.recordId);
       const start = after === undefined ? 0 : Number(after.recordId) + 1;
       return Promise.resolve(rows.slice(start, start + limit));
     });
-    expect(boundaries).toEqual([undefined, "127"]);
+    expect(boundaries).toEqual([undefined]);
     expect(result.entries).toEqual(rows.slice(0, 140));
     expect(result.hasMore).toBe(true);
   });

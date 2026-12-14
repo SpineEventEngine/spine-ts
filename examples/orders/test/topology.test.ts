@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, CommandSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { CommandService } from "@spine-event-engine/proto/client";
 import { TargetFiltersSchema, TargetSchema } from "@spine-event-engine/proto/client";
@@ -345,7 +345,7 @@ function target(
   schema: typeof OrderSummarySchema | typeof SkuSalesManagerSchema = OrderSummarySchema,
 ) {
   return create(TargetSchema, {
-    type: TypeUrls.derive(schema),
+    type: TypeUrl.from(schema),
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {

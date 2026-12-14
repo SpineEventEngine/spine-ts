@@ -36,7 +36,7 @@ import {
 } from "@spine-event-engine/auth";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { BackendMembershipKernel } from "@spine-event-engine/deployment/spi/backend-membership";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import {
@@ -2262,6 +2262,20 @@ describe("NodeCoordinator", () => {
 });
 
 describe("SubscriptionUpdateQueue", () => {
+  it("keeps more than 100 waiting updates when no capacity is configured", async () => {
+    let overflowed = 0;
+    const queue = new SubscriptionUpdateQueue(undefined, () => overflowed++);
+    const iterator = queue[Symbol.asyncIterator]();
+    const deliveries = Array.from({ length: 102 }, () =>
+      queue.push(create(SubscriptionUpdateSchema)),
+    );
+    for (let index = 0; index < 102; index++)
+      await expect(iterator.next()).resolves.toMatchObject({ done: false });
+    await Promise.all(deliveries);
+    expect(overflowed).toBe(0);
+    queue.close();
+  });
+
   it.each([0, 1, 100])("reserves one active update plus %i waiting updates", async (capacity) => {
     let overflowed = 0;
     const queue = new SubscriptionUpdateQueue(capacity, () => overflowed++);
@@ -2383,7 +2397,7 @@ function dynamicCoordinatorClient(endpoint: string): DynamicUnaryClient {
 
 function coordinatorTarget() {
   return create(TargetSchema, {
-    type: TypeUrls.derive(ProjectOverviewStateSchema),
+    type: TypeUrl.from(ProjectOverviewStateSchema),
     criterion: { case: "includeAll", value: true },
   });
 }

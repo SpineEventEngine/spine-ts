@@ -298,7 +298,10 @@ it("uses the real Agent, plan Responses, and local Git tool before staging evide
       () => box.assertEvents(),
       (events) => events.length >= 1,
     );
-    const opened = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const opened = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     if (!opened?.version) throw new Error("Opened draft has no Entity Version.");
     const firstRequest = create(RequestReleaseGenerationSchema, {
       id,
@@ -413,7 +416,10 @@ it("uses the real Agent, plan Responses, and local Git tool before staging evide
     expect(providerBodies).toHaveLength(3);
     comparisonAvailable = false;
     const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const current = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const current = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     if (!current?.version) throw new Error("Staged draft has no Entity Version.");
     expect(
       (

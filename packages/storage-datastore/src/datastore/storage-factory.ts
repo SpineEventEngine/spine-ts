@@ -15,11 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { and, Datastore, PropertyFilter } from "@google-cloud/datastore";
-import {
-  defaultStringifierRegistry,
-  StringifierRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   RecordStorage,
@@ -753,7 +749,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         mode,
         false,
       );
-      await this.prepareAgentMetadata(input.context, TypeUrls.derive(input.stateSchema), mode);
+      await this.prepareAgentMetadata(input.context, TypeUrl.from(input.stateSchema), mode);
     });
   }
 

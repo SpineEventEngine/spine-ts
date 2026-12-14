@@ -214,7 +214,7 @@ describe("MysqlEntityStorage independent histories", () => {
       { version: { number: 2 } },
       { version: { number: 1 } },
     ]);
-    await expect(storage.states.backward(taskId("task"), 1, 1n)).resolves.toEqual([
+    await expect(storage.states.backward(taskId("task"), 1, 2n)).resolves.toEqual([
       record("task", 1, 1n),
     ]);
     await expect(
@@ -359,17 +359,25 @@ function fakeRecords(values: object[]) {
       this.immutable.push(value);
       return Promise.resolve();
     },
-    query: (query: RecordQuery<unknown> = {}) => {
-      const producer = query.filters?.find((filter) => filter.column.name === "entity_id")?.value;
-      if (producer === undefined) return Promise.resolve([...values]);
-      return Promise.resolve(historyFor(values, producer).slice(query.offset));
+    query: () => Promise.resolve([...values]),
+    storedIds(query: RecordQuery<unknown>) {
+      if (query.predicate?.kind !== "comparison") throw new Error("Missing Entity ID.");
+      return Promise.resolve(
+        historyFor(values, query.predicate.value).map((record) => {
+          if (!isMessage(record, EntityRecordSchema)) throw new Error("Expected Entity record.");
+          return create(EntityStateKeySchema, {
+            entityId: record.entityId,
+            version: versionOf(record),
+          });
+        }),
+      );
     },
     queryEntityHistory(producer: object, depth: number, startingFromVersion?: bigint) {
       return Promise.resolve(
         historyFor(values, producer)
           .filter(
             (record) =>
-              startingFromVersion === undefined || BigInt(versionOf(record)) <= startingFromVersion,
+              startingFromVersion === undefined || BigInt(versionOf(record)) < startingFromVersion,
           )
           .slice(0, depth),
       );

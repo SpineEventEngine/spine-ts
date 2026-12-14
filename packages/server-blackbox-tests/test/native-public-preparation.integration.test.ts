@@ -18,12 +18,7 @@ import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { Pool } from "pg";
-import {
-  AnyPacker,
-  SignalEnvelopes,
-  StringifierRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -131,7 +126,12 @@ it.skipIf(url === undefined)(
           status: "created",
         }),
       );
-      await expect(context.stand().read(ProjectStateSchema, id)).resolves.toMatchObject({
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "native-prepared",
         status: "created",
       });
@@ -262,7 +262,7 @@ it
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrls.derive(ProjectStateSchema),
+            type: TypeUrl.from(ProjectStateSchema),
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -313,10 +313,16 @@ it
         state?.case === "state" ? AnyPacker.tryUnpack(state.value, ProjectStateSchema) : undefined;
       expect(project?.name).toBe("tenant-a");
       await expect(
-        context.stand().read(ProjectStateSchema, entityId, { tenantId: tenantA }),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [entityId] }, { tenantId: tenantA })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "tenant-a" });
       await expect(
-        context.stand().read(ProjectStateSchema, entityId, { tenantId: tenantB }),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [entityId] }, { tenantId: tenantB })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "tenant-b" });
       const tables = await Promise.all(
         pools.map((pool) =>

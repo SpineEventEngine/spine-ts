@@ -29,6 +29,35 @@ import { InboxMessageError, ShardIndex } from "../../src/index.js";
 import { createMessage } from "./inbox-message-fixture.js";
 
 describe("Inbox", () => {
+  it("loads successive pages after the last receive time and stops on an empty page", async () => {
+    const inbox = open("TimestampPages");
+    const first = {
+      ...createMessage("first", "first", 1n),
+      whenReceived: create(TimestampSchema, { seconds: 1n, nanos: 1 }),
+    };
+    const tied = { ...createMessage("tied", "tied", 2n), whenReceived: first.whenReceived };
+    const later = {
+      ...createMessage("later", "later", 1n),
+      whenReceived: create(TimestampSchema, { seconds: 1n, nanos: 2 }),
+    };
+    for (const message of [later, tied, first]) await inbox.storage.write(message);
+
+    const page = await inbox.storage.readAll(ShardIndex.single(), 2);
+    expect(page.contents().map((message) => message.id.value)).toEqual(["first", "tied"]);
+    const next = await page.next();
+    expect(next?.contents().map((message) => message.id.value)).toEqual(["later"]);
+    expect(await next?.next()).toBeUndefined();
+  });
+
+  it("can load messages received after an initially empty page", async () => {
+    const inbox = open("InitiallyEmptyPage");
+    const shard = ShardIndex.single();
+    const page = await inbox.readAll(shard, 1);
+    expect(page.contents()).toEqual([]);
+    const message = createMessage("later", "later", 1n);
+    await inbox.storage.write(message);
+    expect((await page.next())?.contents()).toEqual([message]);
+  });
   it("replaces the same message ID with one ordinary provider write", async () => {
     const inbox = open("ReplaceInboxMessage");
     const original = createMessage("same-id", "first", 1n);
@@ -59,19 +88,27 @@ describe("Inbox", () => {
     expect(
       (
         await inbox.read(shard, {
-          after: { messageId: "earlier", whenReceived: before, version: 1n },
+          sinceWhen: before,
         })
       ).map((row) => row.id.value),
     ).toEqual(["later"]);
   });
 
-  it("finds the newest pending row by full receive time, version, and ID", async () => {
+  it("finds the newest pending row by full receive time", async () => {
     const inbox = open("NewestPendingOrder");
-    const time = create(TimestampSchema, { seconds: 10n, nanos: 777 });
     const rows = [
-      { ...createMessage("older", "older", 9n), whenReceived: time },
-      { ...createMessage("alpha", "alpha", 10n), whenReceived: time },
-      { ...createMessage("zeta", "zeta", 10n), whenReceived: time },
+      {
+        ...createMessage("older", "older", 9n),
+        whenReceived: create(TimestampSchema, { seconds: 10n, nanos: 1 }),
+      },
+      {
+        ...createMessage("alpha", "alpha", 10n),
+        whenReceived: create(TimestampSchema, { seconds: 10n, nanos: 2 }),
+      },
+      {
+        ...createMessage("zeta", "zeta", 10n),
+        whenReceived: create(TimestampSchema, { seconds: 10n, nanos: 3 }),
+      },
     ];
     for (const row of rows) await inbox.storage.write(row);
     expect((await inbox.newestPending(ShardIndex.single()))?.id.value).toBe("zeta");

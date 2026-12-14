@@ -18,7 +18,7 @@ import { type Any } from "@bufbuild/protobuf/wkt";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { createClient, type Client } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrls, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ErrorSchema,
   CommandIdSchema,
@@ -780,7 +780,10 @@ describe("@spine-event-engine/example-todo", () => {
     try {
       await scope.post(CreateTaskSchema, createTask(taskId, "Assigned"));
       await expect(
-        context.stand().read(TaskAssigneeSchema, firstAssignee),
+        context
+          .stand()
+          .queryVersioned(TaskAssigneeSchema, { ids: [firstAssignee] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
       await scope.post(AssignTaskSchema, assignTask(taskId, "ada"));
@@ -795,7 +798,7 @@ describe("@spine-event-engine/example-todo", () => {
 
       await expect(context.catchUpReadSide()).resolves.toMatchObject({
         processedEventCount: 4,
-        clearedStateTypes: [TypeUrls.derive(TaskListSchema), TypeUrls.derive(TaskAssigneeSchema)],
+        clearedStateTypes: [TypeUrl.from(TaskListSchema), TypeUrl.from(TaskAssigneeSchema)],
       });
       await expectTaskAssigneeEventually(fixture, context, firstAssignee, []);
       await expectTaskAssigneeEventually(fixture, context, secondAssignee, []);
@@ -883,7 +886,12 @@ describe("@spine-event-engine/example-todo", () => {
       await scope.post(UnassignTaskSchema, unassignTask(taskId));
       await expectTaskListEventuallyUnchanged(fixture, scope, completed, taskId);
       await expectTaskAssigneeEventually(fixture, context, ada, [taskId]);
-      await expect(context.stand().read(TaskAssigneeSchema, lin)).resolves.toBeUndefined();
+      await expect(
+        context
+          .stand()
+          .queryVersioned(TaskAssigneeSchema, { ids: [lin] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toBeUndefined();
       await scope.post(ReopenTaskSchema, reopenTask(taskId));
       await scope.post(ReassignTaskSchema, reassignTask(taskId, "lin"));
       await expectTaskAssigneeEventually(fixture, context, ada, []);
@@ -937,7 +945,7 @@ describe("@spine-event-engine/example-todo", () => {
     }
 
     const targetId = AnyPacker.pack(TaskListIdSchema, listId);
-    const targetTypeUrl = TypeUrls.derive(TaskListSchema);
+    const targetTypeUrl = TypeUrl.from(TaskListSchema);
     const inbox = new Inbox(
       new InboxStorage({
         context: { name: "Tasks", multitenant: false },
@@ -988,7 +996,11 @@ describe("@spine-event-engine/example-todo", () => {
     const restarted = restartedFixture.context;
     try {
       await restartedFixture.eventually(
-        async () => await restarted.stand().read(TaskListSchema, listId),
+        async () =>
+          await restarted
+            .stand()
+            .queryVersioned(TaskListSchema, { ids: [listId] })
+            .then((rows) => rows[0]?.state),
         (state) => state?.tasks.some((task) => task.title === "Restart delivery") === true,
       );
       expect(retainedRoute).not.toHaveBeenCalled();
@@ -1892,10 +1904,15 @@ describe("@spine-event-engine/example-todo", () => {
       await expect(context.catchUpReadSide()).resolves.toEqual({
         processedEventCount: 2,
         clearedEntityCount: 1,
-        clearedStateTypes: [TypeUrls.derive(TaskListSchema), TypeUrls.derive(TaskAssigneeSchema)],
+        clearedStateTypes: [TypeUrl.from(TaskListSchema), TypeUrl.from(TaskAssigneeSchema)],
       });
       await expect(
-        context.stand().read(TaskListSchema, create(TaskListIdSchema, { value: "task-catch-up" })),
+        context
+          .stand()
+          .queryVersioned(TaskListSchema, {
+            ids: [create(TaskListIdSchema, { value: "task-catch-up" })],
+          })
+          .then((rows) => rows[0]?.state),
       ).resolves.toEqual(
         create(TaskListSchema, {
           id: create(TaskListIdSchema, { value: "task-catch-up" }),
@@ -2116,7 +2133,11 @@ async function expectTaskAssigneeEventually(
   taskIds: readonly string[],
 ): Promise<void> {
   await fixture.eventually(
-    async () => await context.stand().read(TaskAssigneeSchema, assignee),
+    async () =>
+      await context
+        .stand()
+        .queryVersioned(TaskAssigneeSchema, { ids: [assignee] })
+        .then((rows) => rows[0]?.state),
     (state) =>
       state?.taskIds
         .map((taskId) => taskId.value)
@@ -2163,7 +2184,7 @@ function createTaskListTopic(id?: string) {
     id: create(TopicIdSchema, { value: "topic-task-list" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(TaskListSchema),
+        type: TypeUrl.from(TaskListSchema),
         criterion:
           id === undefined
             ? { case: "includeAll", value: true }
@@ -2197,10 +2218,10 @@ function createTaskRejectionTopic(
     typeof TaskAlreadyAssignedSchema | typeof TaskAlreadyDoneSchema | typeof TaskNotAssignedSchema,
 ) {
   return create(TopicSchema, {
-    id: create(TopicIdSchema, { value: `topic-${TypeUrls.derive(schema)}` }),
+    id: create(TopicIdSchema, { value: `topic-${TypeUrl.from(schema)}` }),
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(schema),
+        type: TypeUrl.from(schema),
         criterion: { case: "includeAll", value: true },
       }),
     ],

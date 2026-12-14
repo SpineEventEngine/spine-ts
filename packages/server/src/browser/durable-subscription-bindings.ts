@@ -452,24 +452,15 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
       whenExpires: number,
     ) => Promise<void>;
   }): Promise<void> {
-    let after:
-      | {
-          readonly id: SubscriptionId;
-          readonly values: readonly [];
-        }
-      | undefined;
+    let after: SubscriptionId | undefined;
     for (;;) {
-      const page = await this.#storage.queryEntries({
-        paged: true,
-        limit: expiryBatchSize,
-        ...(after === undefined ? {} : { after }),
-      });
+      const page = await this.#storage.scan({ limit: expiryBatchSize }, after);
       if (page.length === 0) return;
       for (const { id: slotId, record } of page) await this.#recoverRecord(slotId, record, input);
       const last = page.at(-1);
       if (last === undefined)
         throw new Error("Authenticated subscription recovery page is invalid.");
-      after = { id: last.id, values: [] };
+      after = last.id;
     }
   }
 

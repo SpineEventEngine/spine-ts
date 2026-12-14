@@ -13,7 +13,7 @@
  */
 
 import { DeliveryServer } from "@spine-event-engine/delivery-server";
-import { Identifiers, TypeUrls } from "@spine-event-engine/core";
+import { Identifiers, TypeUrl } from "@spine-event-engine/core";
 import { ProjectStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import { ShardIndex, UniformAcrossAllShards } from "@spine-event-engine/server";
 import { projectInboxInput } from "../test-fixtures/project-inbox-input.js";
@@ -269,7 +269,7 @@ function trackedServer(port = 0, processCount = 1): DeliveryServer {
 
 function routedId(prefix: string, index: number, total: number): string {
   const strategy = UniformAcrossAllShards.forNumber(total);
-  const type = TypeUrls.derive(ProjectStateSchema);
+  const type = TypeUrl.from(ProjectStateSchema);
   for (let suffix = 0; ; suffix += 1) {
     const id = `${prefix}-${String(suffix)}`;
     if (strategy.shardFor(Identifiers.pack("string", id), type).index === index) return id;

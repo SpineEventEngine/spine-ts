@@ -669,7 +669,12 @@ describe("ApplicationWorkObserver", () => {
           if (!added) {
             added = true;
             await inbox.storage.write({ ...row("late-a", shard), version: 2n });
-            await inbox.storage.write({ ...row("late-z", shard), version: 3n });
+            const latest = row("late-z", shard);
+            await inbox.storage.write({
+              ...latest,
+              version: 3n,
+              whenReceived: { ...latest.whenReceived, nanos: latest.whenReceived.nanos + 1 },
+            });
           }
           return registry.release(session);
         },

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import type {
   EntityQueryPlan,
   EntityQueryPlanPredicate,
@@ -64,7 +64,7 @@ export class RegisteredTargets {
   constructor(contexts: readonly BoundedContext[]) {
     for (const context of contexts) {
       for (const repository of context.registeredRepositories()) {
-        const typeUrl = TypeUrls.derive(repository.stateSchema);
+        const typeUrl = TypeUrl.from(repository.stateSchema);
         const prior = this.#targets.get(typeUrl);
         if (prior !== undefined) {
           throw new Error(

@@ -14,7 +14,7 @@
 
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   ActorContextSchema,
@@ -73,12 +73,12 @@ import type { AgentHistoryStorageInput } from "../../src/provider.js";
 
 export const scope: AgentHistoryStorageInput<string> = {
   context: { name: "Support", multitenant: false },
-  stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+  stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
   idText: (ticketNumber) => JSON.stringify({ ticketNumber }),
   agent: (ticketNumber) => {
     if (!ticketNumber) throw new TypeError("Agent history Entity ID is required.");
     return create(AgentIdSchema, {
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       entityId: packed(
         SupportReplyAgentIdSchema,
         create(SupportReplyAgentIdSchema, { ticketNumber }),
@@ -158,11 +158,11 @@ export function event(id: string, time: Timestamp, system: boolean): AgentHistor
         create(AgentModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+            typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeUrl: TypeUrls.derive(EventIdSchema),
+            typeUrl: TypeUrl.from(EventIdSchema),
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,
@@ -196,7 +196,7 @@ export function modelRequest(callId: string, time: Timestamp): AgentHistoryEntry
     id: create(AiOperationIdSchema, { value: callId }),
     replyContext: create(BoundedContextNameSchema, { value: "Support" }),
     agent: create(AgentIdSchema, {
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       entityId: packed(SupportReplyAgentIdSchema, ticket),
     }),
     capability: create(AiCapabilityNameSchema, { value: "draft-reply" }),
@@ -239,7 +239,7 @@ export function modelRequest(callId: string, time: Timestamp): AgentHistoryEntry
     value: create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: packed(CommandIdSchema, create(CommandIdSchema, { uuid: `root-${callId}` })),
-        typeUrl: TypeUrls.derive(CommandSchema),
+        typeUrl: TypeUrl.from(CommandSchema),
       }),
     }),
   };

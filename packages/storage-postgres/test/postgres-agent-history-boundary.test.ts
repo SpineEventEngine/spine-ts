@@ -200,19 +200,12 @@ describe("PostgreSQL Agent history native boundary", () => {
     expect(readSql).toHaveBeenCalledWith(
       historySpec,
       records,
-      scope,
       conversation,
       scope.agent("ticket-a"),
     );
     const system = { entityId: "ticket-a", view: { kind: "system" as const }, count: 1 };
     await history.read(system);
-    expect(readSql).toHaveBeenCalledWith(
-      historySpec,
-      records,
-      scope,
-      system,
-      scope.agent("ticket-a"),
-    );
+    expect(readSql).toHaveBeenCalledWith(historySpec, records, system, scope.agent("ticket-a"));
     readSql.mockRestore();
     history.close();
   });
@@ -522,7 +515,7 @@ describe("PostgreSQL Agent history native boundary", () => {
         "first",
       ]);
       expect(page.hasMore).toBe(true);
-      expect(readSql).toHaveBeenCalledWith(historySpec, records, scope, request, agent);
+      expect(readSql).toHaveBeenCalledWith(historySpec, records, request, agent);
     } finally {
       readSql.mockRestore();
       history.close();

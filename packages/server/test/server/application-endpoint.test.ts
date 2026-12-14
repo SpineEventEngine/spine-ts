@@ -20,7 +20,7 @@ import { createGrpcTransport } from "@connectrpc/connect-node";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -289,7 +289,7 @@ it("keeps sibling Command, state Query, and active subscription routes after end
         id: create(TopicIdSchema, { value: "reviews" }),
         target: [
           create(TargetSchema, {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -317,7 +317,7 @@ it("keeps sibling Command, state Query, and active subscription routes after end
       create(QuerySchema, {
         id: create(QueryIdSchema, { value: "review-state" }),
         target: create(TargetSchema, {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          type: TypeUrl.from(ProjectOverviewStateSchema),
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -354,9 +354,9 @@ it("keeps sibling Command, state Query, and active subscription routes after end
         message: AnyPacker.pack(
           EntityLog.EntityStateChangedSchema,
           create(EntityLog.EntityStateChangedSchema, {
-            entity: { id: packedId, typeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
+            entity: { id: packedId, typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
             newState: AnyPacker.pack(ProjectOverviewStateSchema, state),
-            signalId: [{ id: packedId, typeUrl: TypeUrls.derive(StringValueSchema) }],
+            signalId: [{ id: packedId, typeUrl: TypeUrl.from(StringValueSchema) }],
           }),
         ),
       }),

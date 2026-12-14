@@ -89,15 +89,11 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(records.transactionEntity(firstRecord).excludeFromIndexes).toEqual(["bytes"]);
       const builder = spec
         .queryBuilder()
-        .forPaging()
         .where(spec.column("bucket"))
         .isEqualTo(bucket(message("2:a")));
       const equality = await records.queryEntries(builder.limit(3).build());
       expect(equality.map(({ id }) => id)).toEqual(["2:a", "2:b", "2:c"]);
-      const after = await records.queryEntries(
-        builder.after({ id: "2:a", values: [] }).limit(2).build(),
-      );
-      expect(after.map(({ id }) => id)).toEqual(["2:b", "2:c"]);
+
       const first = await records.queryProviderPage({
         filters: [{ property: "lookup", operator: "<=", value: key(message("2:a")) }],
         order: [{ property: "lookup", direction: "asc" }],
@@ -174,7 +170,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         toBinary(EventSchema, firstEvent),
       );
       const received = spec.column("received");
-      const builder = spec.queryBuilder().forPaging().orderBy(received);
+      const builder = spec.queryBuilder().orderBy(received);
       const ordered = await storage.query(builder.build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),
@@ -184,7 +180,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         events.map((event) => toBinary(EventSchema, event)),
       );
       const continued = await storage.query(
-        builder.after({ id: "z-first", values: [{ column: received, value: first }] }).build(),
+        spec.queryBuilder().where(received).isGreaterThan(first).orderBy(received).build(),
       );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
@@ -231,9 +227,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         }),
       ).resolves.toEqual([message("beta"), message("bravo")]);
       await expect(
-        records.query({
-          after: { id: "beta", values: [] },
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("value"))
+            .isGreaterThan("beta")
+            .orderBy(records.recordSpec.column("value"))
+            .build(),
+        ),
       ).resolves.toMatchObject([{ value: "bravo" }, { value: "charlie" }]);
 
       const [first, second] = await Promise.all(

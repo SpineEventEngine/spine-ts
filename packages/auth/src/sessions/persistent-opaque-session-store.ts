@@ -20,10 +20,8 @@ import {
 } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,
-  defaultQueryCandidateLimit,
   RecordColumn,
   RecordSpec,
-  type RecordContinuation,
   type RecordStorage,
   type StorageContext,
   type StorageFactory,
@@ -33,6 +31,8 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 
 import type { OpaqueSessionStore } from "./opaque-session-store.js";
 import { SessionRecords } from "./session-record.js";
+
+const sessionCleanupBatchSize = 10_000;
 
 /**
  * Construction policy and placement for a durable opaque-session store.
@@ -352,7 +352,7 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
     cutoff: Timestamp,
     signal?: AbortSignal,
   ): Promise<[number, boolean]> {
-    let after: RecordContinuation<string> | undefined;
+    let after: string | undefined;
     let removed = 0;
     let raced = false;
     for (;;) {
@@ -360,12 +360,10 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
       const layout = this.#storage.recordSpec;
       const builder = layout
         .queryBuilder()
-        .forPaging()
         .where(expiresOrder)
         .isEqualTo(key)
-        .limit(defaultQueryCandidateLimit);
-      if (after) builder.after(after);
-      const entries = await this.#storage.queryEntries(builder.build());
+        .limit(sessionCleanupBatchSize);
+      const entries = await this.#storage.scan(builder.build(), after);
       signal?.throwIfAborted();
       if (entries.length === 0) return [removed, raced];
       for (const entry of entries) {
@@ -375,7 +373,7 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [] };
+      after = last.id;
     }
   }
 

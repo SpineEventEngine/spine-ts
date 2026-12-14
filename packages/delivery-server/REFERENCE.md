@@ -44,8 +44,9 @@ which override defaults. Invalid values throw before a listener is created:
   can take over on pickup. Zero, the default, disables takeover by age.
 
 The in-memory inbox keeps two balanced trees per shard. One orders all stored
-messages, the other orders messages waiting for delivery. They use receive
-seconds, nanoseconds, version, and inbox UUID. For example, if a worker
+messages, the other orders messages waiting for delivery. The full tree orders rows by receive time and version. The pending tree
+selects the newest message by receive time. Both keep every distinct Inbox ID
+when positions coincide. For example, if a worker
 acknowledges the newest pending Command, that Command leaves the pending tree
 and stays in the full tree until cleanup. Writing a replacement with the same
 inbox ID updates its position and status in both collections.
@@ -108,11 +109,10 @@ Each call to `InboxService.FindManyInShard` reads the current inbox. Its
 `sinceWhen` field selects messages received strictly after the supplied time.
 An omitted timestamp or an explicit zero starts at the beginning of the shard.
 A nonpositive page size produces the JVM service's `UNKNOWN` gRPC status.
-Suppose a worker reads two messages per page and three messages have the same
-receive time. Using that time as the next lower bound would skip the third
-message. The TS worker includes that instant again, asks for a larger page
-when needed, and skips the messages it already visited using their inbox
-counters and UUIDs. It uses the same RPC for both reads.
+For example, after a page ends at 12 seconds and 50 nanoseconds, the worker
+sends that timestamp in the next request. The server may return a message at
+12 seconds and 51 nanoseconds. It excludes every message at the boundary,
+including one that did not fit on the previous page.
 
 `ShardService.PickShard` takes a free shard, including an empty shard.
 Repeating pickup with the same worker refreshes the recorded time. If a

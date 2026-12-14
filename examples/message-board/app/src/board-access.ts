@@ -34,7 +34,7 @@ import {
   BoardStatisticsViewSchema,
   AnnouncementBoardViewSchema,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import type { CompositeFilter, Filter, Target } from "@spine-event-engine/proto/client";
 import {
   CompositeFilter_CompositeOperator,
@@ -118,11 +118,11 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
       )
     )
       return true;
-    if (target.type === TypeUrls.derive(MessagePostedSchema))
+    if (target.type === TypeUrl.from(MessagePostedSchema))
       return request.kind === "subscribe" && target.criterion.case === "includeAll";
     if (
-      target.type === TypeUrls.derive(AnnouncementBoardViewSchema) ||
-      target.type === TypeUrls.derive(BoardStatisticsViewSchema)
+      target.type === TypeUrl.from(AnnouncementBoardViewSchema) ||
+      target.type === TypeUrl.from(BoardStatisticsViewSchema)
     )
       return true;
     return this.authorizesBoard(target, boards);
@@ -177,8 +177,8 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
     actor: string | undefined,
   ): boolean {
     if (
-      target.type !== TypeUrls.derive(MessagePostedSchema) &&
-      target.type !== TypeUrls.derive(MessageAlreadyPostedSchema)
+      target.type !== TypeUrl.from(MessagePostedSchema) &&
+      target.type !== TypeUrl.from(MessageAlreadyPostedSchema)
     )
       return false;
     if (actor === undefined || target.criterion.case !== "filters") return false;
@@ -217,7 +217,7 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
     return (
       id !== undefined &&
       id.uuid.trim().length > 0 &&
-      origin?.message?.typeUrl === TypeUrls.derive(PostMessageSchema) &&
+      origin?.message?.typeUrl === TypeUrl.from(PostMessageSchema) &&
       origin.actorContext?.actor?.value === actor &&
       context.actor?.value === actor &&
       ((origin.actorContext.tenantId === undefined && context.tenantId === undefined) ||
@@ -234,7 +234,7 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
    * @returns Whether every visible result is confined to an allowed board.
    */
   private authorizesBoard(target: Target, boards: readonly string[]): boolean {
-    if (target.type !== TypeUrls.derive(BoardMessageViewSchema)) return false;
+    if (target.type !== TypeUrl.from(BoardMessageViewSchema)) return false;
     if (target.criterion.case !== "filters") return false;
     const budget = {
       compositeFilters: MAX_AUTHORIZATION_COMPOSITE_FILTERS,

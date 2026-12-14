@@ -118,7 +118,11 @@ describe("support reply Agent", () => {
         );
       expect(result.kind).toBe("ok");
       const state = await blackBox.eventually(
-        () => context.stand().read(SupportReplyAgentStateSchema, agent),
+        () =>
+          context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Delivery status?",
       );
       expect(state?.id).toEqual(agent);
@@ -151,7 +155,12 @@ describe("support reply Agent", () => {
         () => (SupportReplyAgent as unknown as { failedReactions?: number }).failedReactions,
         (count) => count === 1,
       );
-      expect(await context.stand().read(SupportReplyAgentStateSchema, agent)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       expect(blackBox.assertEvents()).toEqual([]);
       expect(blackBox.assertCommands()).toEqual([]);
       expect(assignee.requests).toEqual([]);
@@ -190,7 +199,12 @@ describe("support reply Agent", () => {
         () => (SupportReplyAgent as unknown as { rejectionsSeen?: number }).rejectionsSeen,
         (count) => count === 1,
       );
-      expect(await context.stand().read(SupportReplyAgentStateSchema, agent)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       expect(blackBox.assertEvents()).toEqual([]);
     } finally {
       await blackBox.close();
@@ -225,7 +239,12 @@ describe("support reply Agent", () => {
         AnyPacker.tryUnpack(requiredMessage(commands[0]), ReviewSupportReplySchema)?.agent,
       ).toEqual(agent);
       expect(assignee.requests).toHaveLength(1);
-      expect(await context.stand().read(SupportReplyAgentStateSchema, agent)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       const review = await blackBox.eventually(
         () =>
           blackBox
@@ -262,12 +281,21 @@ describe("support reply Agent", () => {
         create(SupportTicketUpdatedSchema, { agent, question: "Can I change my address?" }),
       );
       const state = await blackBox.eventually(
-        () => context.stand().read(SupportReplyAgentStateSchema, agent),
+        () =>
+          context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Can I change my address? [review]",
       );
       expect(state?.proposedReply).toBe("Answer: Can I change my address? [review]");
       expect(
-        (await context.stand().readVersioned(SupportReplyAgentStateSchema, agent))?.version?.number,
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .then((rows) => rows[0])
+        )?.version?.number,
       ).toBe(1);
       const events = await blackBox.eventually(
         () =>
@@ -338,7 +366,11 @@ describe("support reply Agent", () => {
         );
       expect(result.kind).toBe("ok");
       const state = await blackBox.eventually(
-        () => context.stand().read(SupportReplyAgentStateSchema, agent),
+        () =>
+          context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [agent] })
+            .then((rows) => rows[0]?.state),
         (candidate) => candidate?.proposedReply === "Answer: Where is my order?",
       );
       expect(state?.id).toEqual(agent);

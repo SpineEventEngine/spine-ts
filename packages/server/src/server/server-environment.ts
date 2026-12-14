@@ -159,7 +159,7 @@ export interface ServerEnvironmentSettings {
   // prettier-ignore
 
   /**
-   * Waiting updates per subscription beyond one active update; defaults to 100.
+   * Optional waiting updates per subscription beyond one active update.
    */
   readonly subscriptionQueueCapacity?: number;
 
@@ -224,7 +224,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
   /**
    * Waiting updates per subscription beyond one active update.
    */
-  readonly subscriptionQueueCapacity: number;
+  readonly subscriptionQueueCapacity: number | undefined;
 
   /**
    * Default AI registry selected for Bounded Context assembly, when configured.
@@ -805,7 +805,7 @@ export class ServerEnvironmentBuilder {
  */
 interface RequiredFacilities {
   readonly storageFactory: StorageFactory;
-  readonly subscriptionQueueCapacity: number;
+  readonly subscriptionQueueCapacity: number | undefined;
   readonly ai: AiRegistry | undefined;
   readonly integrationChannelFactory: TransportFactory;
   readonly privateIntegrationTransport: boolean;
@@ -1574,9 +1574,8 @@ const ServerEnvironmentValues = Object.freeze({
       throw new RangeError(
         "ServerEnvironment subscriptionQueueCapacity must be a nonnegative safe integer.",
       );
-    const capacity = configuredCapacity ?? 100;
     return {
-      subscriptionQueueCapacity: capacity,
+      subscriptionQueueCapacity: configuredCapacity,
       storageFactory:
         settings.storageFactory ??
         (typeof delivery?.open === "function" ? delivery.storageFactory : undefined) ??

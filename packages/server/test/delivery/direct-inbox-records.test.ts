@@ -69,7 +69,7 @@ describe("direct InboxMessage storage", () => {
     if (pageEntry === undefined) throw new Error("Expected the first inbox page entry.");
     await expect(
       storage.read(first.shard, {
-        after: { messageId: first.id.value, whenReceived: pageEntry.whenReceived, version: 1n },
+        sinceWhen: pageEntry.whenReceived,
       }),
     ).resolves.toMatchObject([{ id: { value: "second" }, whenReceived: secondTime }]);
   });
@@ -360,29 +360,25 @@ describe("direct InboxMessage storage", () => {
     await expect(storage.readMessage(duplicate.id)).resolves.toBeUndefined();
   });
 
-  it("converts a public continuation to durable sort values and excludes its cursor row", async () => {
+  it("uses an exclusive receive-time predicate", async () => {
     const storage = new InboxStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
     const first = createMessage("first", "signal-1", 1n);
-    const second = createMessage("second", "signal-2", 2n);
+    const second = createMessage("second", "signal-2", 2n, new Date(1_782_979_201_000));
 
     await storage.write(first);
     await storage.write(second);
     await expect(storage.read(first.shard)).resolves.toEqual([first, second]);
     await expect(
       storage.read(first.shard, {
-        after: {
-          messageId: first.id.value,
-          whenReceived: first.whenReceived,
-          version: first.version,
-        },
+        sinceWhen: first.whenReceived,
       }),
     ).resolves.toEqual([second]);
   });
 
-  it("continues across a pre-epoch durable cursor without returning the cursor row", async () => {
+  it("continues across a pre-epoch receive time", async () => {
     const storage = new InboxStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
@@ -395,11 +391,7 @@ describe("direct InboxMessage storage", () => {
     await expect(storage.read(first.shard)).resolves.toEqual([first, second]);
     await expect(
       storage.read(first.shard, {
-        after: {
-          messageId: first.id.value,
-          whenReceived: first.whenReceived,
-          version: first.version,
-        },
+        sinceWhen: first.whenReceived,
       }),
     ).resolves.toEqual([second]);
   });
@@ -430,15 +422,11 @@ describe("direct InboxMessage storage", () => {
     await expect(storage.read(message.shard)).resolves.toEqual([message]);
     for (const limit of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1])
       await expect(storage.read(message.shard, { limit })).rejects.toThrow("limit");
-    for (const offset of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1])
-      await expect(storage.read(message.shard, { offset })).rejects.toThrow("offset");
-    for (const after of [
-      { messageId: " ", whenReceived: create(TimestampSchema), version: 0n },
-      { messageId: "message", whenReceived: create(TimestampSchema, { nanos: -1 }), version: 0n },
-      { messageId: "message", whenReceived: create(TimestampSchema), version: -1n },
-      { messageId: "message", whenReceived: create(TimestampSchema), version: 0 as never },
+    for (const sinceWhen of [
+      create(TimestampSchema, { nanos: -1 }),
+      create(TimestampSchema, { seconds: -62_135_596_801n }),
     ])
-      await expect(storage.read(message.shard, { after })).rejects.toThrow("continuation");
+      await expect(storage.read(message.shard, { sinceWhen })).rejects.toThrow("continuation");
     await expect(storage.read({} as never)).rejects.toThrow("shard");
     await storage.write(candidate);
   });

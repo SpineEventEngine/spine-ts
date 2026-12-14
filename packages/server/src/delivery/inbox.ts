@@ -19,6 +19,7 @@ import { AnySchema, StringValueSchema, type Any, type Timestamp } from "@bufbuil
 import { AnyPacker } from "@spine-event-engine/core";
 
 import type { InboxStorage } from "./inbox-storage.js";
+import type { InboxPage } from "./inbox-page.js";
 import type { DeliveryOperationOptions } from "./delivery-ports.js";
 import type { ShardIndex } from "./shard-index.js";
 
@@ -88,6 +89,16 @@ export class Inbox {
    */
   read(shard: ShardIndex, options: InboxReadOptions = {}): Promise<readonly InboxMessage[]> {
     return this.storage.read(shard, options);
+  }
+
+  /**
+   * Reads the first page of one shard in receive-time order.
+   * @param shard Selects the shard.
+   * @param pageSize Maximum messages per page.
+   * @returns A page that can load later messages.
+   */
+  readAll(shard: ShardIndex, pageSize: number): Promise<InboxPage> {
+    return this.storage.readAll(shard, pageSize);
   }
 
   /**
@@ -376,39 +387,12 @@ export interface InboxReadOptions {
   readonly statuses?: readonly DeliveryStatus[];
 
   /**
-   * Optional page limit for one ordered page; must be a positive safe integer.
+   * Optional page limit; omitting it requests every matching message.
    */
   readonly limit?: number;
 
   /**
-   * Optional stable inbox row key after which the ordered read should continue.
+   * Reads messages received strictly after this precise time.
    */
-  readonly after?: InboxReadContinuation;
-
-  /**
-   * Optional non-negative page offset in inbox order; defaults to the first row.
-   */
-  readonly offset?: number;
-}
-
-/**
- * Stable ordered inbox row key used to continue an ordered read.
- */
-export interface InboxReadContinuation {
-  // prettier-ignore
-
-  /**
-   * Inbox message UUID from the last row of the previous page.
-   */
-  readonly messageId: string;
-
-  /**
-   * Precise receive time from the last row of the previous page.
-   */
-  readonly whenReceived: Timestamp;
-
-  /**
-   * Version from the last row of the previous page.
-   */
-  readonly version: bigint;
+  readonly sinceWhen?: Timestamp;
 }

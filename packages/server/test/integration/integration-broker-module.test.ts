@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,
@@ -80,7 +80,7 @@ describe("IntegrationBroker module", () => {
       transportFactory: factory,
       eventBus: sourceBus,
       systemEventBus: sourceSystemBus,
-      providedStateTypeUrls: [TypeUrls.derive(ProjectStateSchema)],
+      providedStateTypeUrls: [TypeUrl.from(ProjectStateSchema)],
       externalEventSchemas: [],
       postImported: () => Promise.resolve(),
     });
@@ -100,12 +100,12 @@ describe("IntegrationBroker module", () => {
     brokers.push(producer, consumer);
     await producer.open();
     await consumer.open();
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ProjectStateSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ProjectStateSchema));
     expect(
       factory.created.filter(
         ({ kind, channel }) =>
           kind === "subscriber" &&
-          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+          (channel as { targetType?: string }).targetType === TypeUrl.from(ProjectStateSchema),
       ),
     ).toHaveLength(1);
     const state = create(ProjectStateSchema, { id: "project-1" });
@@ -118,13 +118,13 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-1"),
-              typeUrl: TypeUrls.derive(ProjectStateSchema),
+              typeUrl: TypeUrl.from(ProjectStateSchema),
             },
             newState: AnyPacker.pack(ProjectStateSchema, state),
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-1" })),
-                typeUrl: TypeUrls.derive(EventIdSchema),
+                typeUrl: TypeUrl.from(EventIdSchema),
               },
             ],
           }),
@@ -134,7 +134,7 @@ describe("IntegrationBroker module", () => {
     expect(
       factory.published.filter(
         ({ channel }) =>
-          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+          (channel as { targetType?: string }).targetType === TypeUrl.from(ProjectStateSchema),
       ),
     ).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -149,13 +149,13 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-1"),
-              typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
             },
             newState: AnyPacker.pack(ProjectStateSchema, state),
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
-                typeUrl: TypeUrls.derive(EventIdSchema),
+                typeUrl: TypeUrl.from(EventIdSchema),
               },
             ],
           }),
@@ -165,7 +165,7 @@ describe("IntegrationBroker module", () => {
     expect(
       factory.published.filter(
         ({ channel }) =>
-          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+          (channel as { targetType?: string }).targetType === TypeUrl.from(ProjectStateSchema),
       ),
     ).toHaveLength(1);
   });
@@ -179,7 +179,7 @@ describe("IntegrationBroker module", () => {
       transportFactory: factory,
       eventBus: eventBusAccess.createForgettingBus(),
       systemEventBus: sourceSystemBus,
-      providedStateTypeUrls: [TypeUrls.derive(ProjectStateSchema)],
+      providedStateTypeUrls: [TypeUrl.from(ProjectStateSchema)],
       externalEventSchemas: [],
       postImported: () => Promise.resolve(),
     });
@@ -196,7 +196,7 @@ describe("IntegrationBroker module", () => {
     brokers.push(producer, consumer);
     await producer.open();
     await consumer.open();
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(EntityStateChangedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(EntityStateChangedSchema));
     await sourceSystemBus.post(
       create(EventSchema, {
         id: create(EventIdSchema, { value: "broad-update" }),
@@ -206,7 +206,7 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-2"),
-              typeUrl: TypeUrls.derive(ProjectStateSchema),
+              typeUrl: TypeUrl.from(ProjectStateSchema),
             },
             newState: AnyPacker.pack(
               ProjectStateSchema,
@@ -215,7 +215,7 @@ describe("IntegrationBroker module", () => {
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
-                typeUrl: TypeUrls.derive(EventIdSchema),
+                typeUrl: TypeUrl.from(EventIdSchema),
               },
             ],
           }),
@@ -226,21 +226,21 @@ describe("IntegrationBroker module", () => {
       factory.published.filter(
         ({ channel }) =>
           (channel as { targetType?: string }).targetType ===
-          TypeUrls.derive(EntityStateChangedSchema),
+          TypeUrl.from(EntityStateChangedSchema),
       ),
     ).toHaveLength(1);
     expect(received.map((update) => update.id?.value)).toEqual(["broad-update"]);
     expect(
       factory.published.filter(
         ({ channel }) =>
-          (channel as { targetType?: string }).targetType === TypeUrls.derive(ProjectStateSchema),
+          (channel as { targetType?: string }).targetType === TypeUrl.from(ProjectStateSchema),
       ),
     ).toHaveLength(0);
     expect(
       factory.published.filter(
         ({ channel }) =>
           (channel as { targetType?: string }).targetType ===
-          TypeUrls.derive(EntityStateChangedSchema),
+          TypeUrl.from(EntityStateChangedSchema),
       ),
     ).toHaveLength(1);
   });
@@ -329,7 +329,7 @@ describe("IntegrationBroker module", () => {
         ({ kind, channel }) =>
           kind === "subscriber" &&
           (channel as { targetType?: string }).targetType ===
-            TypeUrls.derive(ReviewTaskAssignedSchema),
+            TypeUrl.from(ReviewTaskAssignedSchema),
       ),
     ).toHaveLength(1);
   });
@@ -361,7 +361,7 @@ describe("IntegrationBroker module", () => {
     brokers.push(broker);
     await broker.open();
     const channel = create(ChannelIdSchema, {
-      targetType: TypeUrls.derive(BoundedContextOnlineSchema),
+      targetType: TypeUrl.from(BoundedContextOnlineSchema),
     });
     const publisher = await factory.createPublisher(channel);
     for (const name of ["left", "left_System", "peer"]) {
@@ -394,12 +394,12 @@ describe("IntegrationBroker module", () => {
     brokers.push(broker);
     await broker.open();
     const identity = create(AnySchema, {
-      typeUrl: TypeUrls.derive(StringValueSchema),
+      typeUrl: TypeUrl.from(StringValueSchema),
       value: toBinary(StringValueSchema, create(StringValueSchema, { value: "control" })),
     });
     for (const targetType of [
-      TypeUrls.derive(BoundedContextOnlineSchema),
-      TypeUrls.derive(ExternalEventsWantedSchema),
+      TypeUrl.from(BoundedContextOnlineSchema),
+      TypeUrl.from(ExternalEventsWantedSchema),
     ]) {
       const publisher = await factory.createPublisher(create(ChannelIdSchema, { targetType }));
       await expect(
@@ -418,7 +418,7 @@ describe("IntegrationBroker module", () => {
       await publisher.close();
     }
     const online = await factory.createPublisher(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(BoundedContextOnlineSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(BoundedContextOnlineSchema) }),
     );
     await expect(
       online.publish(
@@ -426,7 +426,7 @@ describe("IntegrationBroker module", () => {
         create(ExternalMessageSchema, {
           id: identity,
           originalMessage: create(AnySchema, {
-            typeUrl: TypeUrls.derive(BoundedContextOnlineSchema),
+            typeUrl: TypeUrl.from(BoundedContextOnlineSchema),
             value: toBinary(BoundedContextOnlineSchema, create(BoundedContextOnlineSchema)),
           }),
         }),
@@ -447,7 +447,7 @@ describe("IntegrationBroker module", () => {
     brokers.push(broker);
     await broker.open();
     const publisher = await factory.createPublisher(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(BoundedContextOnlineSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(BoundedContextOnlineSchema) }),
     );
     const valid = wrapBoundedContextOnline(
       create(BoundedContextOnlineSchema, {
@@ -461,7 +461,7 @@ describe("IntegrationBroker module", () => {
     const undecodable = create(ExternalMessageSchema, {
       ...valid,
       id: create(AnySchema, {
-        typeUrl: TypeUrls.derive(StringValueSchema),
+        typeUrl: TypeUrl.from(StringValueSchema),
         value: new Uint8Array([255]),
       }),
     });
@@ -471,7 +471,7 @@ describe("IntegrationBroker module", () => {
     const forged = create(ExternalMessageSchema, {
       ...valid,
       id: create(AnySchema, {
-        typeUrl: TypeUrls.derive(StringValueSchema),
+        typeUrl: TypeUrl.from(StringValueSchema),
         value: toBinary(StringValueSchema, create(StringValueSchema, { value: "not-a-uuid" })),
       }),
     });
@@ -561,10 +561,10 @@ describe("IntegrationBroker module", () => {
     await publishWanted(factory, "two", [ReviewTaskAssignedSchema]);
     expect(eventPublisherCreations(factory, ReviewTaskAssignedSchema)).toHaveLength(1);
     await publishWanted(factory, "one", []);
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewTaskAssignedSchema));
     await publishWanted(factory, "two", [ReviewStartedSchema]);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewStartedSchema));
   });
 
   it("ignores a wanted type without a local admitted schema", async () => {
@@ -600,13 +600,13 @@ describe("IntegrationBroker module", () => {
     await publishWanted(factory, "requester", [ReviewTaskAssignedSchema]);
     factory.failNextPublisherCreation(
       (channel) =>
-        (channel as { targetType?: string }).targetType === TypeUrls.derive(ReviewStartedSchema),
+        (channel as { targetType?: string }).targetType === TypeUrl.from(ReviewStartedSchema),
     );
     await expect(
       publishWanted(factory, "requester", [ReviewTaskAssignedSchema, ReviewStartedSchema]),
     ).rejects.toThrow(/injected publisher creation failure/u);
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewStartedSchema));
   });
 
   it("retains an acquired publisher when expansion cleanup also fails and retries it on close", async () => {
@@ -628,10 +628,9 @@ describe("IntegrationBroker module", () => {
     await broker.open();
     await publishWanted(factory, "requester", [ReviewTaskAssignedSchema]);
     factory.failPublisherCreationAfter(1, (channel) =>
-      [
-        TypeUrls.derive(ReviewStartedSchema),
-        TypeUrls.derive(ReviewFollowUpScheduledSchema),
-      ].includes((channel as { targetType?: string }).targetType ?? ""),
+      [TypeUrl.from(ReviewStartedSchema), TypeUrl.from(ReviewFollowUpScheduledSchema)].includes(
+        (channel as { targetType?: string }).targetType ?? "",
+      ),
     );
     factory.failNextClose();
     await expect(
@@ -641,7 +640,7 @@ describe("IntegrationBroker module", () => {
         ReviewFollowUpScheduledSchema,
       ]),
     ).rejects.toThrow(/Integration publisher acquisition failed/u);
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewStartedSchema));
     const publications = factory.published.length;
     await bus.post(
       create(EventSchema, {
@@ -655,7 +654,7 @@ describe("IntegrationBroker module", () => {
     );
     expect(factory.published).toHaveLength(publications);
     await expect(broker.close()).resolves.toBeUndefined();
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewStartedSchema));
   });
 
   it("closes an acquired publisher when a later expansion acquisition fails", async () => {
@@ -672,14 +671,14 @@ describe("IntegrationBroker module", () => {
     brokers.push(broker);
     await broker.open();
     factory.failPublisherCreationAfter(1, (channel) =>
-      [TypeUrls.derive(ReviewTaskAssignedSchema), TypeUrls.derive(ReviewStartedSchema)].includes(
+      [TypeUrl.from(ReviewTaskAssignedSchema), TypeUrl.from(ReviewStartedSchema)].includes(
         (channel as { targetType?: string }).targetType ?? "",
       ),
     );
     await expect(
       publishWanted(factory, "requester", [ReviewTaskAssignedSchema, ReviewStartedSchema]),
     ).rejects.toThrow(/injected publisher creation failure/u);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
   });
 
   it("rolls back a new publisher when old removal fails without exporting the new type", async () => {
@@ -731,8 +730,8 @@ describe("IntegrationBroker module", () => {
       publishWanted(factory, "requester", [ReviewTaskAssignedSchema]),
       publishWanted(factory, "requester", [ReviewStartedSchema]),
     ]);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewStartedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewStartedSchema));
     expect(eventPublisherCreations(factory, ReviewTaskAssignedSchema)).toHaveLength(1);
     expect(eventPublisherCreations(factory, ReviewStartedSchema)).toHaveLength(1);
   });
@@ -755,9 +754,9 @@ describe("IntegrationBroker module", () => {
     await expect(publishWanted(factory, "requester", [])).rejects.toThrow(
       /Failed to remove domestic publisher/u,
     );
-    expect(factory.openPublisherTargets()).toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewTaskAssignedSchema));
     await publishWanted(factory, "requester", []);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
     expect(eventPublisherCreations(factory, ReviewTaskAssignedSchema)).toHaveLength(1);
   });
 
@@ -795,8 +794,7 @@ describe("IntegrationBroker module", () => {
     await bus.post(second);
     const frames = factory.published.filter(
       ({ channel }) =>
-        (channel as { targetType?: string }).targetType ===
-        TypeUrls.derive(ReviewTaskAssignedSchema),
+        (channel as { targetType?: string }).targetType === TypeUrl.from(ReviewTaskAssignedSchema),
     );
     expect(frames).toHaveLength(2);
     expect(
@@ -912,7 +910,7 @@ describe("IntegrationBroker module", () => {
     const undecodable = create(EventSchema, {
       id: create(EventIdSchema, { value: "undecodable-payload" }),
       context: validEventContext(),
-      message: { typeUrl: TypeUrls.derive(ReviewTaskAssignedSchema), value: new Uint8Array([255]) },
+      message: { typeUrl: TypeUrl.from(ReviewTaskAssignedSchema), value: new Uint8Array([255]) },
     });
 
     await expect(publishExternal(factory, unknown, "source-unknown")).resolves.toBeUndefined();
@@ -926,7 +924,7 @@ describe("IntegrationBroker module", () => {
         message: "Dropped corrupt external event.",
         facts: {
           contextName: "source-unknown",
-          eventType: TypeUrls.derive(EventSchema),
+          eventType: TypeUrl.from(EventSchema),
           operation: "external-event-intake",
           reasonCode: "corrupt_external_event",
         },
@@ -935,7 +933,7 @@ describe("IntegrationBroker module", () => {
         message: "Dropped corrupt external event.",
         facts: {
           contextName: "source-undecodable",
-          eventType: TypeUrls.derive(EventSchema),
+          eventType: TypeUrl.from(EventSchema),
           operation: "external-event-intake",
           reasonCode: "corrupt_external_event",
         },
@@ -966,7 +964,7 @@ describe("IntegrationBroker module", () => {
       value: toBinary(EventIdSchema, create(EventIdSchema, { value: "other" })),
     };
     const publisher = await factory.createPublisher(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(ReviewTaskAssignedSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
     );
     await expect(publisher.publish(frame.id, frame)).resolves.toBeUndefined();
     expect(calls).toBe(0);
@@ -1027,7 +1025,7 @@ describe("IntegrationBroker module", () => {
       create(BoundedContextNameSchema, { value: "system-source" }),
     );
     const publisher = await factory.createPublisher(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(EntityStateChangedSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(EntityStateChangedSchema) }),
     );
     await expect(
       publisher.publish(required(frame.id, "system frame identity"), frame),
@@ -1081,7 +1079,7 @@ describe("IntegrationBroker module", () => {
     });
     brokers.push(broker);
     await broker.open();
-    const channelType = TypeUrls.derive(ProjectStateSchema);
+    const channelType = TypeUrl.from(ProjectStateSchema);
     const publisher = await factory.createPublisher(
       create(ChannelIdSchema, { targetType: channelType }),
     );
@@ -1108,7 +1106,7 @@ describe("IntegrationBroker module", () => {
       );
       await publisher.publish(required(frame.id, "typed state frame identity"), frame);
     };
-    await publish("wrong-entity", TypeUrls.derive(ProjectOverviewStateSchema), ProjectStateSchema);
+    await publish("wrong-entity", TypeUrl.from(ProjectOverviewStateSchema), ProjectStateSchema);
     await publish("wrong-state", channelType, ProjectOverviewStateSchema);
     await publish("valid-state", channelType, ProjectStateSchema);
     await publisher.close();
@@ -1142,17 +1140,16 @@ describe("IntegrationBroker module", () => {
       factory.created.filter(
         ({ kind, channel }) =>
           kind === "subscriber" &&
-          [
-            TypeUrls.derive(ReviewTaskAssignedSchema),
-            TypeUrls.derive(ReviewStartedSchema),
-          ].includes((channel as { targetType?: string }).targetType ?? ""),
+          [TypeUrl.from(ReviewTaskAssignedSchema), TypeUrl.from(ReviewStartedSchema)].includes(
+            (channel as { targetType?: string }).targetType ?? "",
+          ),
       ),
     ).toHaveLength(2);
     expect(
       factory.published.filter(
         ({ channel }) =>
           (channel as { targetType?: string }).targetType ===
-          TypeUrls.derive(ReviewTaskAssignedSchema),
+          TypeUrl.from(ReviewTaskAssignedSchema),
       ),
     ).toHaveLength(1);
   });
@@ -1197,7 +1194,7 @@ describe("IntegrationBroker module", () => {
     factory.failNextConsumerAddition(
       (channel) =>
         (channel as { targetType?: string }).targetType ===
-        TypeUrls.derive(ExternalEventsWantedSchema),
+        TypeUrl.from(ExternalEventsWantedSchema),
     );
     const broker = new IntegrationBroker({
       contextName: create(BoundedContextNameSchema, { value: "attach-failure" }),
@@ -1217,7 +1214,7 @@ describe("IntegrationBroker module", () => {
     factory.failNextConsumerAddition(
       (channel) =>
         (channel as { targetType?: string }).targetType ===
-        TypeUrls.derive(BoundedContextOnlineSchema),
+        TypeUrl.from(BoundedContextOnlineSchema),
     );
     factory.failNextClose();
     const broker = new IntegrationBroker({
@@ -1235,7 +1232,7 @@ describe("IntegrationBroker module", () => {
     factory.failNextConsumerAddition(
       (channel) =>
         (channel as { targetType?: string }).targetType ===
-        TypeUrls.derive(ExternalEventsWantedSchema),
+        TypeUrl.from(ExternalEventsWantedSchema),
     );
     factory.failCloseAfter(1);
     const broker = new IntegrationBroker({
@@ -1303,10 +1300,10 @@ describe("IntegrationBroker module", () => {
     const release = factory.gateNextPublish(
       (channel) =>
         (channel as { targetType?: string }).targetType ===
-        TypeUrls.derive(ExternalEventsWantedSchema),
+        TypeUrl.from(ExternalEventsWantedSchema),
     );
     const publisher = await factory.createPublisher(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(BoundedContextOnlineSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(BoundedContextOnlineSchema) }),
     );
     const frame = wrapBoundedContextOnline(
       create(BoundedContextOnlineSchema, {
@@ -1318,7 +1315,7 @@ describe("IntegrationBroker module", () => {
       factory.published.filter(
         ({ channel }) =>
           (channel as { targetType?: string }).targetType ===
-          TypeUrls.derive(ExternalEventsWantedSchema),
+          TypeUrl.from(ExternalEventsWantedSchema),
       ).length < 2
     )
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1336,7 +1333,7 @@ describe("IntegrationBroker module", () => {
       .filter(
         ({ channel }) =>
           (channel as { targetType?: string }).targetType ===
-          TypeUrls.derive(ExternalEventsWantedSchema),
+          TypeUrl.from(ExternalEventsWantedSchema),
       )
       .map(({ message }) =>
         AnyPacker.unpack(
@@ -1371,7 +1368,7 @@ async function publishExternal(
   source: string,
 ): Promise<void> {
   const publisher = await factory.createPublisher(
-    create(ChannelIdSchema, { targetType: TypeUrls.derive(ReviewTaskAssignedSchema) }),
+    create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
   );
   const frame = wrapExternalEvent(value, create(BoundedContextNameSchema, { value: source }));
   try {
@@ -1391,7 +1388,7 @@ async function publishWanted(
   )[],
 ): Promise<void> {
   const publisher = await factory.createPublisher(
-    create(ChannelIdSchema, { targetType: TypeUrls.derive(ExternalEventsWantedSchema) }),
+    create(ChannelIdSchema, { targetType: TypeUrl.from(ExternalEventsWantedSchema) }),
   );
   const id = AnyPacker.pack(
     StringValueSchema,
@@ -1405,7 +1402,7 @@ async function publishWanted(
         originalMessage: AnyPacker.pack(
           ExternalEventsWantedSchema,
           create(ExternalEventsWantedSchema, {
-            type: schemas.map((schema) => ({ typeUrl: TypeUrls.derive(schema) })),
+            type: schemas.map((schema) => ({ typeUrl: TypeUrl.from(schema) })),
           }),
         ),
         boundedContextName: create(BoundedContextNameSchema, { value: source }),
@@ -1422,7 +1419,7 @@ function eventPublisherCreations(
   return factory.created.filter(
     ({ kind, channel }) =>
       kind === "publisher" &&
-      (channel as { targetType?: string }).targetType === TypeUrls.derive(schema),
+      (channel as { targetType?: string }).targetType === TypeUrl.from(schema),
   );
 }
 

@@ -86,27 +86,6 @@ export type ReadSideOperation =
     }>
   | Readonly<{
       /**
-       * Direct Stand read with its actual requested state and identifier.
-       */
-      kind: "direct";
-
-      /**
-       * Requested state schema URL and typed Entity ID.
-       */
-      read: Readonly<{
-        /**
-         * Requested state schema URL.
-         */
-        typeUrl: string;
-
-        /**
-         * Typed Entity ID supplied to Stand.
-         */
-        id: unknown;
-      }>;
-    }>
-  | Readonly<{
-      /**
        * Direct in-process Stand subscription delivery.
        */
       kind: "direct";

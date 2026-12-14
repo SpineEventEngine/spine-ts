@@ -39,7 +39,7 @@ import {
   type MessageSchema,
   RejectionThrowable,
   Validate,
-  TypeUrls,
+  TypeUrl,
   AnyPacker,
   Identifiers,
   StringifierRegistry,
@@ -1546,13 +1546,11 @@ interface RepositoryStorageLifetime {
   open: boolean;
 }
 const repositoryStorageLifetimes = new WeakMap<RepositoryView, RepositoryStorageLifetime>();
-const entityStateHistoryCaches = new WeakMap<
+const entityHistoryCaches = new WeakMap<
   object,
   {
-    /**
-     * Clears cached state history after the Entity commits.
-     */
-    clear(): void;
+    readonly stateCache: HistoryAccess<EntityRecord>;
+    readonly eventCache: HistoryAccess<Event>;
   }
 >();
 
@@ -2129,7 +2127,7 @@ export const repositoryAccess: RepositoryAccess = Object.freeze({
     await preparation.prepareAgentHistory(
       {
         context,
-        stateTypeUrl: TypeUrls.derive(input.stateSchema),
+        stateTypeUrl: TypeUrl.from(input.stateSchema),
         idText: input.id.key,
         unpackId: input.id.unpack,
         agent: (id) => AgentAttributes.id(input, id),
@@ -3109,7 +3107,6 @@ class AggregateExecutionSupport {
     );
     try {
       await this.#commitAggregateRecord(loaded, entityId, events, diagnostics, deferred);
-      entityStateHistoryCaches.get(loaded.entity)?.clear();
       DispatchGuards.recordCommitted(
         this.#repository,
         this.#storageContext,
@@ -3153,7 +3150,7 @@ class AggregateExecutionSupport {
    * @param deferred Stand update containing the prepared record.
    * @returns Completion after the storage commit.
    */
-  #commitAggregateRecord(
+  async #commitAggregateRecord(
     loaded: LoadedAggregate,
     entityId: unknown,
     events: readonly Event[],
@@ -3161,7 +3158,7 @@ class AggregateExecutionSupport {
     deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
   ): Promise<void> {
     const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
-    return loaded.commits.commit({
+    await loaded.commits.commit({
       context: this.#storageContext,
       entity: loaded.storageInput,
       entityId,
@@ -3170,6 +3167,7 @@ class AggregateExecutionSupport {
       diagnostics: diagnostics.map((event) => clone(EventSchema, event)),
       events,
     });
+    RepositoryHistoryInternals.committed(loaded, record, diagnostics);
   }
 
   /**
@@ -4202,19 +4200,20 @@ class ProjectionEventExecution {
    * @param deferred Stand update containing the prepared record.
    * @returns Completion after the storage commit.
    */
-  #commitProjectionRecord(
+  async #commitProjectionRecord(
     loaded: LoadedRepositoryEntity,
     entityId: unknown,
     deferred: Awaited<ReturnType<typeof standAccess.deferUpdate>>,
   ): Promise<void> {
     const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
-    return loaded.commits.commit({
+    await loaded.commits.commit({
       context: loaded.storageInput.context,
       entity: loaded.storageInput,
       entityId,
       next: record,
       ...(loaded.storageInput.stateHistory ? { states: [record] } : {}),
     });
+    RepositoryHistoryInternals.committed(loaded, record, []);
   }
 
   /**
@@ -4501,7 +4500,7 @@ const ProcessManagerQueries = Object.freeze({
     intercept?: ProjectionReadInterceptor,
   ): Promise<readonly MessageShape<Schema>[]> {
     const routes = RegisteredTargets.forStand(runtime.stand);
-    const typeUrl = TypeUrls.derive(schema);
+    const typeUrl = TypeUrl.from(schema);
     const target = routes?.find(typeUrl);
     if (routes !== undefined && target === undefined)
       throw new Error(`No bounded context registered query target "${typeUrl}".`);
@@ -4740,7 +4739,6 @@ class ProcessManagerExecutionSupport {
         producedEvents,
         deferred,
       );
-      entityStateHistoryCaches.get(loaded.entity)?.clear();
     } catch (error) {
       deferred.cancel();
       throw error;
@@ -4757,7 +4755,7 @@ class ProcessManagerExecutionSupport {
    * @param deferred Stand update containing the prepared record.
    * @returns Completion after the storage commit.
    */
-  #commitProcessManagerRecord(
+  async #commitProcessManagerRecord(
     loaded: LoadedRepositoryEntity,
     entityId: unknown,
     diagnostics: readonly Event[],
@@ -4766,7 +4764,7 @@ class ProcessManagerExecutionSupport {
   ): Promise<void> {
     const history = RepositoryStorage.historyConfiguration(this.#repository);
     const record = RepositoryStand.preparedRecord(this.#repository, deferred, entityId);
-    return loaded.commits.commit({
+    await loaded.commits.commit({
       context: loaded.storageInput.context,
       entity: loaded.storageInput,
       entityId,
@@ -4777,6 +4775,11 @@ class ProcessManagerExecutionSupport {
         : {}),
       events: producedEvents.map((event) => clone(EventSchema, event)),
     });
+    RepositoryHistoryInternals.committed(
+      loaded,
+      record,
+      history.processManagerEventHistory ? diagnostics : [],
+    );
   }
 
   /**
@@ -5219,7 +5222,7 @@ class AgentLiveRunner {
   ): Promise<void> {
     const agent = create(MessageIdSchema, {
       id: this.invocation.recipientId,
-      typeUrl: TypeUrls.derive(this.repository.stateSchema),
+      typeUrl: TypeUrl.from(this.repository.stateSchema),
     });
     const fact = create(AgentInvocationTerminatedSchema, {
       agent,
@@ -5814,6 +5817,7 @@ class AgentLiveRunner {
         historyEntries: history,
         ...(prepared === undefined ? {} : { entityCommit: this.entityCommit(loaded, prepared) }),
       });
+      if (prepared !== undefined) RepositoryHistoryInternals.committed(loaded, prepared, []);
       deferred?.notify();
     } catch (error) {
       deferred?.cancel();
@@ -6114,7 +6118,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
    * @param command Validated Command envelope from the Command Bus.
    */
   admit(command: Command): void {
-    if (command.message?.typeUrl !== TypeUrls.derive(CallModelSchema)) return;
+    if (command.message?.typeUrl !== TypeUrl.from(CallModelSchema)) return;
     const request = AnyPacker.tryUnpack(command.message, CallModelSchema);
     const call = request?.call;
     if (request === undefined || call?.id === undefined || call.agent?.entityId === undefined)
@@ -6165,7 +6169,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     const packedId = call.agent?.entityId;
     if (packedId === undefined) throw new TypeError("Model Command Agent ID is absent.");
     const repository = this.repositories.find(
-      (candidate) => TypeUrls.derive(candidate.stateSchema) === call.agent?.stateTypeUrl,
+      (candidate) => TypeUrl.from(candidate.stateSchema) === call.agent?.stateTypeUrl,
     );
     if (repository === undefined)
       throw new TypeError("Model Command Agent state type is not registered here.");
@@ -8657,7 +8661,7 @@ class EntityStateChangePublishing {
   #fields(origin: EventOrigin, change: EntityCommitChange): SystemEventFields {
     const entity = create(MessageIdSchema, {
       id: this.#packEntityId(change.repository, change.entityId),
-      typeUrl: TypeUrls.derive(change.repository.stateSchema),
+      typeUrl: TypeUrl.from(change.repository.stateSchema),
     });
     return {
       entity,
@@ -9067,7 +9071,7 @@ class HandlerDispatchPublishing {
     return create(EntityLog.CommandDispatchedToHandlerSchema, {
       receiver: create(MessageIdSchema, {
         id: this.#packEntityId(repository, entityId),
-        typeUrl: TypeUrls.derive(repository.stateSchema),
+        typeUrl: TypeUrl.from(repository.stateSchema),
       }),
       payload: clone(CommandSchema, command),
       whenDispatched,
@@ -9134,7 +9138,7 @@ class HandlerDispatchPublishing {
     const fields = {
       receiver: create(MessageIdSchema, {
         id: this.#packEntityId(repository, entityId),
-        typeUrl: TypeUrls.derive(repository.stateSchema),
+        typeUrl: TypeUrl.from(repository.stateSchema),
       }),
       payload: clone(EventSchema, event),
       whenDispatched,
@@ -9626,7 +9630,7 @@ const RepositoryHandlers = {
   uniqueSchemas(schemas: readonly MessageSchema[]): readonly MessageSchema[] {
     const byTypeUrl = new Map<string, MessageSchema>();
     for (const schema of schemas) {
-      byTypeUrl.set(TypeUrls.derive(schema), schema);
+      byTypeUrl.set(TypeUrl.from(schema), schema);
     }
     return Object.freeze([...byTypeUrl.values()]);
   },
@@ -10326,7 +10330,7 @@ const RepositoryRoutes = {
   modelOutcomeRoute(repository: RepositoryView, event: Event): RepositoryEventRoute | undefined {
     if (repository.entityFamily !== "agent" || event.message === undefined) return undefined;
     const schema = [ModelRepliedSchema, ModelCallFailedSchema].find(
-      (candidate) => TypeUrls.derive(candidate) === event.message?.typeUrl,
+      (candidate) => TypeUrl.from(candidate) === event.message?.typeUrl,
     );
     if (schema === undefined) return undefined;
     const routing = repositoryRoutings.get(repository);
@@ -10372,7 +10376,7 @@ const RepositoryRoutes = {
         !equals(TenantIdSchema, tenant, call.tenant))
     )
       throw new TypeError("Model outcome tenant differs from trusted Event metadata.");
-    if (call.agent?.stateTypeUrl !== TypeUrls.derive(repository.stateSchema)) return [];
+    if (call.agent?.stateTypeUrl !== TypeUrl.from(repository.stateSchema)) return [];
     const packedId = call.agent.entityId;
     if (packedId === undefined) throw new TypeError("Model outcome Agent ID is absent.");
     const input = RepositoryStorage.entityStorageInput(
@@ -10393,7 +10397,7 @@ const RepositoryRoutes = {
    */
   isModelOutcome(event: Event): boolean {
     return [ModelRepliedSchema, ModelCallFailedSchema].some(
-      (schema) => event.message?.typeUrl === TypeUrls.derive(schema),
+      (schema) => event.message?.typeUrl === TypeUrl.from(schema),
     );
   },
 
@@ -10602,7 +10606,7 @@ const RepositoryRoutes = {
     operation: string,
   ): { readonly schema: DescriptorMessageSchema; readonly state: Message } | undefined {
     const message = event.message;
-    if (message?.typeUrl !== TypeUrls.derive(EntityLog.EntityStateChangedSchema)) {
+    if (message?.typeUrl !== TypeUrl.from(EntityLog.EntityStateChangedSchema)) {
       throw new Error(`${operation} requires an EntityStateChanged System event.`);
     }
     const changed = AnyPacker.tryUnpack(message, EntityLog.EntityStateChangedSchema);
@@ -10610,7 +10614,7 @@ const RepositoryRoutes = {
     if (packedState === undefined || packedState.typeUrl === "") {
       throw new Error(`${operation} requires EntityStateChanged.newState.`);
     }
-    const schema = schemas.find((candidate) => TypeUrls.derive(candidate) === packedState.typeUrl);
+    const schema = schemas.find((candidate) => TypeUrl.from(candidate) === packedState.typeUrl);
     if (schema === undefined) return undefined;
     const state = AnyPacker.tryUnpack(packedState, schema);
     if (state === undefined) throw new Error(`${operation} requires a readable Entity state.`);
@@ -10718,7 +10722,7 @@ const RepositoryRoutes = {
     typeUrl: string,
     signalKind: "command" | "event" | "state update",
   ): MessageSchema {
-    const schema = schemas.find((candidate) => TypeUrls.derive(candidate) === typeUrl);
+    const schema = schemas.find((candidate) => TypeUrl.from(candidate) === typeUrl);
 
     if (schema === undefined) {
       throw new Error(`Repository ${signalKind} routing has no schema for "${typeUrl}".`);
@@ -10868,7 +10872,7 @@ const RepositoryRoutes = {
     const descriptor = targetIdField.descriptor;
     if (descriptor.fieldKind === "message") {
       const schema = descriptor.message as MessageSchema;
-      if (producerId.typeUrl !== TypeUrls.derive(schema)) return { compatible: false };
+      if (producerId.typeUrl !== TypeUrl.from(schema)) return { compatible: false };
       const id = Identifiers.unpack(schema, producerId);
       if (id === undefined)
         throw new Error("Repository event routing requires a readable compatible producer ID.");
@@ -10884,7 +10888,7 @@ const RepositoryRoutes = {
         : type === "int32"
           ? Int32ValueSchema
           : Int64ValueSchema;
-    if (producerId.typeUrl !== TypeUrls.derive(schema)) return { compatible: false };
+    if (producerId.typeUrl !== TypeUrl.from(schema)) return { compatible: false };
     const id =
       type === "string"
         ? Identifiers.unpack("string", producerId)
@@ -11386,7 +11390,7 @@ const RepositoryStorage = {
     if (existing !== undefined) return existing;
     const history = AgentHistoryStorageFactories.create(factory, {
       context: input.context,
-      stateTypeUrl: TypeUrls.derive(input.stateSchema),
+      stateTypeUrl: TypeUrl.from(input.stateSchema),
       idText: input.id.key,
       unpackId: input.id.unpack,
       agent: (id: I) => AgentAttributes.id(input, id),
@@ -11632,6 +11636,26 @@ interface BoundHistoryReadScope {
  */
 const RepositoryHistoryInternals = {
   /**
+   * Updates the bound history caches after a successful dispatch.
+   *
+   * @param loaded Entity and enabled history stores.
+   * @param record Committed Entity record.
+   * @param diagnostics Complete batch of persisted Events in emission order.
+   */
+  committed(
+    loaded: Pick<LoadedRepositoryEntity, "entity" | "storageInput">,
+    record: EntityRecord,
+    diagnostics: readonly Event[],
+  ): void {
+    const caches = entityHistoryCaches.get(loaded.entity);
+    if (!caches) return;
+    if (loaded.storageInput.stateHistory) caches.stateCache.append([record]);
+    if (loaded.storageInput.eventHistory) {
+      caches.eventCache.append(diagnostics.map((event) => clone(EventSchema, event)));
+    }
+  },
+
+  /**
    * Binds state and Event history readers to one restored Entity instance.
    *
    * @param repository Registered repository admitting history reads.
@@ -11655,7 +11679,7 @@ const RepositoryHistoryInternals = {
     if (runtime === undefined) throw new Error("Repository history requires its active runtime.");
     const onAdmit = () => this.admitHistory(repository, runtime, tenantId);
     const { stateCache, eventCache } = this.boundHistoryCaches(storage, entityId, schema);
-    entityStateHistoryCaches.set(entity, stateCache);
+    entityHistoryCaches.set(entity, { stateCache, eventCache });
     entityHistoryAccess.bind(entity, {
       ...this.historyReaders({
         repository,
@@ -11999,10 +12023,7 @@ const RepositoryHistoryInternals = {
       readonly requireDescendingVersions?: boolean;
       readonly cacheCompleteVersionGroups?: boolean;
     } = {},
-  ): {
-    readonly read: (depth: number) => Promise<readonly T[]>;
-    readonly clear: () => void;
-  } {
+  ): HistoryAccess<T> {
     return new RepositoryHistoryCache(load, versionOf, options).api();
   },
 
@@ -12037,6 +12058,18 @@ const RepositoryHistoryInternals = {
   },
 };
 Object.freeze(RepositoryHistoryInternals);
+
+/**
+ * Reads cached history and updates it after a successful commit.
+ * @typeParam T Persisted state record or Event.
+ */
+interface HistoryAccess<T> {
+  readonly read: (depth: number) => Promise<readonly T[]>;
+
+  readonly clear: () => void;
+
+  readonly append: (group: readonly T[]) => void;
+}
 
 /**
  * Reuses backward history pages during the lifetime of a restored Entity.
@@ -12086,17 +12119,42 @@ class RepositoryHistoryCache<T> {
   }
 
   /**
-   * Exposes bound read and clear callbacks without exposing cache fields.
+   * Exposes bound history callbacks without exposing cache fields.
    *
    * @returns The operations used by Entity history accessors.
    */
-  api(): { readonly read: (depth: number) => Promise<readonly T[]>; readonly clear: () => void } {
+  api(): HistoryAccess<T> {
     return Object.freeze({
-      read: (depth) => this.read(depth),
+      read: (depth: number) => this.read(depth),
+      append: (group: readonly T[]) => {
+        this.#prepend(group);
+      },
       clear: () => {
         this.clear();
       },
     });
+  }
+
+  /**
+   * Adds a committed version at the front and clears overlapping or replayed history.
+   *
+   * @param group All records for this version, oldest first.
+   */
+  #prepend(group: readonly T[]): void {
+    if (group.length === 0) return;
+    const version = this.#versionOf(group[0] as T);
+    if (
+      version === undefined ||
+      (this.#newestVersion !== undefined && version <= this.#newestVersion) ||
+      group.some((entry) => this.#versionOf(entry) !== version)
+    ) {
+      this.clear();
+      return;
+    }
+    this.#generation += 1;
+    this.#newestVersion = version;
+    this.#nextVersion ??= version;
+    this.#entries = Object.freeze([...group].reverse().concat(this.#entries));
   }
 
   /**
@@ -12172,10 +12230,6 @@ class RepositoryHistoryCache<T> {
     const combined = [...this.#entries, ...loaded];
     const cacheable = this.#completeGroups(loaded, requested);
     this.#append(cacheable);
-    if (cacheable.length > 0 && loaded.length >= requested + 1) {
-      const terminal = loaded.at(-1);
-      if (terminal !== undefined) this.#nextVersion = this.#versionOf(terminal);
-    }
     this.#exhausted = loaded.length < requested + 1;
     return Object.freeze(combined.slice(0, depth));
   }
@@ -12206,12 +12260,7 @@ class RepositoryHistoryCache<T> {
    * @returns Undefined because accepted entries are read from the updated cache.
    */
   async #extendVersioned(depth: number, requested: number, generation: number): Promise<undefined> {
-    // State history includes the requested version. The cache already has the last state.
-    const from =
-      this.#requireDescendingVersions && this.#nextVersion !== undefined
-        ? this.#nextVersion - 1n
-        : this.#nextVersion;
-    const loaded = await this.#load(requested, from);
+    const loaded = await this.#load(requested, this.#nextVersion);
     if (generation !== this.#generation) return undefined;
     const latest = loaded[0] === undefined ? undefined : this.#versionOf(loaded[0]);
     if (this.#hasInvalidPage(loaded)) {
@@ -12224,7 +12273,6 @@ class RepositoryHistoryCache<T> {
       return undefined;
     }
     this.#append(loaded);
-    this.#newestVersion ??= latest;
     this.#exhausted = loaded.length < requested;
     return undefined;
   }
@@ -12301,6 +12349,7 @@ class RepositoryHistoryCache<T> {
    * @param loaded Entries to add in storage order.
    */
   #append(loaded: readonly T[]): void {
+    if (loaded[0] !== undefined) this.#newestVersion ??= this.#versionOf(loaded[0]);
     this.#entries = Object.freeze([...this.#entries, ...loaded]);
     const last = loaded.at(-1);
     this.#nextVersion = last === undefined ? this.#nextVersion : this.#versionOf(last);
@@ -12570,7 +12619,7 @@ const DispatchGuards = {
       return valid.recent.some((candidate) => this.sameCause(candidate, signal));
     if (guard.recent !== undefined && guard.version === loaded.version)
       return guard.recent.some((candidate) => this.sameCause(candidate, signal));
-    const emitted = await this.durableHistory(loaded, entityId, depth);
+    const emitted = await this.durableHistory(loaded, depth);
     guard.recent = Object.freeze([...emitted]);
     guard.version = loaded.version;
     this.drainEvidence(repository)?.set(key, { recent: guard.recent, version: loaded.version });
@@ -12581,23 +12630,20 @@ const DispatchGuards = {
    * Reads recent Events through the bound cache, excluding versions with no durable state.
    *
    * @param loaded Aggregate restored from the durable state.
-   * @param entityId Aggregate identifier used by the provider history query.
    * @param depth Number of durable Events to inspect.
    * @returns At most the requested number of committed Events.
    */
-  async durableHistory(
-    loaded: LoadedAggregate,
-    entityId: unknown,
-    depth: number,
-  ): Promise<readonly Event[]> {
+  async durableHistory(loaded: LoadedAggregate, depth: number): Promise<readonly Event[]> {
     if (loaded.version === 0n) return [];
-    const history = await loaded.eventCache.read(depth);
-    const durable = history.filter(
-      (event) => RepositorySignals.readEventVersion(event) <= loaded.version,
-    );
-    if (durable.length >= depth || history.length < depth) return durable.slice(0, depth);
-    const bounded = await loaded.events.backward(entityId, depth, loaded.version);
-    return bounded.filter((event) => RepositorySignals.readEventVersion(event) <= loaded.version);
+    let requested = depth;
+    for (;;) {
+      const history = await loaded.eventCache.read(requested);
+      const durable = history.filter(
+        (event) => RepositorySignals.readEventVersion(event) <= loaded.version,
+      );
+      if (durable.length >= depth || history.length < requested) return durable.slice(0, depth);
+      requested += depth - durable.length;
+    }
   },
 
   /**
@@ -13225,7 +13271,7 @@ const InboxDelivery = {
     deliveryTenantId?: TenantId,
   ): Promise<void> {
     const event = InboxMessages.readProjectionInboxEvent(message);
-    if (event.message?.typeUrl === TypeUrls.derive(EntityLog.EntityStateChangedSchema)) {
+    if (event.message?.typeUrl === TypeUrl.from(EntityLog.EntityStateChangedSchema)) {
       await InboxDelivery.deliverProjectionStateUpdate(
         repository,
         routing,
@@ -13440,7 +13486,7 @@ const InboxDelivery = {
     message: InboxMessage,
     command: Command,
   ): RepositoryCommandRoute {
-    const expectedTargetTypeUrl = TypeUrls.derive(repository.stateSchema);
+    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
 
     if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
       throw new Error(
@@ -13479,7 +13525,7 @@ const InboxDelivery = {
     event: Event,
     deliverName: string,
   ): RepositoryEventRoute & { readonly entityIds: readonly [unknown] } {
-    const expectedTargetTypeUrl = TypeUrls.derive(repository.stateSchema);
+    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
 
     if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
       throw new Error(`${deliverName} stored target type does not match the routed repository.`);
@@ -13515,7 +13561,7 @@ const InboxDelivery = {
     message: InboxMessage,
     event: Event,
   ): RepositoryStateUpdateRoute & { readonly entityIds: readonly [unknown] } {
-    const expectedTargetTypeUrl = TypeUrls.derive(repository.stateSchema);
+    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
     if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
       throw new Error(
         "Projection inbox delivery stored target type does not match the routed repository.",
@@ -13590,7 +13636,7 @@ const InboxHandoff = {
       {
         inboxId: {
           targetId: InboxMessages.inboxTargetId(route.entityId, repository.idField),
-          targetTypeUrl: TypeUrls.derive(repository.stateSchema),
+          targetTypeUrl: TypeUrl.from(repository.stateSchema),
         },
         signalId: commandId.uuid,
         signal: AnyPacker.pack(CommandSchema, command),
@@ -13625,7 +13671,7 @@ const InboxHandoff = {
       {
         inboxId: {
           targetId: InboxMessages.inboxTargetId(entityId, repository.idField),
-          targetTypeUrl: TypeUrls.derive(repository.stateSchema),
+          targetTypeUrl: TypeUrl.from(repository.stateSchema),
         },
         signalId: eventId.value,
         signal: AnyPacker.pack(EventSchema, event),
@@ -13708,7 +13754,7 @@ const InboxHandoff = {
     return {
       inboxId: {
         targetId: InboxMessages.inboxTargetId(entityId, repository.idField),
-        targetTypeUrl: TypeUrls.derive(repository.stateSchema),
+        targetTypeUrl: TypeUrl.from(repository.stateSchema),
       },
       signalId,
       signal: AnyPacker.pack(EventSchema, event),
@@ -13864,7 +13910,7 @@ const RepositoryDispatch = {
     }
 
     return Object.freeze({
-      targetTypeUrl: TypeUrls.derive(repository.stateSchema),
+      targetTypeUrl: TypeUrl.from(repository.stateSchema),
       labels: Object.freeze([
         ...(routing.commandSchemas.length === 0 ? [] : (["HANDLE_COMMAND"] as const)),
         ...(routing.eventSchemas.length > 0 ? (["REACT_UPON_EVENT"] as const) : []),
@@ -13897,7 +13943,7 @@ const RepositoryDispatch = {
     }
 
     return Object.freeze({
-      targetTypeUrl: TypeUrls.derive(repository.stateSchema),
+      targetTypeUrl: TypeUrl.from(repository.stateSchema),
       deliver: (message: ProjectionInboxMessage, deliveryTenantId?: TenantId): Promise<void> =>
         InboxDelivery.deliverProjectionMessage(repository, routing, message, deliveryTenantId),
     });
@@ -14070,7 +14116,7 @@ const repositoryHistory = {
       readonly requireDescendingVersions?: boolean;
       readonly cacheCompleteVersionGroups?: boolean;
     } = {},
-  ): { readonly read: (depth: number) => Promise<readonly Entry[]>; readonly clear: () => void } {
+  ): HistoryAccess<Entry> {
     return RepositoryHistoryInternals.createHistoryCache(load, versionOf, options);
   },
 };

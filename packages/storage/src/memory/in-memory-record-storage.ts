@@ -110,12 +110,20 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
     if (!this.isOpen()) throw new Error("In-memory record storage is closed.");
     if (!this.isInboxLayout()) throw new TypeError("Inbox cleanup requires inbox record storage.");
     const records = this.records();
-    const entries = records.queryEntries(this.recordSpec, {
-      filters: [
-        { column: "shard_index", value: shard.index },
-        { column: "shard_total", value: shard.ofTotal },
-        { column: "status", value: InboxMessageStatus.DELIVERED },
-      ],
+    const entries = records.queryEntries({
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "comparison", operator: "equal", column: "shard_index", value: shard.index },
+          { kind: "comparison", operator: "equal", column: "shard_total", value: shard.ofTotal },
+          {
+            kind: "comparison",
+            operator: "equal",
+            column: "status",
+            value: InboxMessageStatus.DELIVERED,
+          },
+        ],
+      },
     });
     for (const entry of entries) {
       const until = (entry.record as unknown as InboxMessage).keepUntil;
@@ -167,15 +175,29 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Reads a maintenance batch after the last visited storage slot.
+   *
+   * @internal
+   * @param query Batch selection.
+   * @param after Last visited slot, even if deleted.
+   * @returns A detached batch in storage order.
+   */
+  override scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
+    return this.readBatch(query, after);
+  }
+
+  /**
    * Returns records matching a query.
    * @param selection The record query.
+   * @param traversal Optional position in an internal maintenance scan.
    * @returns The matching storage entries.
    */
   protected override queryRecordEntries(
     selection: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]> {
     const query = RecordQuery.resolve(selection, this.recordSpec);
-    return Promise.resolve(this.records().queryEntries(this.recordSpec, query));
+    return Promise.resolve(this.records().queryEntries(query, traversal));
   }
 
   /**

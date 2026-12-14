@@ -530,7 +530,7 @@ describe("MySQL Agent history native boundary", () => {
       expect(statement?.sql).toContain("`agent_id` <=> ?");
       expect(statement?.sql).toContain("`record_id` > ?");
       expect(statement?.sql).toContain(
-        "ORDER BY `when_seconds` DESC, `when_nanos` DESC, `entry_kind` ASC, `record_id` ASC, ID ASC LIMIT",
+        "ORDER BY `when_seconds` DESC, `when_nanos` DESC, `entry_kind` ASC, `record_id` ASC LIMIT",
       );
       expect(statement?.values[0]).toEqual(Buffer.from(scope.idText("ticket-a")));
       expect(calls.filter(({ sql }) => sql === "SELECT VERSION() AS version")).toHaveLength(1);

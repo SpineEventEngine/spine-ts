@@ -38,6 +38,15 @@ function saved(entry: AgentHistoryEntry): AgentHistoryEntry {
   return create(AgentHistoryEntrySchema, { ...entry, agent: scope.agent("ticket-a") });
 }
 
+describe("Datastore Agent history kind names", () => {
+  it("uses the qualified state name and rejects excessive kind names", () => {
+    expect(DatastoreAgentHistoryKinds.of("example.support.ReplyAssistant")).toBe(
+      "spine_agent_history_example.support.ReplyAssistant",
+    );
+    expect(() => DatastoreAgentHistoryKinds.of("x".repeat(1_500))).toThrow(/kind/);
+  });
+});
+
 describe("Datastore Agent history provider boundary", () => {
   it("returns scoped original entries through ordered native views and immutable append", async () => {
     const stored = new Map<string, AgentHistoryEntry>();
@@ -246,13 +255,12 @@ describe("Datastore Agent history provider boundary", () => {
     history.close();
   });
 
-  it("routes long registered state names to one stable native history kind", () => {
-    const stateType = "type.googleapis.com/" + "LongState".repeat(200);
-    const kind = DatastoreAgentHistoryKinds.of(stateType);
-
-    expect(kind).toBe(DatastoreAgentHistoryKinds.of(stateType));
-    expect(kind).toMatch(/^spine_agent_history_[a-f0-9]{64}$/);
-    expect(DatastoreAgentHistoryKinds.of("short")).toBe("spine_agent_history_short");
+  it("rejects an excessive registered state name before provider access", () => {
+    const stateType = "LongState".repeat(200);
+    expect(() => DatastoreAgentHistoryKinds.of(stateType)).toThrow(/kind exceeds/);
+    expect(DatastoreAgentHistoryKinds.of("example.Short")).toBe(
+      "spine_agent_history_example.Short",
+    );
   });
 
   it("rejects an Agent identity from a different registered state type before provider access", async () => {

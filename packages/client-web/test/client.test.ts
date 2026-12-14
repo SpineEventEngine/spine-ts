@@ -32,7 +32,7 @@ import {
   type UnaryRequest,
   type UnaryResponse,
 } from "@connectrpc/connect";
-import { AnyPacker, Time, TypeUrls, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl, Validate } from "@spine-event-engine/core";
 import {
   AckSchema,
   ActorContextSchema,
@@ -1101,7 +1101,7 @@ describe("Client", () => {
     expect(target?.criterion.case).toBe("filters");
     if (target?.criterion.case === "filters") {
       expect(target.criterion.value.filter[0]?.filter[0]?.value?.typeUrl).toBe(
-        TypeUrls.derive(Int32ValueSchema),
+        TypeUrl.from(Int32ValueSchema),
       );
     }
     await handle.cancel();
@@ -1771,7 +1771,7 @@ describe("Client", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "entity-recovery" }),
             target: create(TargetSchema, {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: { case: "includeAll", value: true },
             }),
             context: create(ActorContextSchema),
@@ -1782,7 +1782,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "client-options-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3615,7 +3615,7 @@ describe("Client", () => {
     let streams = 0;
     let reads = 0;
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: { case: "includeAll", value: true },
     });
     const client = Client.usingTransport(
@@ -3879,7 +3879,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3932,6 +3932,58 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("retains more than 32 unread lifecycle notices by default", async () => {
+    const topic = create(TopicSchema, {
+      target: [
+        create(TargetSchema, {
+          type: TypeUrl.from(ProjectCreatedSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
+    });
+    let subscribes = 0;
+    let activations = 0;
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, { value: `retry-${String(++subscribes)}` }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema, {
+                  status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+                }),
+          undefined,
+          () => {
+            if (++activations <= 33) throw new ConnectError("retry", Code.Unavailable);
+            return neverEndingUpdates();
+          },
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 40, maxElapsedMs: 1_000_000, delayMs: () => 1 },
+          scheduler: immediateScheduler(),
+        },
+      },
+    );
+    const subscription = await client.asGuest().createSubscription(topic, eventSubscription);
+    await subscription.activate();
+    const lifecycle = subscription.lifecycle[Symbol.asyncIterator]();
+    const notices = [];
+    for (let index = 0; index < 34; index++) {
+      const notice = await lifecycle.next();
+      if (notice.done) throw new Error("Lifecycle stream ended early.");
+      notices.push(notice.value.state);
+    }
+    expect(notices).toHaveLength(34);
+    expect(notices).not.toContain("failed");
+    await subscription.cancel();
+    await client.close();
+  });
+
   it.each([
     ["unrelated not-found", Code.NotFound],
     ["invalid request", Code.InvalidArgument],
@@ -3943,7 +3995,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "terminal-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3998,7 +4050,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "exhausted-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -4057,7 +4109,7 @@ describe("Client", () => {
       },
     ]);
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: { case: "includeAll", value: true },
     });
     const topic = create(TopicSchema, {
@@ -4393,7 +4445,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "cancelled-unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -6387,7 +6439,7 @@ describe("Client", () => {
       transport: unaryTransport((method, input) => {
         if (method.name !== "Execute") return create(QueryResponseSchema);
         expect(input).toMatchObject({
-          message: { typeUrl: TypeUrls.derive(GetProjectOverview_QuerySchema) },
+          message: { typeUrl: TypeUrl.from(GetProjectOverview_QuerySchema) },
           context: { actor: { value: "reader-a" } },
         });
         return create(AppQueryResponseSchema, {
@@ -7328,7 +7380,7 @@ function eventTopic(): Topic {
   return create(TopicSchema, {
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(ProjectCreatedSchema),
+        type: TypeUrl.from(ProjectCreatedSchema),
         criterion: { case: "includeAll", value: true },
       }),
     ],

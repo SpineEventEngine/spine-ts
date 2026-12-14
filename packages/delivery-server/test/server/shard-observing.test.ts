@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema } from "@spine-event-engine/proto";
 import { CreateTaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";
 import {
@@ -342,7 +342,7 @@ function message(uuid: string, index = shard) {
     signalId: { value: `command-${uuid}` },
     inboxId: {
       entityId: { id: AnyPacker.pack(TaskIdSchema, taskId) },
-      typeUrl: TypeUrls.derive(TaskSchema),
+      typeUrl: TypeUrl.from(TaskSchema),
     },
     payload: { case: "command", value: command },
     label: InboxLabel.HANDLE_COMMAND,

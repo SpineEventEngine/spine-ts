@@ -22,7 +22,7 @@ import {
   ModelPreferenceSchema,
 } from "@spine-event-engine/proto/agent";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, Identifiers, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   LifecycleFlagsSchema,
@@ -489,7 +489,7 @@ describe("Datastore generated Entity records", () => {
       const current = provider.createRecordStorage(layout.context, layout.recordSpec);
       const history = AgentHistoryStorageFactories.create(provider, {
         context: layout.context,
-        stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+        stateTypeUrl: TypeUrl.from(layout.stateSchema),
         idText: layout.id.key,
         agent: (value: typeof id) => AgentAttributes.id(layout, value),
       });
@@ -497,7 +497,7 @@ describe("Datastore generated Entity records", () => {
         await expect(current.read(id)).resolves.toEqual(next);
         const page = await history.read({ entityId: id, view: { kind: "full" }, count: 10 });
         const expectedAgent = create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         });
         expect(page.entries.map((entry) => entry.agent)).toEqual([expectedAgent]);
@@ -586,7 +586,7 @@ describe("Datastore generated Entity records", () => {
     const current = provider.createRecordStorage(layout.context, layout.recordSpec);
     const history = AgentHistoryStorageFactories.create(provider, {
       context: layout.context,
-      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      stateTypeUrl: TypeUrl.from(layout.stateSchema),
       idText: layout.id.key,
       agent: (value: SupportReplyAgentId) => AgentAttributes.id(layout, value),
     });
@@ -604,7 +604,7 @@ describe("Datastore generated Entity records", () => {
     const conflicting = conversation("audit-no-state", "other-conversation", time);
     const bytes = (value: typeof entry) => toBinary(AgentHistoryEntrySchema, value);
     const expectedAgent = create(AgentIdSchema, {
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     });
     const expectedEntry = create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent });
@@ -1131,7 +1131,7 @@ describe("Datastore generated Entity records", () => {
     await storage.states.append(unversioned);
     await storage.states.append(unversioned);
 
-    await expect(storage.states.backward(taskId("task"), 1, 0n)).resolves.toHaveLength(1);
+    await expect(storage.states.backward(taskId("task"), 1, 0n)).resolves.toHaveLength(0);
   });
 
   it("reads retained states and diagnostic events across a 128-record keyset boundary", async () => {
@@ -1153,7 +1153,7 @@ describe("Datastore generated Entity records", () => {
     expect(events.at(-1)).toMatchObject({ id: { value: "event-1" } });
   });
 
-  it("fails closed when a later provider page cannot advance its explicit continuation", async () => {
+  it("fails closed when a later provider page returns an empty continuation", async () => {
     const backend = new HistoryDatastoreBackend();
     const storage = factory(backend).createEntityStorage(input());
     for (let version = 1; version <= 129; version += 1)
@@ -1189,7 +1189,6 @@ describe("Datastore generated Entity records", () => {
       { version: { number: 128 } },
     ]);
     await expect(storage.events.backward(taskId("task"), 3, 129n)).resolves.toMatchObject([
-      { id: { value: "event-129" } },
       { id: { value: "event-128" } },
     ]);
   });
@@ -1227,7 +1226,7 @@ describe("Datastore generated Entity records", () => {
   it.each([
     { total: 129, keep: 1 },
     { total: 257, keep: 129 },
-  ])("trims $total states to $keep across keyset pages", async ({ total, keep }) => {
+  ])("trims $total states to $keep across native cursor pages", async ({ total, keep }) => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const stringifiers = new StringifierRegistry();
@@ -1396,7 +1395,7 @@ describe("Datastore generated Entity records", () => {
       }),
     );
 
-    await expect(storage.events.backward(taskId("task"), 2, 0n)).resolves.toHaveLength(2);
+    await expect(storage.events.backward(taskId("task"), 2, 0n)).resolves.toHaveLength(0);
     await storage.events.truncate(create(TimestampSchema, { seconds: 1n }));
     await expect(storage.events.backward(taskId("task"), 1)).resolves.toEqual([]);
   });

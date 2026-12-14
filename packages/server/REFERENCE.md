@@ -489,27 +489,20 @@ external side effects. Process Managers may use their protected read-only query
 surface for eventually consistent Entity state during a handler. Agents expose
 the generated `select(query).read()` form under the same handler scope. Aggregates must not use these reads for invariants.
 
-`select(schema, columns)` supports `byId`, typed `where`, `orderBy`,
-`limit`, `read`, `findById`, and `all`. A Process Manager query reads all matches unless the caller supplies a result limit.
-A positive limit requires at least one ordering column.
-An ordinary collection query selects active Entities before storage applies the limit.
-Explicit IDs or an explicit archived or deleted predicate suppress both lifecycle defaults.
-For example, an ordered query for deleted Entities can return a deleted state. Read-side policies
-can then remove or redact states from the selected rows. If a policy hides
-the first row of a `limit(1)` query, the response can be empty.
+A generated `StateQuery.create()...build()` value works with
+`this.select(query).read()` in Process Managers and Agents. The generated
+builder provides typed ID, column, order, and limit operations. A query reads
+all matches unless it sets a result limit. A positive limit requires at least
+one ordering column. An ordinary collection query selects active Entities
+before storage applies the limit. Explicit IDs or an explicit archived or
+deleted predicate suppress both lifecycle defaults. A read-side policy may
+remove or redact selected states without replenishing a limited result.
 
-A direct `Stand.read(schema, id)` or `Stand.readVersioned(schema, id)` returns
-`undefined` for a deleted Entity. An Entity query with `byId(id)` can select
-that same deleted state, subject to the configured read policy.
-
-Its ID predicate accepts the explicit IDs supplied by the caller. A generated
-`StateQuery.create()...build()` value also works with `this.select(query).read()`; its read
-binds the current handler actor and tenant. `all()` is a convenience and can be costly on a large read model;
-prefer an ID-targeted or ordered bounded query.
-
-Use `EntityQuery.all(...)` to require every predicate and `EntityQuery.either(...)`
-to accept any branch. Query execution inherits the active handler's actor and
-effective tenant; the protected read-only facade has no tenant override.
+The read uses the active handler's actor and effective tenant. The protected
+facade has no tenant override. `read()` returns an array; an ID query returns
+an empty array when no state is visible. `Stand.queryVersioned(schema,
+{ ids: [id] })` returns state and Version together when a direct in-process
+caller needs both.
 
 `RepositoryReadQueries<EntityType>` describes the receiving repository's typed
 `findIds`, `findStates`, and `find` reads. A read returns all matches unless the
@@ -542,8 +535,7 @@ omitting the wire tenant field does not create tenant-free execution. Named
 tenants can query their corresponding multitenant partition, not a single-tenant
 destination. `SINGLE_TENANT` can query a single-tenant destination or its same
 partition in a multitenant destination. The query never replaces the tenant to
-suit the target. A valid query with no matching record keeps its ordinary empty
-result (`undefined` from `findById()`). Reads remain eventually consistent.
+suit the target. A valid query with no matching record returns an empty array. Reads remain eventually consistent.
 
 Routes are available before ordinary Inbox work resumes. Saved model calls are
 not replayed after interruption. An original input still marked `TO_DELIVER` may
@@ -554,54 +546,11 @@ resource cleanup.
 
 ### Process Manager reads by Projection ID
 
-The [Orders handler](README.md) calls `select(query).read()` with a generated
-`SkuCatalogQuery`. The same lookup can use the generated Projection schema
-and columns directly. This alternative handler keeps the Process Manager's
-`OrderReviewSchema` separate from the Projection's `SkuCatalogSchema`.
-
-<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
-
-```ts
-import { create } from "@bufbuild/protobuf";
-import { ProcessManager, React } from "@spine-event-engine/server";
-import { OrderReviewSchema } from "../generated/spine/examples/orders/entities_pb.js";
-import {
-  type OrderCreated,
-  type OrderReviewed,
-  OrderReviewedSchema,
-} from "../generated/spine/examples/orders/events_pb.js";
-import { SkuCatalogSchema } from "../generated/spine/examples/orders/read_models_pb.js";
-import { SkuCatalogQueryColumns } from "../generated/spine/examples/orders/read_models_query.js";
-
-/**
- * Records a review using the catalog entry for the ordered SKU.
- */
-export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
-  /**
-   * Reads one catalog entry by its SKU ID.
-   *
-   * @param event The order that triggered the review.
-   * @returns The review with the current catalog name, if available.
-   */
-  @React async onOrderCreated(event: OrderCreated): Promise<OrderReviewed> {
-    const sku = await this.select(SkuCatalogSchema, SkuCatalogQueryColumns).findById(event.skuId);
-    const skuName = sku?.value ?? "";
-
-    this.update((draft) => {
-      Object.assign(
-        draft,
-        create(OrderReviewSchema, { id: event.id, skuId: event.skuId, skuName }),
-      );
-    });
-
-    return create(OrderReviewedSchema, { id: event.id, skuId: event.skuId, skuName });
-  }
-}
-```
-
-`findById(event.skuId)` returns one visible state or `undefined`.
-`this.select(SkuCatalogSchema, SkuCatalogQueryColumns).all()` would read
-all visible catalog entries, which this handler does not need.
+The [Orders handler](README.md) creates a generated `SkuCatalogQuery` for the
+SKU named by an Event, then calls `this.select(query).read()`. The first state,
+if present, supplies the catalog name. The handler's actor and tenant are
+applied when the read runs. The Projection can be in another Bounded Context
+registered with the same Server.
 
 ### Command handlers in Process Managers and Agents
 
@@ -868,8 +817,8 @@ Gateway-only. The Coordinator fans each logical definition to ready children,
 merges updates, propagates cancellation, and carries no subscription payload on
 parent/child IPC. A late or replacement child synchronizes retained definitions
 before it is eligible for normal requests. Set the Coordinator waiting capacity
-through `ManagedServerApplicationOptions.subscriptionQueueCapacity`; its default
-remains 100. Configure each child Application’s capacity separately through its
+through `ManagedServerApplicationOptions.subscriptionQueueCapacity`. The queue
+has no default limit. Configure each child Application’s capacity separately through its
 environment builder. Its activation
 ACK is separate from the update queue, which reserves one active DATA update
 plus the configured waiting count for each logical subscriber. Overflow closes
@@ -1448,8 +1397,8 @@ authoritative queries from current state and Entity subscriptions observe
 committed `EntityStateChanged` messages on the paired System Context EventBus,
 so a direct Stand write alone does not produce a subscription update. Consumer
 callback failures are isolated from post-commit observation and other
-consumers. Native subscription updates enter the existing bounded delivery
-queue before asynchronous read policies run; a full queue closes that stream.
+consumers. Native subscription updates enter the delivery queue before asynchronous
+read policies run. When a configured queue overflows, only that stream closes.
 For a surviving Event, policy replaces only its domain payload and retains the original envelope.
 Direct `Stand.subscribe(schema, { next, error }, options)` applies only its
 producing Bounded Context's read policies, independently for each local
@@ -1461,8 +1410,8 @@ callback, or capacity fault. There is no raw callback overload. Options accept
 trusted `reader` facts, `actorContext` metadata, tenant, and cancellation;
 `ServerEnvironmentSettings.subscriptionQueueCapacity` sets the waiting count
 for direct and server-served subscriptions. Configure it before constructing
-the Stand or Bounded Context. It defaults to 100 waiting updates in addition to
-one active update; zero allows the active update with no waiting updates. Filter calls
+the Stand or Bounded Context. By default, the number of waiting updates is unlimited.
+Zero allows the active update with no waiting updates. Filter calls
 and `next` completion are sequential per subscriber. Overflow closes only that
 subscriber, clears waiting updates, invalidates the active result, and reports
 `StandSubscriptionCapacityError`; committed writes and other subscribers
@@ -1873,7 +1822,7 @@ six shards. Place this strategy in the Orders source directory:
 
 ```ts
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import {
   ShardIndex,
   UniformAcrossAllShards,
@@ -1898,8 +1847,8 @@ class OrdersDeliveryStrategy implements DeliveryStrategy {
   readonly #views = UniformAcrossAllShards.forNumber(2);
 
   readonly #viewTypes = new Set([
-    TypeUrls.derive(OrderSummarySchema),
-    TypeUrls.derive(SalesSummarySchema),
+    TypeUrl.from(OrderSummarySchema),
+    TypeUrl.from(SalesSummarySchema),
   ]);
 
   /**
@@ -1981,9 +1930,10 @@ trying another update. Omitting the option sets no deadline.
 
 The delivery-client `DeliveryBuilder.remote({ endpoint, notifications? })` produces an environment-installable remote facility. `DeliveryBuilder.local({ storageFactory, shardObserver })` configures shared application storage and a custom observer. An application-managed multi-process deployment must share its inbox, session registry, and Entity storage across replicas. The framework starts no remote work stream in custom mode.
 
-Each Inbox read is bounded to one page. That bound does not limit the total
-pending work: an active drain continues from the last message read until that scan
-ends. It restarts from the beginning only if the completed scan delivered
+The worker requests one page at a time. Each following page starts strictly
+after the last receive timestamp, including nanoseconds. A local Inbox read
+without a limit returns every matching row. The worker scans until the page
+source runs out. It restarts from the beginning only if the completed scan delivered
 messages, allowing it to find work added during delivery. It finishes after a
 scan delivers nothing; it does not restart after each productive page.
 Delivery compares a pending message with retained completions in the current page
@@ -2085,8 +2035,10 @@ Projection handlers cannot use `@Assign`; explicit metadata rejects that unsuppo
 handler shape. Framework-created child Commands and Events receive fresh IDs. Existing
 Command or Event envelopes retain their IDs through transport and storage, including
 when returned or passed as envelopes. Aggregate domain Events use the loaded pre-dispatch
-version, while persisted Aggregate state advances to the next version. History caching accepts descending retained
-versions with gaps, while continuing to reject equal or newer continuations.
+version, while persisted Aggregate state advances to the next version. A history read with `startingFromVersion = 5n` selects versions below 5. For
+example, after caching states 7 and 5, a request for a third state continues
+below 5 and can return version 3. The cache prepends a committed batch only
+after storage succeeds. It keeps Events for the same version together.
 
 ### Duplicate dispatch at an Aggregate
 

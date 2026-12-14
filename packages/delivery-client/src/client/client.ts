@@ -54,7 +54,6 @@ import { DeliveryMessageCodec, DeliveryRequestCodec, DeliveryShardCodec } from "
 
 export {
   DeliveryOutcomeUnknownError,
-  DeliveryPagingError,
   DeliveryProtocolError,
   DeliveryShardObservationError,
 } from "./types.js";

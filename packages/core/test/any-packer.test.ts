@@ -16,7 +16,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import { FieldPathSchema, UserIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, TypeUrls } from "../src/index.js";
+import { AnyPacker, TypeUrl } from "../src/index.js";
 
 describe("AnyPacker", () => {
   it("returns an existing Any unchanged, including its URL, bytes, and unknown fields", () => {
@@ -55,7 +55,7 @@ describe("AnyPacker", () => {
       ]),
     );
     const packed = AnyPacker.pack(FieldPathSchema, message);
-    expect(packed.typeUrl).toBe(TypeUrls.derive(FieldPathSchema));
+    expect(packed.typeUrl).toBe(TypeUrl.from(FieldPathSchema));
     expect(packed.value).toEqual(toBinary(FieldPathSchema, message));
   });
 
@@ -86,7 +86,7 @@ describe("AnyPacker", () => {
 
   it("rejects malformed bytes for a known URL", () => {
     const packed = create(AnySchema, {
-      typeUrl: TypeUrls.derive(UserIdSchema),
+      typeUrl: TypeUrl.from(UserIdSchema),
       value: new Uint8Array([0xff]),
     });
     expect(() => AnyPacker.unpack(packed)).toThrow();

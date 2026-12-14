@@ -20,7 +20,7 @@ import {
   createBackendRegistration,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, EntityQuery, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, EntityQuery, TypeUrl } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryCursorSchema,
@@ -317,7 +317,7 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
     const storage = this.agentCommitStorage;
     if (storage === undefined) throw new Error("Agent storage is absent.");
     const agent = create(AgentIdSchema, {
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     });
     const call = create(ModelCallSchema, {

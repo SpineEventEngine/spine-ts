@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrls, type TimeProvider } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl, type TimeProvider } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -83,6 +83,10 @@ it("continues more than one JVM timestamp page over the real InboxService", asyn
     sinceWhen: anchor.whenReceived,
   });
   expect(next[0]?.id.value).toBe("projection-0100");
+  expect((await inbox.read(ShardIndex.single())).map((row) => row.id.value)).toEqual(
+    rows.map((row) => row.id.value),
+  );
+  expect(await inbox.read(ShardIndex.single(), { limit: 101 })).toHaveLength(101);
   expect(
     (await inbox.read(ShardIndex.single(), { limit: 201 })).map((row) => row.id.value),
   ).toEqual(rows.map((row) => row.id.value));
@@ -157,7 +161,7 @@ function projectionMessage(index: number, name = `Project ${String(index + 1)}`)
     id: { value: id, shard: ShardIndex.single() },
     inboxId: {
       targetId: AnyPacker.pack(ProjectMilestoneIdSchema, milestone),
-      targetTypeUrl: TypeUrls.derive(ProjectMilestoneOverviewStateSchema),
+      targetTypeUrl: TypeUrl.from(ProjectMilestoneOverviewStateSchema),
     },
     signalId: event.id?.value ?? "",
     signal: AnyPacker.pack(EventSchema, event),

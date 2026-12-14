@@ -163,7 +163,7 @@ when writing the record.
 Message-valued IDs and columns use compact Proto JSON by default. The generated
 application catalog lets Proto JSON expand packed application types in `Any`.
 Applications can also register one reversible custom `Stringifier`. The same
-mapping is used for writes, key lookups, filters, ordering continuations, and
+mapping is used for writes, key lookups, filters, ordering, and
 reads. Primitive values use their native Datastore representation. There is no
 `_scope`, copied ID, storage revision, fingerprint, marker, or compatibility
 entity. The runnable configuration is in the
@@ -229,7 +229,7 @@ them automatically.
 ## 📏 Understand query limits
 
 For an inbox page, the query orders messages by receive seconds, nanoseconds,
-inbox version and UUID. Datastore applies the continuation and page size.
+and inbox version. Datastore applies the continuation and page size.
 The newest-pending query asks Datastore for one matching message.
 
 For an ordinary Entity query, Datastore applies the requested filters,

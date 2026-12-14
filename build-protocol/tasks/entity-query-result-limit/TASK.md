@@ -255,3 +255,52 @@ maintainer accepted the explanation and explicitly directed that history
 paging be left as implemented. This settles both the exact end-of-history
 cursor and the extra-row read. An ordinary Entity result limit is sent to
 storage as requested.
+
+## Query and history decisions of 14 December
+
+The maintainer approved implementation after reviewing the follow-up to
+32e1b8857. These decisions supersede previous requirements for record cursors.
+The final answers I–V confirm all four remaining choices.
+
+- Keep identifier membership by value private to in-memory storage. Use one
+  collection in both selection paths. Keep Identifiers.pack and unpack.
+- Remove offset, forPaging, paged and generic record continuations. Add typed
+  range comparisons and logical groups. Each caller defines its order and
+  boundary. No automatic physical ID ordering. Use internal provider traversal
+  for maintenance that needs batches, ordinary queries for complete reads.
+  Remove the shared candidate limit. Keep batch settings local to consumers.
+- Both local and remote Inbox pages continue strictly after the last receive
+  timestamp and sort by receive time and version. No UUID comparison, boundary
+  replay or page growth. Preserve full timestamp precision and shard isolation.
+- History backward reads exclude the starting version. Cache complete version
+  groups and append committed states and Events after successful persistence.
+  Preserve duplicate dispatch detection including the latest committed version.
+  Trim by state identifiers, retaining the newest requested count including zero.
+- Use TypeUrl.from(schema) and keep complete Event URLs. Keep snippet compilation.
+  Use the same generated Entity queries in Process Managers and Agents. Remove
+  the separate Process Manager builder and direct Stand reads. Apply the default
+  active selection once above adapters. Honor explicit IDs and lifecycle predicates.
+- Remove the 100-ID subscription filter cap. Make browser lifecycle and server
+  waiting queues opt-in, preserving configured overflow and server capacity zero.
+- Use the qualified Proto state name without URL prefix for Agent history groups.
+  Use readable table and kind names, reject excessive names without digest
+  substitution or truncation. Preserve the approved compact record ID. Continue
+  history using time, entry kind and record ID. Request page size plus one
+  without an internal 128-entry limit. No migration or compatibility layer.
+
+High-risk changes cover storage and public APIs. Acceptance includes native
+execution, complete traversal, correct commit and rollback visibility, ordered
+delivery and updated examples across the supported providers.
+
+## Inbox pagination implementation
+
+Local and remote Inbox reads now use an exclusive `sinceWhen` timestamp. Both
+reads without a limit continue to the end of the selection. The RPC page size
+controls one call. `InboxStorage.readAll()` and
+`Inbox.readAll()` return an `InboxPage` whose `contents()` holds the current
+result and whose `next()` loads rows after its last receive time. Delivery scans
+use the same boundary. The local query orders by full receive time and version;
+the newest pending query follows JVM's receive-time order. Remote reads pass
+the exact timestamp to `FindManyInShard` and no longer replay rows or grow
+pages around equal receive times. Offset and message-ID continuation APIs were
+removed.

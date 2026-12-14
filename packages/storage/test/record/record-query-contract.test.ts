@@ -1,0 +1,124 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+import { create, ScalarType } from "@bufbuild/protobuf";
+import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import { Ordering } from "@spine-event-engine/core";
+import { describe, expect, it } from "vitest";
+
+import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
+import { ColumnTypes } from "../../src/record/column-type.js";
+import { RecordColumn } from "../../src/record/record-column.js";
+import { RecordQuery } from "../../src/record/record-query.js";
+import { RecordSpec } from "../../src/record/record-spec.js";
+
+const value = new RecordColumn<StringValue>(
+  "value",
+  ColumnTypes.scalar(ScalarType.STRING),
+  (record) => record.value,
+);
+const spec = new RecordSpec({
+  recordType: StringValueSchema,
+  idKind: "string",
+  extractId: (record: StringValue) => record.value,
+  columns: [value],
+});
+
+function storage() {
+  return new InMemoryRecordStorage({ name: "Labels", multitenant: false }, spec);
+}
+
+describe("RecordQuery contract", () => {
+  it("selects typed ranges inside disjunctions and preserves encounter order for ties", async () => {
+    const records = storage();
+    await records.writeAll(
+      ["m", "a", "z", "n"].map((text) => create(StringValueSchema, { value: text })),
+    );
+    const query = spec
+      .queryBuilder()
+      .anyOf(
+        (branch) => branch.where(value).isGreaterThan("m").where(value).isLessThan("z"),
+        (branch) => branch.where(value).isEqualTo("a"),
+      )
+      .build();
+
+    expect((await records.query(query)).map((record) => record.value)).toEqual(["a", "n"]);
+    expect(RecordQuery.plan(RecordQuery.resolve(query, spec)).predicate).toMatchObject({
+      kind: "either",
+      predicates: [{ kind: "all" }, { kind: "comparison" }],
+    });
+  });
+
+  it("applies only the requested order before a limit", async () => {
+    const records = storage();
+    await records.writeAll(
+      ["z", "a", "m"].map((text) => create(StringValueSchema, { value: text })),
+    );
+    const selected = await records.query(
+      spec.queryBuilder().orderBy(value, Ordering.ascending).limit(1).build(),
+    );
+    expect(selected.map((record) => record.value)).toEqual(["a"]);
+    expect((await records.query()).map((record) => record.value)).toEqual(["z", "a", "m"]);
+  });
+
+  it("matches IDs by value and recognizes empty selections", async () => {
+    const records = storage();
+    await records.write(create(StringValueSchema, { value: "a" }));
+    expect(
+      (await records.query(spec.queryBuilder().byId("a").build())).map((record) => record.value),
+    ).toEqual(["a"]);
+    expect(
+      RecordQuery.isEmpty(
+        RecordQuery.resolve(spec.queryBuilder().where(value).isIn([]).build(), spec),
+      ),
+    ).toBe(true);
+    expect(RecordQuery.isEmpty(RecordQuery.resolve(spec.queryBuilder().byId().build(), spec))).toBe(
+      true,
+    );
+  });
+
+  it("rejects empty alternatives and columns outside the record specification", () => {
+    expect(() => spec.queryBuilder().anyOf()).toThrow(
+      "Record query alternatives require a column comparison.",
+    );
+    expect(() => spec.queryBuilder().anyOf(() => undefined)).toThrow(
+      "Record query alternatives require a column comparison.",
+    );
+    const undeclared = new RecordColumn<StringValue>(
+      "other",
+      ColumnTypes.scalar(ScalarType.STRING),
+      (record) => record.value,
+    );
+    expect(() => spec.queryBuilder().where(undeclared).isEqualTo("a")).toThrow(
+      /not declared by this specification/,
+    );
+    expect(() => spec.queryBuilder().orderBy(value, 99 as Ordering)).toThrow(
+      /Invalid record ordering direction/,
+    );
+  });
+
+  it("keeps a nonempty alternative when another membership list is empty", async () => {
+    const records = storage();
+    await records.writeAll(["a", "b"].map((text) => create(StringValueSchema, { value: text })));
+    const query = spec
+      .queryBuilder()
+      .anyOf(
+        (branch) => branch.where(value).isIn([]),
+        (branch) => branch.where(value).isEqualTo("a"),
+      )
+      .build();
+    expect((await records.query(query)).map((record) => record.value)).toEqual(["a"]);
+    expect(RecordQuery.isEmpty(RecordQuery.resolve(query, spec))).toBe(false);
+  });
+});

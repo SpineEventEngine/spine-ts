@@ -51,18 +51,23 @@ export interface ShardRecord {
  */
 interface ShardBucket {
   readonly shard: ShardIndex;
-  readonly ordered: OrderedMap<DeliveryOrderKey, InboxMessage>;
-  readonly pending: OrderedMap<DeliveryOrderKey, InboxMessage>;
+  readonly ordered: MessageIndex;
+  readonly pending: MessageIndex;
+  count: number;
 }
 
 /**
- * Keys the two shard trees by the JVM receive-time, version, and UTF-8 UUID order.
+ * Keeps distinct messages at the same position in a shard index.
+ */
+type MessageIndex = OrderedMap<DeliveryOrderKey, Set<InboxMessage>>;
+
+/**
+ * Orders a shard by receive time and version.
  */
 interface DeliveryOrderKey {
   readonly seconds: bigint;
   readonly nanos: number;
   readonly version: number;
-  readonly uuid: Buffer;
 }
 
 /**
@@ -181,7 +186,7 @@ export class InMemoryDeliveryState {
    * @returns The exact stored-row count.
    */
   storedCount(shard: ShardIndex): number {
-    return this.#buckets.get(DeliveryShards.key(shard))?.ordered.size() ?? 0;
+    return this.#buckets.get(DeliveryShards.key(shard))?.count ?? 0;
   }
 
   /**
@@ -202,13 +207,13 @@ export class InMemoryDeliveryState {
     const page: InboxMessage[] = [];
     // Any stored Protobuf version is finite. This key skips every message at sinceWhen.
     const start =
-      sinceWhen === undefined
-        ? rows.begin()
-        : rows.upperBound({ ...sinceWhen, version: Infinity, uuid: Buffer.alloc(0) });
+      sinceWhen === undefined ? rows.begin() : rows.upperBound({ ...sinceWhen, version: Infinity });
     const end = rows.end();
     for (const cursor = start; !cursor.equals(end); cursor.next()) {
-      page.push(DeliveryMessages.copy(cursor.pointer[1]));
-      if (page.length === size) break;
+      for (const message of cursor.pointer[1]) {
+        page.push(DeliveryMessages.copy(message));
+        if (page.length === size) return page;
+      }
     }
     return page;
   }
@@ -220,7 +225,8 @@ export class InMemoryDeliveryState {
    * @returns A detached row or undefined when none remains.
    */
   newestPending(shard: ShardIndex): InboxMessage | undefined {
-    const row = this.#buckets.get(DeliveryShards.key(shard))?.pending.back()?.[1];
+    const group = this.#buckets.get(DeliveryShards.key(shard))?.pending.back()?.[1];
+    const row = group?.values().next().value;
     return row === undefined ? undefined : DeliveryMessages.copy(row);
   }
 
@@ -279,6 +285,13 @@ export class InMemoryDeliveryState {
     return record;
   }
 
+  /**
+   * Updates both indexes when an Inbox message is inserted or replaced.
+   *
+   * @param key Shard and message identity.
+   * @param message Validated replacement.
+   * @returns Whether pending work may have changed.
+   */
   #replace(key: string, message: InboxMessage): boolean {
     const prior = this.messages.get(key);
     if (prior !== undefined) {
@@ -293,34 +306,54 @@ export class InMemoryDeliveryState {
       bucket = {
         shard: DeliveryShards.copy(shard),
         ordered: new OrderedMap([], DeliveryRowOrder.compare),
-        pending: new OrderedMap([], DeliveryRowOrder.compare),
+        pending: new OrderedMap([], DeliveryRowOrder.compareTime),
+        count: 0,
       };
       this.#buckets.set(shardKey, bucket);
     }
     const order = DeliveryRowOrder.key(detached);
-    bucket.ordered.setElement(order, detached);
+    bucket.count++;
+    DeliveryRowOrder.add(bucket.ordered, order, detached);
     if (detached.status === InboxMessageStatus.TO_DELIVER)
-      bucket.pending.setElement(order, detached);
+      DeliveryRowOrder.add(bucket.pending, order, detached);
     return (
       prior?.status === InboxMessageStatus.TO_DELIVER ||
       detached.status === InboxMessageStatus.TO_DELIVER
     );
   }
 
+  /**
+   * Removes the stored instance while retaining other rows with the same time and version.
+   *
+   * @param message Previously stored message.
+   */
   #removeFromBucket(message: InboxMessage): void {
     const key = DeliveryShards.key(this.#requiredShard(message));
     const bucket = this.#buckets.get(key);
     if (bucket === undefined) throw new TypeError("Delivery message shard count is invalid.");
     const order = DeliveryRowOrder.key(message);
-    bucket.ordered.eraseElementByKey(order);
-    if (message.status === InboxMessageStatus.TO_DELIVER) bucket.pending.eraseElementByKey(order);
+    bucket.count--;
+    DeliveryRowOrder.remove(bucket.ordered, order, message);
+    if (message.status === InboxMessageStatus.TO_DELIVER)
+      DeliveryRowOrder.remove(bucket.pending, order, message);
   }
 
+  /**
+   * Drops the indexes when a shard has no retained messages.
+   *
+   * @param key Shard identity.
+   */
   #pruneBucket(key: string): void {
     if (this.#buckets.get(key)?.ordered.size() !== 0) return;
     this.#buckets.delete(key);
   }
 
+  /**
+   * Reads the shard from a stored Inbox message.
+   *
+   * @param message Stored message.
+   * @returns Shard identified by the message ID.
+   */
   #requiredShard(message: InboxMessage): ShardIndex {
     if (message.id?.index === undefined)
       throw new TypeError("Delivery message identity is missing.");
@@ -329,7 +362,7 @@ export class InMemoryDeliveryState {
 }
 
 /**
- * Maintains the per-shard receive-time, version, and UTF-8 UUID order.
+ * Maintains the full and pending message indexes for a shard.
  */
 const DeliveryRowOrder = Object.freeze({
   /**
@@ -345,7 +378,6 @@ const DeliveryRowOrder = Object.freeze({
       seconds: row.whenReceived.seconds,
       nanos: row.whenReceived.nanos,
       version: row.version,
-      uuid: Buffer.from(row.id.uuid),
     };
   },
 
@@ -357,9 +389,43 @@ const DeliveryRowOrder = Object.freeze({
    * @returns A signed order comparison.
    */
   compare(left: DeliveryOrderKey, right: DeliveryOrderKey): number {
+    return DeliveryRowOrder.compareTime(left, right) || left.version - right.version;
+  },
+
+  /**
+   * Compares receive times for the newest pending message lookup.
+   *
+   * @param left First position.
+   * @param right Second position.
+   * @returns A signed time comparison.
+   */
+  compareTime(left: DeliveryOrderKey, right: DeliveryOrderKey): number {
     if (left.seconds !== right.seconds) return left.seconds < right.seconds ? -1 : 1;
-    if (left.nanos !== right.nanos) return left.nanos < right.nanos ? -1 : 1;
-    if (left.version !== right.version) return left.version < right.version ? -1 : 1;
-    return Buffer.compare(left.uuid, right.uuid);
+    return left.nanos - right.nanos;
+  },
+
+  /**
+   * Adds a message without replacing another at the same position.
+   *
+   * @param index Index for one shard.
+   * @param order Receive time and version.
+   * @param message Stored message.
+   */
+  add(index: MessageIndex, order: DeliveryOrderKey, message: InboxMessage): void {
+    const group = index.getElementByKey(order);
+    if (group) group.add(message);
+    else index.setElement(order, new Set([message]));
+  },
+
+  /**
+   * Removes the exact stored instance from its position.
+   *
+   * @param index Index for one shard.
+   * @param order Receive time and version.
+   * @param message Previously stored instance.
+   */
+  remove(index: MessageIndex, order: DeliveryOrderKey, message: InboxMessage): void {
+    const group = index.getElementByKey(order);
+    if (group?.delete(message) && !group.size) index.eraseElementByKey(order);
   },
 });

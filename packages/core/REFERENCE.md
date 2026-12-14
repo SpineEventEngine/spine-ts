@@ -14,7 +14,7 @@ transport semantic tags.
 
 Import from `@spine-event-engine/core`. The package exports `Validate`,
 `ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeUrls`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
+`TypeUrl`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
 `StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
 result, and metadata types.
 
@@ -181,7 +181,7 @@ route, persist, or publish themselves.
 
 ## Any and envelopes
 
-`TypeUrls.derive(schema)` uses the file's `type_url_prefix` option, or
+`TypeUrl.from(schema)` uses the file's `type_url_prefix` option, or
 `type.googleapis.com` when no prefix is present. A fallback prefix must be
 non-empty and whitespace-free. `AnyPacker.pack(schema, message)` preserves
 unknown fields and does not validate domain constraints; `pack(any)` returns

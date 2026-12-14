@@ -13,8 +13,8 @@
  */
 
 import { create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker, Identifiers, Ordering } from "@spine-event-engine/core";
-import { EventSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
+import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -25,7 +25,7 @@ import {
   TimestampSchema,
   type StringValue,
 } from "@bufbuild/protobuf/wkt";
-import { EventIdSchema, type Event } from "@spine-event-engine/proto";
+import { EventIdSchema } from "@spine-event-engine/proto";
 import {
   InboxLabel,
   InboxMessageIdSchema,
@@ -111,14 +111,8 @@ import {
   scope as agentScope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import type { PostgresTableSpec } from "../src/postgres/storage-factory.js";
-import {
-  TaskIdSchema,
-  TaskListIdSchema,
-} from "../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
-import {
-  TaskSchema,
-  type Task,
-} from "../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
+import { TaskIdSchema } from "../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
+import { TaskSchema } from "../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
 
 describe("Postgres record storage", () => {
   it("uses native history hash indexes with exact identity and cursor comparisons", async () => {
@@ -174,14 +168,14 @@ describe("Postgres record storage", () => {
       after: AgentHistoryKeys.fromEntry(first),
     };
     try {
-      await AgentHistoryPages.readSql(spec, records, agentScope, request, agent);
+      await AgentHistoryPages.readSql(spec, records, request, agent);
       const query = driver.calls.findLast(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
       expect(query?.sql).toContain('md5("agent_id")=md5($1::bytea) AND "agent_id"=$1');
       expect(query?.sql).toContain(
         'md5("conversation_id")=md5($2::bytea) AND "conversation_id"=$2',
       );
       expect(query?.sql).toContain('ORDER BY "when_seconds" DESC NULLS LAST');
-      expect(query?.sql).toContain('"ID" >');
+      expect(query?.sql).toContain('"record_id" >');
     } finally {
       records.close();
     }
@@ -256,9 +250,7 @@ describe("Postgres record storage", () => {
     await storage.queryEntries(
       storage.recordSpec.queryBuilder().where(storage.recordSpec.column("value")).isIn([]).build(),
     );
-    const empty = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(empty?.sql).toContain("WHERE 1=0");
-    expect(empty?.values).not.toContain([]);
+    expect(driver.calls.some(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'))).toBe(false);
   });
   beforeEach(() => {
     driver.query.mockReset();
@@ -1727,7 +1719,7 @@ describe("Postgres record storage", () => {
     );
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('WHERE "ID" IN ($1, $2) AND "value" IS NOT DISTINCT FROM $3');
+    expect(query?.sql).toContain('WHERE ("ID" IN ($1, $2) AND "value" IS NOT DISTINCT FROM $3)');
     expect(query?.sql).not.toContain("ORDER BY");
     expect(query?.values).toEqual(["one", "two", "two"]);
   });
@@ -1770,6 +1762,93 @@ describe("Postgres record storage", () => {
     expect(bounded?.values).toEqual(["B", "D", "M", "R", 10_000]);
   });
 
+  it("compiles a typed record boundary and limit without ID ordering", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    driver.calls.length = 0;
+    const value = storage.recordSpec.column("value");
+
+    await storage.query(
+      storage.recordSpec
+        .queryBuilder()
+        .where(value)
+        .isGreaterThan("one")
+        .orderBy(value)
+        .limit(2)
+        .build(),
+    );
+
+    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(query?.sql).toContain('WHERE "value" > $1 ORDER BY "value" ASC NULLS FIRST LIMIT $2');
+    expect(query?.sql).not.toContain('"ID" ASC');
+    expect(query?.values).toEqual(["one", 2]);
+  });
+
+  it("scans matching records after an ID with storage ordering and the requested limit", async () => {
+    const storage = await recordStorage();
+    await (storage as unknown as { prepare(): Promise<void> }).prepare();
+    driver.calls.length = 0;
+    const query = storage.recordSpec
+      .queryBuilder()
+      .where(storage.recordSpec.column("value"))
+      .isGreaterThan("alpha")
+      .limit(2)
+      .build();
+
+    await storage.scan(query, "bravo");
+
+    const statement = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(statement?.sql).toContain('WHERE "value" > $1 AND "ID" > $2 ORDER BY "ID" ASC LIMIT $3');
+    expect(statement?.values).toEqual(["alpha", "bravo", 2]);
+  });
+
+  it("keeps a declared lowercase id column distinct from the physical ID", async () => {
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .build();
+    const spec = new RecordSpec<number, StringValue>({
+      recordType: StringValueSchema,
+      idKind: "int32",
+      extractId: (record) => Number(record.value.slice("ticket-".length)),
+      columns: [
+        new RecordColumn("id", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
+      ],
+    });
+    const storage = factory.createRecordStorage(
+      { name: "lowercase-id", multitenant: false },
+      spec,
+      undefined,
+      { prepareOnAccess: false },
+    );
+    try {
+      await storage.query(
+        spec
+          .queryBuilder()
+          .byId(2)
+          .where(spec.column("id"))
+          .isEqualTo("ticket-2")
+          .orderBy(spec.column("id"))
+          .build(),
+      );
+      expect(driver.calls.at(-1)?.sql).toContain(
+        'WHERE ("ID" IN ($1) AND "id" IS NOT DISTINCT FROM $2) ORDER BY "id" ASC NULLS FIRST',
+      );
+      expect(driver.calls.at(-1)?.values).toEqual([2, "ticket-2"]);
+
+      await storage.scan(
+        spec.queryBuilder().where(spec.column("id")).isEqualTo("ticket-2").limit(1).build(),
+        2,
+      );
+      expect(driver.calls.at(-1)?.sql).toContain(
+        'WHERE "id" IS NOT DISTINCT FROM $1 AND "ID" > $2 ORDER BY "ID" ASC LIMIT $3',
+      );
+      expect(driver.calls.at(-1)?.values).toEqual(["ticket-2", 2, 1]);
+    } finally {
+      storage.close();
+      await factory.close();
+    }
+  });
+
   it("executes normalized predicates, ordering, and the exact limit in PostgreSQL", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
@@ -1786,21 +1865,6 @@ describe("Postgres record storage", () => {
       'WHERE "ID" IN ($1, $2) ORDER BY "value" DESC NULLS LAST LIMIT $3',
     );
     expect(query?.values).toEqual(["one", "two", 1]);
-  });
-
-  it("uses a native PostgreSQL offset when no record limit is supplied", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    vi.clearAllMocks();
-    driver.calls.length = 0;
-
-    await storage.query({ offset: 4 });
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain(" OFFSET $1");
-    expect(query?.sql).not.toContain("LIMIT");
-    expect(query?.sql).not.toContain("ORDER BY");
-    expect(query?.values).toEqual([4]);
   });
 
   it("returns no records for an empty ID filter without acquiring a client", async () => {
@@ -1847,218 +1911,6 @@ describe("Postgres record storage", () => {
     expect(driver.calls).toEqual([]);
   });
 
-  it("queries a declared lowercase id column independently of its numeric storage ID", async () => {
-    const factory = await PostgresStorageFactory.newBuilder()
-      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
-      .build();
-    const spec = new RecordSpec<number, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "int32",
-      extractId: (record) => Number(record.value.slice("ticket-".length)),
-      columns: [
-        new RecordColumn("id", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
-      ],
-    });
-    const storage = factory.createRecordStorage(
-      { name: "lowercase-id", multitenant: false },
-      spec,
-      undefined,
-      { prepareOnAccess: false },
-    );
-    try {
-      await storage.queryPlan({
-        predicate: { kind: "comparison", column: "id", operator: "equal", value: "ticket-2" },
-        order: [{ column: "id", direction: "asc" }],
-      });
-      expect(driver.calls.at(-1)?.sql).toContain(
-        'WHERE "id" IS NOT DISTINCT FROM $1 ORDER BY "id" ASC',
-      );
-      expect(driver.calls.at(-1)?.values).toEqual(["ticket-2"]);
-
-      const idColumn = spec.column("id");
-      const query = spec
-        .queryBuilder()
-        .byId(2)
-        .where(idColumn)
-        .isEqualTo("ticket-2")
-        .orderBy(idColumn, Ordering.ascending)
-        .build();
-      await storage.query(query);
-      expect(driver.calls.at(-1)?.sql).toContain(
-        'WHERE "ID" IN ($1) AND "id" IS NOT DISTINCT FROM $2',
-      );
-      expect(driver.calls.at(-1)?.values).toEqual([2, "ticket-2"]);
-
-      await storage.query({ after: { values: [], id: 2 }, limit: 1 });
-      expect(driver.calls.at(-1)?.sql).toContain('WHERE (("ID" > $1)) ORDER BY "ID" ASC LIMIT $2');
-      expect(driver.calls.at(-1)?.values).toEqual([2, 1]);
-    } finally {
-      storage.close();
-      await factory.close();
-    }
-  });
-
-  it("uses null-safe filters and an explicit null continuation predicate", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    vi.clearAllMocks();
-    driver.calls.length = 0;
-
-    await storage.query(
-      storage.recordSpec
-        .queryBuilder()
-        .where(storage.recordSpec.column("value"))
-        .isEqualTo(null)
-        .orderBy(storage.recordSpec.column("value"), Ordering.ascending)
-        .after({ values: [{ column: storage.recordSpec.column("value"), value: null }], id: "one" })
-        .limit(2)
-        .build(),
-    );
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('"value" IS NOT DISTINCT FROM $1');
-    expect(query?.sql).toContain('("value" IS NOT NULL)');
-    expect(query?.sql).toContain('ORDER BY "value" ASC NULLS FIRST, "ID" ASC LIMIT $4');
-    expect(query?.values).toEqual([null, null, "one", 2]);
-  });
-
-  it("combines an explicit limit and offset with descending null order", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    vi.clearAllMocks();
-    driver.calls.length = 0;
-
-    await storage.query(
-      storage.recordSpec
-        .queryBuilder()
-        .orderBy(storage.recordSpec.column("value"), Ordering.descending)
-        .limit(3)
-        .offset(2)
-        .build(),
-    );
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('ORDER BY "value" DESC NULLS LAST LIMIT $1 OFFSET $2');
-    expect(query?.values).toEqual([3, 2]);
-  });
-
-  it("continues descending records after a non-null value and includes the ID tie-breaker", async () => {
-    const storage = await recordStorage();
-    await (storage as unknown as { prepare(): Promise<void> }).prepare();
-    vi.clearAllMocks();
-    driver.calls.length = 0;
-
-    await storage.query(
-      storage.recordSpec
-        .queryBuilder()
-        .orderBy(storage.recordSpec.column("value"), Ordering.descending)
-        .after({
-          values: [{ column: storage.recordSpec.column("value"), value: "middle" }],
-          id: "one",
-        })
-        .limit(2)
-        .build(),
-    );
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('"value" < $1');
-    expect(query?.sql).toContain('"value" IS NOT DISTINCT FROM $2 AND "ID" > $3');
-    expect(query?.values).toEqual(["middle", "middle", "one", 2]);
-  });
-
-  it("binds a mixed-direction Event cursor in lexicographic order", async () => {
-    const received = create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 123_500_000 });
-    const event = create(EventSchema, {
-      id: create(EventIdSchema, { value: "middle" }),
-      context: { timestamp: received },
-    });
-    const spec = new RecordSpec<string, Event>({
-      recordType: EventSchema,
-      idKind: "string",
-      extractId: (value) => value.id?.value ?? "",
-      columns: [
-        new RecordColumn(
-          "received",
-          ColumnTypes.message(TimestampSchema),
-          (value) => value.context?.timestamp,
-        ),
-      ],
-    });
-    const table = PostgresTableSpecs.resolvedPostgresTableSpec({
-      schema: "spine",
-      tableName: "paged_events",
-      sourceType: spec.sourceType,
-      recordType: spec.recordType,
-      idType: spec.idType,
-      declaredColumns: spec.columns,
-    });
-    const storage = new PostgresRecordStorage(
-      { name: "events", multitenant: false },
-      spec,
-      table.tableName,
-      () => table,
-      {
-        resolve: () => Promise.resolve(),
-        track: (work) => work,
-        prepare: () => Promise.resolve(),
-        publicOpen: () => true,
-        databaseName: "test",
-        schema: "spine",
-        acquire: () => driver.connect() as never,
-      },
-      () => undefined,
-    );
-    driver.calls.length = 0;
-
-    await storage.query(
-      spec
-        .queryBuilder()
-        .orderBy(spec.column("received"), Ordering.ascending)
-        .after({
-          values: [{ column: spec.column("received"), value: event.context?.timestamp }],
-          id: "middle",
-        })
-        .limit(2)
-        .build(),
-    );
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain(
-      'WHERE ((("received" IS NOT NULL AND "received" > $1)) OR ' +
-        '("received" IS NOT DISTINCT FROM $2 AND "ID" > $3))',
-    );
-    expect(query?.sql).toContain('ORDER BY "received" ASC NULLS FIRST, "ID" ASC LIMIT $4');
-    const nanos = 1_789_000_000_123_500_000n;
-    expect(query?.values).toEqual([nanos, nanos, "middle", 2]);
-  });
-
-  it("continues an unsorted record page by ID alone", async () => {
-    const storage = await recordStorage();
-    driver.calls.length = 0;
-
-    await storage.query({ after: { values: [], id: "middle" }, limit: 2 });
-
-    const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('WHERE (("ID" > $1)) ORDER BY "ID" ASC LIMIT $2');
-    expect(query?.values).toEqual(["middle", 2]);
-  });
-
-  it("orders the first cursor page by ID, including tied sort values", async () => {
-    const storage = await recordStorage();
-    driver.calls.length = 0;
-
-    await storage.query({ paged: true, limit: 2 });
-    await storage.query({
-      paged: true,
-      sort: [{ column: storage.recordSpec.column("value"), direction: Ordering.ascending }],
-      limit: 2,
-    });
-
-    const queries = driver.calls.filter(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(queries[0]?.sql).toContain('ORDER BY "ID" ASC LIMIT $1');
-    expect(queries[1]?.sql).toContain('ORDER BY "value" ASC NULLS FIRST, "ID" ASC LIMIT $1');
-  });
-
   it("leaves limited ordinary records and unsorted normalized plans unordered", async () => {
     const storage = await recordStorage();
     driver.calls.length = 0;
@@ -2070,104 +1922,6 @@ describe("Postgres record storage", () => {
     expect(queries).toHaveLength(2);
     expect(queries[0]?.sql).toContain("LIMIT $1");
     expect(queries.every(({ sql }) => !sql.includes("ORDER BY"))).toBe(true);
-  });
-
-  it("continues nullable Task assignee order after NULL and before the NULL tail", async () => {
-    const spec = new RecordSpec<string, Task>({
-      recordType: TaskSchema,
-      idKind: "string",
-      extractId: (task) => task.id?.value ?? "",
-      columns: [
-        new RecordColumn(
-          "assignee",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (task) => task.assignee?.value,
-        ),
-      ],
-    });
-    const table = PostgresTableSpecs.resolvedPostgresTableSpec({
-      schema: "spine",
-      tableName: "nullable_tasks",
-      sourceType: spec.sourceType,
-      recordType: spec.recordType,
-      idType: spec.idType,
-      declaredColumns: spec.columns,
-    });
-    const storage = new PostgresRecordStorage(
-      { name: "tasks", multitenant: false },
-      spec,
-      table.tableName,
-      () => table,
-      {
-        resolve: () => Promise.resolve(),
-        track: (work) => work,
-        prepare: () => Promise.resolve(),
-        publicOpen: () => true,
-        databaseName: "test",
-        schema: "spine",
-        acquire: () => driver.connect() as never,
-      },
-      () => undefined,
-    );
-    const task = (id: string, assignee?: string) =>
-      create(TaskSchema, {
-        id: create(TaskIdSchema, { value: id }),
-        title: `Task ${id}`,
-        taskListId: create(TaskListIdSchema, { value: "list" }),
-        ...(assignee === undefined ? {} : { assignee: create(UserIdSchema, { value: assignee }) }),
-      });
-    const unassigned = task("a");
-    const assigned = task("c", "user-2");
-    driver.calls.length = 0;
-
-    await storage.query(
-      spec
-        .queryBuilder()
-        .orderBy(spec.column("assignee"), Ordering.ascending)
-        .after({
-          values: [{ column: spec.column("assignee"), value: unassigned.assignee?.value ?? null }],
-          id: "a",
-        })
-        .limit(2)
-        .build(),
-    );
-    const ascending = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(ascending?.sql).toContain(
-      'WHERE (("assignee" IS NOT NULL) OR ("assignee" IS NOT DISTINCT FROM $1 AND "ID" > $2))',
-    );
-    expect(ascending?.values).toEqual([null, "a", 2]);
-
-    driver.calls.length = 0;
-    await storage.query(
-      spec
-        .queryBuilder()
-        .orderBy(spec.column("assignee"), Ordering.descending)
-        .after({
-          values: [{ column: spec.column("assignee"), value: assigned.assignee?.value }],
-          id: "c",
-        })
-        .limit(2)
-        .build(),
-    );
-    const descending = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(descending?.sql).toContain(
-      'WHERE (((("assignee" IS NOT NULL AND "assignee" < $1) OR "assignee" IS NULL)) OR ' +
-        '("assignee" IS NOT DISTINCT FROM $2 AND "ID" > $3))',
-    );
-    expect(descending?.values).toEqual(["user-2", "user-2", "c", 2]);
-    await storage.query(
-      spec
-        .queryBuilder()
-        .orderBy(spec.column("assignee"), Ordering.descending)
-        .after({ values: [{ column: spec.column("assignee"), value: null }], id: "a" })
-        .limit(2)
-        .build(),
-    );
-    const tail = driver.calls.at(-1);
-    expect(tail?.sql).toContain(
-      'WHERE ((FALSE) OR ("assignee" IS NOT DISTINCT FROM $1 AND "ID" > $2))',
-    );
-    expect(tail?.values).toEqual([null, "a", 2]);
   });
 
   it("decodes query rows in PostgreSQL result order when sort values tie", async () => {
@@ -2197,6 +1951,31 @@ describe("Postgres record storage", () => {
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
     expect(query?.sql).toContain('ORDER BY "value" ASC NULLS FIRST');
     expect(query?.sql).not.toContain('"ID" ASC');
+  });
+
+  it("reads an Inbox record query without adding a provider limit", async () => {
+    const storage = inboxStorage();
+    await storage.prepare();
+    driver.calls.length = 0;
+    const rows = Array.from({ length: 130 }, (_, index) => {
+      const record = inboxRecord(String(index), InboxMessageStatus.TO_DELIVER);
+      record.id = create(InboxMessageIdSchema, { uuid: `inbox-${String(index)}` });
+      return {
+        ID: record.id.uuid,
+        bytes: toBinary(InboxMessageSchema, record),
+        status: InboxMessageStatus.TO_DELIVER,
+        when_keep_until: null,
+      };
+    });
+    driver.query.mockImplementation((sql, values) => {
+      driver.recordCall(sql, values);
+      return Promise.resolve({ rows: sql.startsWith('SELECT "ID", "bytes"') ? rows : [] });
+    });
+
+    await expect(storage.query({})).resolves.toHaveLength(130);
+
+    const statement = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(statement?.sql).not.toContain("LIMIT");
   });
 
   it("acknowledges an inbox ID once and reads the first deadline only after an ambiguous retry", async () => {

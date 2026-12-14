@@ -127,7 +127,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Processes records by actual storage slot IDs, columns, sorting,
-   * continuations, and limits.
+   * and limits.
    *
    * `RecordQuery.ids`, when present, filters storage slot IDs rather than
    * logical IDs derived from record bodies.
@@ -144,7 +144,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Processes stored records together with the actual storage slot IDs they
-   * currently occupy in the requested sorted and continued order.
+   * currently occupy in the requested order.
    *
    * `RecordQuery.ids`, when present, filters those storage slot IDs rather
    * than logical IDs derived from record bodies.
@@ -152,9 +152,58 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
    * @returns The matching storage entries.
    */
   async queryEntries(query: RecordQuery<I> = {}): Promise<readonly RecordEntry<I, R>[]> {
+    return this.readEntries(query);
+  }
+
+  /**
+   * Reads a bounded batch for internal maintenance in provider order.
+   * @internal
+   * @param query Selection and requested batch size.
+   * @param after Last visited storage slot, even if it has since been deleted.
+   * @returns Detached entries for this batch.
+   */
+  scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
     this.requireOpen();
     RecordQuery.validate(query);
-    const entries = await this.queryRecordEntries(query);
+    const operation = after === undefined ? "start" : "continue";
+    return Promise.reject(
+      new TypeError(
+        "Storage provider must implement maintenance scans to " + operation + " a batch.",
+      ),
+    );
+  }
+
+  /**
+   * Reads a batch from an adapter that implements traversal in queryRecordEntries().
+   *
+   * @param query Selection and requested batch size.
+   * @param after Last visited storage slot.
+   * @returns Entries in stable storage order.
+   */
+  protected async readBatch(
+    query: RecordQuery<I>,
+    after?: I,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    if (query.sort?.length) throw new TypeError("Maintenance scans use provider order.");
+    return this.readEntries(
+      query,
+      after === undefined ? {} : { after: this.#recordSpec.cloneId(after) },
+    );
+  }
+
+  /**
+   * Reads detached entries for a query or a maintenance scan.
+   * @param query Checked selection.
+   * @param traversal Position for internal enumeration only.
+   * @returns Independent copies of selected entries.
+   */
+  private async readEntries(
+    query: RecordQuery<I>,
+    traversal?: { readonly after?: I },
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    this.requireOpen();
+    RecordQuery.validate(query);
+    const entries = await this.queryRecordEntries(query, traversal);
 
     return entries.map((entry) =>
       Object.freeze({
@@ -253,10 +302,12 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
    * `RecordEntry.record`, so adapters must not substitute logical IDs into
    * `RecordEntry.id` here.
    * @param query The record query.
+   * @param traversal Optional internal enumeration position.
    * @returns The matching storage entries.
    */
   protected abstract queryRecordEntries(
     query: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]>;
 
   /**

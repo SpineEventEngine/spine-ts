@@ -24,7 +24,7 @@ import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { toBinary } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { classifyCrashReplay, completeInboxRows } from "./project-process-fault-observations.mjs";
 import {
   PlanningIdSchema,
@@ -42,13 +42,7 @@ const providerName = process.argv[2];
 const scenario = process.argv[3];
 const count = Number(process.argv[4]);
 assert.ok([2, 8].includes(count));
-assert.ok(
-  [
-    "before-effect",
-    "after-save-before-ack",
-    "shared-volatile-loss",
-  ].includes(scenario),
-);
+assert.ok(["before-effect", "after-save-before-ack", "shared-volatile-loss"].includes(scenario));
 const provider = sqlProvider(providerName);
 const runId = randomUUID().replaceAll("-", "");
 const database = `sqlrel_fault_${runId}`;
@@ -340,7 +334,7 @@ function expectedEntry(method, number) {
   return {
     method,
     correlation: `${organization}:${number}`,
-    recipientTypeUrl: TypeUrls.derive(schema),
+    recipientTypeUrl: TypeUrl.from(schema),
     recipientIdBase64: Buffer.from(toBinary(schema, id)).toString("base64"),
   };
 }
@@ -443,7 +437,7 @@ async function beforeEffect(settings) {
       shardCount: count,
       entries: allEntries,
       method,
-      recipientTypeUrl: TypeUrls.derive(schema),
+      recipientTypeUrl: TypeUrl.from(schema),
       originalEventId: original.id,
       priorPids,
       freshPids,

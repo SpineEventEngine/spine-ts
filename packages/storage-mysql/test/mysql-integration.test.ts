@@ -537,7 +537,8 @@ live("MySQL-family record layout", () => {
         spec
           .queryBuilder()
           .orderBy(receivedColumn)
-          .after({ id: "z-first", values: [{ column: receivedColumn, value: first }] })
+          .where(receivedColumn)
+          .isGreaterThan(first)
           .build(),
       );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
@@ -547,7 +548,7 @@ live("MySQL-family record layout", () => {
     }
   });
 
-  it("pages optional Task assignees after NULL and into the descending NULL tail", async () => {
+  it("filters optional Task assignees with a declared boundary", async () => {
     const task = (id: string, assignee?: string) =>
       create(TaskSchema, {
         id: create(TaskIdSchema, { value: id }),
@@ -581,24 +582,15 @@ live("MySQL-family record layout", () => {
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query(
+      const belowHighest = await storage.query(
         spec
           .queryBuilder()
-          .orderBy(assignee)
-          .after({ values: [{ column: assignee, value: null }], id: "a" })
-          .limit(2)
+          .where(assignee)
+          .isLessThan("user-2")
+          .orderBy(assignee, Ordering.ascending)
           .build(),
       );
-      expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query(
-        spec
-          .queryBuilder()
-          .orderBy(assignee, Ordering.descending)
-          .after({ values: [{ column: assignee, value: "user-2" }], id: "c" })
-          .limit(2)
-          .build(),
-      );
-      expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
+      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
     } finally {
       storage.close();
     }
@@ -837,12 +829,13 @@ live("MySQL-family record layout", () => {
       await expect(history.stateAt(undatedId, create(TimestampSchema))).resolves.toBeUndefined();
       preparationTrace.statements.length = 0;
       preparationTrace.active = true;
-      await expect(history.backward(first, 1, 1n)).resolves.toMatchObject([
+      await expect(history.backward(first, 1, 1n)).resolves.toEqual([]);
+      await expect(history.backward(first, 1, 2n)).resolves.toMatchObject([
         { version: { number: 1 } },
       ]);
       expect(preparationTrace.statements).toContainEqual(
         expect.stringContaining(
-          "WHERE entity_id = ? AND version <= ? ORDER BY version DESC, created DESC LIMIT 1",
+          "WHERE entity_id = ? AND version < ? ORDER BY version DESC, created DESC LIMIT 1",
         ),
       );
       await expect(

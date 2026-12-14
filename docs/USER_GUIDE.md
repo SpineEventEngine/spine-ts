@@ -164,7 +164,8 @@ A direct SQL record query sorts text using the database collation.
 For an ordered Entity query, `limit(1)` asks storage for one matching row before
 read policies apply. If the declared order columns tie, add another order column
 when a specific row must come first. Storage callers can request a result limit
-on a normalized plan or use `RecordQuery` offsets for pagination.
+on a normalized plan. For paging, express the boundary with a column predicate
+that follows the same order as the read.
 
 ## 4. Implement behavior
 
@@ -497,9 +498,10 @@ Direct storage callers can also set a result limit on a normalized plan. With
 no limit, that plan requests every match. The native Datastore query path uses
 provider cursors internally. The factory passes `undefined` for the custom
 handle's scan-limit argument. There is no configurable client-side scan limit.
-Normalized plans have no offset. A separate record query can use `offset(n)`
-up to the maximum signed 32-bit value in Datastore's native offset field. Datastore supports only its provider-legal overlap; see the storage
-provider references before selecting indexes or query shapes.
+For an ordered continuation, the caller chooses the boundary. For example,
+the Inbox requests messages received strictly after the last timestamp on
+the previous page. Check the provider references for supported query shapes
+and required indexes.
 
 Queries can push supported filters, sort order, IDs, and caller-selected limits
 to the provider. Providers may use continuation cursors internally for a full
@@ -601,7 +603,7 @@ an empty list. The handler then emits `OrderReviewed` with an empty `skuName`.
 
 Asking for `Sku` in that handler rejects the read. A Process Manager registered
 in Catalog may use the same protected query API to read its local `Sku`.
-A direct `stand.read(SkuSchema, id, { tenantId })` always uses public access.
+A direct `stand.queryVersioned(SkuSchema, { ids: [id] }, { tenantId })` always uses public access.
 Public domain Events such as `SkuRegistered` keep their normal delivery rules.
 
 Use `option (internal_all) = true;` at file scope to set the default for its

@@ -17,7 +17,7 @@ import type { ILogLayer } from "loglayer";
 import { clone, create, getOption, hasOption, type Message } from "@bufbuild/protobuf";
 import type { AiRegistry } from "@spine-event-engine/ai";
 import { freezeRegistry, isAiModel, registryOptions } from "@spine-event-engine/ai/spi/runtime";
-import { TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventSchema,
   EventContextSchema,
@@ -649,6 +649,13 @@ interface BoundedContextAccess {
    * @returns Completion of the captured callback.
    */
   trackDelivery(context: BoundedContext, onDelivery: () => Promise<void>): Promise<void>;
+
+  /**
+   * Waits for accepted exact Inbox handoffs before an internal idle check.
+   * @param context Selected built Bounded Context.
+   * @returns Completion after current handoffs settle.
+   */
+  drainDeliveryHandoffs(context: BoundedContext): Promise<void>;
 
   /**
    * Resolves an original or Bounded Context-issued copy-safe repository view.
@@ -1619,7 +1626,7 @@ export class BoundedContext {
    */
   #reserveStates(repositories: readonly PreparedRepository[]): void {
     for (const repository of repositories) {
-      const stateType = TypeUrls.derive(repository.snapshot.stateSchema);
+      const stateType = TypeUrl.from(repository.snapshot.stateSchema);
       const prior = serverEnvironmentAccess.reserveState(this.#environment, this, stateType);
       if (prior !== undefined)
         throw new DuplicateEntityStateException(stateType, prior.name.value, this.name.value);
@@ -2039,6 +2046,15 @@ export class BoundedContext {
   }
 
   /**
+   * Waits for exact Inbox handoffs admitted by this Bounded Context.
+   * @returns Completion after current handoffs settle.
+   * @internal
+   */
+  async drainDeliveryHandoffs(): Promise<void> {
+    await this.#deliveryReadiness.drain();
+  }
+
+  /**
    * Calls a close action and collects its failure before later cleanup.
    * @param work Close action.
    * @param errors Collects close failures.
@@ -2147,6 +2163,13 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
     if (phase === undefined)
       return Promise.reject(new TypeError("Delivery requires a built context."));
     return phase.trackDelivery(onDelivery);
+  },
+
+  /**
+   * Waits for the Bounded Context's accepted exact Inbox handoffs.
+   */
+  drainDeliveryHandoffs(context: BoundedContext): Promise<void> {
+    return context.drainDeliveryHandoffs();
   },
 
   /**
@@ -2858,7 +2881,7 @@ export class BoundedContextBuilder {
   #preflightStateTypes(): readonly string[] {
     const generated = this.#loadGeneratedArtifacts([...this.#entityTypes]);
     return [...this.#repositories, ...generated.repositories].map((repository) =>
-      TypeUrls.derive(repository.stateSchema),
+      TypeUrl.from(repository.stateSchema),
     );
   }
 
@@ -3152,7 +3175,7 @@ export class BoundedContextBuilder {
         if (definitions.has(identity))
           throw new TypeError(
             `Duplicate Agent model definition ${model.definition.name}@${model.definition.version}` +
-              ` for ${TypeUrls.derive(repository.stateSchema)}.`,
+              ` for ${TypeUrl.from(repository.stateSchema)}.`,
           );
         definitions.add(identity);
       }
@@ -3263,7 +3286,9 @@ export class BoundedContextBuilder {
     const systemStand = new Stand({
       context: ContextParts.createStorageMode(systemSpec),
       storageFactory,
-      subscriptionQueueCapacity: environment.subscriptionQueueCapacity,
+      ...(environment.subscriptionQueueCapacity === undefined
+        ? {}
+        : { subscriptionQueueCapacity: environment.subscriptionQueueCapacity }),
     });
     resources.systemStand = systemStand;
     return {
@@ -3358,7 +3383,9 @@ export class BoundedContextBuilder {
     const stand = new Stand({
       context: ContextParts.createStorageMode(this.#specSnapshot),
       storageFactory,
-      subscriptionQueueCapacity: environment.subscriptionQueueCapacity,
+      ...(environment.subscriptionQueueCapacity === undefined
+        ? {}
+        : { subscriptionQueueCapacity: environment.subscriptionQueueCapacity }),
     });
     if (this.#readFilters.size > 0) standAccess.installReadFilters(stand, [...this.#readFilters]);
     standAccess.setAdmission(stand, (tenantId) =>
@@ -3661,7 +3688,7 @@ const ContextParts = Object.freeze({
       for (const handler of receiver.handlers) {
         if (handler.kind !== "command-assignment" && handler.kind !== "command-substitution")
           continue;
-        const typeName = TypeUrls.derive(handler.input.schema);
+        const typeName = TypeUrl.from(handler.input.schema);
         const prior = receptorByType.get(typeName);
         if (prior !== undefined)
           throw new Error(
@@ -4049,7 +4076,7 @@ const ContextParts = Object.freeze({
       eventBusAccess
         .eventSchemas(eventBus)
         .filter((schema) => !ContextParts.isInternalEventSchema(schema))
-        .map((schema) => TypeUrls.derive(schema)),
+        .map((schema) => TypeUrl.from(schema)),
     );
   },
 
@@ -4070,7 +4097,7 @@ const ContextParts = Object.freeze({
           (dispatcher.stateSchemas?.().length ?? 0) > 0
         )
           continue;
-        schemas.set(TypeUrls.derive(schema), schema);
+        schemas.set(TypeUrl.from(schema), schema);
       }
     }
     return Object.freeze([...schemas.values()]);
@@ -4087,7 +4114,7 @@ const ContextParts = Object.freeze({
     for (const dispatcher of dispatchers) {
       if (dispatcher.takesEventsOfOtherContexts?.() === false) continue;
       for (const schema of dispatcher.stateSchemas?.() ?? [])
-        schemas.set(TypeUrls.derive(schema), schema);
+        schemas.set(TypeUrl.from(schema), schema);
     }
     return Object.freeze([...schemas.values()]);
   },
@@ -4102,7 +4129,7 @@ const ContextParts = Object.freeze({
     const schemas = new Map<string, MessageSchema>();
     for (const dispatcher of dispatchers)
       for (const schema of dispatcher.stateSchemas?.() ?? [])
-        schemas.set(TypeUrls.derive(schema), schema);
+        schemas.set(TypeUrl.from(schema), schema);
     return Object.freeze([...schemas.values()]);
   },
 
@@ -4131,7 +4158,7 @@ const ContextParts = Object.freeze({
     const stateSchemas = [...stateUpdateSchemas];
     contextStateInterests.set(
       context,
-      Object.freeze(stateSchemas.map((schema) => TypeUrls.derive(schema))),
+      Object.freeze(stateSchemas.map((schema) => TypeUrl.from(schema))),
     );
     contextDeclaredStateSchemas.set(context, Object.freeze([...new Set(localStateSchemas)]));
     const broker = new IntegrationBroker({
@@ -4162,7 +4189,7 @@ const ContextParts = Object.freeze({
     return context
       .registeredRepositories()
       .filter((repository) => !repository.metadata.internal)
-      .map((repository) => TypeUrls.derive(repository.stateSchema));
+      .map((repository) => TypeUrl.from(repository.stateSchema));
   },
 
   /**
@@ -4679,7 +4706,7 @@ const ContextParts = Object.freeze({
 
     for (const repository of repositories) {
       for (const schema of repositoryAccess.producedEventSchemas(repository)) {
-        schemas.set(TypeUrls.derive(schema), schema);
+        schemas.set(TypeUrl.from(schema), schema);
       }
     }
 
@@ -4977,11 +5004,9 @@ const ContextParts = Object.freeze({
         Object.freeze({
           repository,
           dispatcher,
-          eventTypeUrls: new Set(
-            dispatcher.messageSchemas().map((schema) => TypeUrls.derive(schema)),
-          ),
+          eventTypeUrls: new Set(dispatcher.messageSchemas().map((schema) => TypeUrl.from(schema))),
           schema: snapshot.stateSchema,
-          typeUrl: TypeUrls.derive(snapshot.stateSchema),
+          typeUrl: TypeUrl.from(snapshot.stateSchema),
         }),
       );
     }

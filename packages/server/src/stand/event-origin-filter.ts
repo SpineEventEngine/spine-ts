@@ -26,7 +26,7 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import { EventIdSchema, OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
@@ -120,7 +120,7 @@ export class EventOriginFilters {
       throw this.#invalid("Event filters require supported EQUAL criteria.");
     if (path.length !== 2 || path[0] !== "context" || path[1] !== "past_message")
       return this.#compilePayload(filter, path, schema);
-    if (filter.value?.typeUrl !== TypeUrls.derive(OriginSchema))
+    if (filter.value?.typeUrl !== TypeUrl.from(OriginSchema))
       throw this.#invalid("Event origin filter must pack spine.core.Origin.");
     let expected: Origin;
     try {
@@ -198,7 +198,7 @@ export class EventOriginFilters {
   static #decodePayloadValue(field: DescField, filter: Filter): unknown {
     if (filter.value === undefined) throw this.#invalid("Event payload filter value is required.");
     const valueSchema = this.#valueSchema(field);
-    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrls.derive(valueSchema))
+    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrl.from(valueSchema))
       throw this.#invalid("Event payload filter value has the wrong type.");
     const unpacked = AnyPacker.tryUnpack(filter.value, valueSchema);
     if (unpacked === undefined) throw this.#invalid("Event payload filter value is malformed.");

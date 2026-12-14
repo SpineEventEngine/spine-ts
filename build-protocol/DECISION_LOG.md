@@ -7588,3 +7588,17 @@ queries. Follow JVM QueryConverter and the JDBC adapter by applying only
 the requested columns. A limit alone does not request pagination. A record
 traversal that continues by key uses a consistent key order from the first
 page so equal column values cannot cause a skipped row.
+
+## Query boundaries and subscription settings (2026-12-14)
+
+The maintainer approved the [follow-up decisions](tasks/entity-query-result-limit/TASK.md#query-and-history-decisions-of-14-december).
+These replace the earlier record cursor contract and the November 2 default of
+100 waiting updates. A query orders only its declared columns. Inbox continues
+strictly after the last receive time. A storage implementation may enumerate
+records internally for maintenance. No query requests that traversal by flag.
+Subscription queue capacities are optional. An application can still set them.
+
+Use a generated Entity query in Process Managers. Stand executes one query
+path, including explicit IDs. Apply default lifecycle conditions once in the
+shared current Entity storage. Use TypeUrl.from(schema) for complete message
+URLs and the qualified Proto name for an Agent history storage group.

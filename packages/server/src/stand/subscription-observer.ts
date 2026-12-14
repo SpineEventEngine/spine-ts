@@ -26,7 +26,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventSchema,
   ResponseSchema,
@@ -229,7 +229,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(EntityLog.EntityStateChangedSchema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(EntityLog.EntityStateChangedSchema), {
       /**
        * Converts a matching state change into one target update.
        */
@@ -262,7 +262,7 @@ export class SubscriptionObservers {
     onUpdate: (update: SubscriptionUpdate) => void,
     targetIndex: number,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
       /**
        * Emits a removal when the previous state matched this target.
        */
@@ -298,7 +298,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
       /**
        * Renders the restored state when it matches this target.
        */
@@ -379,7 +379,7 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrls.derive(state.schema) ||
+      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
       lifecycle.entity.id === undefined
     )
       return;
@@ -393,7 +393,7 @@ export class SubscriptionObservers {
     if (
       lastState === undefined ||
       SubscriptionObservers.#createMatcher(subscription, state, targetIndex).match({
-        typeUrl: TypeUrls.derive(state.schema),
+        typeUrl: TypeUrl.from(state.schema),
         id,
         state: lastState,
       }) === undefined
@@ -416,7 +416,7 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrls.derive(state.schema) ||
+      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
       lifecycle.entity.id === undefined ||
       lifecycle.state === undefined
     )
@@ -427,7 +427,7 @@ export class SubscriptionObservers {
     if (id === undefined || entityState === undefined) return;
     const rendered = render(
       Object.freeze({
-        typeUrl: TypeUrls.derive(state.schema),
+        typeUrl: TypeUrl.from(state.schema),
         id,
         state: entityState,
         ...(lifecycle.version === undefined
@@ -535,7 +535,7 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return undefined;
     const change =
       event.message && AnyPacker.tryUnpack(event.message, EntityLog.EntityStateChangedSchema);
-    if (change?.entity?.typeUrl !== TypeUrls.derive(state.schema) || change.newState === undefined)
+    if (change?.entity?.typeUrl !== TypeUrl.from(state.schema) || change.newState === undefined)
       return undefined;
     const newState = AnyPacker.tryUnpack(change.newState, state.schema);
     const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
@@ -549,7 +549,7 @@ export class SubscriptionObservers {
         ? undefined
         : AnyPacker.tryUnpack(change.oldState, state.schema);
     return Object.freeze({
-      typeUrl: TypeUrls.derive(state.schema),
+      typeUrl: TypeUrl.from(state.schema),
       id,
       ...(oldState === undefined ? {} : { previousState: oldState }),
       state: newState,

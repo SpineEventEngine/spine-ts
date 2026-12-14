@@ -16,7 +16,7 @@ import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity
 import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
 import { create } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
@@ -185,7 +185,7 @@ function entityQuery(project: string) {
     id: create(QueryIdSchema, { value: "q-public" }),
     context: actorContext(),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -337,12 +337,22 @@ describe("Server App Query execution", () => {
             queue: "Private",
           }),
         );
-        expect((await first.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-          "FirstProjects",
-        );
-        expect((await second.stand().read(ProjectQueueStateSchema, "queue-1"))?.queue).toBe(
-          "SecondProjects",
-        );
+        expect(
+          (
+            await first
+              .stand()
+              .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+              .then((rows) => rows[0]?.state)
+          )?.name,
+        ).toBe("FirstProjects");
+        expect(
+          (
+            await second
+              .stand()
+              .queryVersioned(ProjectQueueStateSchema, { ids: ["queue-1"] })
+              .then((rows) => rows[0]?.state)
+          )?.queue,
+        ).toBe("SecondProjects");
       } finally {
         await second.close();
       }
@@ -455,9 +465,14 @@ describe("Server App Query execution", () => {
         "Stored visible visible",
       );
       expect(calls).toEqual(["query", "query"]);
-      expect((await projects.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-        "Stored visible",
-      );
+      expect(
+        (
+          await projects
+            .stand()
+            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .then((rows) => rows[0]?.state)
+        )?.name,
+      ).toBe("Stored visible");
     } finally {
       await running.close();
     }
@@ -661,9 +676,14 @@ describe("Server App Query execution", () => {
       const packed = response.message[0]?.state;
       if (packed === undefined) throw new Error("Expected Entity state result.");
       expect(AnyPacker.unpack(packed, ProjectOverviewStateSchema).name).toBe("Server visible");
-      expect((await projects.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-        "Stored private",
-      );
+      expect(
+        (
+          await projects
+            .stand()
+            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .then((rows) => rows[0]?.state)
+        )?.name,
+      ).toBe("Stored private");
     } finally {
       await running.close();
     }

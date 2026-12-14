@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
@@ -118,7 +118,7 @@ describe("warehouse support draft through BlackBox", () => {
           id: create(TopicIdSchema, { value: "support-review-updates" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrls.derive(SupportReviewStateSchema),
+              type: TypeUrl.from(SupportReviewStateSchema),
               criterion: { case: "includeAll", value: true },
             }),
           ],

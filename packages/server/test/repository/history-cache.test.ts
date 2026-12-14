@@ -27,6 +27,31 @@ const record = (version: bigint) =>
   });
 
 describe("repository state-history cache", () => {
+  it("prepends the full committed Event batch and falls back to storage on replay", async () => {
+    const first = { version: 2n, id: "first" };
+    const second = { version: 2n, id: "second" };
+    const older = { version: 1n, id: "older" };
+    let reads = 0;
+    const cache = RepositoryHistory.createCache(
+      () => {
+        reads++;
+        return Promise.resolve([older]);
+      },
+      (event) => event.version,
+      { cacheCompleteVersionGroups: true },
+    );
+    await cache.read(1);
+    cache.append([]);
+    cache.append([first, second]);
+    expect(await cache.read(3)).toEqual([second, first, older]);
+    expect(reads).toBe(1);
+    cache.append([second]);
+    expect(await cache.read(1)).toEqual([older]);
+    cache.append([older, first]);
+    expect(await cache.read(1)).toEqual([older]);
+    expect(reads).toBe(3);
+  });
+
   it("does not retain a shallow partial event-version group before a deeper read", async () => {
     const calls: { readonly depth: number; readonly startingFromVersion: bigint | undefined }[] =
       [];
@@ -52,7 +77,7 @@ describe("repository state-history cache", () => {
     ]);
   });
 
-  it("continues Event groups at the omitted version without repeating cached Events", async () => {
+  it("continues Event groups below the last complete version without repeating cached Events", async () => {
     const newest = Object.freeze({ id: "newest", version: 7n });
     const older = Object.freeze({ id: "older", version: 6n });
     const oldest = Object.freeze({ id: "oldest", version: 5n });
@@ -63,7 +88,7 @@ describe("repository state-history cache", () => {
         return Promise.resolve(
           [newest, older, oldest]
             .filter(
-              (entry) => startingFromVersion === undefined || entry.version <= startingFromVersion,
+              (entry) => startingFromVersion === undefined || entry.version < startingFromVersion,
             )
             .slice(0, depth),
         );
@@ -75,10 +100,10 @@ describe("repository state-history cache", () => {
     await expect(cache.read(1)).resolves.toEqual([newest]);
     await expect(cache.read(2)).resolves.toEqual([newest, older]);
     await expect(cache.read(3)).resolves.toEqual([newest, older, oldest]);
-    expect(calls).toEqual([undefined, 6n, 5n]);
+    expect(calls).toEqual([undefined, 7n, 6n]);
   });
 
-  it("requests the version before the oldest cached state", async () => {
+  it("passes the oldest cached state as the exclusive boundary", async () => {
     const calls: (bigint | undefined)[] = [];
     const cache = RepositoryHistory.createCache(
       (depth, startingFromVersion) => {
@@ -87,7 +112,7 @@ describe("repository state-history cache", () => {
         return Promise.resolve(
           states
             .filter(
-              (entry) => startingFromVersion === undefined || entry.version <= startingFromVersion,
+              (entry) => startingFromVersion === undefined || entry.version < startingFromVersion,
             )
             .slice(0, depth),
         );
@@ -98,7 +123,7 @@ describe("repository state-history cache", () => {
 
     await expect(cache.read(2)).resolves.toHaveLength(2);
     await expect(cache.read(3)).resolves.toHaveLength(3);
-    expect(calls).toEqual([undefined, 3n]);
+    expect(calls).toEqual([undefined, 4n]);
   });
 
   it("does not reread after a short provider result", async () => {
@@ -132,7 +157,7 @@ describe("repository state-history cache", () => {
 
     await cache.read(2);
     await expect(cache.read(3)).resolves.toEqual([record(5n), record(4n), record(2n)]);
-    expect(calls).toEqual([undefined, 3n]);
+    expect(calls).toEqual([undefined, 4n]);
   });
 
   it("clears cached records when a continuation is not strictly older", async () => {
@@ -340,7 +365,7 @@ describe("repository state-history cache", () => {
 
     await expect(cache.read(2)).resolves.toEqual([record(5n), record(4n)]);
     await expect(cache.read(3)).resolves.toEqual([record(5n), record(4n), record(4n)]);
-    expect(calls).toEqual([undefined, 4n]);
+    expect(calls).toEqual([undefined, 5n]);
   });
 
   it("serializes queued cache extensions without a redundant provider read", async () => {

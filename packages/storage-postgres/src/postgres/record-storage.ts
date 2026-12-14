@@ -33,7 +33,6 @@ import {
   type StorageContext,
   type StorageQueryCapabilities,
 } from "@spine-event-engine/storage";
-import type { ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
 import type { PoolClient } from "pg";
 import { createHash } from "node:crypto";
 
@@ -509,6 +508,17 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Admits a provider maintenance scan for the lifetime of the read.
+   * @internal
+   * @param query Selection and batch size.
+   * @param after Last visited storage slot.
+   * @returns A detached batch of entries.
+   */
+  override scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
+    return this.admit(() => this.readBatch(query, after));
+  }
+
+  /**
    * Queries public record entries under the factory admission fence.
    * @inheritdoc
    */
@@ -757,15 +767,19 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   /**
    * Returns query records from one parameterized PostgreSQL statement.
    *
-   * @param selection Defines IDs, filters, order, continuation, and bounds.
+   * @param selection Defines IDs, filters, order and an optional result limit.
+   * @param traversal Optional position in an internal maintenance scan.
    * @returns The decoded records admitted by the query.
    */
   protected async queryRecordEntries(
     selection: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]> {
     const query = RecordQuery.resolve(selection, this.recordSpec);
-    if (query.ids?.length === 0) return [];
-    return this.using((client) => this.entries(client, this.recordQuery(query)));
+    if (RecordQuery.isEmpty(query)) return [];
+    return this.using((client) =>
+      this.entries(client, this.planQuery(RecordQuery.plan(query), traversal)),
+    );
   }
 
   /**
@@ -1241,36 +1255,20 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Builds parameterized PostgreSQL SQL for a record query.
-   *
-   * @param query Defines filters, ordering, continuation, and bounds.
-   * @returns The compiled statement.
-   */
-  private recordQuery(query: ResolvedRecordQuery<I>): Compiled {
-    const bind = new Binds();
-    const clauses = this.recordClauses(query, bind);
-    const order = this.recordOrder(query);
-    if (query.after !== undefined) clauses.push(this.continuation(query, bind));
-    let sql =
-      `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}` +
-      where(clauses) +
-      (order === "" ? "" : ` ORDER BY ${order}`);
-    if (query.limit !== undefined) sql += ` LIMIT ${bind.add(query.limit)}`;
-    if (query.offset !== undefined) sql += ` OFFSET ${bind.add(query.offset)}`;
-    return bind.done(sql);
-  }
-
-  /**
    * Builds one bounded statement for a normalized query plan.
    *
    * @param plan Supplies the normalized plan.
+   * @param traversal Exclusive storage position for maintenance reads.
    * @returns The compiled statement.
    */
-  private planQuery(plan: NormalizedQueryPlan<I>): Compiled {
+  private planQuery(plan: NormalizedQueryPlan<I>, traversal?: { readonly after?: I }): Compiled {
     const bind = new Binds();
-    const predicate =
-      plan.predicate === undefined ? "" : ` WHERE ${this.predicate(plan.predicate, bind)}`;
-    const order = this.planOrder(plan);
+    const clauses: string[] = [];
+    if (plan.predicate) clauses.push(this.predicate(plan.predicate, bind));
+    if (traversal?.after !== undefined)
+      clauses.push(`"ID" > ${bind.add(this.id(traversal.after))}`);
+    const predicate = where(clauses);
+    const order = traversal ? '"ID" ASC' : this.planOrder(plan);
     const limitClause = plan.limit === undefined ? "" : ` LIMIT ${bind.add(plan.limit)}`;
     return bind.done(
       `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate}` +
@@ -1293,34 +1291,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
           (item.direction === "desc" ? "DESC NULLS LAST" : "ASC NULLS FIRST"),
       )
       .join(", ");
-  }
-
-  /**
-   * Builds predicates for IDs and declared-column equality filters.
-   *
-   * @param query Supplies the record query.
-   * @param bind Collects parameter values.
-   * @returns SQL predicate fragments.
-   */
-  private recordClauses(query: ResolvedRecordQuery<I>, bind: Binds): string[] {
-    const clauses: string[] = [];
-    if (query.ids !== undefined)
-      clauses.push(`"ID" IN (${query.ids.map((id) => bind.add(this.id(id))).join(", ")})`);
-    for (const filter of query.filters ?? []) {
-      const column = this.column(filter.column);
-      const accepted = RecordQuery.acceptedValues(filter);
-      const alternatives = accepted.map((value) =>
-        this.recordEquality(filter.column, column, value, bind),
-      );
-      clauses.push(
-        accepted.length === 0
-          ? "1=0"
-          : accepted.length === 1
-            ? (alternatives[0] ?? "1=0")
-            : `(${alternatives.join(" OR ")})`,
-      );
-    }
-    return clauses;
   }
 
   /**
@@ -1347,85 +1317,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Builds ordering for one record query.
-   *
-   * @param query Supplies the requested sort order.
-   * @returns The PostgreSQL order expression.
-   */
-  private recordOrder(query: ResolvedRecordQuery<I>): string {
-    return [
-      ...(query.sort ?? []).map(
-        (item) =>
-          this.column(item.field) +
-          ` ${item.direction === "desc" ? "DESC NULLS LAST" : "ASC NULLS FIRST"}`,
-      ),
-      ...(query.paged ? ['"ID" ASC'] : []),
-    ].join(", ");
-  }
-
-  /**
-   * Builds the continuation predicate for one record query.
-   *
-   * @param query Supplies the sort order and continuation values.
-   * @param bind Collects parameter values.
-   * @returns The continuation predicate.
-   */
-  private continuation(query: ResolvedRecordQuery<I>, bind: Binds): string {
-    const sort = query.sort ?? [];
-    const after = query.after;
-    if (after === undefined) return "FALSE";
-    const terms: string[] = [];
-    for (let index = 0; index < sort.length; index += 1) {
-      const current = sort[index];
-      if (current === undefined) continue;
-      const field = current.field;
-      const prefix = sort
-        .slice(0, index)
-        .map(
-          (item, previous) =>
-            `${this.column(item.field)} ` +
-            `IS NOT DISTINCT FROM ${bind.add(this.value(item.field, after.values[previous]?.value))}`,
-        );
-      const value = this.value(field, after.values[index]?.value);
-      terms.push(
-        `(${[
-          ...prefix,
-          this.afterTerm(this.column(field), current.direction ?? "asc", value, bind),
-        ].join(" AND ")})`,
-      );
-    }
-    const equal = sort.map(
-      (item, index) =>
-        `${this.column(item.field)} ` +
-        `IS NOT DISTINCT FROM ${bind.add(this.value(item.field, after.values[index]?.value))}`,
-    );
-    terms.push(`(${[...equal, `"ID" > ${bind.add(this.id(after.id))}`].join(" AND ")})`);
-    return `(${terms.join(" OR ")})`;
-  }
-
-  /**
-   * Builds one direction-aware continuation comparison.
-   *
-   * @param column Supplies the quoted column name.
-   * @param direction Supplies the requested sort direction.
-   * @param value Supplies the continuation value.
-   * @param bind Collects parameter values.
-   * @returns The comparison expression.
-   */
-  private afterTerm(
-    column: string,
-    direction: string,
-    value: PostgresParameter,
-    bind: Binds,
-  ): string {
-    if (value === null) return direction === "desc" ? "FALSE" : `${column} IS NOT NULL`;
-    const comparison = `(${column} IS NOT NULL AND ${column} ${direction === "desc" ? "<" : ">"} ${bind.add(value)})`;
-    return direction === "desc" && column !== '"ID"'
-      ? `(${comparison} OR ${column} IS NULL)`
-      : comparison;
-  }
-
-  /**
    * Builds SQL for one normalized query predicate recursively.
    *
    * @param predicate Supplies the normalized predicate.
@@ -1436,10 +1327,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (predicate.kind === "ids")
       return `"ID" IN (${predicate.ids.map((id) => bind.add(this.id(id))).join(", ")})`;
     if (predicate.kind === "comparison") {
-      const comparisonOperator =
-        predicate.operator === "equal"
-          ? this.equalityOperator(predicate.column, predicate.value)
-          : operator(predicate.operator);
+      if (predicate.operator === "equal")
+        return this.recordEquality(
+          predicate.column,
+          this.column(predicate.column),
+          predicate.value,
+          bind,
+        );
+      const comparisonOperator = operator(predicate.operator);
       return (
         `${this.column(predicate.column)} ${comparisonOperator} ` +
         bind.add(this.value(predicate.column, predicate.value))

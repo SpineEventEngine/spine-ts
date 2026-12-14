@@ -280,7 +280,12 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
         .build();
       const context = { name: "DeliveryInboxPaging", multitenant: false } as const;
       const rows = Array.from({ length: 1_002 }, (_, i) =>
-        createMessage(`task-${String(i)}`, `signal-${String(i)}`, BigInt(i)),
+        createMessage(
+          `task-${String(i)}`,
+          `signal-${String(i)}`,
+          BigInt(i),
+          new Date(Date.UTC(2026, 6, 2, 8, 0, 0, i)),
+        ),
       );
       const records = factory.createRecordStorage(context, inboxRecordSpec);
       const inbox = open(factory, context);
@@ -339,11 +344,7 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
           (
             await inbox.read(shard, {
               limit: 1,
-              after: {
-                messageId: earlier.id.value,
-                whenReceived: earlier.whenReceived,
-                version: earlier.version,
-              },
+              sinceWhen: earlier.whenReceived,
             })
           ).map((row) => row.id.value),
         ).toEqual([later.id.value]);

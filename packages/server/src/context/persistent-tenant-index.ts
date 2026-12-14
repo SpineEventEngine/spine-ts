@@ -22,9 +22,7 @@ import {
   type TenantId,
 } from "@spine-event-engine/proto";
 import {
-  defaultQueryCandidateLimit,
   RecordSpec,
-  type RecordContinuation,
   type RecordEntry,
   type RecordStorage,
   type StorageContext,
@@ -45,6 +43,8 @@ import type {
 } from "./tenant-index.js";
 
 const failedCreations = new WeakMap<object, PersistentTenantIndex>();
+
+const tenantReadBatchSize = 10_000;
 
 /**
  * Retries cleanup retained after persistent index initialization fails.
@@ -201,7 +201,7 @@ export class PersistentTenantIndex implements TenantIndex {
       let after: TenantIndexCursor | undefined;
       do {
         const page = await this.#page({
-          count: defaultQueryCandidateLimit,
+          count: tenantReadBatchSize,
           signal,
           ...(after === undefined ? {} : { after }),
         });
@@ -242,18 +242,13 @@ export class PersistentTenantIndex implements TenantIndex {
   async #page(request: TenantIndexRead): Promise<TenantIndexPage> {
     TenantCatalogReads.require(request);
     const after = this.#continuation(request.after);
-    const rows = await this.#storage.queryEntries({
-      paged: true,
-      limit: request.count,
-      ...(after && { after }),
-    });
+    const rows = await this.#storage.scan({ limit: request.count }, after);
     request.signal.throwIfAborted();
     const last = rows.at(-1);
     if (last === undefined) return { ids: [], hasMore: false };
     const next = this.#after(last);
     const more =
-      rows.length === request.count &&
-      (await this.#storage.queryEntries({ limit: 1, after: next })).length > 0;
+      rows.length === request.count && (await this.#storage.scan({ limit: 1 }, next)).length > 0;
     request.signal.throwIfAborted();
     return {
       ids: rows.map((row) => TenantIds.copy(TenantIds.required(row.record.id))),
@@ -268,7 +263,7 @@ export class PersistentTenantIndex implements TenantIndex {
    * @param cursor Opaque continuation to validate.
    * @returns Its detached provider key, if present.
    */
-  #continuation(cursor: TenantIndexCursor | undefined): RecordContinuation<TenantId> | undefined {
+  #continuation(cursor: TenantIndexCursor | undefined): TenantId | undefined {
     if (cursor === undefined) return undefined;
     if (!(cursor instanceof TenantCursor))
       throw new TypeError("TenantIndex continuation is invalid.");
@@ -281,9 +276,9 @@ export class PersistentTenantIndex implements TenantIndex {
    * @param row Last row delivered to the caller.
    * @returns Complete provider key for the following page.
    */
-  #after(row: RecordEntry<TenantId, Tenant>): RecordContinuation<TenantId> {
+  #after(row: RecordEntry<TenantId, Tenant>): TenantId {
     const id = TenantIds.copy(row.id);
-    return { values: [], id };
+    return id;
   }
 
   /**
@@ -340,7 +335,7 @@ class TenantCursor implements TenantIndexCursor {
 
   readonly #identity: object;
 
-  readonly #after: RecordContinuation<TenantId>;
+  readonly #after: TenantId;
 
   /**
    * Captures the issuing instance and provider key.
@@ -348,7 +343,7 @@ class TenantCursor implements TenantIndexCursor {
    * @param identity Index identity for cursor admission.
    * @param after Last delivered provider key.
    */
-  constructor(identity: object, after: RecordContinuation<TenantId>) {
+  constructor(identity: object, after: TenantId) {
     this.#identity = identity;
     this.#after = after;
     Object.freeze(this);
@@ -360,10 +355,10 @@ class TenantCursor implements TenantIndexCursor {
    * @param identity Expected index identity.
    * @returns Complete key for the following page.
    */
-  read(identity: object): RecordContinuation<TenantId> {
+  read(identity: object): TenantId {
     if (identity !== this.#identity) throw new TypeError("TenantIndex continuation is invalid.");
-    const id = TenantIds.copy(this.#after.id);
-    return { values: [], id };
+    const id = TenantIds.copy(this.#after);
+    return id;
   }
 }
 

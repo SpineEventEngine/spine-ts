@@ -25,8 +25,7 @@ see the [coding-agent reference](REFERENCE.md) for database requirements.
 
 - ✅ Stores Spine records durably in a MySQL database.
 - ✅ Manages a bounded `mysql2` connection pool and atomic single-record conditions.
-- ✅ Supports declared-column filters, sorting, offsets, limits, and
-  continuations.
+- ✅ Supports declared-column comparisons, logical groups, sorting, and limits.
 - ✅ Keeps adapter tables private behind the common `RecordStorage` API.
 
 ## 🚀 First snapshot success
@@ -135,7 +134,7 @@ pnpm typecheck:build
 ## ✨ Supported records and queries
 
 The adapter performs record CRUD, payload-based compare-and-set, named-column
-queries, sort order, offsets, limits, and keyset continuations. Batches and
+queries, sort order, and explicit limits. Batches and
 Entity commits use independent ordered records on InnoDB, MyISAM, and Aria.
 A failed operation can leave its completed prefix; an identical Entity retry
 reuses prepared versions and Event IDs. It supports primitive and structured
@@ -159,8 +158,9 @@ table can keep the database's Unicode character set.
 Each record source uses a separate private table. An ungrouped family defaults to
 its Proto full name with dots replaced by underscores. A grouped family uses
 the group name with dots replaced by underscores, followed by the record type's
-short name. Tables include native declared columns, but the adapter never adds
-user-column indexes automatically.
+short name. Agent history uses `agent_history_` followed by the qualified
+Agent state name with dots replaced by underscores. Tables include native
+declared columns, but the adapter never adds user-column indexes automatically.
 
 An ordinary record-family table contains exactly `ID`, the serialized `bytes`, the framework columns
 for that record family, and fields explicitly marked `(column)` in the Proto
@@ -172,7 +172,7 @@ For generated records, start by marking the few Proto fields that a query needs
 with `(column)`. Those declarations, not a field-name convention, select the
 native MySQL columns. `Identifiers` determine the storage ID, and `Stringifiers`
 turn message-valued IDs and declared message columns into the same stable text
-for a write, lookup, filter, sort continuation, and read. Build filters and
+for a write, lookup, comparison, and read. Build filters and
 ordering with the `RecordColumn` objects declared by a `RecordSpec`.
 `RecordSpec.queryBuilder()` checks those columns before MySQL receives the
 resolved query.

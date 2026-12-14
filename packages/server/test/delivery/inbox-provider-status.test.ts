@@ -15,7 +15,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
@@ -102,11 +102,7 @@ describe.each(providers)("$name Inbox status lists", ({ name, url }) => {
             await storage.read(shard, {
               statuses: ["TO_DELIVER", "DELIVERED", "TO_CATCH_UP"],
               limit: 1,
-              after: {
-                messageId: first.id.value,
-                whenReceived: first.whenReceived,
-                version: first.version,
-              },
+              sinceWhen: first.whenReceived,
             })
           ).map((message) => message.id.value),
         ).toEqual(["status-2"]);
@@ -135,14 +131,14 @@ function statusMessage(index: number, status: DeliveryStatus, shard: ShardIndex)
     id: { value: `status-${String(index)}`, shard },
     inboxId: {
       targetId: AnyPacker.pack(TaskListIdSchema, taskListId),
-      targetTypeUrl: TypeUrls.derive(TaskListSchema),
+      targetTypeUrl: TypeUrl.from(TaskListSchema),
     },
     signalId: eventId.value,
     signal: AnyPacker.pack(EventSchema, event),
     label: "UPDATE_SUBSCRIBER",
     status,
     shard,
-    whenReceived: create(TimestampSchema, { seconds: 1_782_979_200n }),
+    whenReceived: create(TimestampSchema, { seconds: 1_782_979_200n, nanos: index }),
     version: BigInt(index + 1),
   };
 }

@@ -284,7 +284,7 @@ export class NodeCoordinator {
 
   readonly #readMaxBytes: number;
 
-  readonly #subscriptionQueueCapacity: number;
+  readonly #subscriptionQueueCapacity: number | undefined;
 
   readonly #unaryKernel: BackendMembershipKernel<
     ReadyCoordinatorMember,
@@ -348,14 +348,14 @@ export class NodeCoordinator {
    * @param server The HTTP/2 server.
    * @param address The listening address.
    * @param sessions Tracked HTTP/2 sessions.
-   * @param subscriptionQueueCapacity Resolved bound for each managed subscriber.
+   * @param subscriptionQueueCapacity Optional bound for each managed subscriber.
    */
   private constructor(
     options: NodeCoordinatorOptions,
     server: http2.Http2Server,
     address: AddressInfo,
     sessions: Set<http2.ServerHttp2Session>,
-    subscriptionQueueCapacity: number,
+    subscriptionQueueCapacity: number | undefined,
   ) {
     this.#members = options.members;
     this.#readerAdmission = options.readerAdmission;
@@ -425,8 +425,11 @@ export class NodeCoordinator {
    */
   static async open(options: NodeCoordinatorOptions): Promise<NodeCoordinator> {
     NodeCoordinatorValues.validateReaderModes(options);
-    const subscriptionQueueCapacity = options.subscriptionQueueCapacity ?? 100;
-    if (!Number.isSafeInteger(subscriptionQueueCapacity) || subscriptionQueueCapacity < 0)
+    const subscriptionQueueCapacity = options.subscriptionQueueCapacity;
+    if (
+      subscriptionQueueCapacity !== undefined &&
+      (!Number.isSafeInteger(subscriptionQueueCapacity) || subscriptionQueueCapacity < 0)
+    )
       throw new Error("Coordinator subscriptionQueueCapacity must be a nonnegative safe integer.");
     const { host, port, readMaxBytes, writeMaxBytes } = this.#listenerOptions(options);
     // eslint-disable-next-line prefer-const -- routes capture the Coordinator before the listener exists.
@@ -1308,7 +1311,7 @@ export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate
 
   readonly #waiters: ((value: IteratorResult<SubscriptionUpdate>) => void)[] = [];
 
-  readonly #limit: number;
+  readonly #limit: number | undefined;
 
   readonly #onOverflow: () => void;
 
@@ -1317,10 +1320,10 @@ export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate
   /**
    * Creates one terminal bounded update queue.
    *
-   * @param limit Maximum waiting updates beyond one active update.
+   * @param limit Maximum waiting updates beyond one active update, when configured.
    * @param onOverflow Aborts the public relay when the queue reaches its bound.
    */
-  constructor(limit: number, onOverflow: () => void = () => undefined) {
+  constructor(limit: number | undefined, onOverflow: () => void = () => undefined) {
     this.#limit = limit;
     this.#onOverflow = onOverflow;
   }
@@ -1333,7 +1336,11 @@ export class SubscriptionUpdateQueue implements AsyncIterable<SubscriptionUpdate
    */
   push(update: SubscriptionUpdate): Promise<void> {
     if (this.#closed) return Promise.resolve();
-    if (this.#active !== undefined && this.#updates.length >= this.#limit) {
+    if (
+      this.#active !== undefined &&
+      this.#limit !== undefined &&
+      this.#updates.length >= this.#limit
+    ) {
       this.#onOverflow();
       this.close();
       return Promise.resolve();

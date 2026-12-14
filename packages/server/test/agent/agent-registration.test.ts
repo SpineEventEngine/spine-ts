@@ -16,7 +16,7 @@ import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
 // prettier-ignore
 import {
@@ -704,14 +704,14 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -880,14 +880,14 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -899,7 +899,7 @@ describe("Agent registration readiness", () => {
         EntityStateChangedSchema,
         create(EntityStateChangedSchema, {
           entity: create(MessageIdSchema, {
-            typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+            typeUrl: TypeUrl.from(InternalProjectQueueSchema),
           }),
           newState: AnyPacker.pack(
             InternalProjectQueueSchema,
@@ -993,14 +993,14 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1050,7 +1050,7 @@ describe("Agent registration readiness", () => {
             create(CommandDispatchedToHandlerSchema, {
               receiver: create(MessageIdSchema, {
                 id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-                typeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+                typeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
               }),
               payload: command,
               whenDispatched: systemAt,

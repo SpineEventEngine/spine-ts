@@ -20,7 +20,7 @@ import { setTimeout } from "node:timers";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { create, equals, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import { DeliveryClient, RemoteDelivery } from "@spine-event-engine/delivery-client";
 import {
   ActorContextSchema,
@@ -201,11 +201,26 @@ async function inspect(request) {
     const ids = projectWorkflowIds(settings.organization, number);
     const expectedName = `roadmap-${number}`;
     const [project, planning, staffing, portfolio, projection] = await Promise.all([
-      context.stand().read(ProjectStateSchema, ids.project),
-      context.stand().read(PlanningStateSchema, ids.planning),
-      context.stand().read(StaffingStateSchema, ids.staffing),
-      context.stand().read(PortfolioStateSchema, ids.portfolio),
-      context.stand().read(ProjectProjectionStateSchema, ids.project),
+      context
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: [ids.project] })
+        .then((rows) => rows[0]?.state),
+      context
+        .stand()
+        .queryVersioned(PlanningStateSchema, { ids: [ids.planning] })
+        .then((rows) => rows[0]?.state),
+      context
+        .stand()
+        .queryVersioned(StaffingStateSchema, { ids: [ids.staffing] })
+        .then((rows) => rows[0]?.state),
+      context
+        .stand()
+        .queryVersioned(PortfolioStateSchema, { ids: [ids.portfolio] })
+        .then((rows) => rows[0]?.state),
+      context
+        .stand()
+        .queryVersioned(ProjectProjectionStateSchema, { ids: [ids.project] })
+        .then((rows) => rows[0]?.state),
     ]);
     projects.push({
       number,
@@ -238,7 +253,7 @@ async function inspect(request) {
   const events = await store.read();
   store.close();
   const created = events.filter(
-    (event) => event.message?.typeUrl === TypeUrls.derive(ProjectCreatedSchema),
+    (event) => event.message?.typeUrl === TypeUrl.from(ProjectCreatedSchema),
   );
   return {
     projects,

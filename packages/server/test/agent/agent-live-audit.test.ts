@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import { CommandIdSchema, MessageIdSchema, type Event } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
@@ -53,11 +53,11 @@ const invocation = {
 const payload = create(AgentModelSelectionChangedSchema, {
   agent: create(MessageIdSchema, {
     id: recipient,
-    typeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+    typeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
   }),
   sourceSignal: create(MessageIdSchema, {
     id: AnyPacker.pack(CommandIdSchema, source.id ?? create(CommandIdSchema)),
-    typeUrl: TypeUrls.derive(DraftSupportReplySchema),
+    typeUrl: TypeUrl.from(DraftSupportReplySchema),
   }),
   kind: AiModelKind.GENERATION,
   selectedModel: create(ModelRefSchema, { name: { value: "support" }, revision: { value: "v1" } }),

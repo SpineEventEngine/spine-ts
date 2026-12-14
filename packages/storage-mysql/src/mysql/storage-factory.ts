@@ -16,11 +16,7 @@ import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
 import { toBinary, type Message } from "@bufbuild/protobuf";
 import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import {
-  defaultStringifierRegistry,
-  StringifierRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import {
   StorageFactory,
   type RecordStorage,
@@ -966,7 +962,7 @@ export class MysqlStorageFactory extends StorageFactory {
       for (const [spec, group] of specs)
         await this.prepareRecordAdmitted(input.context, spec, group, mode);
       const boundary = this.database(input.context);
-      const stateTypeUrl = TypeUrls.derive(input.stateSchema);
+      const stateTypeUrl = TypeUrl.from(input.stateSchema);
       await this.prepareNativeAgentHistory(input.context, stateTypeUrl, mode);
       const audit = AgentHistoryRecords.sqlSpec(
         AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
@@ -1083,7 +1079,7 @@ export class MysqlStorageFactory extends StorageFactory {
           false,
         ),
       () =>
-        this.prepareNativeAgentHistory(input.context, TypeUrls.derive(input.stateSchema), "create"),
+        this.prepareNativeAgentHistory(input.context, TypeUrl.from(input.stateSchema), "create"),
       new MysqlAgentTransaction(this.connections(boundary)),
       () => this.#commits.delete(handle as MysqlEntityCommitStorage<unknown, Message>),
     );
@@ -1106,7 +1102,7 @@ export class MysqlStorageFactory extends StorageFactory {
     return this.createMysqlRecordStorage(
       input.context,
       AgentHistoryRecords.sqlSpec(text),
-      AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
+      AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
       boundary,
       false,
       false,

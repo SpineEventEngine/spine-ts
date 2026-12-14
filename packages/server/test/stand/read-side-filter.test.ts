@@ -15,7 +15,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it, vi } from "vitest";
-import { AnyPacker, TypeRegistry, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeRegistry, TypeUrl } from "@spine-event-engine/core";
 import { Code } from "@connectrpc/connect";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
@@ -46,7 +46,7 @@ const registry = TypeRegistry.from(serverTestFixturesProtoModule);
 const context: ReadSideContext = {
   operation: {
     kind: "direct",
-    read: { typeUrl: TypeUrls.derive(ProjectIssueViewSchema), id: "issue-1" },
+    query: { ids: ["issue-1"] },
   },
 };
 
@@ -468,7 +468,7 @@ describe("ReadSideFilter", () => {
         timestamp: create(TimestampSchema, { seconds: 1n }),
       }),
       target: create(TargetSchema, {
-        type: TypeUrls.derive(RegisteredProjectStateSchema),
+        type: TypeUrl.from(RegisteredProjectStateSchema),
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -599,7 +599,7 @@ describe("ReadSideFilter", () => {
       {
         operation: {
           kind: "direct",
-          read: { typeUrl: TypeUrls.derive(ProjectIssueViewSchema), id: "issue-1" },
+          query: { ids: ["issue-1"] },
         },
         principal: { id: "reader-1" },
         authorityFacts: facts,

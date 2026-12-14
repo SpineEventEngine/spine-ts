@@ -14,11 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import {
-  defaultStringifierRegistry,
-  StringifierRegistry,
-  TypeUrls,
-} from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
 import type { TenantId } from "@spine-event-engine/proto";
 import {
   StorageFactory,
@@ -664,7 +660,7 @@ export class PostgresStorageFactory extends StorageFactory {
       await this.prepareAudit(
         input.context,
         audit,
-        AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
+        AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
         mode,
       );
       await this.prepareRecordAdmitted(
@@ -1214,7 +1210,7 @@ export class PostgresStorageFactory extends StorageFactory {
           AgentHistoryRecords.sqlSpec(
             AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
           ),
-          AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema)),
+          AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
           false,
           false,
           false,
@@ -1243,7 +1239,7 @@ export class PostgresStorageFactory extends StorageFactory {
     const spec = AgentHistoryRecords.sqlSpec(
       AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
     );
-    const group = AgentHistoryRecords.groupFor(TypeUrls.derive(input.stateSchema));
+    const group = AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema));
     return this.prepareAudit(input.context, spec, group, "create");
   }
 

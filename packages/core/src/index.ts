@@ -929,7 +929,7 @@ export interface PackEventInput<
 /**
  * Derives canonical Spine type URLs and validates explicit URLs.
  */
-export const TypeUrls = {
+export const TypeUrl = {
   // prettier-ignore
 
   /**
@@ -938,8 +938,8 @@ export const TypeUrls = {
    * @param options The fallback options.
    * @returns The canonical type URL.
    */
-  derive(schema: MessageSchema, options: DeriveTypeUrlOptions = {}): string {
-    return `${TypeUrls.prefix(schema, options.fallbackPrefix).replace(/\/+$/u, "")}/${schema.typeName}`;
+  from(schema: MessageSchema, options: DeriveTypeUrlOptions = {}): string {
+    return `${TypeUrl.prefix(schema, options.fallbackPrefix).replace(/\/+$/u, "")}/${schema.typeName}`;
   },
 
   /**
@@ -964,8 +964,8 @@ export const TypeUrls = {
    * @returns The resolved type URL.
    */
   resolve(schema: MessageSchema, explicitTypeUrl: string | undefined): string {
-    if (explicitTypeUrl === undefined) return TypeUrls.derive(schema);
-    TypeUrls.validate(schema, explicitTypeUrl);
+    if (explicitTypeUrl === undefined) return TypeUrl.from(schema);
+    TypeUrl.validate(schema, explicitTypeUrl);
     return explicitTypeUrl;
   },
 
@@ -984,7 +984,7 @@ export const TypeUrls = {
     }
   },
 } as const;
-Object.freeze(TypeUrls);
+Object.freeze(TypeUrl);
 
 /**
  * Packs and unpacks Protobuf messages in `google.protobuf.Any` envelopes.
@@ -1027,7 +1027,7 @@ export class AnyPacker {
     if (schema.typeName === AnySchema.typeName && message.$typeName === AnySchema.typeName)
       return message as Any;
     return create(AnySchema, {
-      typeUrl: TypeUrls.derive(schema),
+      typeUrl: TypeUrl.from(schema),
       value: toBinary(schema, message),
     });
   }
@@ -1061,9 +1061,9 @@ export class AnyPacker {
         throw new TypeError(`Unregistered Any type URL "${packed.typeUrl}".`);
       return fromBinary(metadata.schema, packed.value);
     }
-    if (packed.typeUrl !== TypeUrls.derive(schema)) {
+    if (packed.typeUrl !== TypeUrl.from(schema)) {
       throw new TypeError(
-        `Expected Any type URL "${TypeUrls.derive(schema)}", got "${packed.typeUrl}".`,
+        `Expected Any type URL "${TypeUrl.from(schema)}", got "${packed.typeUrl}".`,
       );
     }
     return fromBinary(schema, packed.value);
@@ -1099,7 +1099,7 @@ export class AnyPacker {
     if (schema === undefined) {
       schema = KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
       if (schema === undefined) return undefined;
-    } else if (packed.typeUrl !== TypeUrls.derive(schema)) return undefined;
+    } else if (packed.typeUrl !== TypeUrl.from(schema)) return undefined;
     try {
       return fromBinary(schema, packed.value);
     } catch {
@@ -2212,32 +2212,9 @@ export class TypeRegistry {
     options: RegisterTypeOptions = {},
   ): TypeMetadata<Schema> {
     const fullTypeName = schema.typeName;
-    const typeUrl = TypeUrls.resolve(schema, options.typeUrl);
-    const duplicateFullName = this.#byFullName.get(fullTypeName);
-    const duplicateTypeUrl = this.#byTypeUrl.get(typeUrl);
+    const typeUrl = TypeUrl.resolve(schema, options.typeUrl);
+    this.#checkNames(fullTypeName, typeUrl, options.typeUrl !== undefined);
     const schemaIdentityConflict = this.#bySchemaDescriptor.get(schema.proto);
-
-    if (options.typeUrl !== undefined && duplicateTypeUrl !== undefined) {
-      throw new Error(
-        `Duplicate type URL "${typeUrl}" already registered for Protobuf type ` +
-          `"${duplicateTypeUrl.fullTypeName}".`,
-      );
-    }
-
-    if (duplicateFullName !== undefined) {
-      throw new Error(
-        `Duplicate Protobuf type name "${fullTypeName}" already registered with type URL ` +
-          `"${duplicateFullName.typeUrl}".`,
-      );
-    }
-
-    if (duplicateTypeUrl !== undefined) {
-      throw new Error(
-        `Duplicate type URL "${typeUrl}" already registered for Protobuf type ` +
-          `"${duplicateTypeUrl.fullTypeName}".`,
-      );
-    }
-
     if (schemaIdentityConflict !== undefined) {
       throw new Error(
         `Schema identity conflict for "${schemaIdentityConflict.fullTypeName}": ` +
@@ -2253,6 +2230,32 @@ export class TypeRegistry {
     this.#bySchemaDescriptor.set(schema.proto, metadata);
 
     return metadata;
+  }
+
+  /**
+   * Checks duplicate names, reporting a requested URL conflict first.
+   *
+   * @param fullTypeName Qualified Protobuf message name.
+   * @param typeUrl Canonical URL for the message.
+   * @param explicit Whether the caller supplied the URL.
+   */
+  #checkNames(fullTypeName: string, typeUrl: string, explicit: boolean): void {
+    const duplicateFullName = this.#byFullName.get(fullTypeName);
+    const duplicateTypeUrl = this.#byTypeUrl.get(typeUrl);
+
+    if (duplicateFullName !== undefined && !(explicit && duplicateTypeUrl !== undefined)) {
+      throw new Error(
+        `Duplicate Protobuf type name "${fullTypeName}" already registered with type URL ` +
+          `"${duplicateFullName.typeUrl}".`,
+      );
+    }
+
+    if (duplicateTypeUrl !== undefined) {
+      throw new Error(
+        `Duplicate type URL "${typeUrl}" already registered for Protobuf type ` +
+          `"${duplicateTypeUrl.fullTypeName}".`,
+      );
+    }
   }
 
   /**

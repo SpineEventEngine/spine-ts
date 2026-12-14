@@ -79,16 +79,12 @@ The adapter uses `$1` parameters, `IS NOT DISTINCT FROM`, PostgreSQL upsert,
 independent bounded history maintenance pages, and a normalized query plan.
 PostgreSQL executes the complete predicate, ordering, and optional result
 limit in one statement. The returned rows stay in PostgreSQL order, including
-for text columns with provider collation. Ordinary record queries and normalized
-plans use only the requested order. Without one, PostgreSQL receives no
-`ORDER BY`, even when an ordinary query has a result limit. Use `forPaging()` for
-a cursor traversal. Starting on the first page, PostgreSQL compares storage keys
-in ascending order to resolve ties. An omitted result
-limit has no application row cap.
-Comparison filters and sort fields must name declared columns. The storage
-`ID` is selected through the IDs predicate or a cursor, while a separately
-declared lowercase `id` column uses its declared type. Ordinary offset-only
-queries use PostgreSQL `OFFSET` without adding a result limit.
+for text columns with provider collation. Ordinary record queries and normalized plans use only the requested order.
+Without one, PostgreSQL receives no `ORDER BY`, even when a query has a result
+limit. An omitted limit has no application row cap. Comparisons and sort fields
+use declared columns. Select the storage `ID` through the IDs predicate; a
+separately declared lowercase `id` column uses its declared type. For a
+continued read, declare a column comparison and order that define the boundary.
 
 A large list of IDs can reach PostgreSQL's [65,535 query parameter limit](https://www.postgresql.org/docs/current/limits.html).
 Each ID in an `IN` predicate uses a parameter. Other bound values in the same
@@ -96,8 +92,8 @@ statement count too. This limit does not restrict how many rows a query can retu
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column
-ordering; and finite limits. They do not support normalized offsets:
-`RecordQuery.offset` is the separate provider-side pagination feature.
+ordering; and finite limits. Record queries use typed comparisons, nested
+`all` / `either` predicates, declared-column ordering, and positive limits.
 
 `Timestamp` values are stored as epoch nanoseconds in `BIGINT`; `Version` is
 stored as numeric `INT`. Indexed timestamp values must fit signed 64-bit epoch
@@ -131,8 +127,10 @@ cross-provider limits.
 
 Each registered Agent state type has a separate history table in the selected tenant
 schema. Reads use only that table. They never consult the former shared table.
-The default table name starts with `agent_history_`, the final state
-message name, and a digest of its complete state type URL. A configured
+The default table name is `agent_history_` followed by the qualified Proto
+state name with dots replaced by underscores. For example,
+`example.support.ReplyAssistant` uses `agent_history_example_support_replyassistant`.
+A name above the provider identifier limit fails before table creation. A configured
 `setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
 table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
 as the first argument does not configure any Agent state type.

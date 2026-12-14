@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -76,7 +76,10 @@ const comparison = create(ReleaseComparisonSchema, {
 });
 
 async function currentVersion(context: BoundedContext) {
-  const result = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+  const result = await context
+    .stand()
+    .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+    .then((rows) => rows[0]);
   if (!result?.version) throw new Error("The draft has no Entity Version.");
   return result.version;
 }
@@ -164,7 +167,7 @@ describe("release notes through BlackBox", () => {
         id: create(TopicIdSchema, { value: randomUUID() }),
         target: [
           create(TargetSchema, {
-            type: TypeUrls.derive(ReleaseGenerationInputsConflictSchema),
+            type: TypeUrl.from(ReleaseGenerationInputsConflictSchema),
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -182,7 +185,10 @@ describe("release notes through BlackBox", () => {
       } finally {
         await subscription.cancel();
       }
-      const retained = await context.stand().read(ReleaseDraftStateSchema, id);
+      const retained = await context
+        .stand()
+        .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       expect(retained?.receipts).toHaveLength(0);
       expect(
         box
@@ -297,7 +303,10 @@ describe("release notes through BlackBox", () => {
             ),
         (events) => events.length === 1,
       );
-      const retained = await context.stand().read(ReleaseDraftStateSchema, id);
+      const retained = await context
+        .stand()
+        .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       expect(retained?.comparison?.repository).toEqual(comparison.repository);
       expect(retained?.title?.value).toBe("October release");
       expect(retained?.receipts).toHaveLength(1);

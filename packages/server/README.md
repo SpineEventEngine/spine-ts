@@ -170,8 +170,8 @@ class TaskAssignee {
 Place the primary handler decorator first for readability. Reversing the two
 decorators has the same behavior.
 
-Process Managers have protected read-only `select()` during a handler. Agents use
-the generated `select(query).read()` form with the current actor and tenant. Aggregates do not expose handler-scoped queries.
+Process Managers and Agents use protected `select(query).read()` with a generated
+Entity query during a handler. The read uses the current actor and tenant. Aggregates do not expose handler-scoped queries.
 
 In the Orders example, the `OrderReview` Process Manager handles
 `OrderCreated` in the Ordering Bounded Context. It reads a different Entity,

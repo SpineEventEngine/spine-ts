@@ -26,7 +26,7 @@ import {
 } from "@spine-event-engine/proto/client";
 import { EmptySchema, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   InMemoryStorageFactory,
@@ -100,7 +100,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          type: TypeUrl.from(ProjectOverviewStateSchema),
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -155,7 +155,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          type: TypeUrl.from(ProjectOverviewStateSchema),
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -220,7 +220,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          type: TypeUrl.from(ProjectOverviewStateSchema),
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -278,7 +278,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: TypeUrls.derive(ProjectOverviewStateSchema),
+          type: TypeUrl.from(ProjectOverviewStateSchema),
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -489,7 +489,7 @@ describe("DurableSubscriptionBindings", () => {
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
-          queryEntries: () =>
+          scan: () =>
             Promise.resolve([
               {
                 id: { value: "slot" },
@@ -769,9 +769,9 @@ describe("DurableSubscriptionBindings", () => {
         spec: RecordSpec<unknown, unknown>,
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
-        const queryEntries = storage.queryEntries.bind(storage);
-        storage.queryEntries = async (query) => {
-          const page = await queryEntries(query);
+        const scan = storage.scan.bind(storage);
+        storage.scan = async (query, after) => {
+          const page = await scan(query, after);
           if (page.length > 0) {
             pageRead.resolve(undefined);
             await releasePage.promise;
@@ -827,9 +827,9 @@ describe("DurableSubscriptionBindings", () => {
         spec: RecordSpec<SubscriptionId, GatewayAuthenticatedSubscription>,
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
-        const queryEntries = storage.queryEntries.bind(storage);
-        storage.queryEntries = async (query) => {
-          const page = await queryEntries(query);
+        const scan = storage.scan.bind(storage);
+        storage.scan = async (query, after) => {
+          const page = await scan(query, after);
           if (page.length > 0) {
             pageRead.resolve(undefined);
             await releasePage.promise;
@@ -889,7 +889,7 @@ describe("DurableSubscriptionBindings", () => {
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
-          queryEntries: () =>
+          scan: () =>
             Promise.resolve([
               {
                 id: { value: "malformed" },
@@ -926,7 +926,7 @@ describe("DurableSubscriptionBindings", () => {
         ) => {
           const storage = backing.createRecordStorage(storageContext, spec);
           Object.assign(storage, {
-            queryEntries: () =>
+            scan: () =>
               Promise.resolve([
                 {
                   id: { value: "raw" },
@@ -2029,7 +2029,7 @@ describe("DurableSubscriptionBindings", () => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
           read: () => Promise.resolve(stored),
-          queryEntries: () => Promise.resolve([{ id: { value: "raw" }, record: stored }]),
+          scan: () => Promise.resolve([{ id: { value: "raw" }, record: stored }]),
         });
         return storage;
       }) as never,

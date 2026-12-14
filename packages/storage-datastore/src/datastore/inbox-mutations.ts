@@ -90,8 +90,8 @@ export class DatastoreInboxMutations {
     const partitionId = { ...destination, namespaceId: query.namespace ?? "" };
     const statement = entity.queryToQueryProto(query) as google.datastore.v1.IQuery;
     const messages: NativeMessage[] = [];
-    let remaining = query.limitVal;
-    while (remaining > 0) {
+    const limit = statement.limit?.value;
+    for (;;) {
       const [reply] = await this.client().runQuery({
         ...destination,
         partitionId,
@@ -104,9 +104,11 @@ export class DatastoreInboxMutations {
       if (!batch.endCursor?.length || this.sameCursor(batch.endCursor, statement.startCursor))
         throw new Error("Datastore inbox page did not advance.");
       statement.startCursor = batch.endCursor;
-      statement.offset = Math.max(0, (statement.offset ?? 0) - (batch.skippedResults ?? 0));
-      remaining = query.limitVal - messages.length;
-      statement.limit = { value: remaining };
+      if (limit != null) {
+        const remaining = limit - messages.length;
+        if (remaining <= 0) break;
+        statement.limit = { value: remaining };
+      }
     }
     return messages;
   }

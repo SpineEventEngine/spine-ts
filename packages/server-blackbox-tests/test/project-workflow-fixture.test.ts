@@ -88,10 +88,22 @@ describe("Project process fixture", () => {
       }
       await vi.waitFor(async () => {
         const states = await Promise.all([
-          context.stand().read(PlanningStateSchema, first.planning),
-          context.stand().read(PlanningStateSchema, second.planning),
-          context.stand().read(StaffingStateSchema, first.staffing),
-          context.stand().read(StaffingStateSchema, second.staffing),
+          context
+            .stand()
+            .queryVersioned(PlanningStateSchema, { ids: [first.planning] })
+            .then((rows) => rows[0]?.state),
+          context
+            .stand()
+            .queryVersioned(PlanningStateSchema, { ids: [second.planning] })
+            .then((rows) => rows[0]?.state),
+          context
+            .stand()
+            .queryVersioned(StaffingStateSchema, { ids: [first.staffing] })
+            .then((rows) => rows[0]?.state),
+          context
+            .stand()
+            .queryVersioned(StaffingStateSchema, { ids: [second.staffing] })
+            .then((rows) => rows[0]?.state),
         ]);
         expect(states.every((state) => state !== undefined)).toBe(true);
       });

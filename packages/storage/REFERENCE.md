@@ -22,14 +22,15 @@ and record access. The storage root intentionally does not export
 these provider seams; application code uses its root storage contracts instead.
 
 An adapter receives the typed selection in `queryRecordEntries(query)`.
-Call `RecordQuery.resolve(query, this.recordSpec)` to check the selected
-columns and convert each comparison and boundary value once. The result is a
-`ResolvedRecordQuery`. Its `ResolvedRecordFilter` and `ResolvedRecordOrder`
-terms carry the declared column names for the provider's query compiler.
+Call `RecordQuery.resolve(query, this.recordSpec)` to check selected
+columns and encode comparison values once. The result is a `ResolvedRecordQuery`.
+Its nested predicate carries declared column names and the operations `equal`,
+`in`, `greaterThan`, and `lessThan`. Its sort terms carry declared column names
+and directions. `RecordQuery.plan()` converts that query to a normalized plan.
 A wrapper forwarding a query to another record handle passes the original
 query through unchanged.
 
-Current-Entity adapters use `EntityCurrentPlans.visible(plan)` before querying storage.
+The shared `EntityRecordStorage.query()` method adds the default lifecycle conditions before the adapter executes the query.
 An ordinary collection query selects `archived == false AND deleted == false`.
 Explicit IDs or a lifecycle predicate anywhere in the query suppress both defaults.
 For example, an ordered `archived == true` query with a limit of one selects one archived
@@ -216,25 +217,27 @@ predicate, stays as written. Outward read policies can remove selected states
 without replenishing the result limit.
 
 A [record query](README.md#-store-a-protobuf-record-in-memory) starts with
-`spec.queryBuilder()`. Select keys with `byId(...ids)`. An empty list selects no keys. Omitting
-the key selection leaves every key eligible. For a declared column,
-`where(column).isEqualTo(value)` accepts one value and
-`where(column).isIn(values)` accepts alternatives. An empty list selects
-nothing. Multiple conditions must all match. Each `orderBy(column, direction)`
-adds a term. The default is `Ordering.ascending`.
+`spec.queryBuilder()`. Select keys with `byId(...ids)`. An empty list selects no
+keys. Omitting the key selection leaves every key eligible. For a declared
+column, `where(column)` accepts `isEqualTo(value)`, `isIn(values)`,
+`isGreaterThan(value)`, and `isLessThan(value)`. The operands use the column's
+comparison type and pass through its storage codec. An empty membership list
+selects no records.
 
-An ordinary read uses only the requested order. With no ordering, the
-provider may return records in any order. A limit does not add a key sort.
+Chained `where()` comparisons form a conjunction. Use
+`anyOf((branch) => branch.where(first).isEqualTo(a),
+(branch) => branch.where(second).isGreaterThan(b))` for alternatives. Each
+branch can chain multiple `where()` comparisons. Nested groups retain their
+logical boundaries. `RecordQuery.resolve()` keeps this predicate tree for
+provider compilation.
 
-For a cursor traversal, call `forPaging()` before reading the first page
-(or pass `paged: true` in a record query). This adds the storage key after
-the requested columns so two equal values can be read on separate pages.
-For subsequent pages, pass `after({ id, values })` the last returned
-storage key and one `{ column, value }` pair per ordering term in the same
-order. A key-only continuation uses `values: []`. The provider uses the key
-to resume among equal values. A caller cannot order by a special key name.
-A positive `limit` bounds one read. A non-negative `offset` skips rows before
-that limit. Normalized Entity plans support neither offsets nor record cursors.
+Each `orderBy(column, direction)` adds a term. The default is
+`Ordering.ascending`. An ordinary read uses only the requested order. With no
+ordering, the provider may return records in any order. A limit does not add a
+key sort. A positive `limit` bounds one read. To continue from a selected
+value, the caller defines a boundary with a column comparison and declares
+an order that makes the boundary meaningful. Generic record continuations,
+offsets, and implicit key ordering are absent from this API.
 
 MySQL and PostgreSQL support IDs, all five comparisons, nested `all` and
 `either` predicates, declared-column ordering, and positive limits. Datastore
@@ -266,9 +269,9 @@ Retained state history stores generated `EntityStateKey`/`EntityRecord` rows in
 a `StorageGroup` named after the Entity state type. Retained diagnostic event
 history stores generated `EventId`/`Event` rows in that same state-type-named
 group. The Event Store uses a separate group for its Bounded Context and
-store role. State and Event history include the upper version when supplied.
-For example, `states.backward(id, 1, 7n)` returns version 7 if present, or
-the newest earlier state. An absent state timestamp leaves the `created`
+store role. State and Event backward history exclude the starting version when supplied.
+For example, `states.backward(id, 1, 7n)` returns the newest state before
+version 7. An absent state timestamp leaves the `created`
 column empty. A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.

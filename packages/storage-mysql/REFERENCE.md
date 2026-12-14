@@ -129,21 +129,18 @@ fit that range (approximately 1677–2262 UTC); Protobuf's wider `Timestamp`
 range does not expand the SQL range. `Version` uses its number. Floating-point
 record columns are not supported by Spine JVM JDBC and are rejected here.
 
-Queries execute ID filters, ANDed column filters, materialized-column sorts,
-keyset continuations, offsets, and limits in MySQL. Build public filters and
-orders from declared columns. MySQL validates each ID encoding and maps each
-resolved filter and continuation value through the column descriptor. Ordinary
-queries use only the requested order. Without one, MySQL receives no `ORDER BY`,
-even for a limited query. Use `forPaging()` for a cursor traversal. Starting on
-the first page, MySQL compares storage keys in ascending order to resolve ties. Large offsets can be expensive.
+Queries execute ID selections, typed column comparisons, nested `all` and
+`either` groups, declared-column ordering, and positive limits in MySQL.
+Build comparisons and orders from declared columns. MySQL validates each ID
+encoding and maps each comparison value through its column descriptor.
+Ordinary queries use only the requested order. Without one, MySQL receives no
+`ORDER BY`, even for a limited query. A caller that continues a read defines
+its boundary with a column comparison and matching order.
 
 For an application-defined `LONGBLOB` sort column, the server can sort only
-a prefix while a continuation compares the full value. Two payloads with the
-same prefix can then appear in either order. If the first page ends with
-the larger value, a continuation asking for greater values skips the smaller
-one. For cursor reads, select a column the database can order in full,
-such as a timestamp.
-Serialized record bytes are separate from the query columns.
+a prefix. Values sharing that prefix can appear in either order. Use a column
+the database can order in full when the application requires a stable boundary.
+Serialized record bytes are separate from query columns.
 
 Normalized projection plans compile IDs, equality, all five comparisons,
 nested `all` / `either`, ordering, and limits into one parameterized SQL
@@ -153,7 +150,6 @@ interpolated; IDs, operands, and limits are bound. MySQL executes the complete
 query and returns rows in its order, including for case-insensitive text and
 `BLOB` columns. A normalized plan without an order leaves SQL row order
 unspecified. An omitted result limit requests all matching rows.
-Record query offsets remain a separate provider-side pagination feature.
 The primary key serves ID queries; applications can add indexes for their
 filter and ordering patterns.
 
@@ -166,18 +162,18 @@ case, when selecting an Entity's history. For example, pruning `TaskA` leaves
 `Taska` intact. Application text columns still use their MySQL collation.
 
 Both state and Event history use the same backward query. For example,
-`states.backward(id, 1, 7n)` asks MySQL for one state of this Entity at
-version 7 or earlier. The physical table name here illustrates a Task.
+`states.backward(id, 1, 7n)` asks MySQL for one state of this Entity before
+version 7. The physical table name here illustrates a Task.
 
 ```sql
 SELECT bytes FROM task_states
-WHERE entity_id = ? AND version <= ?
+WHERE entity_id = ? AND version < ?
 ORDER BY version DESC, created DESC LIMIT 1
 ```
 
 `stateAt(id, time)` selects the latest state at or before the timestamp.
-`trim(id, keep)` asks MySQL to skip the newest `keep` states of that Entity
-and deletes the remaining records individually. Timestamp truncation reads
+`trim(id, keep)` identifies the newest `keep` state IDs of that Entity and
+deletes the remaining records individually. A count of zero retains no states. Timestamp truncation reads
 the history family to identify expired records. A failed deletion can leave
 earlier deletions in effect. Current state and history use separate writes.
 
@@ -206,13 +202,13 @@ LIMIT 3;
 
 Suppose the saved state of Order `order-17` is at version 7. A previous
 attempt might have written an Event for version 8 before its state write
-failed. The guard ignores that Event. If newer entries filled the page and
-the guard still needs older evidence, it can ask MySQL directly for the two
-Events through the saved version.
+failed. The guard excludes that Event because the state at version 8 was not
+committed. When the history reader continues to older version groups, its
+starting version is exclusive:
 
 ```sql
 SELECT bytes FROM order_events
-WHERE entity_id = ? AND version <= 7
+WHERE entity_id = ? AND version < ?
 ORDER BY version DESC, created DESC
 LIMIT 2;
 ```
@@ -224,8 +220,10 @@ applies. The Bounded Context-wide Event Store serves a separate purpose.
 ## Agent history
 
 Each registered Agent state type has a separate history table in the selected
-tenant database. The default table name starts with `agent_history_`, the final
-state message name, and a digest of its complete state type URL. A configured
+tenant database. The default table name is `agent_history_` followed by the
+qualified Proto state name with dots replaced by underscores. For example,
+`example.support.ReplyAssistant` uses `agent_history_example_support_ReplyAssistant`.
+A name above the provider identifier limit fails before table creation. A configured
 `setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
 table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
 as the first argument does not configure any Agent state type. Reads use only

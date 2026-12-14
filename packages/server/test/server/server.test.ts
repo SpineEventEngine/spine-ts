@@ -32,7 +32,7 @@ import {
   SubscriptionGateway,
 } from "@spine-event-engine/auth";
 import type { RequestCredential, SessionResolver } from "@spine-event-engine/auth";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { AuthenticationService, ResolveContextRequestSchema } from "@spine-event-engine/proto/auth";
@@ -1246,7 +1246,7 @@ describe("Server", () => {
     const query = create(QuerySchema, {
       id: create(QueryIdSchema, { value: "read-1" }),
       target: create(TargetSchema, {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
+        type: TypeUrl.from(ProjectOverviewStateSchema),
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -1396,7 +1396,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                type: TypeUrl.from(ProjectOverviewStateSchema),
                 criterion: { case: "includeAll", value: true },
               },
             ],
@@ -1545,7 +1545,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                type: TypeUrl.from(ProjectOverviewStateSchema),
                 criterion: { case: "includeAll", value: true },
               },
             ],

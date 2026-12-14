@@ -19,10 +19,8 @@ import { Time } from "@spine-event-engine/core/time";
 import { TokenRevocationSchema, type TokenRevocation } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,
-  defaultQueryCandidateLimit,
   RecordColumn,
   RecordSpec,
-  type RecordContinuation,
   type RecordStorage,
   type StorageContext,
   type StorageFactory,
@@ -32,6 +30,8 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 
 import type { SignedTokenRevocation } from "./signed.js";
 import { SessionRecords } from "./session-record.js";
+
+const revocationCleanupBatchSize = 10_000;
 
 /**
  * Placement, token scope and explicit preparation for durable revocations.
@@ -353,7 +353,7 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
     cutoff: Timestamp,
     signal?: AbortSignal,
   ): Promise<[number, boolean]> {
-    let after: RecordContinuation<string> | undefined;
+    let after: string | undefined;
     let removed = 0;
     let raced = false;
     for (;;) {
@@ -361,12 +361,10 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
       const layout = this.#storage.recordSpec;
       const builder = layout
         .queryBuilder()
-        .forPaging()
         .where(expiresOrder)
         .isEqualTo(key)
-        .limit(defaultQueryCandidateLimit);
-      if (after) builder.after(after);
-      const entries = await this.#storage.queryEntries(builder.build());
+        .limit(revocationCleanupBatchSize);
+      const entries = await this.#storage.scan(builder.build(), after);
       signal?.throwIfAborted();
       this.#checkOpen();
       if (entries.length === 0) return [removed, raced];
@@ -377,7 +375,7 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [] };
+      after = last.id;
     }
   }
 

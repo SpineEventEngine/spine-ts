@@ -526,7 +526,8 @@ describe("PostgreSQL live storage acceptance", () => {
           spec
             .queryBuilder()
             .orderBy(spec.column("received"))
-            .after({ id: "z-first", values: [{ column: spec.column("received"), value: first }] })
+            .where(spec.column("received"))
+            .isGreaterThan(first)
             .build(),
         ),
       ).resolves.toEqual(events.slice(1));
@@ -535,7 +536,7 @@ describe("PostgreSQL live storage acceptance", () => {
     }
   });
 
-  it("pages optional Task assignees after NULL and into the descending NULL tail", async () => {
+  it("filters optional Task assignees with a declared boundary", async () => {
     const task = (id: string, assignee?: string) =>
       create(TaskSchema, {
         id: create(TaskIdSchema, { value: id }),
@@ -568,24 +569,16 @@ describe("PostgreSQL live storage acceptance", () => {
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query(
+      const assignee = spec.column("assignee");
+      const belowHighest = await storage.query(
         spec
           .queryBuilder()
-          .orderBy(spec.column("assignee"))
-          .after({ values: [{ column: spec.column("assignee"), value: null }], id: "a" })
-          .limit(2)
+          .where(assignee)
+          .isLessThan("user-2")
+          .orderBy(assignee, Ordering.ascending)
           .build(),
       );
-      expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query(
-        spec
-          .queryBuilder()
-          .orderBy(spec.column("assignee"), Ordering.descending)
-          .after({ values: [{ column: spec.column("assignee"), value: "user-2" }], id: "c" })
-          .limit(2)
-          .build(),
-      );
-      expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
+      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
     } finally {
       storage.close();
     }

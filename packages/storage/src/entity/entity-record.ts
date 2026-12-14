@@ -59,7 +59,7 @@ export const EntityCurrentPlans = {
  * Internal latest-state persistence port for one Entity identifier type.
  * @typeParam I Entity identifier type.
  */
-export interface EntityRecordStorage<I> {
+export abstract class EntityRecordStorage<I> {
   // prettier-ignore
 
   /**
@@ -68,7 +68,7 @@ export interface EntityRecordStorage<I> {
    * @param id The entity ID to read.
    * @returns The current EntityRecord, when present.
    */
-  read(id: I): Promise<EntityRecord | undefined>;
+  abstract read(id: I): Promise<EntityRecord | undefined>;
 
   /**
    * Writes one JVM EntityRecord envelope.
@@ -76,15 +76,25 @@ export interface EntityRecordStorage<I> {
    * @param record The EntityRecord to persist.
    * @returns A promise that resolves once the record is persisted.
    */
-  write(record: EntityRecord): Promise<void>;
+  abstract write(record: EntityRecord): Promise<void>;
 
   /**
    * Reads normalized current records with provider materialized columns.
-   * Apply EntityCurrentPlans.visible before executing the query so ordinary
-   * collection reads select active records before ordering and limiting.
+   * Ordinary collection reads select active records before ordering and limiting.
    *
    * @param plan The normalized current-record query plan.
    * @returns Matching records and materialized columns.
    */
-  query(plan: NormalizedQueryPlan<I>): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
+  query(plan: NormalizedQueryPlan<I>): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
+    return this.executeQuery(EntityCurrentPlans.visible(plan));
+  }
+
+  /**
+   * Executes a selection that already includes applicable lifecycle conditions.
+   * @param plan Selection for this provider.
+   * @returns Records and their materialized columns.
+   */
+  protected abstract executeQuery(
+    plan: NormalizedQueryPlan<I>,
+  ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]>;
 }

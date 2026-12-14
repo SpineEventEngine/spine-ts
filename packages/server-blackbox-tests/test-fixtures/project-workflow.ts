@@ -15,7 +15,7 @@
 import { Buffer } from "node:buffer";
 import { create, toBinary, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import {
   Aggregate,
   BoundedContext,
@@ -203,7 +203,7 @@ export function projectWorkflow(
         method: "create",
         receiver: "Project",
         correlation: projectCorrelation(project),
-        recipientTypeUrl: TypeUrls.derive(ProjectIdSchema),
+        recipientTypeUrl: TypeUrl.from(ProjectIdSchema),
         recipientIdBase64: Buffer.from(toBinary(ProjectIdSchema, this.id)).toString("base64"),
       });
       this.update((draft) =>
@@ -230,7 +230,7 @@ export function projectWorkflow(
         method: "planning",
         receiver: "ProjectPlanning",
         correlation: projectCorrelation(event.project),
-        recipientTypeUrl: TypeUrls.derive(PlanningIdSchema),
+        recipientTypeUrl: TypeUrl.from(PlanningIdSchema),
         recipientIdBase64: Buffer.from(toBinary(PlanningIdSchema, this.id)).toString("base64"),
       });
       this.update((draft) => Object.assign(draft, { id: this.id, projectName: event.name }));
@@ -250,7 +250,7 @@ export function projectWorkflow(
         method: "staffing",
         receiver: "ProjectStaffing",
         correlation: projectCorrelation(event.project),
-        recipientTypeUrl: TypeUrls.derive(StaffingIdSchema),
+        recipientTypeUrl: TypeUrl.from(StaffingIdSchema),
         recipientIdBase64: Buffer.from(toBinary(StaffingIdSchema, this.id)).toString("base64"),
       });
       this.update((draft) => Object.assign(draft, { id: this.id, projectName: event.name }));
@@ -270,7 +270,7 @@ export function projectWorkflow(
         method: "portfolio",
         receiver: "Portfolio",
         correlation: projectCorrelation(event.project),
-        recipientTypeUrl: TypeUrls.derive(PortfolioIdSchema),
+        recipientTypeUrl: TypeUrl.from(PortfolioIdSchema),
         recipientIdBase64: Buffer.from(toBinary(PortfolioIdSchema, this.id)).toString("base64"),
       });
       this.update((draft) => Object.assign(draft, { id: this.id, name: event.name }));
@@ -290,7 +290,7 @@ export function projectWorkflow(
         method: "projection",
         receiver: "ProjectProjection",
         correlation: projectCorrelation(event.project),
-        recipientTypeUrl: TypeUrls.derive(ProjectIdSchema),
+        recipientTypeUrl: TypeUrl.from(ProjectIdSchema),
         recipientIdBase64: Buffer.from(toBinary(ProjectIdSchema, this.id)).toString("base64"),
       });
       this.update((draft) => Object.assign(draft, { id: this.id, name: event.name }));

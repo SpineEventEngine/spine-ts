@@ -23,11 +23,10 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { RecordSpec } from "@spine-event-engine/storage";
 import {
-  EntityCurrentPlans,
+  EntityRecordStorage,
   eventHistorySpec,
   stateHistorySpec,
   type EntityEventHistoryPort,
-  type EntityRecordStorage,
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
@@ -338,7 +337,7 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
  */
-class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
+class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   /**
    * Connects the Entity layout to its current-record handle.
    *
@@ -350,7 +349,9 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: MysqlRecordStorage<I, EntityRecord>,
     private readonly onAdmit: OnPublicOperation,
-  ) {}
+  ) {
+    super();
+  }
 
   /**
    * Returns the current-record table name.
@@ -440,7 +441,7 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * @param plan Supplies filters, ordering, and bounds.
    * @returns Matching records and mapped column values.
    */
-  async query(
+  protected async executeQuery(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
     return this.onAdmit(() => this.queryAdmitted(plan));
@@ -455,7 +456,7 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
   private async queryAdmitted(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
-    const entries = await this.records.queryPlanEntries(EntityCurrentPlans.visible(plan));
+    const entries = await this.records.queryPlanEntries(plan);
     return entries.map((entry) => {
       if (entry.record.entityId === undefined) throw new Error("EntityRecord requires entityId.");
       const id = this.input.id.unpack(entry.record.entityId);
@@ -558,7 +559,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param id Identifies the Entity.
    * @param depth Limits returned states.
-   * @param startingFromVersion Includes states at or below this version.
+   * @param startingFromVersion Selects states strictly below this version.
    * @returns Matching states in descending version order.
    */
   async backward(
@@ -648,24 +649,17 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns Completion after older states are removed.
    */
   private async trimAdmitted(id: I, keep: number): Promise<void> {
+    if (!Number.isSafeInteger(keep) || keep < 0)
+      throw new RangeError("History retention must be a non-negative integer.");
     const { entityId, version } = this.spec.columns;
     const query = this.spec
       .queryBuilder()
       .where(entityId)
       .isEqualTo(this.input.id.pack(id))
       .orderBy(version, Ordering.descending)
-      .offset(keep)
       .build();
-    const records = await this.records.query(query);
-    for (const record of records) {
-      if (record.entityId !== undefined)
-        await this.records.delete(
-          create(EntityStateKeySchema, {
-            entityId: record.entityId,
-            version: record.version?.number ?? 0,
-          }),
-        );
-    }
+    const ids = await this.records.storedIds(query);
+    for (const obsolete of ids.slice(keep)) await this.records.delete(obsolete);
   }
 
   /**
@@ -789,7 +783,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    *
    * @param id Identifies the producer Entity.
    * @param depth Limits returned Events.
-   * @param startingFromVersion Includes Events at or below this version.
+   * @param startingFromVersion Selects Events strictly below this version.
    * @returns Matching Events in descending version order.
    */
   async backward(id: I, depth: number, startingFromVersion?: bigint): Promise<readonly Event[]> {

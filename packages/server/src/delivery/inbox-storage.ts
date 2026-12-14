@@ -39,10 +39,10 @@ import {
   type InboxReadOptions,
 } from "./inbox.js";
 import { InboxRecords, inboxRecordSpec } from "./inbox-records.js";
+import { InboxPage } from "./inbox-page.js";
 import { InboxRetention } from "./inbox-retention.js";
 import { ShardIndex } from "./shard-index.js";
 
-const defaultReadLimit = 100;
 const storageClocks = new WeakMap<InboxStorage, () => Date>();
 
 /**
@@ -107,28 +107,24 @@ export class InboxStorage {
    */
   async read(shard: ShardIndex, options: InboxReadOptions = {}): Promise<readonly InboxMessage[]> {
     const requested = Values.shard(shard);
-    const limit = Values.limit(options.limit ?? defaultReadLimit);
-    const offset = Values.offset(options.offset);
-    const after = Values.after(options.after, requested);
+    const limit = options.limit === undefined ? undefined : Values.limit(options.limit);
+    const sinceWhen = Values.sinceWhen(options.sinceWhen);
     const storage = this.#storage();
     try {
       const columns = inboxRecordSpec.columns;
       const query = inboxRecordSpec
         .queryBuilder()
-        .forPaging()
         .where(columns.shardIndex)
         .isEqualTo(requested.index)
         .where(columns.shardTotal)
         .isEqualTo(requested.ofTotal)
         .orderBy(columns.whenReceivedSeconds, Ordering.ascending)
         .orderBy(columns.whenReceivedNanos, Ordering.ascending)
-        .orderBy(columns.version, Ordering.ascending)
-        .orderBy(columns.messageId, Ordering.ascending)
-        .limit(limit);
+        .orderBy(columns.version, Ordering.ascending);
       if (options.statuses !== undefined)
         query.where(columns.status).isIn(options.statuses.map(Values.status));
-      if (offset !== undefined) query.offset(offset);
-      if (after !== undefined) query.after(after);
+      if (sinceWhen !== undefined) this.#receivedAfter(query, sinceWhen);
+      if (limit !== undefined) query.limit(limit);
       const rows = await this.#queryEntries(storage, query.build());
       return Object.freeze(rows.map((row) => this.#decodeEntry(row)));
     } finally {
@@ -137,7 +133,42 @@ export class InboxStorage {
   }
 
   /**
-   * Reads the last pending row by receive time, version, and message ID.
+   * Selects messages received strictly after the previous page.
+   *
+   * @param query Selection for one shard.
+   * @param sinceWhen Last receive time, with its original nanoseconds.
+   */
+  #receivedAfter(
+    query: ReturnType<typeof inboxRecordSpec.queryBuilder>,
+    sinceWhen: Timestamp,
+  ): void {
+    const columns = inboxRecordSpec.columns;
+    query.anyOf(
+      (q) => q.where(columns.whenReceivedSeconds).isGreaterThan(sinceWhen.seconds),
+      (q) =>
+        q
+          .where(columns.whenReceivedSeconds)
+          .isEqualTo(sinceWhen.seconds)
+          .where(columns.whenReceivedNanos)
+          .isGreaterThan(sinceWhen.nanos),
+    );
+  }
+
+  /**
+   * Reads the first page of one shard and prepares receive-time navigation.
+   * @param shard Selects the shard.
+   * @param pageSize Maximum messages per page.
+   * @returns The first page, including an empty page when the shard has no rows.
+   */
+  async readAll(shard: ShardIndex, pageSize: number): Promise<InboxPage> {
+    const limit = Values.limit(pageSize);
+    const lookup = (sinceWhen?: Timestamp) =>
+      this.read(shard, { limit, ...(sinceWhen === undefined ? {} : { sinceWhen }) });
+    return new InboxPage(await this.read(shard, { limit }), lookup);
+  }
+
+  /**
+   * Reads the last pending row by receive time.
    *
    * @param shard Selects the shard to inspect.
    * @returns The newest durable pending row, when present.
@@ -157,8 +188,6 @@ export class InboxStorage {
         .isEqualTo(Values.status("TO_DELIVER"))
         .orderBy(columns.whenReceivedSeconds, Ordering.descending)
         .orderBy(columns.whenReceivedNanos, Ordering.descending)
-        .orderBy(columns.version, Ordering.descending)
-        .orderBy(columns.messageId, Ordering.descending)
         .limit(1);
       const rows = await this.#queryEntries(storage, query.build());
       const row = rows[0];
@@ -481,45 +510,15 @@ const Values = Object.freeze({
   },
 
   /**
-   * Checks an optional inbox page offset.
-   *
-   * @param value Supplies the requested offset.
-   * @returns The valid offset, or undefined when omitted.
-   */
-  offset(value: unknown): number | undefined {
-    if (value === undefined) return undefined;
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-      throw new InboxMessageError("Inbox read offset must be a non-negative safe integer.");
-    return value;
-  },
-
-  /**
-   * Converts and checks a continuation for one shard query.
-   *
+   * Checks the exclusive receive-time continuation.
    * @param value Supplies the continuation, when present.
-   * @param shard Identifies the shard being queried.
-   * @returns The normalized record-query continuation.
+   * @returns The validated timestamp.
    */
-  after(value: InboxReadOptions["after"], shard: ShardIndex) {
+  sinceWhen(value: InboxReadOptions["sinceWhen"]): Timestamp | undefined {
     if (value === undefined) return undefined;
-    if (
-      typeof value.messageId !== "string" ||
-      value.messageId.trim().length === 0 ||
-      !Values.validReceiveTime(value.whenReceived) ||
-      typeof value.version !== "bigint" ||
-      value.version < 0n ||
-      value.version > BigInt(0x7fffffff)
-    )
-      throw new InboxMessageError("Inbox read continuation is invalid.");
-    return {
-      values: [
-        { column: inboxRecordSpec.columns.whenReceivedSeconds, value: value.whenReceived.seconds },
-        { column: inboxRecordSpec.columns.whenReceivedNanos, value: value.whenReceived.nanos },
-        { column: inboxRecordSpec.columns.version, value: Number(value.version) },
-        { column: inboxRecordSpec.columns.messageId, value: value.messageId },
-      ],
-      id: Values.id({ value: value.messageId, shard }),
-    };
+    if (!Values.validReceiveTime(value))
+      throw new InboxMessageError("Inbox receive-time continuation is invalid.");
+    return Values.receiveTime(value);
   },
 
   /**

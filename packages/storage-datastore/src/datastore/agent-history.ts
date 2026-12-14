@@ -57,16 +57,16 @@ export const AgentHistoryHash = {
 export const DatastoreAgentHistoryKinds: Readonly<{ of(groupName: string): string }> =
   Object.freeze({
     /**
-     * Keeps ordinary type names readable and uses a digest only past Datastore's kind limit.
+     * Uses the qualified Proto state name and rejects names past Datastore's kind limit.
      *
-     * @param groupName Encoded complete registered state type URL.
+     * @param groupName Qualified registered state Proto name.
      * @returns Kind containing all instances of that state type.
      */
     of(groupName: string): string {
       const kind = `spine_agent_history_${groupName}`;
-      return Buffer.byteLength(kind, "utf8") <= 1_500
-        ? kind
-        : `spine_agent_history_${AgentHistoryHash.value(groupName)}`;
+      if (Buffer.byteLength(kind, "utf8") > 1_500)
+        throw new Error("Datastore Agent history kind exceeds 1,500 bytes.");
+      return kind;
     },
   });
 
@@ -311,7 +311,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
         limit: limit - result.length,
         ...(cursor === undefined ? {} : { cursor }),
       });
-      result.push(...page.entries.map(({ record }) => this.assertScope(record, agent, request)));
+      for (const { record } of page.entries) result.push(this.assertScope(record, agent, request));
       cursor = page.cursor;
       if (!page.hasMore) break;
     } while (result.length < limit && cursor !== undefined);

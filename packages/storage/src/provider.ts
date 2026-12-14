@@ -35,5 +35,6 @@ export type EntityRecord = EntityRecordValue;
 export type {
   ResolvedRecordQuery,
   ResolvedRecordFilter,
+  ResolvedRecordPredicate,
   ResolvedRecordOrder,
 } from "./record/record-query.js";

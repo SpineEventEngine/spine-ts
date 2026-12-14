@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema } from "@spine-event-engine/proto";
 import {
   InboxLabel,
@@ -63,7 +63,7 @@ export function domainMessage(
     signalId: { value: `command-${id}` },
     inboxId: {
       entityId: { id: AnyPacker.pack(TaskIdSchema, taskId) },
-      typeUrl: TypeUrls.derive(TaskSchema),
+      typeUrl: TypeUrl.from(TaskSchema),
     },
     payload: { case: "command", value: command },
     label: InboxLabel.HANDLE_COMMAND,

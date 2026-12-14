@@ -43,7 +43,6 @@ const expectedStorageProviderExports = [
   "EntityCommitStorage",
   "EntityCommitStorageFactories",
   "EntityCommitStorageFactory",
-  "EntityCurrentPlans",
   "EntityEventHistoryPort",
   "EntityHistoryConformance",
   "EntityHistoryConformanceAdapter",
@@ -56,6 +55,7 @@ const expectedStorageProviderExports = [
   "EntityStoragePreparationInput",
   "ActiveAgentRecord",
   "ResolvedRecordFilter",
+  "ResolvedRecordPredicate",
   "ResolvedRecordOrder",
   "ResolvedRecordQuery",
   "StoragePreparation",
@@ -140,6 +140,7 @@ describe("storage API documentation inventory", () => {
 
     for (const name of [
       "ResolvedRecordFilter",
+      "ResolvedRecordPredicate",
       "ResolvedRecordOrder",
       "ResolvedRecordQuery",
       "TenantBoundary",

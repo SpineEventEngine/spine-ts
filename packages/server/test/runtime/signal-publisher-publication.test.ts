@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import type { EventStore } from "@spine-event-engine/storage";
 import {
   EventContextSchema,
@@ -107,7 +107,7 @@ describe("stored Event publication", () => {
     expect(withMetadata).toHaveBeenCalledWith({
       contextName: "Tasks",
       eventId: "logged-event",
-      eventType: TypeUrls.derive(TaskCreatedSchema),
+      eventType: TypeUrl.from(TaskCreatedSchema),
       operation: "signal_publisher.handle",
       reasonCode: "handled_failure",
       errorName: "Error",
@@ -151,7 +151,7 @@ function systemCreatedEvent() {
       create(EntityCreatedSchema, {
         entity: create(MessageIdSchema, {
           id: AnyPacker.pack(TaskIdSchema, entityId),
-          typeUrl: TypeUrls.derive(TaskSchema),
+          typeUrl: TypeUrl.from(TaskSchema),
         }),
         kind: EntityOption_Kind.AGGREGATE,
       }),

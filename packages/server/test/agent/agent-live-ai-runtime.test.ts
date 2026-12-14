@@ -20,7 +20,7 @@ import {
   type AiBackendExecution,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -92,14 +92,14 @@ function liveFixture(
     tenant: { kind: "single-tenant" as const },
     agent: create(MessageIdSchema, {
       id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+      typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
     }),
     source: create(MessageIdSchema, {
       id: AnyPacker.pack(
         CommandIdSchema,
         create(CommandIdSchema, { uuid: `source-${ticketNumber}` }),
       ),
-      typeUrl: TypeUrls.derive(DraftSupportReplySchema),
+      typeUrl: TypeUrl.from(DraftSupportReplySchema),
     }),
   };
   const metadata = new SignalMetadata({
@@ -673,11 +673,11 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+        typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
-        typeUrl: TypeUrls.derive(DraftSupportReplySchema),
+        typeUrl: TypeUrl.from(DraftSupportReplySchema),
       }),
     };
     const selected = await AgentModelSelection.selectLiveKind(
@@ -720,7 +720,7 @@ describe("live Agent AI execution", () => {
           entries.some(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              entry.item.value.message?.typeUrl === TypeUrls.derive(AgentModelAttemptStartedSchema),
+              entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelAttemptStartedSchema),
           )
         )
           return Promise.reject(auditFailure);
@@ -903,11 +903,11 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+        typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
-        typeUrl: TypeUrls.derive(DraftSupportReplySchema),
+        typeUrl: TypeUrl.from(DraftSupportReplySchema),
       }),
     };
     const selected = await AgentModelSelection.selectLiveKind(
@@ -1284,11 +1284,11 @@ describe("live Agent AI execution", () => {
       tenant: { kind: "single-tenant" as const },
       agent: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+        typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-tools" })),
-        typeUrl: TypeUrls.derive(DraftSupportReplySchema),
+        typeUrl: TypeUrl.from(DraftSupportReplySchema),
       }),
     };
     const selected = await AgentModelSelection.selectLiveKind(

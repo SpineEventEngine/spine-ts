@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrls, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { CommandService } from "@spine-event-engine/proto/client";
 import { TargetFiltersSchema, TargetSchema } from "@spine-event-engine/proto/client";
@@ -145,10 +145,20 @@ describe("project-management load example", () => {
         }),
       );
       await vi.waitFor(async () => {
-        expect(await context.stand().read(TaskSchema, taskId)).toBeDefined();
+        expect(
+          await context
+            .stand()
+            .queryVersioned(TaskSchema, { ids: [taskId] })
+            .then((rows) => rows[0]?.state),
+        ).toBeDefined();
       });
       await vi.waitFor(async () => {
-        expect(await context.stand().read(TaskListSchema, "weighted-project")).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(TaskListSchema, { ids: ["weighted-project"] })
+            .then((rows) => rows[0]?.state),
+        ).toMatchObject({
           id: "weighted-project",
           name: taskId,
         });
@@ -164,7 +174,12 @@ describe("project-management load example", () => {
         expect(weightCalls).toBe(2);
       });
       await vi.waitFor(async () => {
-        expect(await context.stand().readVersioned(TaskAssignmentSchema, taskId)).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(TaskAssignmentSchema, { ids: [taskId] })
+            .then((rows) => rows[0]),
+        ).toMatchObject({
           state: { updates: 6 },
           version: { number: 2 },
         });
@@ -197,12 +212,22 @@ describe("project-management load example", () => {
           }),
         );
         await vi.waitFor(async () => {
-          expect(await context.stand().read(TaskSchema, taskId)).toBeDefined();
+          expect(
+            await context
+              .stand()
+              .queryVersioned(TaskSchema, { ids: [taskId] })
+              .then((rows) => rows[0]?.state),
+          ).toBeDefined();
         });
       }
 
       await vi.waitFor(async () => {
-        expect(await context.stand().readVersioned(TaskAssignmentSchema, taskId)).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(TaskAssignmentSchema, { ids: [taskId] })
+            .then((rows) => rows[0]),
+        ).toMatchObject({
           state: { updates: 2 },
           version: { number: 2 },
         });
@@ -234,14 +259,22 @@ describe("project-management load example", () => {
           }),
         );
         await vi.waitFor(async () => {
-          expect(await context.stand().read(TaskListSchema, projectId)).toMatchObject({
+          expect(
+            await context
+              .stand()
+              .queryVersioned(TaskListSchema, { ids: [projectId] })
+              .then((rows) => rows[0]?.state),
+          ).toMatchObject({
             id: projectId,
             name: taskId,
           });
         });
       }
       await expect(
-        context.stand().read(TaskListSchema, "shared-task-one"),
+        context
+          .stand()
+          .queryVersioned(TaskListSchema, { ids: ["shared-task-one"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await application.close();
@@ -336,7 +369,10 @@ describe("project-management load example", () => {
       );
       await serverEnvironmentAccess.whenDeliveryIdle(environment);
       for (const { schema, id } of cases) {
-        const persisted = await context.stand().readVersioned(schema, id);
+        const persisted = await context
+          .stand()
+          .queryVersioned(schema, { ids: [id] })
+          .then((rows) => rows[0]);
         expect(persisted, schema.typeName).toMatchObject({
           state: { id, updates: 1 },
           version: { number: 1 },
@@ -433,7 +469,7 @@ function createQuery(id: string, actorContext: ReturnType<typeof metadata.actorC
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `query-${id}-${String(Date.now())}` }),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(ProjectSummarySchema),
+      type: TypeUrl.from(ProjectSummarySchema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -452,7 +488,7 @@ function createTopic(id: string, actorContext: ReturnType<typeof metadata.actorC
     id: create(TopicIdSchema, { value: `project-topic-${id}` }),
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(ProjectSummarySchema),
+        type: TypeUrl.from(ProjectSummarySchema),
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {

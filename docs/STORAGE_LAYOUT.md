@@ -64,7 +64,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event)
-      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant)
+      - [Agent audit: `spine_agent_history_example.support.ReplyAssistant`](#agent-audit-spine_agent_history_examplesupportreplyassistant)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage)
@@ -125,7 +125,7 @@ the startup calls that prepare the application.
       - [Ticket diagnostic Event history: `example.support.Ticket_Event`](#ticket-diagnostic-event-history-examplesupportticket_event-1)
       - [Support domain Events: `Support-Event`](#support-domain-events-support-event-1)
       - [Support System Events: `Support_System-Event`](#support-system-events-support_system-event-1)
-      - [Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`](#agent-audit-spine_agent_history_typegoogleapiscom2fexamplesupportreplyassistant-1)
+      - [Agent audit: `spine_agent_history_example.support.ReplyAssistant`](#agent-audit-spine_agent_history_examplesupportreplyassistant-1)
       - [Agent attributes: `spine_agent_attributes`](#agent-attributes-spine_agent_attributes-1)
       - [Subscription registry: `spine.client.SubscriptionRecord`](#subscription-registry-spineclientsubscriptionrecord-1)
       - [Entity Inbox messages: `spine.server.delivery.InboxMessage`](#entity-inbox-messages-spineserverdeliveryinboxmessage-1)
@@ -590,7 +590,7 @@ original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
-The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The default ReplyAssistant table is `agent_history_example_support_replyassistant`.
 The Support application can select the shorter name `support_reply_history`
 when configuring this state type:
 
@@ -698,8 +698,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -1131,7 +1131,7 @@ original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
-The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The default ReplyAssistant table is `agent_history_example_support_ReplyAssistant`.
 The Support application can select the shorter name `support_reply_history`
 when configuring this state type:
 
@@ -1235,8 +1235,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -1563,7 +1563,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
+##### Agent audit: `spine_agent_history_example.support.ReplyAssistant`
 
 **Kind location:** namespace `support`.
 
@@ -1659,8 +1659,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -1811,23 +1811,23 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                                                             |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                           |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                         |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                         |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                         |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                               |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                     |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC` |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                 |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                         |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                             |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                  |
+| Query                                                                | Required composite properties, in order                                                           |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                         |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                       |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                       |
+| Ticket state history: truncate by time                               | `created`, `version`                                                                              |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                       |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                              |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`           |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version` |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`  |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                               |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                                                       |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                           |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                |
 
-Inbox cursor pages use the key to resume among equal values. The newest pending message read ends its order at `message_id`.
+The newest pending message query orders by receive time descending and requests one row.
 Ascending is the default direction. The Agent `order_key` encoding makes an
 ascending provider scan yield newest-first history.
 
@@ -1844,20 +1844,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -1915,7 +1915,6 @@ indexes:
       - name: when_received_seconds
       - name: when_received_nanos
       - name: version
-      - name: message_id
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -1924,19 +1923,6 @@ indexes:
       - name: when_received_seconds
       - name: when_received_nanos
       - name: version
-      - name: message_id
-  - kind: spine.server.delivery.InboxMessage
-    properties:
-      - name: shard_index
-      - name: shard_total
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
-        direction: desc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -1945,10 +1931,6 @@ indexes:
       - name: when_received_seconds
         direction: desc
       - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
         direction: desc
 
   # Pending-subscription activation expiry cleanup.
@@ -2414,7 +2396,7 @@ original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
-The default ReplyAssistant table is `agent_history_replyassistant_d4a79761d948217e`.
+The default ReplyAssistant table is `agent_history_example_support_replyassistant`.
 The Support application can select the shorter name `support_reply_history`
 when configuring this state type:
 
@@ -2522,8 +2504,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -2973,7 +2955,7 @@ original values to check that it represents the same immutable entry. Reads
 filter by the full Agent ID and optional kind or conversation before limiting
 the page. When timestamps match, entries sort by kind and original record ID.
 
-The default ReplyAssistant table is `agent_history_ReplyAssistant_d4a79761d948217e`.
+The default ReplyAssistant table is `agent_history_example_support_ReplyAssistant`.
 The Support application can select the shorter name `support_reply_history`
 when configuring this state type:
 
@@ -3077,8 +3059,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -3475,7 +3457,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 
 **Change this layout:** These generated Event groups should retain distinct kinds. A broad record-only Event layout override can collide with another Event family.
 
-##### Agent audit: `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant`
+##### Agent audit: `spine_agent_history_example.support.ReplyAssistant`
 
 **Kind locations:** one in namespace `Vacme` and one in namespace `Vglobex`.
 
@@ -3571,8 +3553,8 @@ Delivery uses these fields when reading or cleaning a shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
 - `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. If two messages arrived at the same time, the inbox counter (`version`)
-  and then the inbox UUID (`message_id`) determine their order.
+  time. A shard read orders messages by receive time and then by `version`.
+  The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
 
@@ -3731,23 +3713,23 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                                                             |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                           |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                         |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                         |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                         |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                               |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                     |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC` |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                 |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                         |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                             |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                  |
+| Query                                                                | Required composite properties, in order                                                           |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                         |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                       |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                       |
+| Ticket state history: truncate by time                               | `created`, `version`                                                                              |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                       |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                              |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`           |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version` |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`  |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                               |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                                                       |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                           |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                |
 
-Inbox cursor pages use the key to resume among equal values. The newest pending message read ends its order at `message_id`.
+The newest pending message query orders by receive time descending and requests one row.
 Ascending is the default direction. The Agent `order_key` encoding makes an
 ascending provider scan yield newest-first history.
 
@@ -3764,20 +3746,20 @@ Save this as your deployment's `index.yaml`:
 ```yaml
 indexes:
   # Existing Datastore Agent full-history view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: order_key
 
   # Existing Datastore Agent category view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: category
       - name: order_key
 
   # Existing Datastore Agent conversation view.
-  - kind: spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant
+  - kind: spine_agent_history_example.support.ReplyAssistant
     properties:
       - name: scope_digest
       - name: conversation_digest
@@ -3835,7 +3817,6 @@ indexes:
       - name: when_received_seconds
       - name: when_received_nanos
       - name: version
-      - name: message_id
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -3844,19 +3825,6 @@ indexes:
       - name: when_received_seconds
       - name: when_received_nanos
       - name: version
-      - name: message_id
-  - kind: spine.server.delivery.InboxMessage
-    properties:
-      - name: shard_index
-      - name: shard_total
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
-        direction: desc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -3865,10 +3833,6 @@ indexes:
       - name: when_received_seconds
         direction: desc
       - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
         direction: desc
 
   # Pending-subscription activation expiry cleanup.
@@ -4887,11 +4851,11 @@ rejection, and application code may explicitly save an abandonment entry.
 
 These entries go into the Agent audit records:
 
-| Provider      | Table or kind                                                              |
-| ------------- | -------------------------------------------------------------------------- |
-| PostgreSQL    | `spine.support_reply_history`                                              |
-| MySQL/MariaDB | `support_reply_history`                                                    |
-| Datastore     | `spine_agent_history_type.googleapis.com%2Fexample.support.ReplyAssistant` |
+| Provider      | Table or kind                                        |
+| ------------- | ---------------------------------------------------- |
+| PostgreSQL    | `spine.support_reply_history`                        |
+| MySQL/MariaDB | `support_reply_history`                              |
+| Datastore     | `spine_agent_history_example.support.ReplyAssistant` |
 
 Each row's `bytes` contains one complete AgentHistoryEntry. The framework fills its `agent` field from the typed repository ID before storage. Prepared and attempted
 Command envelopes retain their IDs, actor metadata, causation, and typed payloads.

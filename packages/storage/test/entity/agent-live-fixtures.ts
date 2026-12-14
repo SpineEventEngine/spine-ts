@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   AgentHistoryEntrySchema,
   type ModelCall,
@@ -48,7 +48,7 @@ import {
 
 import { occurredAt, response } from "./agent-history-fixtures.js";
 
-const idTypeUrl = TypeUrls.derive(SupportReplyAgentIdSchema);
+const idTypeUrl = TypeUrl.from(SupportReplyAgentIdSchema);
 
 /**
  * Builds a typed support Agent repository layout for provider execution checks.
@@ -223,7 +223,7 @@ export async function checkLargeReply(
   const commits = EntityCommitStorageFactories.create(factory, layout);
   const history = AgentHistoryStorageFactories.create(factory, {
     context: layout.context,
-    stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+    stateTypeUrl: TypeUrl.from(layout.stateSchema),
     idText: layout.id.key,
     agent,
   });

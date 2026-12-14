@@ -14,16 +14,18 @@
 
 import { Ordering } from "@spine-event-engine/core";
 import type { Message } from "@bufbuild/protobuf";
+import type { NormalizedQueryPlan, NormalizedQueryPredicate } from "../query/query-policy.js";
+import { StorageQueryPolicy } from "../query/query-policy.js";
 import type { RecordColumn } from "./record-column.js";
 import type { RecordSpec } from "./record-spec.js";
 
 /**
- * A column whose record and comparison types were checked by the builder.
+ * A column checked against the selected record specification.
  */
 type QueryColumn = RecordColumn<never>;
 
 /**
- * An ordered column in a record query.
+ * One declared column in the requested order.
  */
 export interface RecordOrder {
   /**
@@ -38,135 +40,111 @@ export interface RecordOrder {
 }
 
 /**
- * A column and the value captured at a page boundary.
- * @typeParam V Comparison value accepted by the column.
- */
-export interface RecordContinuationValue<V = unknown> {
-  /**
-   * Ordered column at this position.
-   */
-  readonly column: RecordColumn<never, unknown, V>;
-
-  /**
-   * Comparison value captured from the last row.
-   */
-  readonly value: NoInfer<V>;
-}
-
-/**
- * Exclusive position of the last row in a sorted result.
- * @typeParam I Storage key type.
- * @typeParam Values Comparison types in sort order.
- */
-export interface RecordContinuation<I, Values extends readonly unknown[] = readonly []> {
-  /**
-   * Actual storage key of the last returned row.
-   */
-  readonly id: I;
-
-  /**
-   * Boundary values in the requested sort order.
-   */
-  readonly values: { readonly [K in keyof Values]: RecordContinuationValue<Values[K]> };
-}
-
-/**
- * Comparisons permitted for the chosen record column.
- * @typeParam V Column input type.
- * @typeParam B Builder that receives the condition.
+ * Comparison operations for a declared column.
+ *
+ * @typeParam V Value accepted by the selected column.
+ * @typeParam B Builder returned after adding the comparison.
  */
 export interface RecordCriterion<V, B> {
   /**
-   * Matches one column value.
-   * @param value Comparison argument.
-   * @returns The calling builder.
+   * Matches one value.
+   *
+   * @param value Value accepted by the column.
+   * @returns Builder with this comparison.
    */
   isEqualTo(value: V): B;
 
   /**
-   * Matches any of the given choices.
-   * @param values Accepted column values.
-   * @returns The calling builder.
+   * Matches any supplied value.
+   *
+   * @param values Values accepted by the column.
+   * @returns Builder with this membership selection.
    */
   isIn(values: readonly V[]): B;
+
+  /**
+   * Matches values greater than the supplied value.
+   *
+   * @param value Exclusive lower boundary.
+   * @returns Builder with this comparison.
+   */
+  isGreaterThan(value: V): B;
+
+  /**
+   * Matches values less than the supplied value.
+   *
+   * @param value Exclusive upper boundary.
+   * @returns Builder with this comparison.
+   */
+  isLessThan(value: V): B;
 }
 
 /**
- * A comparison constructed by a typed criterion.
+ * A column comparison created through a typed criterion.
  */
 export class RecordFilter {
-  declare private readonly criterion: true;
+  declare private readonly checked: true;
 
   /**
-   * Captures a column and the choices supplied by the criterion.
-   * @param column Declared column.
-   * @param value The literal equality operand or membership choices.
-   * @param operator Declared equality or membership operation.
+   * Identifies this predicate as a comparison.
+   */
+  readonly kind = "comparison" as const;
+
+  /**
+   * Captures a declared column and typed comparison value.
+   * @param column Selected record column.
+   * @param operator Comparison operation.
+   * @param value Comparison value or membership choices.
    */
   private constructor(
     readonly column: QueryColumn,
+    readonly operator: "equal" | "in" | "greaterThan" | "lessThan",
     readonly value: unknown,
-    readonly operator: "equal" | "in",
   ) {}
 
   /**
-   * Creates the comparison operations for a column of this specification.
-   * @typeParam V Value accepted by this column.
-   * @typeParam B Builder receiving the comparison.
+   * Creates the typed operations for a declared column.
+   *
+   * @typeParam V Value accepted by the column.
+   * @typeParam B Builder returned after adding a comparison.
    * @param column Selected record column.
-   * @param add Appends the completed condition.
-   * @returns The equality and membership operations.
+   * @param add Appends a completed comparison.
+   * @returns Typed comparison operations.
    */
   static where<V, B>(
     column: RecordColumn<never, unknown, V>,
     add: (filter: RecordFilter) => B,
   ): RecordCriterion<V, B> {
     return {
-      /**
-       * Matches a single column value.
-       * @param value Value to match.
-       * @returns The calling builder.
-       */
-      isEqualTo(value: V): B {
-        return add(new RecordFilter(column, value, "equal"));
-      },
-
-      /**
-       * Matches any of the supplied choices.
-       * @param values Accepted column values.
-       * @returns The calling builder.
-       */
-      isIn(values: readonly V[]): B {
-        return add(new RecordFilter(column, [...values], "in"));
-      },
+      isEqualTo: (value) => add(new RecordFilter(column, "equal", value)),
+      isIn: (values) => add(new RecordFilter(column, "in", [...values])),
+      isGreaterThan: (value) => add(new RecordFilter(column, "greaterThan", value)),
+      isLessThan: (value) => add(new RecordFilter(column, "lessThan", value)),
     };
   }
 }
 
 /**
- * Captures a checked, ordered boundary without exposing untyped construction.
- * @typeParam I Record identifier type.
+ * Nested typed selection over declared record columns.
  */
-class OrderedBoundary<I> implements RecordContinuation<I, readonly unknown[]> {
-  declare private readonly checked: true;
+export type RecordPredicate =
+  | RecordFilter
+  | Readonly<{
+      /**
+       * Combines every child or accepts any child.
+       */
+      kind: "all" | "either";
 
-  readonly id: I;
-
-  readonly values: readonly RecordContinuationValue[];
-
-  /**
-   * Copies the ordered terms so callers can reuse the input array.
-   * @param position Boundary checked against its column types by the builder.
-   */
-  constructor(position: RecordContinuation<I, readonly unknown[]>) {
-    this.id = position.id;
-    this.values = [...position.values];
-  }
-}
+      /**
+       * Column comparisons and nested groups.
+       */
+      predicates: readonly RecordPredicate[];
+    }>;
 
 /**
- * Selects records by key and declared columns.
- * @typeParam I Record key type.
+ * Selection of records by ID, column predicates, ordering, and result count.
+ *
+ * @typeParam I Storage slot identifier type.
  */
 export interface RecordQuery<I> {
   /**
@@ -175,9 +153,9 @@ export interface RecordQuery<I> {
   readonly ids?: readonly I[];
 
   /**
-   * Comparisons that every selected record must satisfy.
+   * Nested column predicate.
    */
-  readonly filters?: readonly RecordFilter[];
+  readonly predicate?: RecordPredicate;
 
   /**
    * Columns in order of precedence.
@@ -185,73 +163,87 @@ export interface RecordQuery<I> {
   readonly sort?: readonly RecordOrder[];
 
   /**
-   * Enables storage-key ordering for the first page of a cursor traversal.
-   * A continuation already implies paging. A result limit alone does not.
-   */
-  readonly paged?: true;
-
-  /**
-   * Exclusive boundary of the preceding page.
-   */
-  readonly after?: RecordContinuation<I> | OrderedBoundary<I>;
-
-  /**
    * Maximum requested number of rows.
    */
   readonly limit?: number;
-
-  /**
-   * Rows to skip before applying the limit.
-   */
-  readonly offset?: number;
 }
 
 /**
- * Builds selections from the columns declared by a record specification.
- * @typeParam I Record identifier type.
- * @typeParam R Stored Protobuf record.
+ * Builds a record selection from declared columns.
+ *
+ * @typeParam I Storage slot identifier type.
+ * @typeParam R Stored Protobuf record type.
  */
 export class RecordQueryBuilder<I, R extends Message> {
-  readonly #filters: RecordFilter[] = [];
+  readonly #predicates: RecordPredicate[] = [];
 
   readonly #sort: RecordOrder[] = [];
 
-  #options: RecordQuery<I> = {};
+  #ids?: readonly I[];
+
+  #limit?: number;
 
   /**
    * Binds the builder to a record specification.
-   * @param spec Source of declared columns.
+   *
+   * @param spec Declares the columns available for comparisons and ordering.
    */
   constructor(private readonly spec: RecordSpec<I, R>) {}
 
   /**
-   * Sets the selection to the given storage keys.
-   * @param ids Keys to include.
+   * Sets the storage-key selection, including an explicit empty selection.
+   *
+   * @param ids Storage slot IDs to select.
    * @returns This builder.
    */
   byId(...ids: readonly I[]): this {
-    this.#options = { ...this.#options, ids };
+    this.#ids = [...ids];
     return this;
   }
 
   /**
-   * Starts a comparison whose argument type comes from the column.
-   * @typeParam V Accepted comparison type.
-   * @param column Declared column to filter.
-   * @returns A criterion that adds its comparison to this builder.
+   * Starts a typed comparison on a declared column.
+   *
+   * @typeParam V Value accepted by the column.
+   * @param column Column declared by this record specification.
+   * @returns Comparison operations that append to this builder.
    */
   where<V>(column: RecordColumn<R, unknown, V>): RecordCriterion<V, this> {
     this.spec.requireColumn(column);
     return RecordFilter.where<V, this>(column, (filter) => {
-      this.#filters.push(filter);
+      this.#predicates.push(filter);
       return this;
     });
   }
 
   /**
-   * Adds a column to the requested order.
-   * @param column Declared column to order by.
-   * @param direction Named direction, ascending by default.
+   * Adds alternatives, each of which can chain comparisons as a conjunction.
+   *
+   * @param clauses Functions that describe each alternative using a branch builder.
+   * @returns This builder with the alternatives joined by OR.
+   */
+  anyOf(...clauses: readonly ((builder: RecordQueryBuilder<I, R>) => unknown)[]): this {
+    if (!clauses.length)
+      throw new TypeError("Record query alternatives require a column comparison.");
+    const predicates = clauses.map((clause) => {
+      const branch = new RecordQueryBuilder(this.spec);
+      clause(branch);
+      if (branch.#ids !== undefined || branch.#sort.length || branch.#limit !== undefined) {
+        throw new Error("Record query groups may contain only column comparisons.");
+      }
+      const predicate = branch.#predicate();
+      if (!predicate) throw new TypeError("Record query alternatives require a column comparison.");
+      return predicate;
+    });
+    this.#predicates.push({ kind: "either", predicates });
+    return this;
+  }
+
+  /**
+   * Adds a declared column to the requested order.
+   *
+   * @param column Column declared by this record specification.
+   * @param direction Named ascending or descending direction.
    * @returns This builder.
    */
   orderBy(column: RecordColumn<R>, direction: Ordering = Ordering.ascending): this {
@@ -262,78 +254,150 @@ export class RecordQueryBuilder<I, R extends Message> {
   }
 
   /**
-   * Starts a cursor traversal. Storage compares keys after all requested
-   * columns so the last row can identify the next page even when values tie.
-   * @returns This builder.
-   */
-  forPaging(): this {
-    this.#options = { ...this.#options, paged: true };
-    return this;
-  }
-
-  /**
-   * Sets the exclusive boundary of the next page.
-   * @typeParam Values Value types inferred from the cursor columns.
-   * @param position Values in the requested order and the actual storage key.
-   * @returns This builder.
-   */
-  after<const Values extends readonly unknown[]>(position: RecordContinuation<I, Values>): this {
-    this.#options = { ...this.#options, after: new OrderedBoundary(position) };
-    return this;
-  }
-
-  /**
    * Sets the maximum result size.
-   * @param count Maximum records requested.
+   *
+   * @param count Positive number of records to return.
    * @returns This builder.
    */
   limit(count: number): this {
-    this.#options = { ...this.#options, limit: count };
+    this.#limit = count;
     return this;
   }
 
   /**
-   * Sets the number of records to skip before applying the limit.
-   * @param count Number of records to skip.
-   * @returns This builder.
-   */
-  offset(count: number): this {
-    this.#options = { ...this.#options, offset: count };
-    return this;
-  }
-
-  /**
-   * Captures the current query independently of further builder calls.
+   * Captures the current query independently of later builder calls.
+   *
    * @returns Validated record selection.
    */
   build(): RecordQuery<I> {
-    const query = {
-      ...this.#options,
-      ...(this.#filters.length ? { filters: [...this.#filters] } : {}),
-      ...(this.#sort.length ? { sort: [...this.#sort] } : {}),
+    const predicate = this.#predicate();
+    const query: RecordQuery<I> = {
+      ...(this.#ids !== undefined && { ids: [...this.#ids] }),
+      ...(predicate !== undefined && { predicate }),
+      ...(this.#sort.length && { sort: [...this.#sort] }),
+      ...(this.#limit !== undefined && { limit: this.#limit }),
     };
     RecordQuery.validate(query);
     return query;
   }
+
+  /**
+   * Combines comparisons on this builder as one conjunction.
+   *
+   * @returns A predicate, or no predicate when no comparisons were added.
+   */
+  #predicate(): RecordPredicate | undefined {
+    if (!this.#predicates.length) return undefined;
+    if (this.#predicates.length === 1) return this.#predicates[0];
+    return { kind: "all", predicates: [...this.#predicates] };
+  }
 }
 
 /**
- * Provides record-query validation operations.
+ * A comparison encoded for a storage provider.
+ */
+export interface ResolvedRecordFilter {
+  /**
+   * Physical column name.
+   */
+  readonly column: string;
+
+  /**
+   * Comparison operation.
+   */
+  readonly operator: "equal" | "in" | "greaterThan" | "lessThan";
+
+  /**
+   * Encoded comparison value or membership choices.
+   */
+  readonly value: unknown;
+}
+
+/**
+ * A nested predicate encoded for a storage provider.
+ */
+export type ResolvedRecordPredicate =
+  | Readonly<
+      ResolvedRecordFilter & {
+        /**
+         * Identifies an encoded column comparison.
+         */
+        kind: "comparison";
+      }
+    >
+  | Readonly<{
+      /**
+       * Combines every child or accepts any child.
+       */
+      kind: "all" | "either";
+
+      /**
+       * Encoded comparisons and nested groups.
+       */
+      predicates: readonly ResolvedRecordPredicate[];
+    }>;
+
+/**
+ * One ordered column encoded for a storage provider.
+ */
+export interface ResolvedRecordOrder {
+  /**
+   * Physical column name.
+   */
+  readonly field: string;
+
+  /**
+   * Ascending or descending direction.
+   */
+  readonly direction: "asc" | "desc";
+}
+
+/**
+ * A provider query containing an encoded predicate and requested order.
+ *
+ * @typeParam I Storage slot identifier type.
+ */
+export interface ResolvedRecordQuery<I> {
+  /**
+   * Exact storage keys.
+   */
+  readonly ids?: readonly I[];
+
+  /**
+   * Encoded column predicate.
+   */
+  readonly predicate?: ResolvedRecordPredicate;
+
+  /**
+   * Requested order.
+   */
+  readonly sort?: readonly ResolvedRecordOrder[];
+
+  /**
+   * Positive result limit.
+   */
+  readonly limit?: number;
+}
+
+/**
+ * Validates and converts typed record queries.
  */
 export const RecordQuery: Readonly<{
   /**
-   * Checks the bounds and correspondence between order and continuation.
-   * @typeParam I Record identifier type.
-   * @param query Selection to check.
+   * Checks the requested count and ordering directions.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Selection to validate.
    */
   validate<I>(query: RecordQuery<I>): void;
 
   /**
-   * Converts comparison arguments to stored values for the target adapter.
-   * @typeParam I Record identifier type.
-   * @param query Selection to resolve.
-   * @param spec Target record layout.
-   * @returns Provider query with validated names.
+   * Encodes a typed query for a provider.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Typed selection.
+   * @param spec Record layout used to validate declared columns.
+   * @returns Provider query with encoded operands.
    */
   resolve<I>(
     query: RecordQuery<I>,
@@ -341,225 +405,197 @@ export const RecordQuery: Readonly<{
   ): ResolvedRecordQuery<I>;
 
   /**
-   * Returns the alternatives in an encoded equality or membership condition.
-   * @param filter Resolved condition.
-   * @returns Values accepted by the predicate.
+   * Converts a resolved query to a normalized provider plan.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Provider query to convert.
+   * @returns Normalized predicate, order, and limit.
    */
-  acceptedValues(filter: ResolvedRecordFilter): readonly unknown[];
+  plan<I>(query: ResolvedRecordQuery<I>): NormalizedQueryPlan<I>;
+
+  /**
+   * Reports whether the selection cannot match any row.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Provider query to inspect.
+   * @returns Whether an empty ID or membership selection rules out every row.
+   */
+  isEmpty<I>(query: ResolvedRecordQuery<I>): boolean;
 }> = Object.freeze({
   /**
-   * Resolves declared columns and encodes values at the storage boundary.
-   * @typeParam I Storage key type.
-   * @param query Typed record selection.
-   * @param spec Specification used by the target storage.
-   * @returns Provider names and physical comparison values.
+   * Checks the requested count and ordering directions.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Selection to validate.
+   */
+  validate<I>(query: RecordQuery<I>): void {
+    if (query.limit !== undefined && (!Number.isSafeInteger(query.limit) || query.limit <= 0)) {
+      throw new Error("Record query limit must be positive.");
+    }
+    for (const order of query.sort ?? []) Direction.validate(order.direction);
+  },
+
+  /**
+   * Encodes a typed query for a provider.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param query Typed selection.
+   * @param spec Record layout used to validate declared columns.
+   * @returns Provider query with encoded operands.
    */
   resolve<I>(
     query: RecordQuery<I>,
     spec?: Pick<RecordSpec<I, Message>, "requireColumn">,
   ): ResolvedRecordQuery<I> {
     RecordQuery.validate(query);
-    const { filters, sort, after, ...options } = query;
-    const resolved = filters?.map(({ column, value, operator }) => {
-      spec?.requireColumn(column);
-      return {
-        column: column.name,
-        value:
-          operator === "in"
-            ? (value as readonly unknown[]).map((choice) => column.queryValue(choice))
-            : column.queryValue(value),
-      };
-    });
-    const orders = sort?.map(({ column, direction }): ResolvedRecordOrder => {
-      spec?.requireColumn(column);
-      Direction.validate(direction);
-      return { field: column.name, direction: direction === Ordering.descending ? "desc" : "asc" };
-    });
-    const position = after && {
-      id: after.id,
-      values: after.values.map(({ column, value }) => ({
-        field: column.name,
-        value: column.queryValue(value),
-      })),
-    };
+
     return {
-      ...options,
-      ...(resolved && { filters: resolved }),
-      ...(orders && { sort: orders }),
-      ...(position && { after: position, paged: true as const }),
+      ...(query.ids !== undefined && { ids: [...query.ids] }),
+      ...(query.predicate && { predicate: RecordPredicates.resolve(query.predicate, spec) }),
+      ...(query.sort && {
+        sort: query.sort.map(({ column, direction }) => {
+          spec?.requireColumn(column);
+          return {
+            field: column.name,
+            direction: direction === Ordering.descending ? ("desc" as const) : ("asc" as const),
+          };
+        }),
+      }),
+      ...(query.limit !== undefined && { limit: query.limit }),
     };
   },
 
   /**
-   * Checks limits, offsets, and continuation fields before provider execution.
+   * Detects an empty selection before provider access.
    *
-   * @typeParam I The storage slot identifier type.
-   * @param query The query to validate.
+   * @typeParam I Storage slot identifier type.
+   * @param query Provider query to inspect.
+   * @returns Whether every row is excluded.
    */
-  validate<I>(query: RecordQuery<I>): void {
-    if (
-      query.limit !== undefined &&
-      (!Number.isInteger(query.limit) || !Number.isFinite(query.limit) || query.limit <= 0)
-    ) {
-      throw new Error("Record query limit must be positive.");
-    }
-    if (
-      query.offset !== undefined &&
-      (!Number.isInteger(query.offset) || !Number.isFinite(query.offset) || query.offset < 0)
-    ) {
-      throw new Error("Record query offset must be non-negative.");
-    }
-    if (query.after !== undefined) {
-      const sort = query.sort ?? [];
-      if (query.after.values.length !== sort.length) {
-        throw new Error("Record query continuation must match the sort order.");
-      }
-      for (let index = 0; index < sort.length; index += 1) {
-        if (query.after.values[index]?.column !== sort[index]?.column) {
-          throw new Error("Record query continuation must match the sort order.");
-        }
-      }
-    }
+  isEmpty<I>(query: ResolvedRecordQuery<I>): boolean {
+    if (query.ids?.length === 0) return true;
+    return query.predicate !== undefined && RecordPredicates.empty(query.predicate);
   },
 
   /**
-   * Expands a scalar-column filter into its accepted values.
+   * Converts a resolved query to the shared normalized plan.
    *
-   * @param filter The equality or membership filter.
-   * @returns Scalar choices; an empty array matches no records.
+   * @typeParam I Storage slot identifier type.
+   * @param query Provider query to convert.
+   * @returns Normalized predicate, order, and limit.
    */
-  acceptedValues(filter: ResolvedRecordFilter): readonly unknown[] {
-    return Array.isArray(filter.value) ? filter.value : [filter.value];
+  plan<I>(query: ResolvedRecordQuery<I>): NormalizedQueryPlan<I> {
+    const predicates: NormalizedQueryPredicate<I>[] = [];
+    if (query.ids !== undefined) predicates.push({ kind: "ids", ids: query.ids });
+    if (query.predicate !== undefined)
+      predicates.push(RecordPredicates.normalize<I>(query.predicate));
+    const predicate =
+      predicates.length === 1
+        ? predicates[0]
+        : predicates.length
+          ? { kind: "all" as const, predicates }
+          : undefined;
+    return {
+      ...(predicate && { predicate: StorageQueryPolicy.flattenConjunctions(predicate) }),
+      ...(query.sort && {
+        order: query.sort.map(({ field, direction }) => ({ column: field, direction })),
+      }),
+      ...(query.limit !== undefined && { limit: query.limit }),
+    };
   },
 });
 
 /**
- * Describes a provider query by IDs, columns, sorting, continuations,
- * offsets, and limits.
- *
- * @typeParam I The storage slot identifier type.
+ * Validates named ordering directions, including calls from JavaScript.
  */
-export interface ResolvedRecordQuery<I> {
-  // prettier-ignore
-
-  /**
-   * Exact storage slot identifier filter.
-   */
-  readonly ids?: readonly I[];
-
-  /**
-   * Exact column filters.
-   */
-  readonly filters?: readonly ResolvedRecordFilter[];
-
-  /**
-   * Requested sort columns in order of precedence.
-   */
-  readonly sort?: readonly ResolvedRecordOrder[];
-
-  /**
-   * Use storage keys to resolve ties on every page of a cursor traversal.
-   */
-  readonly paged?: true;
-
-  /**
-   * Stable ordered row key after which the query should continue.
-   */
-  readonly after?: ResolvedRecordContinuation<I>;
-
-  /**
-   * Positive limit applied after sorting.
-   */
-  readonly limit?: number;
-
-  /**
-   * Non-negative row offset applied after sorting and before the limit.
-   */
-  readonly offset?: number;
-}
-
-/**
- * Query sort order against one resolved stored column.
- */
-export interface ResolvedRecordOrder {
-  // prettier-ignore
-
-  /**
-   * Declared column name.
-   */
-  readonly field: string;
-
-  /**
-   * Sort direction, ascending by default.
-   */
-  readonly direction?: "asc" | "desc";
-}
-
-/**
- * Stable ordered row key used to continue a sorted query after one row.
- *
- * `values` must name the same fields, in the same order, as `ResolvedRecordQuery.sort`.
- * `id` is the actual storage slot identifier for the row and breaks any
- * remaining ties.
- *
- * @typeParam I The storage slot identifier type.
- */
-export interface ResolvedRecordContinuation<I> {
-  // prettier-ignore
-
-  /**
-   * Ordered field values captured from the last row of the previous page.
-   */
-  readonly values: readonly ResolvedRecordContinuationValue[];
-
-  /**
-   * Actual storage slot identifier captured from the last row of the previous page.
-   */
-  readonly id: I;
-}
-
-/**
- * One captured sort-field value in a record continuation.
- */
-export interface ResolvedRecordContinuationValue {
-  // prettier-ignore
-
-  /**
-   * Sort field this value was captured from.
-   */
-  readonly field: string;
-
-  /**
-   * Captured value for the sort field.
-   */
-  readonly value: unknown;
-}
-
-/**
- * Equality or membership filter against one scalar stored column.
- */
-export interface ResolvedRecordFilter {
-  // prettier-ignore
-
-  /**
-   * Declared column name.
-   */
-  readonly column: string;
-
-  /**
-   * One accepted scalar value or an array of accepted scalar values. An empty
-   * array matches no records. Normalized query plans retain literal array equality.
-   */
-  readonly value: unknown;
-}
-
 const Direction = {
   /**
-   * Checks the named ordering direction for JavaScript callers.
-   * @param direction Value supplied by the caller.
+   * Rejects an unknown direction.
+   *
+   * @param direction Value passed by a TypeScript or JavaScript caller.
    */
   validate(direction: unknown): void {
     if (direction !== Ordering.ascending && direction !== Ordering.descending)
       throw new TypeError("Invalid record ordering direction.");
+  },
+};
+
+/**
+ * Translates typed comparisons for native and normalized query execution.
+ */
+const RecordPredicates = {
+  /**
+   * Checks whether this predicate rules out every row.
+   *
+   * @param predicate Encoded comparison or group.
+   * @returns Whether this predicate has no possible matches.
+   */
+  empty(predicate: ResolvedRecordPredicate): boolean {
+    if (predicate.kind === "comparison")
+      return predicate.operator === "in" && (predicate.value as readonly unknown[]).length === 0;
+    return predicate.kind === "all"
+      ? predicate.predicates.some((child) => RecordPredicates.empty(child))
+      : predicate.predicates.every((child) => RecordPredicates.empty(child));
+  },
+
+  /**
+   * Encodes each comparison through its declared column.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param predicate Typed comparison or a group of comparisons.
+   * @param spec Record layout to check before accessing storage.
+   * @returns Predicate with encoded values and physical column names.
+   */
+  resolve<I>(
+    predicate: RecordPredicate,
+    spec?: Pick<RecordSpec<I, Message>, "requireColumn">,
+  ): ResolvedRecordPredicate {
+    if (predicate.kind !== "comparison") {
+      const children = predicate.predicates.map((child) => RecordPredicates.resolve(child, spec));
+      if (predicate.kind === "all") return { kind: "all", predicates: children };
+      const alternatives = children.filter((child) => !RecordPredicates.empty(child));
+      if (alternatives.length === 1 && alternatives[0]) return alternatives[0];
+      return { kind: "either", predicates: alternatives };
+    }
+    const { column, operator, value } = predicate;
+    spec?.requireColumn(column);
+    return {
+      kind: "comparison",
+      column: column.name,
+      operator,
+      value:
+        operator === "in"
+          ? (value as readonly unknown[]).map((choice) => column.queryValue(choice))
+          : column.queryValue(value),
+    };
+  },
+
+  /**
+   * Converts a column predicate to the common storage plan, expanding membership.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param predicate Encoded comparison or logical group.
+   * @returns Predicate ready for storage execution.
+   */
+  normalize<I>(predicate: ResolvedRecordPredicate): NormalizedQueryPredicate<I> {
+    if (predicate.kind !== "comparison") {
+      return {
+        kind: predicate.kind,
+        predicates: predicate.predicates.map((child) => RecordPredicates.normalize<I>(child)),
+      };
+    }
+    const { column, operator, value } = predicate;
+    if (operator === "in") {
+      return {
+        kind: "either",
+        predicates: (value as readonly unknown[]).map((choice) => ({
+          kind: "comparison",
+          column,
+          operator: "equal",
+          value: choice,
+        })),
+      };
+    }
+    return { kind: "comparison", column, operator, value };
   },
 };

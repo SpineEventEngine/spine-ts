@@ -21,7 +21,7 @@ import {
   RejectionThrowable,
   SignalEnvelopes,
   Time,
-  TypeUrls,
+  TypeUrl,
 } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -328,7 +328,7 @@ function preparedModelCommand(
         id: create(AiOperationIdSchema, { value: callId }),
         replyContext: create(BoundedContextNameSchema, { value: replyContext }),
         agent: create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
         }),
         capability: { value: proposal.definition.name },
@@ -375,14 +375,14 @@ async function seedPreparedRequest(
   });
   const history = AgentHistoryStorageFactories.create(factory, {
     context: { name: contextName, multitenant: false },
-    stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+    stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
     idText: (id: SupportReplyAgentId) =>
       Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
         "base64",
       ),
     agent: (entityId: SupportReplyAgentId) =>
       create(AgentIdSchema, {
-        stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+        stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
         entityId: AnyPacker.pack(SupportReplyAgentIdSchema, entityId),
       }),
   });
@@ -593,7 +593,12 @@ describe("Agent model Commands", () => {
           .coreDelivery(environment)
           .inbox.read(ShardIndex.single());
         expect(rows.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
-        expect(await context.stand().read(SupportReplyAgentStateSchema, id)).toBeUndefined();
+        expect(
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
+        ).toBeUndefined();
       } finally {
         ModelCommandAgent.invalidTransition = false;
         monitor.mockRestore();
@@ -787,16 +792,21 @@ describe("Agent model Commands", () => {
       );
       const foreignState = clone(ModelCallSchema, payload.call);
       if (foreignState.agent === undefined) throw new Error("Missing Agent destination.");
-      foreignState.agent.stateTypeUrl = TypeUrls.derive(SupportReplyReviewAgentStateSchema);
+      foreignState.agent.stateTypeUrl = TypeUrl.from(SupportReplyReviewAgentStateSchema);
       await context.eventBus().post(eventFor(foreignState));
       await serverEnvironmentAccess.whenDeliveryIdle(environment);
       expect(ModelCommandAgent.replies).toBe(0);
       await context.eventBus().post(eventFor(payload.call));
       await serverEnvironmentAccess.whenDeliveryIdle(environment);
       expect(ModelCommandAgent.replies).toBe(1);
-      expect((await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply).toBe(
-        "Trusted reply",
-      );
+      expect(
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.proposedReply,
+      ).toBe("Trusted reply");
     } finally {
       await application.close();
     }
@@ -847,7 +857,7 @@ describe("Agent model Commands", () => {
       const statePayload =
         foreignState.message && AnyPacker.tryUnpack(foreignState.message, CallModelSchema);
       if (statePayload?.call?.agent === undefined) throw new Error("Missing prepared Agent ID.");
-      statePayload.call.agent.stateTypeUrl = TypeUrls.derive(SupportReplyReviewAgentStateSchema);
+      statePayload.call.agent.stateTypeUrl = TypeUrl.from(SupportReplyReviewAgentStateSchema);
       foreignState.message = AnyPacker.pack(CallModelSchema, statePayload);
       await expect(context.commandBus().post(foreignState)).rejects.toThrow(
         "Agent state type is not registered here",
@@ -927,9 +937,14 @@ describe("Agent model Commands", () => {
         ids: callIds,
         detached: true,
       });
-      expect((await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply).toBe(
-        "Second question result",
-      );
+      expect(
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.proposedReply,
+      ).toBe("Second question result");
       firstRelease.resolve(undefined);
       await vi.waitFor(async () => {
         expect(ModelCommandAgent.pendingAtReply).toHaveLength(2);
@@ -942,9 +957,14 @@ describe("Agent model Commands", () => {
         ids: [callIds[0]],
         detached: true,
       });
-      expect((await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply).toBe(
-        "First question result",
-      );
+      expect(
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.proposedReply,
+      ).toBe("First question result");
       expect(ModelCommandAgent.replies).toBe(2);
     } finally {
       firstRelease.resolve(undefined);
@@ -1126,10 +1146,20 @@ describe("Agent model Commands", () => {
       await vi.waitFor(async () => {
         expect(ModelCommandAgent.replies).toBe(2);
         expect(
-          (await context.stand().read(SupportReplyAgentStateSchema, firstId))?.proposedReply,
+          (
+            await context
+              .stand()
+              .queryVersioned(SupportReplyAgentStateSchema, { ids: [firstId] })
+              .then((rows) => rows[0]?.state)
+          )?.proposedReply,
         ).toBe("Scoped reply");
         expect(
-          (await context.stand().read(SupportReplyAgentStateSchema, secondId))?.proposedReply,
+          (
+            await context
+              .stand()
+              .queryVersioned(SupportReplyAgentStateSchema, { ids: [secondId] })
+              .then((rows) => rows[0]?.state)
+          )?.proposedReply,
         ).toBe("Scoped reply");
       });
     } finally {
@@ -1943,7 +1973,12 @@ describe("Agent model Commands", () => {
       await entered.promise;
       const delivered = await inbox.read(ShardIndex.single());
       expect(delivered.find((row) => row.signalId === command.id?.uuid)?.status).toBe("DELIVERED");
-      expect(await context.stand().read(SupportReplyAgentStateSchema, id)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       const request = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       const modelRequest = request.items.find((entry) => entry.item.case === "modelRequest");
       expect(modelRequest).toBeDefined();

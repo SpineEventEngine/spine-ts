@@ -46,7 +46,7 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import { TypeUrls, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -251,7 +251,7 @@ export class SpineServices {
 
   readonly #unknownCleanup: { readonly limit: number; readonly ids: Set<string> } | undefined;
 
-  readonly #queueCapacity: number;
+  readonly #queueCapacity: number | undefined;
 
   readonly #readerAdmission: SpineServicesOptions["readerAdmission"];
 
@@ -2179,7 +2179,7 @@ class SubscriptionDelivery {
 
   readonly #controller = new AbortController();
 
-  readonly #queueCapacity: number;
+  readonly #queueCapacity: number | undefined;
 
   #activationSignal: AbortSignal | undefined;
 
@@ -2192,11 +2192,11 @@ class SubscriptionDelivery {
   #invalidated = false;
 
   /**
-   * Sets the bounded update queue capacity.
+   * Sets an optional update queue capacity.
    *
-   * @param queueCapacity Maximum waiting updates beyond the active update.
+   * @param queueCapacity Maximum waiting updates beyond the active update, when configured.
    */
-  constructor(queueCapacity: number) {
+  constructor(queueCapacity: number | undefined) {
     this.#queueCapacity = queueCapacity;
   }
 
@@ -2319,7 +2319,7 @@ class SubscriptionDelivery {
       this.#waiters.shift()?.(update);
       return;
     }
-    if (this.#queue.length >= this.#queueCapacity) {
+    if (this.#queueCapacity !== undefined && this.#queue.length >= this.#queueCapacity) {
       this.close();
       return;
     }
@@ -2802,7 +2802,7 @@ function createReadPlan(
   const schema = filterValueSchema(field);
   if (
     schema === undefined ||
-    (schema.typeName !== AnySchema.typeName && value.typeUrl !== TypeUrls.derive(schema))
+    (schema.typeName !== AnySchema.typeName && value.typeUrl !== TypeUrl.from(schema))
   )
     return false;
   const decoded =
@@ -2866,13 +2866,13 @@ function createReadPlan(
  */ function systemValueMatches(column: string, value: Any): boolean {
   if (column === "version") {
     return (
-      value.typeUrl === TypeUrls.derive(VersionSchema) &&
+      value.typeUrl === TypeUrl.from(VersionSchema) &&
       AnyPacker.tryUnpack(value, VersionSchema) !== undefined
     );
   }
   if (column === "archived" || column === "deleted") {
     return (
-      value.typeUrl === TypeUrls.derive(BoolValueSchema) &&
+      value.typeUrl === TypeUrl.from(BoolValueSchema) &&
       AnyPacker.tryUnpack(value, BoolValueSchema) !== undefined
     );
   }
@@ -2962,7 +2962,6 @@ const QueryLimits = Object.freeze({
  * Holds bounded request limits for SubscriptionService.
  */
 const SubscriptionLimits = Object.freeze({
-  idCount: 100,
   compositeCount: 8,
   filterCount: 16,
   compositeDepth: 8,
@@ -2994,7 +2993,7 @@ const SubscriptionLimits = Object.freeze({
   readonly shape: SubscriptionShape;
   readonly routes: readonly TargetRoute[];
   readonly tenantId: TenantId | undefined;
-  readonly queueCapacity: number;
+  readonly queueCapacity: number | undefined;
   readonly reader?: ReaderIdentity;
 }): SubscriptionRecord {
   return {
@@ -3879,12 +3878,6 @@ const ServiceValues = Object.freeze({
     if (filters.idFilter?.id.length === 0) {
       throw new ConnectError(
         "SubscriptionService.Subscribe id_filter requires at least one ID.",
-        Code.InvalidArgument,
-      );
-    }
-    if (filters.idFilter !== undefined && filters.idFilter.id.length > SubscriptionLimits.idCount) {
-      throw new ConnectError(
-        "SubscriptionService.Subscribe id_filter may contain at most 100 IDs.",
         Code.InvalidArgument,
       );
     }

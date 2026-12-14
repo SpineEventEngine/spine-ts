@@ -195,10 +195,10 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
    * @returns State-type-specific history group.
    */
   groupFor(stateTypeUrl: string): StorageGroup {
-    const separator = stateTypeUrl.indexOf("/");
+    const separator = stateTypeUrl.lastIndexOf("/");
     if (separator <= 0 || separator === stateTypeUrl.length - 1)
       throw new TypeError("Agent history requires a registered state type URL.");
-    return new StorageGroup(encodeURIComponent(stateTypeUrl));
+    return new StorageGroup(stateTypeUrl.slice(separator + 1));
   },
 
   /**

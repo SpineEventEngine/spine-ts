@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -38,6 +38,7 @@ import { HandlerMetadataValues } from "../../src/handler/handler-metadata.js";
 import { Repository } from "../../src/repository/repository.js";
 import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
 import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import {
   type CreateReviewProject,
   CreateReviewProjectSchema,
@@ -137,7 +138,9 @@ class RecoveryReader extends ProcessManager<string, typeof ProcessManagerStateSc
   static names: string[] = [];
 
   async assign(command: CreateReviewProject): Promise<ProjectCreated> {
-    const projects = await this.select(ProjectOverviewStateSchema, {}).byId(command.id).read();
+    const projects = await this.select(
+      ProjectOverviewStateQuery.create().byId(command.id).build(),
+    ).read();
     RecoveryReader.names.push(projects[0]?.name ?? "missing");
     return create(ProjectCreatedSchema, { id: command.id, name: "Recovered" });
   }
@@ -193,7 +196,7 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
   });
   const written = await new Inbox(inboxStorage).receive({
     inboxId: {
-      targetTypeUrl: TypeUrls.derive(ProcessManagerStateSchema),
+      targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
       targetId: Identifiers.pack("string", "project-1"),
     },
     signalId: "retained-project-1",

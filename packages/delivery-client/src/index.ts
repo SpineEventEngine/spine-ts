@@ -18,7 +18,6 @@
 export {
   DeliveryClient,
   DeliveryOutcomeUnknownError,
-  DeliveryPagingError,
   DeliveryProtocolError,
   DeliveryShardObservationError,
 } from "./client/client.js";

@@ -98,8 +98,18 @@ try {
       .build();
     context = application.contexts()[0];
   }
-  const northwind = (await context.stand().read(OrderSchema, id, { tenantId: tenants[0] }))?.skuId;
-  const contoso = (await context.stand().read(OrderSchema, id, { tenantId: tenants[1] }))?.skuId;
+  const northwind = (
+    await context
+      .stand()
+      .queryVersioned(OrderSchema, { ids: [id] }, { tenantId: tenants[0] })
+      .then((rows) => rows[0]?.state)
+  )?.skuId;
+  const contoso = (
+    await context
+      .stand()
+      .queryVersioned(OrderSchema, { ids: [id] }, { tenantId: tenants[1] })
+      .then((rows) => rows[0]?.state)
+  )?.skuId;
   result = { id, northwind, contoso };
 } finally {
   if (application) await application.close();

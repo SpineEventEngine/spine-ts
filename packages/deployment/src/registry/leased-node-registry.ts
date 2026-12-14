@@ -16,7 +16,6 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   RecordSpec,
-  type RecordContinuation,
   type RecordEntry,
   type RecordStorage,
   type StorageFactory,
@@ -51,7 +50,7 @@ export class LeasedNodeRegistry {
 
   readonly #operations = new Set<Promise<unknown>>();
 
-  #cleanupAfter: RecordContinuation<NodeId> | undefined;
+  #cleanupAfter: NodeId | undefined;
 
   /**
    * Creates a leased node registry over an explicit atomic record storage handle.
@@ -205,11 +204,10 @@ export class LeasedNodeRegistry {
     return this.start(async () => {
       signal?.throwIfAborted();
       LeaseRecords.requireTime(now);
-      const records = await this.#storage.queryEntries({
-        paged: true,
-        ...(this.#cleanupAfter === undefined ? {} : { after: this.#cleanupAfter }),
-        limit: this.#cleanupBatchSize,
-      });
+      const records = await this.#storage.scan(
+        { limit: this.#cleanupBatchSize },
+        this.#cleanupAfter,
+      );
       signal?.throwIfAborted();
       this.#cleanupAfter =
         records.length === 0 ? undefined : LeasePages.continuation(records.at(-1));
@@ -277,20 +275,16 @@ export class LeasedNodeRegistry {
     signal: AbortSignal | undefined,
   ): Promise<readonly RecordEntry<NodeId, ApplicationNodeLease>[]> {
     const records: RecordEntry<NodeId, ApplicationNodeLease>[] = [];
-    let after: RecordContinuation<NodeId> | undefined;
+    let after: NodeId | undefined;
     for (;;) {
       signal?.throwIfAborted();
-      const page = await this.#storage.queryEntries({
-        paged: true,
-        ...(after === undefined ? {} : { after }),
-        limit: readPageSize,
-      });
+      const page = await this.#storage.scan({ limit: readPageSize }, after);
       signal?.throwIfAborted();
       records.push(...page);
       if (page.length < readPageSize) return records;
       const last = page.at(-1);
       if (last === undefined) throw new Error("Lease page has no continuation row.");
-      after = { values: [], id: last.id };
+      after = last.id;
     }
   }
 }
@@ -482,10 +476,8 @@ const LeasePages = Object.freeze({
    * @param entry Last lease on the previous page.
    * @returns An exclusive continuation after that storage key.
    */
-  continuation(
-    entry: RecordEntry<NodeId, ApplicationNodeLease> | undefined,
-  ): RecordContinuation<NodeId> {
+  continuation(entry: RecordEntry<NodeId, ApplicationNodeLease> | undefined): NodeId {
     if (entry === undefined) throw new Error("Lease page has no continuation row.");
-    return { values: [], id: entry.id };
+    return entry.id;
   },
 });

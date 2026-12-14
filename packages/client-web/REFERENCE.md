@@ -103,7 +103,7 @@ set, exceeding either one ends the subscription.
 
 ### Lifecycle and reconnect settings
 
-The defaults are 32 queued lifecycle notices, five retry attempts, and 30,000 milliseconds of elapsed recovery. Retry counts, delays, and the elapsed-time limit take positive safe integers. The default retry delay starts at 250 milliseconds with bounded jitter, caps at 5,000 milliseconds, and never falls below one millisecond. A stream connected for at least the configured elapsed-recovery window starts a fresh finite retry episode when it later fails; rapid failures remain in one episode and exhaust its limits. Overflow is terminal and never silently drops an update. `connecting`, `connected`, `resynchronizing`, `gapPossible`, `notificationFailed`, `failed`, and `closed` lifecycle notices describe that local subscription state.
+Lifecycle notices have no queue count limit unless `lifecycleBufferCapacity` is configured. The retry defaults are five attempts and 30,000 milliseconds of elapsed recovery. Configured queue limits, retry counts, delays, and the elapsed-time limit take positive safe integers. The default retry delay starts at 250 milliseconds with bounded jitter, caps at 5,000 milliseconds, and never falls below one millisecond. A stream connected for at least the configured elapsed-recovery window starts a fresh finite retry episode when it later fails; rapid failures remain in one episode and exhaust its limits. Overflow is terminal and never silently drops an update. `connecting`, `connected`, `resynchronizing`, `gapPossible`, `notificationFailed`, `failed`, and `closed` lifecycle notices describe that local subscription state.
 
 ## Several Event types and Command outcomes
 

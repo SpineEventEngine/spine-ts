@@ -20,14 +20,13 @@ import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/ser
 import type { EntityStateKey } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import type {
   EntityEventHistoryPort,
-  EntityRecordStorage,
   EntityStateHistoryPort,
   EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
 import {
   disabledEventHistoryPort,
   disabledStateHistoryPort,
-  EntityCurrentPlans,
+  EntityRecordStorage,
   eventHistorySpec,
   stateHistorySpec,
 } from "@spine-event-engine/storage/provider";
@@ -217,7 +216,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
    *
    * @param entityId Entity whose history is read.
    * @param depth Maximum number of states to return.
-   * @param startingFromVersion Optional inclusive starting version.
+   * @param startingFromVersion Optional exclusive starting version.
    * @returns Entity state records in descending version order.
    */
   backward(
@@ -232,7 +231,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
    * Reads an admitted state-history page.
    * @param entityId Entity whose history is read.
    * @param depth Maximum number of states to return.
-   * @param startingFromVersion Optional inclusive version.
+   * @param startingFromVersion Optional exclusive version.
    * @returns Entity state records in descending version order.
    */
   private async backwardAdmitted(
@@ -375,11 +374,11 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
   /**
    * Builds the backward state-history query.
    *
-   * @param startingFromVersion Optional inclusive starting version.
+   * @param startingFromVersion Optional exclusive starting version.
    * @returns Parameterized PostgreSQL query text.
    */
   private backwardSql(startingFromVersion: bigint | undefined): string {
-    const continuation = startingFromVersion === undefined ? "" : ' AND "version" <= $2';
+    const continuation = startingFromVersion === undefined ? "" : ' AND "version" < $2';
     const limit = startingFromVersion === undefined ? 2 : 3;
     return [
       `SELECT "bytes" FROM ${this.#executor.table()} WHERE "entity_id" = $1${continuation}`,
@@ -393,7 +392,7 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
    *
    * @param id Entity identifier.
    * @param depth Maximum number of states.
-   * @param version Optional inclusive starting version.
+   * @param version Optional exclusive starting version.
    * @returns PostgreSQL bind values in query order.
    */
   private backwardValues(
@@ -637,7 +636,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
    *
    * @param id Entity identifier.
    * @param depth Maximum number of events to return.
-   * @param version Optional inclusive starting version.
+   * @param version Optional exclusive starting version.
    * @returns Events in descending version order.
    */
   backward(id: I, depth: number, version?: bigint): Promise<readonly Event[]> {
@@ -648,7 +647,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
    * Reads an admitted Entity event-history page.
    * @param id Entity identifier.
    * @param depth Maximum number of events to return.
-   * @param version Optional inclusive starting version.
+   * @param version Optional exclusive starting version.
    * @returns Events in descending version order.
    */
   private async backwardAdmitted(
@@ -715,11 +714,11 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
   /**
    * Builds the backward event-history query.
    *
-   * @param version Optional inclusive starting version.
+   * @param version Optional exclusive starting version.
    * @returns Parameterized PostgreSQL query text.
    */
   private backwardSql(version: bigint | undefined): string {
-    const continuation = version === undefined ? "" : ' AND "version" <= $2';
+    const continuation = version === undefined ? "" : ' AND "version" < $2';
     const limit = version === undefined ? 2 : 3;
     return [
       `SELECT "bytes" FROM ${this.#executor.table()} WHERE "entity_id" = $1${continuation}`,
@@ -733,7 +732,7 @@ class PostgresEvents<I, S extends Message> implements EntityEventHistoryPort<I> 
    *
    * @param id Entity identifier.
    * @param depth Maximum number of events.
-   * @param version Optional inclusive starting version.
+   * @param version Optional exclusive starting version.
    * @returns PostgreSQL bind values in query order.
    */
   private backwardValues(
@@ -891,7 +890,7 @@ interface HistoryRow {
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type used for materialized columns.
  */
-class PostgresCurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
+class PostgresCurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   /**
    * Creates current Entity storage around one record family.
    *
@@ -903,7 +902,9 @@ class PostgresCurrentStorage<I, S extends Message> implements EntityRecordStorag
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: RecordStorage<I, EntityRecord>,
     private readonly onAdmit: OnPublicOperation,
-  ) {}
+  ) {
+    super();
+  }
 
   /**
    * Reads one current Entity record.
@@ -931,11 +932,11 @@ class PostgresCurrentStorage<I, S extends Message> implements EntityRecordStorag
    * @param plan Normalized storage query plan.
    * @returns Matching records with materialized column values.
    */
-  async query(
+  protected async executeQuery(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
     return this.onAdmit(async () => {
-      const entries = await this.records.queryPlanEntries(EntityCurrentPlans.visible(plan));
+      const entries = await this.records.queryPlanEntries(plan);
       return entries.map((entry) => ({
         id: entry.id,
         record: entry.record,

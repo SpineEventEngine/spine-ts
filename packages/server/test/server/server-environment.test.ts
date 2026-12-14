@@ -179,9 +179,9 @@ describe("ServerEnvironment delivery lifecycle", () => {
     await context.close();
   });
 
-  it("resolves the default subscription waiting capacity", async () => {
+  it("leaves subscription waiting capacity unbounded by default", async () => {
     const environment = environmentWith(EnvironmentType.Local, {});
-    expect(environment.subscriptionQueueCapacity).toBe(100);
+    expect(environment.subscriptionQueueCapacity).toBeUndefined();
     await environment.close();
   });
 
@@ -189,7 +189,7 @@ describe("ServerEnvironment delivery lifecycle", () => {
     const environment = environmentWith(EnvironmentType.Local, { subscriptionQueueCapacity: 0 });
     expect(environment.subscriptionQueueCapacity).toBe(0);
     const fresh = environmentWith(EnvironmentType.Local, {});
-    expect(fresh.subscriptionQueueCapacity).toBe(100);
+    expect(fresh.subscriptionQueueCapacity).toBeUndefined();
     await environment.close();
     await fresh.close();
   });

@@ -18,7 +18,7 @@ import type {
   NormalizedQueryPlan,
   NormalizedQueryPredicate,
 } from "../query/query-policy.js";
-import { CanonicalValueKey } from "./canonical-value-key.js";
+import { CanonicalValueKey, IdentifierSet } from "./canonical-value-key.js";
 
 /**
  * Filters and orders records in memory before applying the requested limit.
@@ -33,6 +33,7 @@ export const StorageQueryEvaluator: Readonly<{
   evaluate<Id, Record>(
     entries: readonly NormalizedQueryEntry<Id, Record>[],
     plan: NormalizedQueryPlan<Id>,
+    compareValues?: (left: unknown, right: unknown) => number,
   ): readonly NormalizedQueryEntry<Id, Record>[];
 }> = Object.freeze({
   /**
@@ -44,6 +45,7 @@ export const StorageQueryEvaluator: Readonly<{
   evaluate<Id, Record>(
     entries: readonly NormalizedQueryEntry<Id, Record>[],
     plan: NormalizedQueryPlan<Id>,
+    compareValues?: (left: unknown, right: unknown) => number,
   ): readonly NormalizedQueryEntry<Id, Record>[] {
     const predicate = plan.predicate;
     const matching =
@@ -53,7 +55,9 @@ export const StorageQueryEvaluator: Readonly<{
     const ordered =
       plan.order === undefined || plan.order.length === 0
         ? matching
-        : matching.sort((left, right) => QueryOrdering.compareEntries(left, right, plan));
+        : matching.sort((left, right) =>
+            QueryOrdering.compareEntries(left, right, plan, compareValues),
+          );
     return plan.limit === undefined ? ordered : ordered.slice(0, plan.limit);
   },
 });
@@ -76,8 +80,8 @@ const QueryPredicateMatcher = {
     predicate: NormalizedQueryPredicate<Id>,
   ): (entry: NormalizedQueryEntry<Id, Record>) => boolean {
     if (predicate.kind === "ids") {
-      const keys = new Set(predicate.ids.map((id) => QueryOrdering.stableKey(id)));
-      return (entry) => keys.has(QueryOrdering.stableKey(entry.id));
+      const ids = new IdentifierSet(predicate.ids);
+      return (entry) => ids.has(entry.id);
     }
     if (predicate.kind === "comparison") {
       return (entry) => QueryPredicateMatcher.comparePredicate(
@@ -127,7 +131,7 @@ const QueryPredicateMatcher = {
     if (QueryOrdering.isMissing(left) || QueryOrdering.isMissing(right)) {
       return QueryOrdering.isMissing(left) && QueryOrdering.isMissing(right);
     }
-    return QueryOrdering.stableKey(left) === QueryOrdering.stableKey(right);
+    return CanonicalValueKey.of(left) === CanonicalValueKey.of(right);
   },
 };
 
@@ -142,6 +146,7 @@ const QueryOrdering = {
    *
    * @param left Left value in the comparison.
    * @param plan Validated normalized query plan.
+   * @param compareValues Optional record-value comparator for in-memory record queries.
    * @param right Right value in the comparison.
    * @returns Requested row order, preserving input order for ties.
    * @typeParam Id Record identifier type.
@@ -151,9 +156,10 @@ const QueryOrdering = {
     left: NormalizedQueryEntry<Id, Record>,
     right: NormalizedQueryEntry<Id, Record>,
     plan: NormalizedQueryPlan<Id>,
+    compareValues?: (left: unknown, right: unknown) => number,
   ): number {
     for (const order of plan.order ?? []) {
-      const comparison = QueryOrdering.compareWithMissing(
+      const comparison = (compareValues ?? QueryOrdering.compareWithMissing)(
         left.columns.get(order.column),
         right.columns.get(order.column),
       );
@@ -263,17 +269,7 @@ const QueryOrdering = {
     if (typeof left === typeof right && ["number", "bigint", "string"].includes(typeof left)) {
       return QueryOrdering.compareOrdered(left, right);
     }
-    return QueryOrdering.compareText(QueryOrdering.stableKey(left), QueryOrdering.stableKey(right));
-  },
-
-  /**
-   * Creates a deterministic value representation for equality and tie-breaking.
-   *
-   * @param value Value to inspect or clone.
-   * @returns Deterministic equality representation.
-   */
-  stableKey(value: unknown): string {
-    return CanonicalValueKey.of(value);
+    return QueryOrdering.compareText(CanonicalValueKey.of(left), CanonicalValueKey.of(right));
   },
 
   /**

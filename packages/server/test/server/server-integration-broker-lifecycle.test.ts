@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { BoundedContextOnlineSchema, ExternalEventsWantedSchema } from "@spine-event-engine/proto";
 import {
   Application,
@@ -68,7 +68,7 @@ describe("Wave 13 broker lifecycle", () => {
       const wanted = decodedWanted(factory);
       expect(wanted).toHaveLength(4);
       for (const [name, types] of [
-        [firstName, [TypeUrls.derive(ProjectCreatedSchema)]],
+        [firstName, [TypeUrl.from(ProjectCreatedSchema)]],
         [secondName, []],
       ] as const) {
         expect(wanted.filter((entry) => entry.origin === name)).toEqual([
@@ -76,7 +76,7 @@ describe("Wave 13 broker lifecycle", () => {
           { origin: name, types },
         ]);
       }
-      expect(channels(factory, "subscriber", TypeUrls.derive(ProjectCreatedSchema))).toHaveLength(1);
+      expect(channels(factory, "subscriber", TypeUrl.from(ProjectCreatedSchema))).toHaveLength(1);
       factory.failCloseAttempts(2);
       await expect(first.close()).rejects.toBeInstanceOf(AggregateError);
       expect(factory.operations).toEqual(

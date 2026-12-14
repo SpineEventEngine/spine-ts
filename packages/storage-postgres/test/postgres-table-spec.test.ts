@@ -30,10 +30,21 @@ describe("PostgreSQL table foundation", () => {
     const state = "example.support.ReplyAssistant";
     const history = AgentHistoryEntrySchema.typeName;
     resolver.setGroupName(state, history, "support_reply_history");
-    const group = encodeURIComponent(`types.example.org/models/${state}`);
+    const group = state;
     expect(resolver.resolve(history, group, undefined, history).tableName).toBe(
       "support_reply_history",
     );
+  });
+
+  it("uses the complete qualified state name and rejects excessive default names", () => {
+    const resolver = new PostgresTableResolver();
+    const history = AgentHistoryEntrySchema.typeName;
+    expect(
+      resolver.resolve(history, "example.support.ReplyAssistant", undefined, history).tableName,
+    ).toBe("agent_history_example_support_replyassistant");
+    expect(() =>
+      resolver.resolve(history, `example.${"x".repeat(80)}.Assistant`, undefined, history),
+    ).toThrow(/invalid/);
   });
 
   it("folds readable Event Store names and rejects physical role collisions", () => {

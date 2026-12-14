@@ -36,7 +36,7 @@ import {
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   SupportTicketFactsSchema,
   SupportTicketNumberSchema,
@@ -124,11 +124,11 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
         create(AgentModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+            typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeUrl: TypeUrls.derive(EventIdSchema),
+            typeUrl: TypeUrl.from(EventIdSchema),
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,

@@ -248,7 +248,7 @@ so remaining rules still run deterministically.
 ## Core Envelope Construction
 
 `@spine-event-engine/core` provides Spine-aware `Any` packing. `AnyPacker.pack()` derives
-the canonical type URL with `TypeUrls.derive(schema)` and serializes the payload
+the canonical type URL with `TypeUrl.from(schema)` and serializes the payload
 with Protobuf-ES `toBinary()`. The implementation intentionally does not call
 Buf `anyPack()` directly for Spine domain payloads because that helper emits the
 standard `type.googleapis.com/...` prefix rather than the Spine
@@ -523,7 +523,7 @@ name validation or the builder-only build path by passing ad hoc objects.
 
 `Stand` is intentionally direct and storage-backed. It manages
 known generated state schemas, latest-state `RecordStorage`, direct
-read/update methods, versioned point reads, storage-backed queries through
+updates, queries by ID and by column through
 `Stand.queryVersioned()`, storage-order list reads through
 `Stand.readAllVersioned()`, and deterministic in-process subscription handles
 with explicit `unsubscribe()`. Its authoritative durable current records persist
@@ -738,10 +738,9 @@ type (defaulting to the record type). `RecordStorage` stores
 identified Protobuf records, clones them on write/read, deletes by ID, and
 queries by exact IDs and declared columns. A record query uses
 `byId(...ids)` to select keys and `orderBy(column, direction)` to order by
-a declared column. Ordinary reads add no key order. A cursor traversal
-starts with `forPaging()` and uses the storage key to continue among equal
-values, including when the page ends inside a group of equal values.
-A non-negative offset skips rows after sorting and before a positive limit.
+a declared column. Ordinary reads add no key order. The caller defines the
+continuation using the same columns that determine the order. The Inbox, for
+example, selects messages received after the last timestamp on its previous page.
 Query results contain complete cloned records.
 `StorageContext` carries a diagnostic Bounded Context name plus the optional
 complete tenant selection for multitenant storage. Providers resolve direct record

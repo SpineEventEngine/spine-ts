@@ -176,7 +176,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
       this.requireOpen();
       await this.ready();
       const agent = this.agent(request.entityId);
-      return AgentHistoryPages.readSql(this.spec, this.records, this.input, request, agent);
+      return AgentHistoryPages.readSql(this.spec, this.records, request, agent);
     });
   }
 

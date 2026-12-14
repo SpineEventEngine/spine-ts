@@ -86,7 +86,7 @@ final updates. The application selects its Delivery service and shard strategy;
 managed mode does not choose them or check where they came from.
 `ManagedServerApplicationOptions.subscriptionQueueCapacity` configures the
 Coordinator’s waiting queue, independently of each child Application’s environment
-setting. Both retain the existing default of 100.
+setting. Both allow unlimited waiting updates by default.
 Managed close drains Delivery, cancels subscription relays while child listeners
 remain reachable, and then completes child close. Failed cleanup remains
 observable and retryable. Private IPC acknowledgement and process reaping have
@@ -153,8 +153,9 @@ no count or byte limit on waiting updates. Applications can set
 `subscriptions.updateBufferCapacity` for the number of waiting deliveries and
 `subscriptions.updateBufferByteCapacity` for their total encoded bytes. Each is
 optional. Exceeding either configured limit terminates the subscription with
-`ClientProtocolError`. The client defaults to 32 queued lifecycle
-notices, five retries after the initial attempt, and 30,000 ms total retry elapsed time. The default delay
+`ClientProtocolError`. The separate `subscriptions.lifecycleBufferCapacity` setting
+limits waiting lifecycle notices. It is also optional. Recovery defaults to five
+retries after the initial attempt and 30,000 ms total retry elapsed time. The default delay
 uses a 250 ms exponential base, ±20% jitter, and a 5,000 ms cap (minimum 1 ms).
 Capacities, retry counts, elapsed time, and returned custom delay values are
 positive safe integers; the scheduler clock is a non-negative safe integer.
@@ -468,23 +469,20 @@ metadata to register known state types with their direct read-side `Stand`.
 `StandUpdate`, `StandObserver`, `StandSubscription`,
 `StandSubscriptionCapacityError`, and `StandStateTypeError` form the
 direct read-side entity-state API. A stand registers known generated state
-schemas, rejects unknown state types on read/update/subscribe, stores latest
-states through `StorageFactory`/`RecordStorage`, reads latest state by schema
-and entity ID, can return the stored Spine `Version` through
-`readVersioned()`, can return storage-backed query results through
-`queryVersioned()`, can return storage-order list results through
-`readAllVersioned()`, can clear one registered state type through
+schemas, rejects unknown state types on read/update/subscribe, queries current
+states by ID or by column through `queryVersioned()`. For example,
+`stand.queryVersioned(SkuSchema, { ids: [id] }, { tenantId })` selects that
+SKU and returns its state and version when visible. `readAllVersioned()`
+delegates to the same query with an empty selection. A Stand can clear one registered state type through
 `clear(schema, options?)`, and delivers direct in-process filtered updates.
 `Stand` reads durable version and lifecycle metadata from the authoritative
 current entity record alongside the latest state. A direct `queryVersioned()`
-call with an empty ID or membership list selects nothing. Stand rejects a
-nonzero record offset or a continuation because its normalized Entity plan
-cannot express either option.
+call with an empty ID or membership list selects nothing.
 `subscribe(schema, { next, error }, options)` runs read policies and observer
 delivery sequentially per subscriber. `ServerEnvironmentSettings.subscriptionQueueCapacity`
 sets the waiting count for direct and server-served subscriptions before their
-Stand or service adapter is constructed. The default is 100 waiting updates
-beyond one active update; zero permits only the active update.
+Stand or service adapter is constructed. By default, the waiting count is unlimited.
+Zero permits only the active update.
 Overflow reports `StandSubscriptionCapacityError` only to the affected observer
 and closes that subscription without undoing a committed write. A policy may
 remove the current state, yielding a removal update with original identity;
@@ -563,9 +561,8 @@ acceptable use. Separately,
 missing from the local service. Omit it to leave that work uncapped. An explicit
 value must be a positive safe integer. Public `Cancel` checks the shared registry
 and returns OK for an unknown ID. This setting is local to one service instance.
-The environment's `subscriptionQueueCapacity` defaults to
-100 waiting updates beyond one active update per local stream and closes slow
-delivery when exhausted.
+The optional `subscriptionQueueCapacity` counts waiting updates beyond the
+active update per local stream. Exceeding it closes that stream.
 `Subscribe` accepts an ordered list of targets. The service validates every
 target before it saves the Topic. A state target observes permitted changes
 from the Bounded Context serving that Entity type. An Event target observes
@@ -705,7 +702,7 @@ Durable-delivery exports include the `Delivery` interface created by the builder
 `DeliveryResult`, `DeliveryRunOptions`, `DeliveryStrategy`, `DeliveryAttempt`,
 `UniformAcrossAllShards`, `DeliveryStorageCorruptionError`, `InboxId`,
 `InboxMessage`, `InboxMessageError`, `InboxMessageId`,
-`InboxReadContinuation`, `InboxReadOptions`, `DeliveryLabel`, `DeliveryStatus`, `ShardIndex`,
+`InboxPage`, `InboxReadOptions`, `DeliveryLabel`, `DeliveryStatus`, `ShardIndex`,
 `ShardSession`, `ShardedWorkRegistry`, and `ShardedWorkRegistryOptions`.
 `ServerEnvironmentSettings.deliveryStrategy` maps routed receiver IDs and Entity
 state type URLs to shards for Aggregates, Process Managers, Agents, and
@@ -759,8 +756,8 @@ invoke the handler again.
 `InboxReadOptions.limit` remains the page-size control for a single ordered
 inbox read. Supply a positive safe integer. For example, `limit: 2000` asks
 for up to 2,000 rows.
-`InboxReadContinuation` names the stable row key used to read the next ordered
-inbox page after a previous message: message ID, receive time, and version.
+Read the current rows through `InboxPage.contents()`. The next page starts
+strictly after the receive time of the last row. Call `next()` to load it.
 `ShardedWorkRegistryOptions.leaseMs` sets the application-storage lease
 in milliseconds and accepts a positive safe integer. When acknowledging a
 message in application-managed storage, the framework checks that its saved contents still match the original
@@ -1125,7 +1122,7 @@ validator, service, transport, or handler invocation.
 Storage exports include `Storage`, `StorageContext`, `StorageFactory`,
 `StorageGroup`,
 `RecordStorage`, `RecordStorageOptions`, `RecordEntry`, `RecordSpec`, `RecordColumn`, `RecordQuery`,
-`RecordContinuation`, `RecordContinuationValue`, `RecordFilter`, `RecordIndex`,
+`RecordPredicate`, `RecordFilter`, `RecordIndex`,
 `RecordOrder`, `InMemoryStorageFactory`,
 `InMemoryStorageBackend`, `InMemoryRecordStorage`, `EventStore`,
 `OnEventAccepted`, `EntityStateHistoryStorage`, and `EntityEventStorage`.
@@ -1138,8 +1135,8 @@ operation failures. Custom factories reject the option until they implement
 the protected `onCreateUnprepared` hook.
 `RecordStorage` persists identified Protobuf records. Use
 `spec.queryBuilder().byId(...ids)` to select keys, or compare and order
-declared columns. Record queries support continuations, non-negative offsets
-and positive limits. Results contain complete, cloned records. The in-memory adapter is process-local, tenant-aware through
+declared columns. A positive limit bounds one read. For example, the Inbox
+uses a receive-time predicate to continue after its previous page. Results contain complete, cloned records. The in-memory adapter is process-local, tenant-aware through
 `StorageContext`, and non-durable. A factory without an
 `InMemoryStorageBackend` provides an isolated backend; independently constructed
 factories deliberately share compatible tenant and record-family slices only

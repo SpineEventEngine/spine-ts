@@ -13,7 +13,7 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -265,7 +265,7 @@ describe.each([
           id: { value: "topic-reader-race" },
           target: [
             {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -466,7 +466,11 @@ describe("storage registry compare-and-set retries", () => {
 
       await expect(registry.cleanup()).resolves.toEqual({ scanned: 25, deleted: 25, more: false });
       expect(query).toMatchObject({
-        filters: [{ column: { name: "status" }, value: SubscriptionStatus.PENDING }],
+        predicate: {
+          kind: "comparison",
+          column: { name: "status" },
+          value: SubscriptionStatus.PENDING,
+        },
         limit: 26,
         sort: [{ column: { name: "when_activation_expires" } }],
       });

@@ -18,7 +18,7 @@ import type { Transport } from "@connectrpc/connect";
 import { type InboxMessage, ShardIndex } from "@spine-event-engine/server";
 import { CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import { CommandIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { CreateTaskSchema } from "../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";
 import {
   TaskIdSchema,
@@ -277,7 +277,7 @@ export function domainMessage(id = "message-1"): InboxMessage {
     id: { value: id, shard: ShardIndex.single() },
     inboxId: {
       targetId: AnyPacker.pack(TaskIdSchema, taskId),
-      targetTypeUrl: TypeUrls.derive(TaskSchema),
+      targetTypeUrl: TypeUrl.from(TaskSchema),
     },
     signalId: commandId.uuid,
     signal: AnyPacker.pack(CommandSchema, command),

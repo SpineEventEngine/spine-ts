@@ -90,15 +90,16 @@ idempotent, drains admitted work and pools, and reports cleanup failures. A
 closed factory cannot create new handles or check a connection.
 
 The provider supports record CRUD, compare-and-set, immutable append, Entity
-state and event history, declared-column filtering, sorting, limits, offsets,
-and continuations through the common storage API. Inbox cleanup issues one DELETE for the shard, using the stored delivered
+state and event history, declared-column comparisons, logical groups, sorting,
+and limits through the common storage API. Inbox cleanup issues one DELETE for the shard, using the stored delivered
 status and retention deadline. It uses
 PostgreSQL `BYTEA`, parameterized `$1`-style values, and PostgreSQL's configured
 text collation. Collation ordering can differ from JavaScript ordering, so
 applications should choose and document their database collation deliberately.
 Filters and sort fields must name declared columns. The physical `ID` is
-queried through the IDs filter or cursor; a declared lowercase `id` column
-uses its own type. Offset-only reads use native PostgreSQL `OFFSET`.
+queried through the IDs filter; a declared lowercase `id` column
+uses its own type. A caller that continues a read defines its boundary with a
+declared-column comparison and order.
 
 `google.protobuf.Timestamp` columns are epoch nanoseconds in `BIGINT`, and
 `spine.core.Version` columns are numeric `INT`. Indexed timestamp values must

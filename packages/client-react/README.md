@@ -46,7 +46,7 @@ that stable scope to React descendants.
 
 ```ts
 import { create } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { SpineClientProvider, useEntityQuery } from "@spine-event-engine/client-react";
 import { Client } from "@spine-event-engine/client-web";
 import { BoardMessageViewSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
@@ -60,7 +60,7 @@ const taskQuery = () =>
   create(QuerySchema, {
     id: create(QueryIdSchema, { value: "messages" }),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(BoardMessageViewSchema),
+      type: TypeUrl.from(BoardMessageViewSchema),
       criterion: { case: "includeAll", value: true },
     }),
   });
@@ -99,7 +99,7 @@ The hook starts and cancels it after React commits the component.
 
 ```ts
 import { create } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { useEntitySubscription, useSubscriptionDelivery } from "@spine-event-engine/client-react";
 import { BoardMessageViewSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
 import {
@@ -111,7 +111,7 @@ import {
 } from "@spine-event-engine/proto/client";
 
 const target = create(TargetSchema, {
-  type: TypeUrls.derive(BoardMessageViewSchema),
+  type: TypeUrl.from(BoardMessageViewSchema),
   criterion: { case: "includeAll", value: true },
 });
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });

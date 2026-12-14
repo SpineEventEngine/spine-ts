@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { EventContextSchema, EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -52,7 +52,7 @@ describe("SubscriptionRuntime", () => {
     const registry = new InMemorySubscriptionRegistry();
     const id = create(SubscriptionIdSchema, { value: "two-event-targets" });
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(TaskCreatedSchema),
+      type: TypeUrl.from(TaskCreatedSchema),
       criterion: { case: "includeAll", value: true },
     });
     await registry.create(
@@ -272,7 +272,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "race-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrls.derive(TaskCreatedSchema),
+              type: TypeUrl.from(TaskCreatedSchema),
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -337,7 +337,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "reader-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrls.derive(TaskCreatedSchema),
+              type: TypeUrl.from(TaskCreatedSchema),
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -395,7 +395,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "monitor-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrls.derive(TaskCreatedSchema),
+              type: TypeUrl.from(TaskCreatedSchema),
               criterion: { case: "includeAll", value: true },
             }),
           ],

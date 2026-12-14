@@ -24,7 +24,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandIdSchema,
@@ -124,7 +124,7 @@ describe("Event origin filters", () => {
         payloadCriterion(
           ["name"],
           create(AnySchema, {
-            typeUrl: TypeUrls.derive(StringValueSchema),
+            typeUrl: TypeUrl.from(StringValueSchema),
             value: Uint8Array.of(0xff),
           }),
         ),
@@ -407,7 +407,7 @@ describe("Event origin filters", () => {
     const expected = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-1" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -480,10 +480,10 @@ describe("Event origin filters", () => {
     const origin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-2" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
     });
-    const filterFor = (value: Uint8Array, typeUrl = TypeUrls.derive(OriginSchema)) =>
+    const filterFor = (value: Uint8Array, typeUrl = TypeUrl.from(OriginSchema)) =>
       create(TargetFiltersSchema, {
         filter: [
           create(CompositeFilterSchema, {
@@ -504,7 +504,7 @@ describe("Event origin filters", () => {
       "malformed Origin bytes",
     );
     expect(() =>
-      EventOriginFilters.compile(filterFor(bytes, TypeUrls.derive(CreateProjectSchema))),
+      EventOriginFilters.compile(filterFor(bytes, TypeUrl.from(CreateProjectSchema))),
     ).toThrow("must pack spine.core.Origin");
     expect(() => EventOriginFilters.compile(filterFor(withUnknown))).toThrow(
       "unsupported unknown fields",
@@ -531,7 +531,7 @@ describe("Event origin filters", () => {
     const prior = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "grand-command" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -550,7 +550,7 @@ describe("Event origin filters", () => {
       grandOrigin: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "other-grand" })),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: prior.actorContext,
       }),

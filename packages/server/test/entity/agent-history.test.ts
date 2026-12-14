@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -280,11 +280,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
@@ -538,11 +538,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
@@ -668,11 +668,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrls.derive(SupportReplyAgentStateSchema),
+          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });

@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { AiModelKind, ModelPreferenceSchema } from "@spine-event-engine/proto/agent";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { TenantIdSchema } from "@spine-event-engine/proto";
@@ -184,7 +184,7 @@ describe("live Agent conditional persistence", () => {
     const commits = EntityCommitStorageFactories.create(factory, layout);
     const history = AgentHistoryStorageFactories.create(factory, {
       context: layout.context,
-      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      stateTypeUrl: TypeUrl.from(layout.stateSchema),
       idText: layout.id.key,
       agent: (id: ReturnType<typeof createAgentId>) => AgentAttributes.id(layout, id),
     });
@@ -275,7 +275,7 @@ describe("live Agent conditional persistence", () => {
     >;
     const history = AgentHistoryStorageFactories.create(factory, {
       context: layout.context,
-      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      stateTypeUrl: TypeUrl.from(layout.stateSchema),
       idText: layout.id.key,
       agent: (id: SupportReplyAgentId) => AgentAttributes.id(layout, id),
     });
@@ -344,7 +344,7 @@ describe("live Agent conditional persistence", () => {
     >;
     const history = AgentHistoryStorageFactories.create(firstFactory, {
       context: layout.context,
-      stateTypeUrl: TypeUrls.derive(layout.stateSchema),
+      stateTypeUrl: TypeUrl.from(layout.stateSchema),
       idText: layout.id.key,
       agent: (id: ReturnType<typeof createAgentId>) => AgentAttributes.id(layout, id),
     });
@@ -538,7 +538,7 @@ function sourceEntityInput(): EntityStorageInput<SupportReplyAgentId, SupportRep
       recordType: EntityRecordSchema,
       idSchema: SupportReplyAgentIdSchema,
       extractId: (record) => {
-        if (record.entityId?.typeUrl !== TypeUrls.derive(SupportReplyAgentIdSchema))
+        if (record.entityId?.typeUrl !== TypeUrl.from(SupportReplyAgentIdSchema))
           throw new TypeError("Support Agent current record requires its typed ID.");
         return AnyPacker.unpack(record.entityId, SupportReplyAgentIdSchema);
       },

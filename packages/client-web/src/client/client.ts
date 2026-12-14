@@ -30,7 +30,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, TypeUrls, KnownTypes } from "@spine-event-engine/core";
+import { SignalEnvelopes, AnyPacker, Time, TypeUrl, KnownTypes } from "@spine-event-engine/core";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -326,7 +326,7 @@ export interface SubscriptionRuntimeOptions {
   readonly updateBufferByteCapacity?: number;
 
   /**
-   * Limits queued lifecycle notices by count.
+   * Limits queued lifecycle notices by count when configured.
    */
   readonly lifecycleBufferCapacity?: number;
 
@@ -2421,7 +2421,7 @@ class TopicSubscription implements Subscription {
     if (schema === undefined) throw new ClientProtocolError("Event target schema is missing.");
     for (const event of update.update.value.event) {
       const packed = event.message;
-      if (packed?.typeUrl !== TypeUrls.derive(schema))
+      if (packed?.typeUrl !== TypeUrl.from(schema))
         throw new ClientProtocolError("Event update type does not match its Topic target.");
       const decoded = this.#decodeReceptor(schema, packed.value);
       for (const callback of receptor.callbacks)
@@ -2445,7 +2445,7 @@ class TopicSubscription implements Subscription {
     for (const entity of update.update.value.update) {
       if (entity.kind.case === "state") {
         const packed = entity.kind.value;
-        if (packed.typeUrl !== TypeUrls.derive(receptor.schema))
+        if (packed.typeUrl !== TypeUrl.from(receptor.schema))
           throw new ClientProtocolError("Entity update type does not match its Topic target.");
         const decoded = this.#decodeReceptor(receptor.schema, packed.value);
         for (const callback of receptor.callbacks)
@@ -2483,7 +2483,7 @@ class TopicSubscription implements Subscription {
         : field.fieldKind === "scalar"
           ? ReceptorWire.scalarSchema(field.scalar)
           : undefined;
-    if (schema === undefined || packed.typeUrl !== TypeUrls.derive(schema))
+    if (schema === undefined || packed.typeUrl !== TypeUrl.from(schema))
       throw new ClientProtocolError("Entity update ID type does not match its state schema.");
     const decoded = this.#decodeReceptor(schema, packed.value);
     return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
@@ -2774,7 +2774,7 @@ class TopicSubscription implements Subscription {
     const decoded = responses.map(({ receptor, response }) => ({
       receptor,
       states: response.message.map(({ state }) => {
-        if (state?.typeUrl !== TypeUrls.derive(receptor.schema))
+        if (state?.typeUrl !== TypeUrl.from(receptor.schema))
           throw new ClientProtocolError(
             "authoritative state type does not match its Topic target.",
           );
@@ -2848,7 +2848,7 @@ class TopicSubscription implements Subscription {
   }
 
   /**
-   * Rejects a lifecycle notice when its bounded queue overflows.
+   * Rejects a lifecycle notice when the configured capacity is exceeded.
    *
    * @param value The lifecycle transition to announce.
    */
@@ -3395,12 +3395,12 @@ const ClientTerminalValues = Object.freeze({
 });
 
 /**
- * Holds validated optional update limits, lifecycle queue limit, retry policy, and scheduler.
+ * Holds validated optional update and lifecycle limits, retry policy, and scheduler.
  */
 interface RequiredSubscriptionRuntimeOptions {
   readonly updateCapacity: number | undefined;
   readonly updateByteCapacity: number | undefined;
-  readonly lifecycleCapacity: number;
+  readonly lifecycleCapacity: number | undefined;
   readonly retryPolicy: SubscriptionRetryPolicy;
   readonly scheduler: SubscriptionScheduler;
 }
@@ -3431,7 +3431,7 @@ const BrowserClientValues = Object.freeze({
    */
   uniqueSchemas(schemas: readonly GenMessage<Message>[]): readonly GenMessage<Message>[] {
     const unique = new Map<string, GenMessage<Message>>();
-    for (const schema of schemas) unique.set(TypeUrls.derive(schema), schema);
+    for (const schema of schemas) unique.set(TypeUrl.from(schema), schema);
     if (unique.size === 0)
       throw new TypeError("At least one Event or rejection schema is required.");
     return [...unique.values()];
@@ -3469,7 +3469,7 @@ const BrowserClientValues = Object.freeze({
    */
   eventTarget(schema: GenMessage<Message>, origin?: import("@spine-event-engine/proto").Origin) {
     return create(TargetSchema, {
-      type: TypeUrls.derive(schema),
+      type: TypeUrl.from(schema),
       criterion:
         origin === undefined
           ? { case: "includeAll", value: true }
@@ -3513,9 +3513,8 @@ const BrowserClientValues = Object.freeze({
         options?.updateBufferByteCapacity,
         "update buffer byte capacity",
       ),
-      lifecycleCapacity: BrowserClientValues.positiveSubscriptionOption(
+      lifecycleCapacity: BrowserClientValues.optionalPositiveSubscriptionOption(
         options?.lifecycleBufferCapacity,
-        32,
         "lifecycle buffer capacity",
       ),
       retryPolicy: BrowserClientValues.retryPolicy(options?.retryPolicy),
@@ -3600,21 +3599,6 @@ const BrowserClientValues = Object.freeze({
       throw new TypeError(
         "Client subscription scheduler time must be a non-negative safe integer.",
       );
-    return resolved;
-  },
-
-  /**
-   * Returns a default and rejects invalid queue capacity values.
-   *
-   * @param value The configured capacity when present.
-   * @param fallback The default value used when none was supplied.
-   * @param name The queue label or option name used in errors.
-   * @returns A positive safe integer capacity.
-   */
-  positiveSubscriptionOption(value: number | undefined, fallback: number, name: string): number {
-    const resolved = value ?? fallback;
-    if (!Number.isSafeInteger(resolved) || resolved <= 0)
-      throw new TypeError(`Client subscription ${name} must be a positive safe integer.`);
     return resolved;
   },
 
@@ -3729,7 +3713,7 @@ const BrowserClientValues = Object.freeze({
     /**
      * Admits a value or reports a closed stream or capacity overflow.
      *
-     * @param value The value offered to the bounded queue.
+     * @param value The value offered to the queue.
      * @param measure Computes the serialized byte charge only when buffered under a byte limit.
      * @returns A protocol error when admission fails, otherwise undefined.
      */
@@ -4119,7 +4103,7 @@ interface BoundedChannel<Value> extends AsyncIterable<Value> {
   /**
    * Admits a value or reports a closed stream or capacity overflow.
    *
-   * @param value The value offered to the bounded queue.
+   * @param value The value offered to the queue.
    * @param measure Computes the serialized byte charge only when buffered under a byte limit.
    * @returns A protocol error when admission fails, otherwise undefined.
    */

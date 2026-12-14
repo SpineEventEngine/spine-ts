@@ -51,28 +51,16 @@ describe("SQL Agent history entries", () => {
     try {
       await records.writeAll(entries);
       const read = (kind: "full" | "system" | "domain") =>
-        AgentHistoryPages.readSql(
-          spec,
-          records,
-          scope,
-          { entityId, view: { kind }, count: 4 },
-          agent,
-        );
+        AgentHistoryPages.readSql(spec, records, { entityId, view: { kind }, count: 4 }, agent);
       expect((await read("full")).entries).toEqual([...entries].reverse());
       expect((await read("system")).entries).toEqual([entries[2]]);
       expect((await read("domain")).entries).toEqual([entries[3]]);
-      const page = await AgentHistoryPages.readSql(spec, records, scope, request, agent);
+      const page = await AgentHistoryPages.readSql(spec, records, request, agent);
       expect(page).toEqual({ entries: [entries[1]], hasMore: true });
       const last = page.entries[0];
       if (!last) throw new Error("Missing first conversation entry.");
       const after = AgentHistoryKeys.fromEntry(last);
-      const next = await AgentHistoryPages.readSql(
-        spec,
-        records,
-        scope,
-        { ...request, after },
-        agent,
-      );
+      const next = await AgentHistoryPages.readSql(spec, records, { ...request, after }, agent);
       expect(next).toEqual({ entries: [entries[0]], hasMore: false });
       expect(() =>
         AgentHistoryPages.sqlQuery(spec, { ...request, after, view: { kind: "system" } }),
@@ -103,38 +91,44 @@ describe("SQL Agent history entries", () => {
     byAgent.isEqualTo(agent);
     byConversation.isEqualTo(conversationId);
     builder.orderBy(columns.recordId, Ordering.ascending);
-    const id = new Uint8Array(32);
     const first = builder.build();
-    const next = builder
-      .after({ id, values: [{ column: columns.recordId, value: "first" }] })
-      .build();
-    expect(first.after).toBeUndefined();
-    expect(first.filters?.[0]?.value).toBe(agent);
+    const next = builder.where(columns.recordId).isGreaterThan("first").build();
+    expect(first.predicate).toMatchObject({
+      kind: "all",
+      predicates: [{ value: agent }, { value: conversationId }],
+    });
     expect(RecordQuery.resolve(next, spec)).toEqual({
-      paged: true,
-      filters: [
-        { column: "agent_id", value: Buffer.from("ticket/T-42") },
-        { column: "conversation_id", value: Buffer.from("draft") },
-      ],
+      predicate: {
+        kind: "all",
+        predicates: [
+          {
+            kind: "comparison",
+            column: "agent_id",
+            operator: "equal",
+            value: Buffer.from("ticket/T-42"),
+          },
+          {
+            kind: "comparison",
+            column: "conversation_id",
+            operator: "equal",
+            value: Buffer.from("draft"),
+          },
+          {
+            kind: "comparison",
+            column: "record_id",
+            operator: "greaterThan",
+            value: Buffer.from("first"),
+          },
+        ],
+      },
       sort: [{ field: "record_id", direction: "asc" }],
-      after: { id, values: [{ field: "record_id", value: Buffer.from("first") }] },
     });
     expectTypeOf<typeof byAgent.isEqualTo>().parameter(0).toEqualTypeOf<SupportReplyAgentId>();
     expectTypeOf<typeof byConversation.isEqualTo>()
       .parameter(0)
       .toEqualTypeOf<typeof conversationId>();
     expectTypeOf<typeof byConversation.isEqualTo>().parameter(0).not.toExtend<Buffer>();
-    expectTypeOf<{
-      filters: [{ column: typeof columns.conversationId; value: number }];
-    }>().not.toExtend<RecordQuery<Uint8Array>>();
-    expectTypeOf<{
-      after: { id: Uint8Array; values: [{ column: typeof columns.recordId; value: number }] };
-    }>().not.toExtend<RecordQuery<Uint8Array>>();
-    expect(() => {
-      // @ts-expect-error The boundary must contain a record ID string.
-      builder.after({ id, values: [{ column: columns.recordId, value: 42 }] });
-      RecordQuery.resolve(builder.build(), spec);
-    }).toThrow(TypeError);
+    expectTypeOf<typeof byAgent.isGreaterThan>().parameter(0).toEqualTypeOf<SupportReplyAgentId>();
     expect(() => {
       // @ts-expect-error A storage slot is not a sortable column.
       builder.orderBy("id");
@@ -143,26 +137,6 @@ describe("SQL Agent history entries", () => {
       // @ts-expect-error Ordering directions are named constants.
       builder.orderBy(columns.recordId, "desc");
     }).toThrow(/direction/);
-  });
-
-  it("rejects a cursor with the right values in the wrong column order", () => {
-    const spec = AgentHistoryRecords.sqlSpec(() => "agent");
-    const { columns } = spec;
-    const query = spec
-      .queryBuilder()
-      .orderBy(columns.whenSeconds, Ordering.descending)
-      .orderBy(columns.recordId, Ordering.ascending);
-    expect(() =>
-      query
-        .after({
-          id: new Uint8Array(32),
-          values: [
-            { column: columns.recordId, value: "first" },
-            { column: columns.whenSeconds, value: 1n },
-          ],
-        })
-        .build(),
-    ).toThrow(/continuation must match the sort order/);
   });
 
   it("rejects foreign columns even when their storage names match", () => {

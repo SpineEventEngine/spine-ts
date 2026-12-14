@@ -15,7 +15,7 @@
 import { clone, create, fromBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrls, Validate } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, Validate } from "@spine-event-engine/core";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   snapshotTrustedReader,
@@ -103,7 +103,7 @@ export class AppQueryExecution {
       const handler = handlers[index];
       const description = descriptions[index];
       if (handler === undefined || description === undefined) continue;
-      const typeUrl = TypeUrls.derive(description.querySchema);
+      const typeUrl = TypeUrl.from(description.querySchema);
       if (this.#routes.has(typeUrl))
         throw new Error(`Two App Query handlers are registered for ${typeUrl}.`);
       this.#routes.set(typeUrl, { handler, description });
@@ -423,7 +423,7 @@ export class AppQueryExecution {
     signal?: AbortSignal,
   ): Promise<readonly MessageShape<Schema>[]> {
     this.#checkCanceled(signal);
-    const target = this.#targets.find(TypeUrls.derive(schema));
+    const target = this.#targets.find(TypeUrl.from(schema));
     if (target === undefined)
       throw this.#readStatus(
         ReadRequestStatus.invalid("query", true, "Entity query target is unsupported."),

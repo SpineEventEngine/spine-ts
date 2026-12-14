@@ -40,7 +40,7 @@ import type { StorageContext } from "../../src/storage/storage.js";
  */
 function recordQuery<I, R extends Message>(
   storage: RecordStorage<I, R>,
-  query: ResolvedRecordQuery<I>,
+  query: ResolvedRecordQuery<I> & { filters?: readonly { column: string; value: unknown }[] },
 ): RecordQuery<I> {
   const builder = storage.recordSpec.queryBuilder();
   if (query.ids !== undefined) builder.byId(...query.ids);
@@ -55,17 +55,6 @@ function recordQuery<I, R extends Message>(
       order.direction === "desc" ? Ordering.descending : Ordering.ascending,
     );
   }
-  if (query.paged === true) builder.forPaging();
-  if (query.after !== undefined) {
-    builder.after({
-      id: query.after.id,
-      values: query.after.values.map((value) => ({
-        column: storage.recordSpec.column(value.field),
-        value: value.value,
-      })),
-    });
-  }
-  if (query.offset !== undefined) builder.offset(query.offset);
   if (query.limit !== undefined) builder.limit(query.limit);
   return builder.build();
 }
@@ -100,18 +89,19 @@ describe("InMemoryRecordStorage", () => {
       .build();
     const emptyEqual = spec.queryBuilder().where(tokens).isEqualTo([]).build();
     const emptyMember = spec.queryBuilder().where(tokens).isIn([]).build();
-    expect(RecordQuery.resolve(equal, spec).filters).toMatchObject([{ value: "red/blue" }]);
+    expect(RecordQuery.resolve(equal, spec).predicate).toMatchObject({ value: "red/blue" });
     expect((await storage.query(equal)).map((event) => event.id?.value)).toEqual(["joined"]);
     expect((await storage.query(member)).map((event) => event.id?.value)).toEqual(["single"]);
     expect((await storage.query(emptyEqual)).map((event) => event.id?.value)).toEqual([]);
     expect((await storage.query(emptyMember)).map((event) => event.id?.value)).toEqual([]);
   });
-  it("checks fixed bytes after encoding equality, membership and page values", async () => {
+
+  it("checks fixed-byte width after encoding equality and membership operands", async () => {
     const suffix = new RecordColumn<Event, Uint8Array, string>(
       "suffix",
       ColumnTypes.fixedBytes(2),
       (event) => Buffer.from(event.id?.value ?? ""),
-      (value) => Buffer.from(value),
+      (text) => Buffer.from(text),
     );
     const spec = new RecordSpec<EventId, Event>({
       recordType: EventSchema,
@@ -119,102 +109,55 @@ describe("InMemoryRecordStorage", () => {
       extractId: (event) => event.id ?? create(EventIdSchema),
       columns: [suffix],
     });
-    const records = new InMemoryRecordStorage({ name: "FixedBytes", multitenant: false }, spec);
-    const event = createEvent("AB", "type.spine.io/tasks.TaskCreated", 1n, 0);
-    const id = spec.idValueIn(event);
-    try {
-      await records.write(event);
-      await expect(
-        records.query(spec.queryBuilder().where(suffix).isEqualTo("AB").build()),
-      ).resolves.toEqual([event]);
-      const badQueries = [
-        spec.queryBuilder().where(suffix).isEqualTo("A"),
-        spec.queryBuilder().where(suffix).isIn(["AB", "A"]),
-        spec
-          .queryBuilder()
-          .orderBy(suffix)
-          .after({ id, values: [{ column: suffix, value: "A" }] }),
-      ];
-      for (const query of badQueries)
-        await expect(records.query(query.build())).rejects.toThrow(/exactly 2 bytes/);
-    } finally {
-      records.close();
-    }
+    const storage = new InMemoryRecordStorage({ name: "FixedBytes", multitenant: false }, spec);
+    const event = createEvent("AB", "type.spine.io/tasks.TaskCreated", 1n);
+    await storage.write(event);
+
+    await expect(
+      storage.query(spec.queryBuilder().where(suffix).isEqualTo("AB").build()),
+    ).resolves.toEqual([event]);
+    await expect(
+      storage.query(spec.queryBuilder().where(suffix).isEqualTo("A").build()),
+    ).rejects.toThrow(/exactly 2 bytes/);
+    await expect(
+      storage.query(spec.queryBuilder().where(suffix).isIn(["AB", "A"]).build()),
+    ).rejects.toThrow(/exactly 2 bytes/);
+    await expect(
+      storage.write(createEvent("C", "type.spine.io/tasks.TaskCreated", 2n)),
+    ).rejects.toThrow(/exactly 2 bytes/);
   });
 
-  it("orders Timestamp columns chronologically in both directions and across pages", async () => {
-    const spec = new RecordSpec({
+  it("orders full Timestamp values across adjacent seconds in both directions", async () => {
+    const whenReceived = new RecordColumn<Event>(
+      "when_received",
+      ColumnTypes.message(TimestampSchema),
+      (event) => event.context?.timestamp,
+    );
+    const spec = new RecordSpec<EventId, Event>({
       recordType: EventSchema,
       idSchema: EventIdSchema,
-      extractId: (event) => {
-        if (event.id === undefined) throw new Error("Expected an Event ID.");
-        return event.id;
-      },
-      columns: [
-        new RecordColumn<Event>(
-          "when_received",
-          ColumnTypes.message(TimestampSchema),
-          (event) => event.context?.timestamp,
-        ),
-      ],
+      extractId: (event) => event.id ?? create(EventIdSchema),
+      columns: [whenReceived],
     });
-    const storage = new InMemoryRecordStorage(
-      { name: "AdjacentSecondColumns", multitenant: false },
-      spec,
-    );
+    const storage = new InMemoryRecordStorage({ name: "Received", multitenant: false }, spec);
     const earlier = createEvent("earlier", "type.spine.io/tasks.TaskCreated", 100n, 999_000_000);
     const later = createEvent("later", "type.spine.io/tasks.TaskCreated", 101n, 1_000_000);
     await storage.writeAll([later, earlier]);
-    const firstPage = await storage.queryEntries(
-      recordQuery(storage, {
-        sort: [{ field: "when_received", direction: "asc" }],
-        limit: 1,
-        paged: true,
-      }),
+
+    const ascending = await storage.index(spec.queryBuilder().orderBy(whenReceived).build());
+    const descending = await storage.index(
+      spec.queryBuilder().orderBy(whenReceived, Ordering.descending).build(),
     );
-    expect(firstPage.map((entry) => entry.id.value)).toEqual(["earlier"]);
-    const following = await storage.queryEntries(
-      recordQuery(storage, {
-        sort: [{ field: "when_received", direction: "asc" }],
-        after: {
-          values: [{ field: "when_received", value: earlier.context?.timestamp }],
-          id: create(EventIdSchema, { value: "earlier" }),
-        },
-      }),
-    );
-    expect(following.map((entry) => entry.id.value)).toEqual(["later"]);
+    expect(ascending.map((id) => id.value)).toEqual(["earlier", "later"]);
+    expect(descending.map((id) => id.value)).toEqual(["later", "earlier"]);
     expect(
       (
-        await storage.queryEntries(
-          recordQuery(storage, {
-            sort: [{ field: "when_received", direction: "desc" }],
-            limit: 1,
-          }),
+        await storage.query(
+          spec.queryBuilder().where(whenReceived).isGreaterThan(earlier.context?.timestamp).build(),
         )
-      ).map((entry) => entry.id.value),
+      ).map((event) => event.id?.value),
     ).toEqual(["later"]);
   });
-  it("keeps a tenant slice's compare-and-set and continued ordering atomic", () => {
-    const spec = createSpec();
-    const records = new TenantRecords<EventId, Event>();
-    const first = spec.materialize(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
-    const second = spec.materialize(createEvent("event-2", "type.spine.io/tasks.TaskClosed", 2n));
-
-    records.writeAll([first, second]);
-
-    expect(records.compareAndSet(first.id, undefined, second)).toBe(false);
-    expect(records.compareAndSet(first.id, first, undefined)).toBe(true);
-    expect(
-      records.queryEntries(spec, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [{ field: "timestamp", value: 1n }],
-          id: first.id,
-        },
-      }),
-    ).toMatchObject([{ id: { value: "event-2" } }]);
-  });
-
   it("rejects undeclared record paths", () => {
     const spec = createSpec();
     expect(() => spec.column("context.timestamp.seconds.unreachable")).toThrow(
@@ -331,234 +274,6 @@ describe("InMemoryRecordStorage", () => {
     expect(records.every((record) => record.message !== undefined)).toBe(true);
   });
 
-  it("applies query offsets after sorting and before limits", async () => {
-    const storage = createStorage();
-
-    await storage.writeAll([
-      createEvent("event-3", "type.spine.io/tasks.TaskClosed", 3n),
-      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
-      createEvent("event-4", "type.spine.io/tasks.TaskClosed", 4n),
-      createEvent("event-2", "type.spine.io/tasks.TaskClosed", 2n),
-    ]);
-
-    const page = await storage.query(
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        offset: 1,
-        limit: 2,
-      }),
-    );
-
-    expect(page.map((record) => record.id?.value)).toEqual(["event-2", "event-3"]);
-  });
-
-  it("retains only the requested continued window while selecting tied records", async () => {
-    const storage = createStorage();
-    await storage.writeAll(
-      Array.from({ length: 128 }, (_, index) =>
-        createEvent(
-          `event-${String(index).padStart(3, "0")}`,
-          "type.spine.io/tasks.TaskClosed",
-          1n,
-        ),
-      ),
-    );
-
-    const originalSort = Array.prototype.sort;
-    Array.prototype.sort = function boundedSelectionSort<T>(
-      this: T[],
-      _compareFn?: (left: T, right: T) => number,
-    ): T[] {
-      void _compareFn;
-      if (this.length > 4) {
-        throw new Error("A finite query must not sort every matching record.");
-      }
-      return this;
-    };
-    try {
-      const page = await storage.query(
-        recordQuery(storage, {
-          sort: [{ field: "timestamp", direction: "asc" }],
-          after: {
-            values: [{ field: "timestamp", value: 1n }],
-            id: create(EventIdSchema, { value: "event-016" }),
-          },
-          offset: 2,
-          limit: 2,
-        }),
-      );
-
-      expect(page.map((record) => record.id?.value)).toEqual(["event-019", "event-020"]);
-    } finally {
-      Array.prototype.sort = originalSort;
-    }
-  });
-
-  it("continues after an ordered row key before offsets and limits", async () => {
-    const storage = createStorage();
-
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n),
-      createEvent("event-3", "type.spine.io/tasks.TaskClosed", 2n),
-      createEvent("event-2", "type.spine.io/tasks.TaskClosed", 2n),
-      createEvent("event-4", "type.spine.io/tasks.TaskCreated", 3n),
-      createEvent("event-5", "type.spine.io/tasks.TaskClosed", 4n),
-    ]);
-
-    const page = await storage.query(
-      recordQuery(storage, {
-        filters: [{ column: "typeUrl", value: "type.spine.io/tasks.TaskClosed" }],
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [{ field: "timestamp", value: 2n }],
-          id: create(EventIdSchema, { value: "event-2" }),
-        },
-        offset: 1,
-        limit: 1,
-      }),
-    );
-
-    expect(page).toHaveLength(1);
-    expect(page[0]?.id?.value).toBe("event-5");
-    expect(page[0]?.message?.typeUrl).toBe("type.spine.io/tasks.TaskClosed");
-  });
-
-  it("uses canonical UTF-8 record IDs for tied ordering and continuation windows", async () => {
-    const storage = createStorage();
-    await storage.writeAll(
-      ["\uE000", "\u{10000}", "\u{10001}"].map((id) =>
-        createEvent(id, "type.spine.io/tasks.TaskClosed", 1n),
-      ),
-    );
-
-    const page = await storage.query(
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [{ field: "timestamp", value: 1n }],
-          id: create(EventIdSchema, { value: "\uE000" }),
-        },
-        limit: 2,
-      }),
-    );
-
-    expect(page.map((record) => record.id?.value)).toEqual(["\u{10000}", "\u{10001}"]);
-  });
-
-  it("continues descending pages after the ordered row key", async () => {
-    const storage = createStorage();
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n),
-      createEvent("event-3", "type.spine.io/tasks.TaskClosed", 3n),
-      createEvent("event-2", "type.spine.io/tasks.TaskClosed", 2n),
-    ]);
-
-    await expect(
-      storage.index(
-        recordQuery(storage, {
-          sort: [{ field: "timestamp", direction: "desc" }],
-          after: {
-            values: [{ field: "timestamp", value: 3n }],
-            id: create(EventIdSchema, { value: "event-3" }),
-          },
-        }),
-      ),
-    ).resolves.toMatchObject([{ value: "event-2" }, { value: "event-1" }]);
-  });
-
-  it("rejects continuations with the wrong number of ordered values", async () => {
-    const storage = createStorage();
-    await storage.write(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
-
-    expect(() =>
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [],
-          id: create(EventIdSchema, { value: "event-1" }),
-        },
-      }),
-    ).toThrow(/continuation must match the sort order/i);
-  });
-
-  it("rejects sparse continuation sort entries", async () => {
-    const storage = createStorage();
-    await storage.write(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
-    const malformed = {
-      sort: [undefined],
-      after: {
-        values: [{ field: undefined, value: 1n }],
-        id: create(EventIdSchema, { value: "event-1" }),
-      },
-    };
-
-    await expect(
-      storage.index(malformed as unknown as Parameters<typeof storage.index>[0]),
-    ).rejects.toThrow();
-  });
-
-  it("rejects continuations without a matching sort order", async () => {
-    const storage = createStorage();
-    await storage.write(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
-
-    expect(() =>
-      recordQuery(storage, {
-        after: {
-          values: [{ field: "timestamp", value: 1n }],
-          id: create(EventIdSchema, { value: "event-1" }),
-        },
-      }),
-    ).toThrow(/continuation must match the sort order/i);
-  });
-
-  it("rejects continuations with mismatched ordered fields", async () => {
-    const storage = createStorage();
-    await storage.write(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
-
-    expect(() =>
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [{ field: "context.timestamp", value: 1n }],
-          id: create(EventIdSchema, { value: "event-1" }),
-        },
-      }),
-    ).toThrow(/Unknown record column/i);
-  });
-
-  it("keeps keyset continuation scoped to the active tenant slice", async () => {
-    let currentTenantId = tenant("tenant-a");
-    const storage = createStorage({
-      name: "Tasks",
-      multitenant: true,
-      get tenantId() {
-        return currentTenantId;
-      },
-    });
-
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n),
-      createEvent("event-a", "type.spine.io/tasks.TaskClosed", 2n),
-    ]);
-    currentTenantId = tenant("tenant-b");
-    await storage.writeAll([
-      createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n),
-      createEvent("event-b", "type.spine.io/tasks.TaskClosed", 2n),
-    ]);
-
-    const query = recordQuery(storage, {
-      sort: [{ field: "timestamp", direction: "asc" as const }],
-      after: {
-        values: [{ field: "timestamp", value: 1n }],
-        id: create(EventIdSchema, { value: "event-1" }),
-      },
-    });
-
-    await expect(storage.query(query)).resolves.toMatchObject([{ id: { value: "event-b" } }]);
-    currentTenantId = tenant("tenant-a");
-    await expect(storage.query(query)).resolves.toMatchObject([{ id: { value: "event-a" } }]);
-  });
-
   it("sorts numeric and bigint values numerically for multi-digit values", async () => {
     const storage = createStorage();
 
@@ -660,34 +375,6 @@ describe("InMemoryRecordStorage", () => {
       "event-string",
       "event-undefined",
     ]);
-  });
-
-  it("keeps bounded object sorting and Unicode continuations equal to full ordering", async () => {
-    const storage = createLookupStorage({
-      é: { rank: 10 },
-      "\uE000": { rank: 2 },
-      "\u{10000}": { rank: 2 },
-      tail: { rank: 20 },
-    });
-    await storage.writeAll(createLookupEvents(["tail", "\u{10000}", "é", "\uE000"]));
-    const sort = [{ field: "value", direction: "asc" as const }];
-    const full = await storage.index(recordQuery(storage, { sort, paged: true }));
-    const bounded = await storage.index(
-      recordQuery(storage, { sort, paged: true, offset: 1, limit: 2 }),
-    );
-    const continued = await storage.index(
-      recordQuery(storage, {
-        sort,
-        after: {
-          values: [{ field: "value", value: { rank: 2 } }],
-          id: create(EventIdSchema, { value: "\uE000" }),
-        },
-        limit: 2,
-      }),
-    );
-
-    expect(bounded).toEqual(full.slice(1, 3));
-    expect(continued).toEqual(full.slice(1, 3));
   });
 
   it("replaces prepared ordering values with the record and isolates returned IDs", async () => {
@@ -928,7 +615,7 @@ describe("InMemoryRecordStorage", () => {
     expect(secondIds.map((id) => id.value)).toEqual(["event-3", "event-1"]);
   });
 
-  it("preserves insertion order for unsorted reads and bounded windows", async () => {
+  it("preserves insertion order without an explicit sort, including with a limit", async () => {
     const storage = createStorage();
     await storage.writeAll([
       createEvent("event-c", "type.spine.io/tasks.TaskClosed", 1n),
@@ -936,32 +623,15 @@ describe("InMemoryRecordStorage", () => {
       createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
     ]);
 
-    const all = await storage.index(recordQuery(storage, {}));
-    const window = await storage.index(recordQuery(storage, { offset: 1, limit: 1 }));
-
-    expect(all.map((id) => id.value)).toEqual(["event-c", "event-a", "event-b"]);
-    expect(window.map((id) => id.value)).toEqual(["event-a"]);
-  });
-
-  it("breaks tied sort keys by record ID for an explicit paging query", async () => {
-    const storage = createStorage();
-    await storage.writeAll([
-      createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
-      createEvent("event-a", "type.spine.io/tasks.TaskClosed", 1n),
+    expect((await storage.index()).map((id) => id.value)).toEqual([
+      "event-c",
+      "event-a",
+      "event-b",
     ]);
-
-    const page = await storage.index(
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        paged: true,
-        limit: 1,
-      }),
-    );
-
-    expect(page.map((id) => id.value)).toEqual(["event-a"]);
+    expect((await storage.index({ limit: 1 })).map((id) => id.value)).toEqual(["event-c"]);
   });
 
-  it("orders an explicit key-only paging query by record ID", async () => {
+  it("scans in storage-key order and continues after a deleted boundary", async () => {
     const storage = createStorage();
     await storage.writeAll([
       createEvent("event-c", "type.spine.io/tasks.TaskClosed", 1n),
@@ -969,11 +639,29 @@ describe("InMemoryRecordStorage", () => {
       createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
     ]);
 
-    const all = await storage.index(recordQuery(storage, { paged: true }));
-    const first = await storage.index(recordQuery(storage, { paged: true, limit: 1 }));
+    const first = await storage.scan({ limit: 2 });
+    expect(first.map((entry) => entry.id.value)).toEqual(["event-a", "event-b"]);
+    const boundary = first[1]?.id;
+    if (boundary === undefined) throw new Error("Expected a scan boundary.");
+    await storage.delete(boundary);
+    const rest = await storage.scan({ limit: 2 }, boundary);
+    expect(rest.map((entry) => entry.id.value)).toEqual(["event-c"]);
+    expect((await storage.query()).map((event) => event.id?.value)).toEqual(["event-c", "event-a"]);
+  });
 
-    expect(all.map((id) => id.value)).toEqual(["event-a", "event-b", "event-c"]);
-    expect(first.map((id) => id.value)).toEqual(["event-a"]);
+  it("keeps compare-and-set and query selection within one tenant slice", () => {
+    const spec = createSpec();
+    const records = new TenantRecords<EventId, Event>();
+    const first = spec.materialize(createEvent("event-1", "type.spine.io/tasks.TaskClosed", 1n));
+    const second = spec.materialize(createEvent("event-2", "type.spine.io/tasks.TaskClosed", 2n));
+    records.writeAll([first, second]);
+
+    expect(records.compareAndSet(first.id, undefined, second)).toBe(false);
+    expect(records.compareAndSet(first.id, first, undefined)).toBe(true);
+    expect(records.queryEntries({ ids: [first.id] })).toEqual([]);
+    expect(records.queryEntries({}, { after: first.id })).toMatchObject([
+      { id: { value: "event-2" } },
+    ]);
   });
 
   it("keeps multitenant slices separate inside one storage", async () => {
@@ -996,20 +684,11 @@ describe("InMemoryRecordStorage", () => {
     await expect(storage.query()).resolves.toMatchObject([{ id: { value: "event-b" } }]);
   });
 
-  it("rejects invalid limits, missing tenant IDs, and post-close operations", async () => {
+  it("rejects invalid limits, missing tenant IDs, and operations after close", async () => {
     const storage = createStorage();
-
-    await expect(storage.query({ limit: 0 })).rejects.toThrow(/positive/);
-    await expect(storage.query({ limit: Number.NaN })).rejects.toThrow(/positive/);
-    await expect(storage.query({ limit: Number.POSITIVE_INFINITY })).rejects.toThrow(/positive/);
-    await expect(storage.query({ limit: 1.5 })).rejects.toThrow(/positive/);
-    await expect(storage.query({ offset: -1 })).rejects.toThrow(/non-negative/);
-    await expect(storage.query({ offset: Number.NaN })).rejects.toThrow(/non-negative/);
-    await expect(storage.query({ offset: Number.POSITIVE_INFINITY })).rejects.toThrow(
-      /non-negative/,
-    );
-    await expect(storage.query({ offset: 1.5 })).rejects.toThrow(/non-negative/);
-
+    for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(storage.query({ limit })).rejects.toThrow(/positive/);
+    }
     const multitenant = createStorage({ name: "Tasks", multitenant: true } as never);
     await expect(multitenant.query()).rejects.toThrow(
       'Multitenant storage "Tasks" requires context.tenantId.',
@@ -1145,49 +824,6 @@ describe("InMemoryRecordStorage", () => {
     ]);
   });
 
-  it("continues copied storage slots by query entry id when sort keys tie", async () => {
-    const storage = createStorage();
-    const copiedId = create(EventIdSchema, { value: "event-1-copy" });
-
-    await storage.write(createEvent("event-2", "type.spine.io/tasks.TaskClosed", 1n));
-    await storage.compareAndSet(
-      copiedId,
-      undefined,
-      createEvent("event-z", "type.spine.io/tasks.TaskCreated", 1n),
-    );
-
-    const page1 = await storage.queryEntries(
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        limit: 1,
-        paged: true,
-      }),
-    );
-    const page2 = await storage.queryEntries(
-      recordQuery(storage, {
-        sort: [{ field: "timestamp", direction: "asc" }],
-        after: {
-          values: [{ field: "timestamp", value: 1n }],
-          id: page1[0]?.id ?? copiedId,
-        },
-        limit: 1,
-      }),
-    );
-
-    expect(page1).toMatchObject([
-      {
-        id: { value: "event-1-copy" },
-        record: { id: { value: "event-z" } },
-      },
-    ]);
-    expect(page2).toMatchObject([
-      {
-        id: { value: "event-2" },
-        record: { id: { value: "event-2" } },
-      },
-    ]);
-  });
-
   it("keeps record index ids aligned with logical record ids instead of storage slots", async () => {
     const storage = createStorage();
     const stored = createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n);
@@ -1205,6 +841,15 @@ describe("InMemoryRecordStorage", () => {
 
     await expect(storage.query()).resolves.toMatchObject([{ id: { value: "event-1" } }]);
     await expect(storage.index()).resolves.toMatchObject([{ value: "event-1" }]);
+  });
+
+  it("rejects maintenance scans on adapters without a traversal implementation", async () => {
+    const storage = new QueryEntriesStorage({ name: "Tasks", multitenant: false }, createSpec(), [
+      createEvent("event-1", "type.spine.io/tasks.TaskCreated", 1n),
+    ]);
+
+    await expect(storage.scan({ limit: 1 })).rejects.toThrow("must implement maintenance scans");
+    expect(storage.queries).toEqual([]);
   });
 
   it("fails closed for nonempty normalized plans when a provider has no plan executor", async () => {
@@ -1385,11 +1030,11 @@ class ObservingTenantRecords<I, R extends Message> extends TenantRecords<I, R> {
   readonly queries: ResolvedRecordQuery<I>[] = [];
 
   override queryEntries(
-    spec: RecordSpec<I, R>,
     query: ResolvedRecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): readonly RecordEntry<I, R>[] {
     this.queries.push(query);
-    return super.queryEntries(spec, query);
+    return super.queryEntries(query, traversal);
   }
 }
 

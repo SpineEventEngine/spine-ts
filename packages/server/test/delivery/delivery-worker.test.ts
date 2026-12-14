@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema, timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandSchema,
@@ -582,11 +582,11 @@ describe("Delivery direct worker", () => {
     }));
     const pending = ["a", "b", "c"].map((id) => message(id, id, shard));
     const pages = [[...retained], pending.slice(0, 2), pending.slice(2), [...retained], []];
-    const after: (string | undefined)[] = [];
+    const times: (bigint | undefined)[] = [];
     const delivery = createDelivery({
       pageSize: 2,
       read: async (options) => {
-        after.push(options?.after?.messageId);
+        times.push(options?.sinceWhen?.seconds);
         return pages.shift() ?? [];
       },
     });
@@ -594,7 +594,9 @@ describe("Delivery direct worker", () => {
     const run = await delivery.drain(shard, { onMessage: () => undefined });
 
     expect(run).toMatchObject({ status: "DRAINED", delivered: 3 });
-    expect(after).toEqual([undefined, "retained-b", "b", undefined, "retained-b"]);
+    expect(times).toHaveLength(5);
+    expect(times[0]).toBeUndefined();
+    expect(times[3]).toBeUndefined();
   });
 
   it("ends a scan after duplicate removal without a successful delivery", async () => {
@@ -687,9 +689,16 @@ describe("Delivery direct worker", () => {
     let pendingDelivered = false;
     const read = async (options?: InboxReadOptions): Promise<DeliveryEndpointMessage[]> => {
       const rows = pendingDelivered ? unrelated : [...unrelated, pending];
-      const after = options?.after?.messageId;
-      const start = after === undefined ? 0 : rows.findIndex((row) => row.id.value === after) + 1;
-      return rows.slice(start, start + (options?.limit ?? 1_000));
+      const sinceWhen = options?.sinceWhen;
+      return rows
+        .filter(
+          (row) =>
+            sinceWhen === undefined ||
+            row.whenReceived.seconds > sinceWhen.seconds ||
+            (row.whenReceived.seconds === sinceWhen.seconds &&
+              row.whenReceived.nanos > sinceWhen.nanos),
+        )
+        .slice(0, options?.limit ?? 1_000);
     };
     const dispatched: string[] = [];
     const delivery = createDelivery({
@@ -1834,8 +1843,14 @@ describe("Delivery direct worker", () => {
 
   it("advances beyond a full blocked page to deliver an independent target", async () => {
     const shard = ShardIndex.single();
-    const blocked = message("blocked", "a", shard);
-    const independent = message("independent", "b", shard);
+    const blocked = {
+      ...message("blocked", "a", shard),
+      whenReceived: timestampFromDate(new Date(1_000)),
+    };
+    const independent = {
+      ...message("independent", "b", shard),
+      whenReceived: timestampFromDate(new Date(2_000)),
+    };
     const catalog = [blocked, independent];
     const pending = new Set(catalog);
     const seen: string[] = [];
@@ -1844,10 +1859,17 @@ describe("Delivery direct worker", () => {
       pageSize: 1,
       read: async (options) => {
         reads.push(options);
-        const after = options?.after?.messageId;
-        const start =
-          after === undefined ? 0 : catalog.findIndex((row) => row.id.value === after) + 1;
-        return catalog.filter((row) => pending.has(row)).slice(start, start + 1);
+        const sinceWhen = options?.sinceWhen;
+        return catalog
+          .filter(
+            (row) =>
+              pending.has(row) &&
+              (sinceWhen === undefined ||
+                row.whenReceived.seconds > sinceWhen.seconds ||
+                (row.whenReceived.seconds === sinceWhen.seconds &&
+                  row.whenReceived.nanos > sinceWhen.nanos)),
+          )
+          .slice(0, 1);
       },
       mark: async (row) => {
         if (row.signalId === "blocked") throw new Error("acknowledgement failed");
@@ -1863,9 +1885,9 @@ describe("Delivery direct worker", () => {
     expect(run).toMatchObject({ status: "DRAINED", delivered: 1, failed: 1 });
     expect(seen).toEqual(["blocked", "independent"]);
     expect(reads).toHaveLength(5);
-    expect(reads[1]?.after).toMatchObject({ messageId: "blocked" });
-    expect(reads[3]?.after).toBeUndefined();
-    expect(reads[4]?.after).toMatchObject({ messageId: "blocked" });
+    expect(reads[1]?.sinceWhen).toEqual(blocked.whenReceived);
+    expect(reads[3]?.sinceWhen).toBeUndefined();
+    expect(reads[4]?.sinceWhen).toEqual(blocked.whenReceived);
     expect([...pending].map((row) => row.signalId)).toEqual(["blocked"]);
   });
 
@@ -1889,41 +1911,34 @@ describe("Delivery direct worker", () => {
     expect(seen).toEqual(["first", "second"]);
   });
 
-  it("finds a same-time insertion behind a removed cursor on the second scan", async () => {
+  it("rescans equal-time messages after a productive page", async () => {
     const shard = ShardIndex.single();
     const whenReceived = timestampFromDate(new Date(1_000));
-    const rows = ["m", "z"].map((id) => ({
-      ...message(id, id, shard),
-      whenReceived,
-    }));
+    const rows = ["m", "z"].map((id) => ({ ...message(id, id, shard), whenReceived }));
     const seen: string[] = [];
-    const after: (string | undefined)[] = [];
     const delivery = createDelivery({
       pageSize: 1,
-      read: async (options) => {
-        const cursor = options?.after?.messageId;
-        after.push(cursor);
-        return rows
-          .filter((row) => cursor === undefined || row.id.value > cursor)
-          .sort((left, right) => left.id.value.localeCompare(right.id.value))
-          .slice(0, 1);
-      },
+      read: async (options) =>
+        rows
+          .filter(
+            (row) =>
+              options?.sinceWhen === undefined ||
+              row.whenReceived.seconds > options.sinceWhen.seconds,
+          )
+          .slice(0, 1),
       mark: async (row) => {
         remove(rows, row);
         return row;
       },
     });
-
     const run = await delivery.drain(shard, {
       onMessage: (row) => {
         seen.push(row.id.value);
         if (row.id.value === "m") rows.push({ ...message("a", "a", shard), whenReceived });
       },
     });
-
     expect(run).toMatchObject({ status: "DRAINED", delivered: 3 });
     expect(seen).toEqual(["m", "z", "a"]);
-    expect(after).toEqual([undefined, "m", "z", undefined, "a", undefined]);
   });
 
   it("releases only after an in-flight callback settles when aborted", async () => {
@@ -1989,7 +2004,7 @@ describe("Delivery direct worker", () => {
     const delivery = createDelivery({
       rows,
       pageSize: rows.length,
-      read: async (options) => (options?.after === undefined ? rows : []),
+      read: async (options) => (options?.sinceWhen === undefined ? rows : []),
       removeDuplicate: async () => false,
     });
 
@@ -2120,7 +2135,7 @@ function message(
     id: { value: signalId, shard },
     inboxId: {
       targetId: Identifiers.pack(TaskIdSchema, id),
-      targetTypeUrl: TypeUrls.derive(TaskSchema),
+      targetTypeUrl: TypeUrl.from(TaskSchema),
     },
     signalId,
     signal: AnyPacker.pack(EventSchema, event),

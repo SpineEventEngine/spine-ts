@@ -481,13 +481,13 @@ class CappedQueryFactory extends InMemoryStorageFactory {
     recordSpec: import("@spine-event-engine/storage").RecordSpec<I, R>,
   ): import("@spine-event-engine/storage").RecordStorage<I, R> {
     const storage = super.createRecordStorage(context, recordSpec);
-    const queryEntries = storage.queryEntries.bind(storage);
-    Object.defineProperty(storage, "queryEntries", {
-      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>) => {
+    const scan = storage.scan.bind(storage);
+    Object.defineProperty(storage, "scan", {
+      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) => {
         if (query.limit === undefined || query.limit > 256)
           throw new Error("Provider requires a bounded page.");
         this.limits.push(query.limit);
-        return queryEntries(query);
+        return scan(query, after);
       },
     });
     return storage;
@@ -506,10 +506,10 @@ class DelayedQueryFactory extends InMemoryStorageFactory {
     const storage = super.createRecordStorage(context, recordSpec);
     if (this.storage === undefined) {
       this.storage = storage as unknown as typeof this.storage;
-      const queryEntries = storage.queryEntries.bind(storage);
-      Object.defineProperty(storage, "queryEntries", {
-        value: (query: import("@spine-event-engine/storage").RecordQuery<I>) =>
-          new Promise<void>((resolve) => (this.#resolve = resolve)).then(() => queryEntries(query)),
+      const scan = storage.scan.bind(storage);
+      Object.defineProperty(storage, "scan", {
+        value: (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) =>
+          new Promise<void>((resolve) => (this.#resolve = resolve)).then(() => scan(query, after)),
       });
     }
     return storage;
@@ -532,10 +532,10 @@ class AbortBetweenPagesFactory extends InMemoryStorageFactory {
     recordSpec: import("@spine-event-engine/storage").RecordSpec<I, R>,
   ): import("@spine-event-engine/storage").RecordStorage<I, R> {
     const storage = super.createRecordStorage(context, recordSpec);
-    const queryEntries = storage.queryEntries.bind(storage);
-    Object.defineProperty(storage, "queryEntries", {
-      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>) => {
-        const page = await queryEntries(query);
+    const scan = storage.scan.bind(storage);
+    Object.defineProperty(storage, "scan", {
+      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) => {
+        const page = await scan(query, after);
         this.queries += 1;
         if (this.queries === 1) this.abortAfterFirstPage();
         return page;
