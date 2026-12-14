@@ -34,7 +34,6 @@ import { ApplicationNode } from "../discovery/application-node.js";
 const defaultCleanupBatchSize = 32;
 const maximumCleanupBatchSize = 256;
 const maximumTimestampMilliseconds = 253_402_300_799_999;
-const readPageSize = 256;
 
 /**
  * Stores and reads live application-node leases in the configured storage namespace.
@@ -164,10 +163,9 @@ export class LeasedNodeRegistry {
     return this.start(async () => {
       signal?.throwIfAborted();
       LeaseRecords.requireTime(now);
-      const leases = (await this.readAll(signal)).map(({ id, record }) =>
-        LeaseRecords.read(record, id),
-      );
+      const entries = await this.#storage.queryEntries();
       signal?.throwIfAborted();
+      const leases = entries.map(({ id, record }) => LeaseRecords.read(record, id));
       return leases.filter((lease) => lease.expiresAt > now).map((lease) => lease.node);
     });
   }
@@ -264,28 +262,6 @@ export class LeasedNodeRegistry {
       () => this.#operations.delete(pending),
     );
     return pending;
-  }
-
-  /**
-   * Reads all lease pages in storage key order.
-   * @param signal Optional cancellation between pages.
-   * @returns The lease entries across all pages.
-   */
-  private async readAll(
-    signal: AbortSignal | undefined,
-  ): Promise<readonly RecordEntry<NodeId, ApplicationNodeLease>[]> {
-    const records: RecordEntry<NodeId, ApplicationNodeLease>[] = [];
-    let after: NodeId | undefined;
-    for (;;) {
-      signal?.throwIfAborted();
-      const page = await this.#storage.scan({ limit: readPageSize }, after);
-      signal?.throwIfAborted();
-      records.push(...page);
-      if (page.length < readPageSize) return records;
-      const last = page.at(-1);
-      if (last === undefined) throw new Error("Lease page has no continuation row.");
-      after = last.id;
-    }
   }
 }
 

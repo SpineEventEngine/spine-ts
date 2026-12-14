@@ -439,27 +439,25 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
    *
    * @param client Acquired PostgreSQL client.
    * @param id Entity identifier.
-   * @param cursor Last retained or deleted history key.
+   * @param cursor First deletable version or last deleted version.
    * @param includeCursor Whether the page includes the supplied cursor.
    * @returns The next page cursor, or `undefined` after the final page.
    */
   private async trimPage(
     client: import("pg").PoolClient,
     id: I,
-    cursor: HistoryKey,
+    cursor: number,
     includeCursor: boolean,
-  ): Promise<HistoryKey | undefined> {
-    const rows = await client.query<HistoryRow>(this.trimSql(includeCursor), [
-      this.entityValue(id),
-      ...cursor,
-      128,
-    ]);
-    const keys = rows.rows.map(({ ID }) => ID);
-    await this.deleteKeys(client, keys);
-    const last = rows.rows.at(-1);
-    return keys.length === 128 && last !== undefined
-      ? [last.version, last.created, last.ID]
-      : undefined;
+  ): Promise<number | undefined> {
+    const rows = await client.query<{ version: number; ID: PostgresParameter }>(
+      this.trimSql(includeCursor),
+      [this.entityValue(id), cursor, 128],
+    );
+    await this.deleteKeys(
+      client,
+      rows.rows.map(({ ID }) => ID),
+    );
+    return rows.rows.length === 128 ? rows.rows.at(-1)?.version : undefined;
   }
 
   /**
@@ -519,39 +517,39 @@ class PostgresStates<I, S extends Message> implements EntityStateHistoryPort<I, 
   /**
    * Builds one state-history trim-page query.
    *
-   * @param includeCursor Whether the supplied cursor belongs to the page.
+   * @param includeCursor Whether the page includes the boundary version.
    * @returns Parameterized PostgreSQL query text.
    */
   private trimSql(includeCursor: boolean): string {
     return [
-      `SELECT "version", "created", "ID" FROM ${this.#executor.table()} WHERE "entity_id" = $1`,
-      `AND ("version", "created", "ID") ${includeCursor ? "<=" : "<"} ($2, $3, $4)`,
-      'ORDER BY "version" DESC, "created" DESC, "ID" DESC LIMIT $5',
+      `SELECT "version", "ID" FROM ${this.#executor.table()} WHERE "entity_id" = $1`,
+      `AND "version" ${includeCursor ? "<=" : "<"} $2`,
+      'ORDER BY "version" DESC LIMIT $3',
     ].join(" ");
   }
 
   /**
-   * Finds the first state-history key that trimming may delete.
+   * Finds the first version to delete. The Entity ID and version uniquely identify a state,
+   * even when the version has no timestamp.
    *
    * @param client Acquired PostgreSQL client.
    * @param id Entity identifier.
    * @param keep Number of newest states to retain.
-   * @returns First deletable key, or `undefined` when nothing must be removed.
+   * @returns First deletable version, or `undefined` when nothing must be removed.
    */
   private async trimBoundary(
     client: import("pg").PoolClient,
     id: I,
     keep: number,
-  ): Promise<HistoryKey | undefined> {
-    const result = await client.query<HistoryRow>(
+  ): Promise<number | undefined> {
+    const result = await client.query<{ version: number }>(
       [
-        `SELECT "version", "created", "ID" FROM ${this.#executor.table()} WHERE "entity_id" = $1`,
-        'ORDER BY "version" DESC, "created" DESC, "ID" DESC LIMIT $3 OFFSET $2',
+        `SELECT "version" FROM ${this.#executor.table()} WHERE "entity_id" = $1`,
+        'ORDER BY "version" DESC LIMIT $3 OFFSET $2',
       ].join(" "),
       [this.entityValue(id), keep, 1],
     );
-    const key = result.rows[0];
-    return key === undefined ? undefined : [key.version, key.created, key.ID];
+    return result.rows[0]?.version;
   }
 
   /**

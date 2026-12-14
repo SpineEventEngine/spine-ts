@@ -275,7 +275,10 @@ group. The Event Store uses a separate group for its Bounded Context and
 store role. State and Event backward history exclude the starting version when supplied.
 For example, `states.backward(id, 1, 7n)` returns the newest state before
 version 7. An absent state timestamp leaves the `created`
-column empty. A backward history read for one Entity orders Events by
+column empty. Trimming retains the requested number of newest versions,
+even when timestamps are absent. For example, `states.trim(id, 0)` removes
+all retained states for that Entity.
+A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.
 

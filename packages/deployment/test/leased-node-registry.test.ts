@@ -114,8 +114,8 @@ describe("LeasedNodeRegistry", () => {
     await expect(registry.read(999)).resolves.toHaveLength(40);
   });
 
-  it("reads a complete snapshot through bounded provider pages", async () => {
-    const factory = new CappedQueryFactory();
+  it("requests a complete snapshot without sorting or limiting leases", async () => {
+    const factory = new SnapshotFactory();
     const registry = new LeasedNodeRegistry({
       factory,
       namespace: "pages",
@@ -131,28 +131,18 @@ describe("LeasedNodeRegistry", () => {
       });
     }
     await expect(registry.read(0)).resolves.toHaveLength(1_002);
-    expect(factory.limits).toEqual([256, 256, 256, 256]);
+    expect(factory.queries).toEqual([{}]);
   });
 
-  it("stops pagination when cancellation arrives between lease pages", async () => {
+  it("discards the snapshot when cancelled during the storage query", async () => {
     const controller = new AbortController();
-    const factory = new AbortBetweenPagesFactory(() => {
-      controller.abort();
-    });
-    const registry = new LeasedNodeRegistry({ factory, namespace: "cancel-between-pages" });
-    for (let index = 0; index < 257; index++) {
-      await registry.register({
-        node: new ApplicationNode({
-          id: `node/${String(index)}`,
-          endpoint: `http://10.4.0.${String((index % 250) + 1)}`,
-        }),
-        registrationId: `process-${String(index)}`,
-        expiresAt: 1_000,
-      });
-    }
-
-    await expect(registry.read(0, controller.signal)).rejects.toThrow("aborted");
-    expect(factory.queries).toBe(1);
+    const factory = new DelayedQueryFactory();
+    const registry = new LeasedNodeRegistry({ factory, namespace: "cancel-snapshot" });
+    const reading = registry.read(0, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    factory.resolveQuery();
+    await expect(reading).rejects.toThrow("aborted");
   });
 
   it("rejects an atomicity-free factory before accepting lease lifecycle work", () => {
@@ -473,21 +463,19 @@ class CountingFactory extends InMemoryStorageFactory {
   }
 }
 
-class CappedQueryFactory extends InMemoryStorageFactory {
-  readonly limits: number[] = [];
+class SnapshotFactory extends InMemoryStorageFactory {
+  readonly queries: unknown[] = [];
 
   override createRecordStorage<I, R extends import("@bufbuild/protobuf").Message>(
     context: import("@spine-event-engine/storage").StorageContext,
     recordSpec: import("@spine-event-engine/storage").RecordSpec<I, R>,
   ): import("@spine-event-engine/storage").RecordStorage<I, R> {
     const storage = super.createRecordStorage(context, recordSpec);
-    const scan = storage.scan.bind(storage);
-    Object.defineProperty(storage, "scan", {
-      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) => {
-        if (query.limit === undefined || query.limit > 256)
-          throw new Error("Provider requires a bounded page.");
-        this.limits.push(query.limit);
-        return scan(query, after);
+    const read = storage.queryEntries.bind(storage);
+    Object.defineProperty(storage, "queryEntries", {
+      value: (query: import("@spine-event-engine/storage").RecordQuery<I> = {}) => {
+        this.queries.push(query);
+        return read(query);
       },
     });
     return storage;
@@ -506,10 +494,10 @@ class DelayedQueryFactory extends InMemoryStorageFactory {
     const storage = super.createRecordStorage(context, recordSpec);
     if (this.storage === undefined) {
       this.storage = storage as unknown as typeof this.storage;
-      const scan = storage.scan.bind(storage);
-      Object.defineProperty(storage, "scan", {
-        value: (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) =>
-          new Promise<void>((resolve) => (this.#resolve = resolve)).then(() => scan(query, after)),
+      const read = storage.queryEntries.bind(storage);
+      Object.defineProperty(storage, "queryEntries", {
+        value: (query: import("@spine-event-engine/storage").RecordQuery<I> = {}) =>
+          new Promise<void>((resolve) => (this.#resolve = resolve)).then(() => read(query)),
       });
     }
     return storage;
@@ -517,30 +505,5 @@ class DelayedQueryFactory extends InMemoryStorageFactory {
 
   resolveQuery(): void {
     this.#resolve?.();
-  }
-}
-
-class AbortBetweenPagesFactory extends InMemoryStorageFactory {
-  queries = 0;
-
-  constructor(private readonly abortAfterFirstPage: () => void) {
-    super();
-  }
-
-  override createRecordStorage<I, R extends import("@bufbuild/protobuf").Message>(
-    context: import("@spine-event-engine/storage").StorageContext,
-    recordSpec: import("@spine-event-engine/storage").RecordSpec<I, R>,
-  ): import("@spine-event-engine/storage").RecordStorage<I, R> {
-    const storage = super.createRecordStorage(context, recordSpec);
-    const scan = storage.scan.bind(storage);
-    Object.defineProperty(storage, "scan", {
-      value: async (query: import("@spine-event-engine/storage").RecordQuery<I>, after?: I) => {
-        const page = await scan(query, after);
-        this.queries += 1;
-        if (this.queries === 1) this.abortAfterFirstPage();
-        return page;
-      },
-    });
-    return storage;
   }
 }

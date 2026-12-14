@@ -1911,34 +1911,36 @@ describe("Delivery direct worker", () => {
     expect(seen).toEqual(["first", "second"]);
   });
 
-  it("rescans equal-time messages after a productive page", async () => {
+  it("continues after retained completions at distinct receive times", async () => {
+    const context = { name: "RetainedCompletions", multitenant: false } as const;
+    const storageFactory = new InMemoryStorageFactory();
+    const inbox = new Inbox(new InboxStorage({ context, storageFactory }));
+    const delivery = new Delivery({ context, storageFactory, inbox, pageSize: 1 });
     const shard = ShardIndex.single();
-    const whenReceived = timestampFromDate(new Date(1_000));
-    const rows = ["m", "z"].map((id) => ({ ...message(id, id, shard), whenReceived }));
     const seen: string[] = [];
-    const delivery = createDelivery({
-      pageSize: 1,
-      read: async (options) =>
-        rows
-          .filter(
-            (row) =>
-              options?.sinceWhen === undefined ||
-              row.whenReceived.seconds > options.sinceWhen.seconds,
-          )
-          .slice(0, 1),
-      mark: async (row) => {
-        remove(rows, row);
-        return row;
-      },
-    });
-    const run = await delivery.drain(shard, {
-      onMessage: (row) => {
-        seen.push(row.id.value);
-        if (row.id.value === "m") rows.push({ ...message("a", "a", shard), whenReceived });
-      },
-    });
-    expect(run).toMatchObject({ status: "DRAINED", delivered: 3 });
-    expect(seen).toEqual(["m", "z", "a"]);
+    try {
+      for (const version of [1, 2, 3]) {
+        const id = String(version);
+        await inbox.storage.write(
+          createMessage(id, id, BigInt(version), new Date(1_000 + version)),
+        );
+      }
+      const run = await delivery.drain(shard, {
+        onMessage: (row) => {
+          seen.push(row.signalId);
+        },
+      });
+      expect(run).toMatchObject({ status: "DRAINED", delivered: 3 });
+      expect(seen).toEqual(["1", "2", "3"]);
+      expect((await inbox.read(shard)).map((row) => row.status)).toEqual([
+        "DELIVERED",
+        "DELIVERED",
+        "DELIVERED",
+      ]);
+    } finally {
+      await delivery.close();
+      await storageFactory.close();
+    }
   });
 
   it("releases only after an in-flight callback settles when aborted", async () => {

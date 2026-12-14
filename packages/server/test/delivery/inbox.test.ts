@@ -52,6 +52,18 @@ describe("Inbox", () => {
     expect(await next?.next()).toBeUndefined();
   });
 
+  it("excludes every message at the boundary time even when a completion is retained", async () => {
+    const inbox = open("ExclusiveTime");
+    const shard = ShardIndex.single();
+    const first = await inbox.storage.write(createMessage("first", "a", 1n));
+    await inbox.storage.write(createMessage("second", "b", 2n));
+    await inbox.markDelivered(first);
+    const page = await inbox.readAll(shard, 1);
+    expect(page.contents().map((row) => row.status)).toEqual(["DELIVERED"]);
+    expect(await page.next()).toBeUndefined();
+    expect((await inbox.newestPending(shard))?.signalId).toBe("b");
+  });
+
   it("can load messages received after an initially empty page", async () => {
     const inbox = open("InitiallyEmptyPage");
     const shard = ShardIndex.single();

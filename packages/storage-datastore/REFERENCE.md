@@ -181,9 +181,12 @@ order. `RecordQuery` also uses provider predicates, ordering, and explicit
 limits. A provider-illegal query fails rather than falling back to local
 filtering or sorting.
 
-Datastore rejects nested or disjunctive predicates and provider-illegal
-inequality/order shapes before provider access. Native cursor traversal is
-internal to complete result reads and maintenance operations.
+For normalized Entity query plans, the adapter rejects nested or disjunctive
+predicates and unsupported inequality and order combinations before provider
+access. A typed `RecordQuery` can combine native comparisons. For example,
+the Inbox requests `seconds > s OR (seconds = s AND nanos > n)` to continue
+strictly after time `(s, n)`. Datastore applies that filter and the requested
+ordering. The adapter uses native cursors internally to finish a read.
 
 The provider Entity commit writes state history, diagnostic Events, delivery
 Events, and current state as independent records in that order. A later failure

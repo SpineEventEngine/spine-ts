@@ -1937,6 +1937,14 @@ without a limit returns every matching row. The worker scans until the page
 source runs out. It restarts from the beginning only if the completed scan delivered
 messages, allowing it to find work added during delivery. It finishes after a
 scan delivers nothing; it does not restart after each productive page.
+The timestamp is the entire continuation. Version sorts messages within the
+read. If a page ends between two messages with exactly the same receive time,
+the next page excludes both. With a one-row page, a retained completion at
+time T can keep another message at T out of subsequent scans. A later message
+can then run first. A drained scan means the worker exhausted its timestamp
+pages. It does not prove that the shard contains no pending messages.
+The JVM `FindManyInShard` request has no version or message-ID continuation.
+
 Delivery compares a pending message with retained completions in the current page
 and with identities acknowledged locally during the five-second retention
 window. The local cache drops identities as they age out. A busy shard still

@@ -833,6 +833,24 @@ describe("PostgreSQL live storage acceptance", () => {
     }
   });
 
+  it.each([0, 1])("retains exactly %i states when version timestamps are absent", async (keep) => {
+    const scope = context("untimed");
+    const id = entityId("untimed-" + String(keep));
+    const entity = entityStorage(factory, entityInput(scope));
+    try {
+      for (const number of [6, 7]) {
+        const record = current(id, "untimed", number);
+        record.version = create(VersionSchema, { number });
+        await entity.states.append(record);
+      }
+      await entity.states.trim(id, keep);
+      const retained = await entity.states.backward(id, 2);
+      expect(retained.map((row) => row.version?.number)).toEqual(keep ? [7] : []);
+    } finally {
+      entity.close();
+    }
+  });
+
   it("retains Entity state history when a later diagnostic insert fails", async () => {
     const scope = context("entity_partial");
     const input = entityInput(scope);

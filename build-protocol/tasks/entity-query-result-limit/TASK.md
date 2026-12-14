@@ -303,4 +303,7 @@ use the same boundary. The local query orders by full receive time and version;
 the newest pending query follows JVM's receive-time order. Remote reads pass
 the exact timestamp to `FindManyInShard` and no longer replay rows or grow
 pages around equal receive times. Offset and message-ID continuation APIs were
-removed.
+removed. A page split within an identical receive timestamp can exclude a
+pending message while an earlier completion is retained. The next page can
+select later work first. This is a limitation of the approved timestamp-only
+boundary. The JVM wire request cannot select a position within that time.
