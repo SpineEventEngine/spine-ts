@@ -159,12 +159,25 @@ const query = spec
 
 const first = await records.query(query.build());
 const selected = await records.query(spec.queryBuilder().byId("urgent").build());
+
+const pages = spec.queryBuilder().forPaging().limit(1);
+const [row] = await records.queryEntries(pages.build());
+if (row) {
+  const next = pages.after({ id: row.id, values: [] }).build();
+  const secondPage = await records.queryEntries(next);
+}
 ```
 
 Here the wrapper stores a single string label. Both labels match the filter.
 Ascending order puts `draft` first, so the first query returns just that label.
 Omit `limit(1)` to read both. The second query selects the storage key
 `urgent` directly. A storage key is separate from the sortable columns.
+
+The last example reads the labels one page at a time. `forPaging()` requests
+key order from the first page. With no other sort columns, the cursor needs
+only the key from `queryEntries()`, so `values` is empty. A plain `limit(1)`
+does not request key ordering. Without `orderBy()` or paging, the storage
+provider decides which matching row comes first.
 
 A column supplies the comparison type. For example,
 `where(spec.columns.value).isEqualTo(42)` fails to compile because the label

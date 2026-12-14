@@ -1728,7 +1728,7 @@ describe("Postgres record storage", () => {
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
     expect(query?.sql).toContain('WHERE "ID" IN ($1, $2) AND "value" IS NOT DISTINCT FROM $3');
-    expect(query?.sql).toContain('ORDER BY "ID" ASC');
+    expect(query?.sql).not.toContain("ORDER BY");
     expect(query?.values).toEqual(["one", "two", "two"]);
   });
 
@@ -1783,7 +1783,7 @@ describe("Postgres record storage", () => {
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
     expect(query?.sql).toContain(
-      'WHERE "ID" IN ($1, $2) ORDER BY "value" DESC NULLS LAST, "ID" ASC LIMIT $3',
+      'WHERE "ID" IN ($1, $2) ORDER BY "value" DESC NULLS LAST LIMIT $3',
     );
     expect(query?.values).toEqual(["one", "two", 1]);
   });
@@ -1797,7 +1797,8 @@ describe("Postgres record storage", () => {
     await storage.query({ offset: 4 });
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('ORDER BY "ID" ASC LIMIT $1 OFFSET $2');
+    expect(query?.sql).toContain("LIMIT $1 OFFSET $2");
+    expect(query?.sql).not.toContain("ORDER BY");
     expect(query?.values).toEqual([9_223_372_036_854_775_807n, 4]);
   });
 
@@ -1867,7 +1868,7 @@ describe("Postgres record storage", () => {
     );
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('ORDER BY "value" DESC NULLS LAST, "ID" ASC LIMIT $1 OFFSET $2');
+    expect(query?.sql).toContain('ORDER BY "value" DESC NULLS LAST LIMIT $1 OFFSET $2');
     expect(query?.values).toEqual([3, 2]);
   });
 
@@ -1972,6 +1973,35 @@ describe("Postgres record storage", () => {
     expect(query?.values).toEqual(["middle", 2]);
   });
 
+  it("orders the first cursor page by ID, including tied sort values", async () => {
+    const storage = await recordStorage();
+    driver.calls.length = 0;
+
+    await storage.query({ paged: true, limit: 2 });
+    await storage.query({
+      paged: true,
+      sort: [{ column: storage.recordSpec.column("value"), direction: Ordering.ascending }],
+      limit: 2,
+    });
+
+    const queries = driver.calls.filter(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(queries[0]?.sql).toContain('ORDER BY "ID" ASC LIMIT $1');
+    expect(queries[1]?.sql).toContain('ORDER BY "value" ASC NULLS FIRST, "ID" ASC LIMIT $1');
+  });
+
+  it("leaves limited ordinary records and unsorted normalized plans unordered", async () => {
+    const storage = await recordStorage();
+    driver.calls.length = 0;
+
+    await storage.query({ limit: 2 });
+    await storage.queryPlan({});
+
+    const queries = driver.calls.filter(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
+    expect(queries).toHaveLength(2);
+    expect(queries[0]?.sql).toContain("LIMIT $1");
+    expect(queries.every(({ sql }) => !sql.includes("ORDER BY"))).toBe(true);
+  });
+
   it("continues nullable Task assignee order after NULL and before the NULL tail", async () => {
     const spec = new RecordSpec<string, Task>({
       recordType: TaskSchema,
@@ -2070,7 +2100,7 @@ describe("Postgres record storage", () => {
     expect(tail?.values).toEqual([null, "a", 2]);
   });
 
-  it("decodes stable ID-tied query rows in PostgreSQL result order", async () => {
+  it("decodes query rows in PostgreSQL result order when sort values tie", async () => {
     const storage = await recordStorage();
     await (storage as unknown as { prepare(): Promise<void> }).prepare();
     const first = create(StringValueSchema, { value: "first" });
@@ -2095,7 +2125,8 @@ describe("Postgres record storage", () => {
     ).resolves.toEqual([first, second]);
 
     const query = driver.calls.find(({ sql }) => sql.startsWith('SELECT "ID", "bytes"'));
-    expect(query?.sql).toContain('ORDER BY "value" ASC NULLS FIRST, "ID" ASC');
+    expect(query?.sql).toContain('ORDER BY "value" ASC NULLS FIRST');
+    expect(query?.sql).not.toContain('"ID" ASC');
   });
 
   it("acknowledges an inbox ID once and reads the first deadline only after an ambiguous retry", async () => {

@@ -183,6 +183,12 @@ export interface RecordQuery<I> {
   readonly sort?: readonly RecordOrder[];
 
   /**
+   * Enables storage-key ordering for the first page of a cursor traversal.
+   * A continuation already implies paging. A result limit alone does not.
+   */
+  readonly paged?: true;
+
+  /**
    * Exclusive boundary of the preceding page.
    */
   readonly after?: RecordContinuation<I> | OrderedBoundary<I>;
@@ -250,6 +256,16 @@ export class RecordQueryBuilder<I, R extends Message> {
     this.spec.requireColumn(column);
     Direction.validate(direction);
     this.#sort.push({ column, direction });
+    return this;
+  }
+
+  /**
+   * Starts a cursor traversal. Storage compares keys after all requested
+   * columns so the last row can identify the next page even when values tie.
+   * @returns This builder.
+   */
+  forPaging(): this {
+    this.#options = { ...this.#options, paged: true };
     return this;
   }
 
@@ -367,7 +383,7 @@ export const RecordQuery: Readonly<{
       ...options,
       ...(resolved && { filters: resolved }),
       ...(orders && { sort: orders }),
-      ...(position && { after: position }),
+      ...(position && { after: position, paged: true as const }),
     };
   },
 
@@ -415,7 +431,7 @@ export const RecordQuery: Readonly<{
 });
 
 /**
- * Defines a deterministic record query by IDs, columns, sorting, continuations,
+ * Describes a provider query by IDs, columns, sorting, continuations,
  * offsets, and limits.
  *
  * @typeParam I The storage slot identifier type.
@@ -434,9 +450,14 @@ export interface ResolvedRecordQuery<I> {
   readonly filters?: readonly ResolvedRecordFilter[];
 
   /**
-   * Deterministic sort order.
+   * Requested sort columns in order of precedence.
    */
   readonly sort?: readonly ResolvedRecordOrder[];
+
+  /**
+   * Use storage keys to resolve ties on every page of a cursor traversal.
+   */
+  readonly paged?: true;
 
   /**
    * Stable ordered row key after which the query should continue.

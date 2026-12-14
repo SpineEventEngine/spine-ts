@@ -1253,7 +1253,8 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (query.after !== undefined) clauses.push(this.continuation(query, bind));
     let sql =
       `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}` +
-      `${where(clauses)} ORDER BY ${order}`;
+      where(clauses) +
+      (order === "" ? "" : ` ORDER BY ${order}`);
     if (query.limit !== undefined) sql += ` LIMIT ${bind.add(query.limit)}`;
     if (query.offset !== undefined)
       sql +=
@@ -1276,7 +1277,8 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     const order = this.planOrder(plan);
     const limitClause = plan.limit === undefined ? "" : ` LIMIT ${bind.add(plan.limit)}`;
     return bind.done(
-      `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate} ORDER BY ${order}` +
+      `SELECT "ID", "bytes"${this.inboxReadColumns()} FROM ${this.qualified()}${predicate}` +
+        (order === "" ? "" : ` ORDER BY ${order}`) +
         limitClause,
     );
   }
@@ -1285,17 +1287,16 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * Builds provider ordering for a normalized record query.
    *
    * @param plan Supplies the declared column order.
-   * @returns SQL ordering with the ID tie-breaker.
+   * @returns SQL ordering from the requested columns.
    */
   private planOrder(plan: NormalizedQueryPlan<I>): string {
-    return [
-      ...(plan.order ?? []).map(
+    return (plan.order ?? [])
+      .map(
         (item) =>
           `${this.column(item.column)} ` +
           (item.direction === "desc" ? "DESC NULLS LAST" : "ASC NULLS FIRST"),
-      ),
-      '"ID" ASC',
-    ].join(", ");
+      )
+      .join(", ");
   }
 
   /**
@@ -1350,7 +1351,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Builds deterministic ordering for one record query.
+   * Builds ordering for one record query.
    *
    * @param query Supplies the requested sort order.
    * @returns The PostgreSQL order expression.
@@ -1362,7 +1363,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
           this.column(item.field) +
           ` ${item.direction === "desc" ? "DESC NULLS LAST" : "ASC NULLS FIRST"}`,
       ),
-      '"ID" ASC',
+      ...(query.paged ? ['"ID" ASC'] : []),
     ].join(", ");
   }
 

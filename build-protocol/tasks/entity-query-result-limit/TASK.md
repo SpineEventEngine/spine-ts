@@ -48,6 +48,13 @@ unsupported query. See the [Datastore reference](../../../packages/storage-datas
 
 ## Human-imposed requirements ledger
 
+On December 14 the maintainer approved matching JVM query ordering. An
+ordinary record or Entity query without ordering must not sort by storage ID.
+When the caller orders by priority, apply only that order, including for
+`limit(1)`. The database may return either row with the same priority.
+Only a traversal that continues by key needs the same final key comparison
+from its first page onward. Preserve all matches across those page boundaries.
+
 On December 14 the maintainer approved the following high-risk extension to
 the public record API and SQL history readers. Shared runtime changes require
 the release verification profile and CI at the final branch commit.

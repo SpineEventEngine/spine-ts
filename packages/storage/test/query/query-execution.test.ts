@@ -61,7 +61,7 @@ describe("StorageQueryEvaluator", () => {
       StorageQueryEvaluator.evaluate(entries, {
         order: [{ column: "key", direction: "asc" }],
       }).map(({ id }) => id),
-    ).toEqual(["same", "two", "long", "ten"]);
+    ).toEqual(["two", "same", "long", "ten"]);
   });
   it("compares literal arrays as values in normalized plans", () => {
     const entries = [entry("array", { tags: ["red", "blue"] }), entry("scalar", { tags: "red" })];
@@ -92,7 +92,7 @@ describe("StorageQueryEvaluator", () => {
     expect(result.map(({ id }) => id)).toEqual(["b", "c"]);
   });
 
-  it("preserves repeated ordering, places missing first ascending, and breaks ties by ID", () => {
+  it("preserves repeated ordering and places missing first ascending", () => {
     const ascending = StorageQueryEvaluator.evaluate(rows, {
       order: [
         { column: "owner", direction: "asc" },
@@ -217,19 +217,34 @@ describe("StorageQueryEvaluator", () => {
     ).toThrow("must be finite");
   });
 
-  it("uses stable ordering for numeric, bigint, and structured IDs", () => {
+  it("preserves input order without requested ordering", () => {
     expect(
       StorageQueryEvaluator.evaluate([entry(2, {}), entry(1, {})], {}).map(({ id }) => id),
-    ).toEqual([1, 2]);
+    ).toEqual([2, 1]);
     expect(
       StorageQueryEvaluator.evaluate([entry(2n, {}), entry(1n, {})], {}).map(({ id }) => id),
-    ).toEqual([1n, 2n]);
+    ).toEqual([2n, 1n]);
     expect(
       StorageQueryEvaluator.evaluate(
         [entry({ value: "b" }, {}), entry({ value: "a" }, {})],
         {},
       ).map(({ id }) => id),
-    ).toEqual([{ value: "a" }, { value: "b" }]);
+    ).toEqual([{ value: "b" }, { value: "a" }]);
+    expect(
+      StorageQueryEvaluator.evaluate([entry("z", {}), entry("a", {})], { order: [] }).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["z", "a"]);
+  });
+
+  it("keeps tied ordered rows in input order before applying a limit", () => {
+    const entries = [entry("z", { priority: 1 }), entry("a", { priority: 1 })];
+    expect(
+      StorageQueryEvaluator.evaluate(entries, {
+        order: [{ column: "priority", direction: "asc" }],
+        limit: 1,
+      }).map(({ id }) => id),
+    ).toEqual(["z"]);
   });
 });
 

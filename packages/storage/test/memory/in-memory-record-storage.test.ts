@@ -55,6 +55,7 @@ function recordQuery<I, R extends Message>(
       order.direction === "desc" ? Ordering.descending : Ordering.ascending,
     );
   }
+  if (query.paged === true) builder.forPaging();
   if (query.after !== undefined) {
     builder.after({
       id: query.after.id,
@@ -267,7 +268,7 @@ describe("InMemoryRecordStorage", () => {
     );
 
     expect(ids).toMatchObject([{ value: "event-3" }]);
-    expect(records.map((record) => record.id?.value)).toEqual(["event-1", "event-2"]);
+    expect(records.map((record) => record.id?.value)).toEqual(["event-2", "event-1"]);
   });
 
   it("executes the complete normalized query plan with complete results", async () => {
@@ -545,7 +546,7 @@ describe("InMemoryRecordStorage", () => {
     expect(numberOrder.map((id) => id.value)).toEqual(["event-2", "event-10"]);
   });
 
-  it("breaks equal numeric sort keys with stable record IDs", async () => {
+  it("keeps equal numeric sort keys in insertion order", async () => {
     const storage = createStorage();
     await storage.writeAll([
       createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n, 7),
@@ -554,7 +555,7 @@ describe("InMemoryRecordStorage", () => {
 
     await expect(
       storage.index(recordQuery(storage, { sort: [{ field: "nanos", direction: "asc" }] })),
-    ).resolves.toMatchObject([{ value: "event-a" }, { value: "event-b" }]);
+    ).resolves.toMatchObject([{ value: "event-b" }, { value: "event-a" }]);
   });
 
   it("matches any value in an array-valued column filter", async () => {
@@ -576,7 +577,7 @@ describe("InMemoryRecordStorage", () => {
           ],
         }),
       ),
-    ).resolves.toMatchObject([{ value: "event-closed" }, { value: "event-created" }]);
+    ).resolves.toMatchObject([{ value: "event-created" }, { value: "event-closed" }]);
   });
 
   it("sorts mixed value kinds deterministically", async () => {
@@ -634,8 +635,10 @@ describe("InMemoryRecordStorage", () => {
     });
     await storage.writeAll(createLookupEvents(["tail", "\u{10000}", "é", "\uE000"]));
     const sort = [{ field: "value", direction: "asc" as const }];
-    const full = await storage.index(recordQuery(storage, { sort }));
-    const bounded = await storage.index(recordQuery(storage, { sort, offset: 1, limit: 2 }));
+    const full = await storage.index(recordQuery(storage, { sort, paged: true }));
+    const bounded = await storage.index(
+      recordQuery(storage, { sort, paged: true, offset: 1, limit: 2 }),
+    );
     const continued = await storage.index(
       recordQuery(storage, {
         sort,
@@ -766,7 +769,7 @@ describe("InMemoryRecordStorage", () => {
       undefinedStorage.index(
         recordQuery(undefinedStorage, { sort: [{ field: "value", direction: "asc" }] }),
       ),
-    ).resolves.toMatchObject([{ value: "event-1" }, { value: "event-2" }]);
+    ).resolves.toMatchObject([{ value: "event-2" }, { value: "event-1" }]);
 
     const nullStorage = createLookupStorage({
       "event-2": null,
@@ -775,7 +778,7 @@ describe("InMemoryRecordStorage", () => {
     await nullStorage.writeAll(createLookupEvents(["event-2", "event-1"]));
     await expect(
       nullStorage.index(recordQuery(nullStorage, { sort: [{ field: "value", direction: "asc" }] })),
-    ).resolves.toMatchObject([{ value: "event-1" }, { value: "event-2" }]);
+    ).resolves.toMatchObject([{ value: "event-2" }, { value: "event-1" }]);
 
     const nanStorage = createLookupStorage({
       "event-nan-2": Number.NaN,
@@ -787,8 +790,8 @@ describe("InMemoryRecordStorage", () => {
       nanStorage.index(recordQuery(nanStorage, { sort: [{ field: "value", direction: "asc" }] })),
     ).resolves.toMatchObject([
       { value: "event-2" },
-      { value: "event-nan-1" },
       { value: "event-nan-2" },
+      { value: "event-nan-1" },
     ]);
   });
 
@@ -804,8 +807,8 @@ describe("InMemoryRecordStorage", () => {
     await expect(
       storage.index(recordQuery(storage, { sort: [{ field: "value", direction: "asc" }] })),
     ).resolves.toMatchObject([
-      { value: "event-false-a" },
       { value: "event-false-b" },
+      { value: "event-false-a" },
       { value: "event-true" },
     ]);
   });
@@ -829,8 +832,8 @@ describe("InMemoryRecordStorage", () => {
     await expect(
       objects.index(recordQuery(objects, { sort: [{ field: "value", direction: "asc" }] })),
     ).resolves.toMatchObject([
-      { value: "event-a" },
       { value: "event-a-copy" },
+      { value: "event-a" },
       { value: "event-b" },
     ]);
   });
@@ -865,7 +868,7 @@ describe("InMemoryRecordStorage", () => {
     ).resolves.toMatchObject([{ value: "event-a" }]);
   });
 
-  it("keeps tied sort keys stable before applying the limit", async () => {
+  it("keeps tied sort keys in insertion order before applying the limit", async () => {
     const first = createStorage();
     const second = createStorage();
     const records = [
@@ -885,8 +888,56 @@ describe("InMemoryRecordStorage", () => {
     const firstIds = await first.index(recordQuery(first, query));
     const secondIds = await second.index(recordQuery(second, query));
 
-    expect(firstIds.map((id) => id.value)).toEqual(["event-1", "event-2"]);
-    expect(secondIds.map((id) => id.value)).toEqual(["event-1", "event-2"]);
+    expect(firstIds.map((id) => id.value)).toEqual(["event-2", "event-1"]);
+    expect(secondIds.map((id) => id.value)).toEqual(["event-3", "event-1"]);
+  });
+
+  it("preserves insertion order for unsorted reads and bounded windows", async () => {
+    const storage = createStorage();
+    await storage.writeAll([
+      createEvent("event-c", "type.spine.io/tasks.TaskClosed", 1n),
+      createEvent("event-a", "type.spine.io/tasks.TaskClosed", 1n),
+      createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
+    ]);
+
+    const all = await storage.index(recordQuery(storage, {}));
+    const window = await storage.index(recordQuery(storage, { offset: 1, limit: 1 }));
+
+    expect(all.map((id) => id.value)).toEqual(["event-c", "event-a", "event-b"]);
+    expect(window.map((id) => id.value)).toEqual(["event-a"]);
+  });
+
+  it("breaks tied sort keys by record ID for an explicit paging query", async () => {
+    const storage = createStorage();
+    await storage.writeAll([
+      createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
+      createEvent("event-a", "type.spine.io/tasks.TaskClosed", 1n),
+    ]);
+
+    const page = await storage.index(
+      recordQuery(storage, {
+        sort: [{ field: "timestamp", direction: "asc" }],
+        paged: true,
+        limit: 1,
+      }),
+    );
+
+    expect(page.map((id) => id.value)).toEqual(["event-a"]);
+  });
+
+  it("orders an explicit key-only paging query by record ID", async () => {
+    const storage = createStorage();
+    await storage.writeAll([
+      createEvent("event-c", "type.spine.io/tasks.TaskClosed", 1n),
+      createEvent("event-a", "type.spine.io/tasks.TaskClosed", 1n),
+      createEvent("event-b", "type.spine.io/tasks.TaskClosed", 1n),
+    ]);
+
+    const all = await storage.index(recordQuery(storage, { paged: true }));
+    const first = await storage.index(recordQuery(storage, { paged: true, limit: 1 }));
+
+    expect(all.map((id) => id.value)).toEqual(["event-a", "event-b", "event-c"]);
+    expect(first.map((id) => id.value)).toEqual(["event-a"]);
   });
 
   it("keeps multitenant slices separate inside one storage", async () => {

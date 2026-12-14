@@ -111,7 +111,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Reads matching logical record identifiers derived from stored record bodies
-   * in deterministic query order.
+   * in the requested order. Without sorting, the provider determines the order.
    * @param query The record query.
    * @returns The matching logical identifiers.
    */

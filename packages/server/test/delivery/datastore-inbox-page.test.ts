@@ -219,7 +219,6 @@ it("reads the current completion deadline when an ordered query spans native rep
           { property: { name: "when_received_nanos" }, direction: "DESCENDING" },
           { property: { name: "version" }, direction: "DESCENDING" },
           { property: { name: "message_id" }, direction: "DESCENDING" },
-          { property: { name: "__key__" }, direction: "ASCENDING" },
         ],
       },
     });

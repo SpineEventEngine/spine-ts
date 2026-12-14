@@ -447,6 +447,7 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
       const layout = storage.recordSpec;
       const builder = layout
         .queryBuilder()
+        .forPaging()
         .where(expiresOrder)
         .isEqualTo(key)
         .limit(defaultQueryCandidateLimit);

@@ -738,7 +738,9 @@ type (defaulting to the record type). `RecordStorage` stores
 identified Protobuf records, clones them on write/read, deletes by ID, and
 queries by exact IDs and declared columns. A record query uses
 `byId(...ids)` to select keys and `orderBy(column, direction)` to order by
-a declared column. The provider can use the key to resume an ordered read.
+a declared column. Ordinary reads add no key order. A cursor traversal
+starts with `forPaging()` and uses the storage key to continue among equal
+values, including when the page ends inside a group of equal values.
 A non-negative offset skips rows after sorting and before a positive limit.
 Query results contain complete cloned records.
 `StorageContext` carries a diagnostic Bounded Context name plus the optional

@@ -163,7 +163,7 @@ describe("canonical tenant record keys", () => {
     expect(records.read(sameSlot)).toBeUndefined();
   });
 
-  it("keeps bounded and continued implicit key ordering consistent across identity shapes", () => {
+  it("keeps bounded and continued cursor key ordering consistent across identity shapes", () => {
     const identities = new Map<string, unknown>([
       ["undefined", undefined],
       ["null", null],
@@ -193,22 +193,25 @@ describe("canonical tenant record keys", () => {
     for (const label of [...identities.keys()].reverse()) {
       records.write(spec.materialize(create(StringValueSchema, { value: label })));
     }
-    const full = records.queryEntries(spec, {});
+    const full = records.queryEntries(spec, { paged: true });
     expect(full).toHaveLength(identities.size);
     expect(full.map((entry) => entry.record.value)).toEqual(
-      records.queryEntries(spec, {}).map((entry) => entry.record.value),
+      records.queryEntries(spec, { paged: true }).map((entry) => entry.record.value),
     );
-    expect(records.queryEntries(spec, { offset: 3, limit: 7 })).toEqual(full.slice(3, 10));
+    expect(records.queryEntries(spec, { paged: true, offset: 3, limit: 7 })).toEqual(
+      full.slice(3, 10),
+    );
     const cursor = full[7];
     if (cursor === undefined) throw new Error("Expected a cursor in the ordered result.");
     const after = { values: [], id: cursor.id };
-    expect(records.queryEntries(spec, { after, limit: 5 })).toEqual(full.slice(8, 13));
-    expect(records.queryEntries(spec, { after })).toEqual(full.slice(8));
+    expect(records.queryEntries(spec, { paged: true, after, limit: 5 })).toEqual(full.slice(8, 13));
+    expect(records.queryEntries(spec, { paged: true, after })).toEqual(full.slice(8));
     for (const cursorId of [null, false, true]) {
       const index = full.findIndex((entry) => Object.is(entry.id, cursorId));
       if (index < 0) throw new Error("Expected a primitive cursor in the ordered result.");
       expect(
         records.queryEntries(spec, {
+          paged: true,
           after: { values: [], id: cursorId },
           limit: 3,
         }),

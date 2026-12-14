@@ -49,7 +49,10 @@ export const StorageQueryEvaluator: Readonly<{
       predicate === undefined
         ? [...entries]
         : entries.filter((entry) => QueryPredicateMatcher.matches(entry, predicate));
-    const ordered = matching.sort((left, right) => QueryOrdering.compareEntries(left, right, plan));
+    const ordered =
+      plan.order === undefined || plan.order.length === 0
+        ? matching
+        : matching.sort((left, right) => QueryOrdering.compareEntries(left, right, plan));
     return plan.limit === undefined ? ordered : ordered.slice(0, plan.limit);
   },
 });
@@ -151,12 +154,12 @@ const QueryOrdering = {
   // prettier-ignore
 
   /**
-   * Compares two rows by requested ordering and stable ID tie-breaker.
+   * Compares two rows by requested ordering.
    *
    * @param left Left value in the comparison.
    * @param plan Validated normalized query plan.
    * @param right Right value in the comparison.
-   * @returns Requested row order with an ID tie-breaker.
+   * @returns Requested row order, preserving input order for ties.
    * @typeParam Id Record identifier type.
    * @typeParam Record Stored record type.
    */
@@ -172,7 +175,7 @@ const QueryOrdering = {
       );
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
-    return QueryOrdering.compareStable(left.id, right.id);
+    return 0;
   },
 
   /**

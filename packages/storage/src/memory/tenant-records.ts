@@ -265,10 +265,13 @@ const TenantRecordQuery = {
       }));
     }
     const matching = [...entries].filter((entry) => TenantRecordQuery.matches(spec, entry, query));
-    const sorted = matching.sort((left, right) =>
-      TenantRecordQuery.compareEntries(left, right, query.sort ?? []),
-    );
-    const continued = TenantRecordQuery.continueAfter(sorted, query.sort ?? [], query.after);
+    const ordered =
+      query.paged !== true && (query.sort === undefined || query.sort.length === 0)
+        ? matching
+        : matching.sort((left, right) =>
+            TenantRecordQuery.compareEntries(left, right, query.sort ?? [], query.paged === true),
+          );
+    const continued = TenantRecordQuery.continueAfter(ordered, query.sort ?? [], query.after);
     return TenantRecordQuery.applyWindow(continued, query.offset, query.limit).map((entry) => ({
       id: entry.slotId,
       record: entry.stored.record,
@@ -294,7 +297,10 @@ const TenantRecordQuery = {
     const offset = query.offset ?? 0;
     if (windowSize === 0) return [];
 
+    const paged = query.paged === true;
     const orders = query.sort ?? [];
+    if (!paged && !orders.length)
+      return TenantRecordQuery.unsortedWindow(entries, spec, query, windowSize);
     const selected: PreparedEntry<I, R>[] = [];
     const filters = TenantRecordQuery.prepareFilters(query.filters);
     const after =
@@ -305,15 +311,47 @@ const TenantRecordQuery = {
         !TenantRecordQuery.matchesPreparedFilters(entry.stored, filters)
       )
         continue;
-      const prepared = TenantRecordQuery.prepareEntry(entry, orders);
+      const prepared = TenantRecordQuery.prepareEntry(entry, orders, paged);
       if (
         after !== undefined &&
         TenantRecordQuery.comparePreparedAfter(prepared, orders, after) <= 0
       )
         continue;
-      TenantRecordQuery.insertSelected(selected, prepared, windowSize, orders);
+      TenantRecordQuery.insertSelected(selected, prepared, windowSize, orders, paged);
     }
     return selected.slice(offset).map((candidate) => candidate.entry);
+  },
+
+  /**
+   * Stops at the requested window without sorting or retaining skipped rows.
+   * @typeParam I Record identifier type.
+   * @typeParam R Stored Protobuf message type.
+   * @param entries Records in encounter order.
+   * @param spec Record layout used for key comparisons.
+   * @param query Selection without ordering or a cursor.
+   * @param windowSize Number of matches including the offset.
+   * @returns Requested matches in encounter order.
+   */
+  unsortedWindow<I, R extends Message>(
+    entries: Iterable<StoredEntry<I, R>>,
+    spec: RecordSpec<I, R>,
+    query: ResolvedRecordQuery<I>,
+    windowSize: number,
+  ): readonly StoredEntry<I, R>[] {
+    const selected: StoredEntry<I, R>[] = [];
+    const filters = TenantRecordQuery.prepareFilters(query.filters);
+    const offset = query.offset ?? 0;
+    let matched = 0;
+    for (const entry of entries) {
+      if (
+        !TenantRecordQuery.matchesIds(spec, entry, query.ids) ||
+        !TenantRecordQuery.matchesPreparedFilters(entry.stored, filters)
+      )
+        continue;
+      if (matched >= offset) selected.push(entry);
+      if (++matched === windowSize) break;
+    }
+    return selected;
   },
 
   /**
@@ -368,13 +406,15 @@ const TenantRecordQuery = {
    * @typeParam R Stored Protobuf message type.
    * @param entry Supplies the matching materialized record.
    * @param orders Specifies the requested sort fields.
+   * @param paged Whether ID breaks ties for a page query.
    * @returns The prepared comparison values and original entry.
    */
   prepareEntry<I, R extends Message>(
     entry: StoredEntry<I, R>,
     orders: readonly ResolvedRecordOrder[],
+    paged: boolean,
   ): PreparedEntry<I, R> {
-    const id = StoredValues.normalize(entry.slotId);
+    const id = paged ? StoredValues.normalize(entry.slotId) : undefined;
     return {
       entry,
       id,
@@ -398,18 +438,20 @@ const TenantRecordQuery = {
   },
 
   /**
-   * Compares prepared entries by requested fields and storage identity.
+   * Compares prepared entries by requested fields and optional paging identity.
    * @typeParam I Record identifier type.
    * @typeParam R Stored Protobuf message type.
    * @param left Supplies the first prepared entry.
    * @param right Supplies the second prepared entry.
    * @param orders Specifies the requested sort fields.
+   * @param paged Whether ID breaks ties for a page query.
    * @returns A negative, zero, or positive comparison result.
    */
   comparePrepared<I, R extends Message>(
     left: PreparedEntry<I, R>,
     right: PreparedEntry<I, R>,
     orders: readonly ResolvedRecordOrder[],
+    paged: boolean,
   ): number {
     for (let index = 0; index < orders.length; index += 1) {
       const order = orders[index];
@@ -417,7 +459,7 @@ const TenantRecordQuery = {
       const comparison = StoredValues.compareNormalized(left.values[index], right.values[index]);
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
-    return StoredValues.compareIdentityNormalized(left.id, right.id);
+    return paged ? StoredValues.compareIdentityNormalized(left.id, right.id) : 0;
   },
 
   /**
@@ -451,15 +493,17 @@ const TenantRecordQuery = {
    * @param entry Supplies the prepared candidate entry.
    * @param windowSize Sets the maximum number of entries to retain.
    * @param orders Specifies the requested sort order.
+   * @param paged Whether ID breaks ties for a page query.
    */
   insertSelected<I, R extends Message>(
     selected: PreparedEntry<I, R>[],
     entry: PreparedEntry<I, R>,
     windowSize: number,
     orders: readonly ResolvedRecordOrder[],
+    paged: boolean,
   ): void {
     const comparison = (candidate: PreparedEntry<I, R>): number =>
-      TenantRecordQuery.comparePrepared(candidate, entry, orders);
+      TenantRecordQuery.comparePrepared(candidate, entry, orders, paged);
     let low = 0;
     let high = selected.length;
     while (low < high) {
@@ -513,18 +557,20 @@ const TenantRecordQuery = {
   },
 
   /**
-   * Returns the comparison of entries by requested fields and storage-slot identity.
+   * Returns the comparison of entries by requested fields and optional paging identity.
    * @typeParam I Record identifier type.
    * @typeParam R Stored Protobuf message type.
    * @param left Supplies the first entry to compare.
    * @param right Supplies the second entry to compare.
    * @param orders Specifies the requested sort order.
+   * @param paged Whether ID breaks ties for a page query.
    * @returns A negative, zero, or positive comparison result.
    */
   compareEntries<I, R extends Message>(
     left: StoredEntry<I, R>,
     right: StoredEntry<I, R>,
     orders: readonly ResolvedRecordOrder[],
+    paged: boolean,
   ): number {
     for (const order of orders) {
       const comparison = StoredValues.compare(
@@ -533,7 +579,7 @@ const TenantRecordQuery = {
       );
       if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
     }
-    return StoredValues.compareIdentity(left.slotId, right.slotId);
+    return paged ? StoredValues.compareIdentity(left.slotId, right.slotId) : 0;
   },
 
   /**

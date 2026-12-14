@@ -1158,7 +1158,7 @@ const HistoryPaging = {
     pageSize: number,
     visit: (page: readonly RecordEntry<I, R>[]) => boolean | Promise<boolean>,
   ): Promise<void> {
-    builder.limit(pageSize);
+    builder.forPaging().limit(pageSize);
     for (;;) {
       const query = builder.build();
       const page = await records.queryEntries(query);

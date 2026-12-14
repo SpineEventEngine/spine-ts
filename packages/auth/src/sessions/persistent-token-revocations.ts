@@ -361,6 +361,7 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
       const layout = this.#storage.recordSpec;
       const builder = layout
         .queryBuilder()
+        .forPaging()
         .where(expiresOrder)
         .isEqualTo(key)
         .limit(defaultQueryCandidateLimit);

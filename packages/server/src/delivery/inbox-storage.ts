@@ -115,6 +115,7 @@ export class InboxStorage {
       const columns = inboxRecordSpec.columns;
       const query = inboxRecordSpec
         .queryBuilder()
+        .forPaging()
         .where(columns.shardIndex)
         .isEqualTo(requested.index)
         .where(columns.shardTotal)

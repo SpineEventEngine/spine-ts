@@ -1989,14 +1989,18 @@ describe("SpineServices", () => {
 
     expect(response.response?.status?.status.case).toBe("ok");
     expect(response.message).toHaveLength(2);
-    expect(
-      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewStateSchema),
-    ).toEqual(createState("task-1", "First"));
-    expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 1 }));
-    expect(
-      AnyPacker.tryUnpack(response.message[1]?.state ?? packMissing(), ProjectOverviewStateSchema),
-    ).toEqual(createState("task-2", "Second"));
-    expect(response.message[1]?.version).toEqual(create(VersionSchema, { number: 2 }));
+    const states = response.message.map(({ state, version }) => ({
+      state: AnyPacker.tryUnpack(state ?? packMissing(), ProjectOverviewStateSchema),
+      version,
+    }));
+    expect(states).toContainEqual({
+      state: createState("task-1", "First"),
+      version: create(VersionSchema, { number: 1 }),
+    });
+    expect(states).toContainEqual({
+      state: createState("task-2", "Second"),
+      version: create(VersionSchema, { number: 2 }),
+    });
   });
 
   it("keeps QueryService include-all reads isolated by tenant", async () => {

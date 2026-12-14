@@ -54,7 +54,7 @@ export const AgentHistoryPages = {
     agent: AgentId,
   ): Promise<AgentHistoryPage> {
     const columns = spec.columns;
-    const builder = this.sqlQuery(spec, request);
+    const builder = this.sqlQuery(spec, request).forPaging();
     return this.readByKey(request, agent, (after, limit) => {
       if (after)
         builder.after({

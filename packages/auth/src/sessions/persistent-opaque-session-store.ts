@@ -360,6 +360,7 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
       const layout = this.#storage.recordSpec;
       const builder = layout
         .queryBuilder()
+        .forPaging()
         .where(expiresOrder)
         .isEqualTo(key)
         .limit(defaultQueryCandidateLimit);

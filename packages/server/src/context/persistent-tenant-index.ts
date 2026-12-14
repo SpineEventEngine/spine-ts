@@ -243,6 +243,7 @@ export class PersistentTenantIndex implements TenantIndex {
     TenantCatalogReads.require(request);
     const after = this.#continuation(request.after);
     const rows = await this.#storage.queryEntries({
+      paged: true,
       limit: request.count,
       ...(after && { after }),
     });

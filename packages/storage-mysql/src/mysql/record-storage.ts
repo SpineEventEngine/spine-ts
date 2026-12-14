@@ -1292,12 +1292,12 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     if (query.after !== undefined) clauses.push(this.recordContinuation(query, order, values));
     const orders = [
       ...order.map((item) => `\`${item.field}\` ${item.direction === "desc" ? "DESC" : "ASC"}`),
-      "ID ASC",
+      ...(query.paged ? ["ID ASC"] : []),
     ];
     let sql =
-      `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` +
-      (clauses.length === 0 ? "" : `WHERE ${clauses.join(" AND ")} `) +
-      `ORDER BY ${orders.join(", ")}`;
+      `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
+      (clauses.length === 0 ? "" : ` WHERE ${clauses.join(" AND ")}`) +
+      (orders.length === 0 ? "" : ` ORDER BY ${orders.join(", ")}`);
     if (query.limit !== undefined) {
       sql += " LIMIT ?";
       values.push(query.limit);
@@ -1397,30 +1397,30 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     const predicate =
       plan.predicate === undefined ? undefined : this.planPredicate(plan.predicate, values);
     if (plan.limit !== undefined) values.push(plan.limit);
+    const order = this.planOrder(plan);
     const limitClause = plan.limit === undefined ? "" : " LIMIT ?";
     return {
       sql:
-        `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` +
-        (predicate === undefined ? "" : `WHERE ${predicate} `) +
-        `ORDER BY ${this.planOrder(plan)}` +
+        `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
+        (predicate === undefined ? "" : ` WHERE ${predicate}`) +
+        (order === "" ? "" : ` ORDER BY ${order}`) +
         limitClause,
       values,
     };
   }
 
   /**
-   * Builds provider ordering with a deterministic ID tie-break.
+   * Builds provider ordering from the requested columns.
    *
    * @param plan Supplies the requested column directions.
    * @returns SQL ordering terms.
    */
   private planOrder(plan: NormalizedQueryPlan<I>): string {
-    return [
-      ...(plan.order ?? []).map(
+    return (plan.order ?? [])
+      .map(
         (item) => `${this.planColumn(item.column)} ${item.direction === "desc" ? "DESC" : "ASC"}`,
-      ),
-      "ID ASC",
-    ].join(", ");
+      )
+      .join(", ");
   }
 
   /**

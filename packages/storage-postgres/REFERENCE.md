@@ -79,8 +79,12 @@ The adapter uses `$1` parameters, `IS NOT DISTINCT FROM`, PostgreSQL upsert,
 independent bounded history maintenance pages, and a normalized query plan.
 PostgreSQL executes the complete predicate, ordering, and optional result
 limit in one statement. The returned rows stay in PostgreSQL order, including
-for text columns with provider collation. An omitted result limit has no
-application row cap.
+for text columns with provider collation. Ordinary record queries and normalized
+plans use only the requested order. Without one, PostgreSQL receives no
+`ORDER BY`, even when an ordinary query has a result limit. Use `forPaging()` for
+a cursor traversal. Starting on the first page, PostgreSQL compares storage keys
+in ascending order to resolve ties. An omitted result
+limit has no application row cap.
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column

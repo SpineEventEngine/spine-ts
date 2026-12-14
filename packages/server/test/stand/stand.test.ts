@@ -1079,7 +1079,7 @@ describe("Stand", () => {
     await expect(stand.read(ProjectOverviewStateSchema, "missing-task")).resolves.toBeUndefined();
   });
 
-  it("reads all stored entity states with their versions in storage order", async () => {
+  it("reads all stored entity states paired with their versions", async () => {
     const stand = new Stand({
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
@@ -1095,16 +1095,19 @@ describe("Stand", () => {
 
     const results = await stand.readAllVersioned(ProjectOverviewStateSchema);
 
-    expect(results).toEqual([
-      {
-        state: createState("task-1", "First"),
-        version: create(VersionSchema, { number: 1 }),
-      },
-      {
-        state: createState("task-2", "Second"),
-        version: create(VersionSchema, { number: 2 }),
-      },
-    ]);
+    expect(results).toHaveLength(2);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        {
+          state: createState("task-1", "First"),
+          version: create(VersionSchema, { number: 1 }),
+        },
+        {
+          state: createState("task-2", "Second"),
+          version: create(VersionSchema, { number: 2 }),
+        },
+      ]),
+    );
   });
 
   it("queries complete entity states with storage options and preserves versions", async () => {
@@ -1140,6 +1143,10 @@ describe("Stand", () => {
     await expect(stand.queryVersioned(ProjectOverviewStateSchema, empty)).resolves.toEqual([]);
     await expect(stand.queryVersioned(ProjectOverviewStateSchema, { ids: [] })).resolves.toEqual(
       [],
+    );
+    const firstPage = spec.queryBuilder().forPaging().limit(1).build();
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, firstPage)).rejects.toThrow(
+      /paging/,
     );
     const offset = spec.queryBuilder().orderBy(spec.column("name")).offset(1).limit(1).build();
     await expect(stand.queryVersioned(ProjectOverviewStateSchema, offset)).rejects.toThrow(

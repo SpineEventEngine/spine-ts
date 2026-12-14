@@ -75,7 +75,9 @@ for ordinary use; checks still do not create empty kinds or deploy indexes.
 Native record preparation validates local `RecordSpec.indexes` shapes limited
 to the storage ID and one declared single-valued property (optionally followed
 by the ID). It does not deploy Datastore indexes or prove cloud index readiness.
-Fixed byte columns retain exact-width stored and query validation. A supported
+Fixed byte columns retain exact-width stored and query validation.
+Ordinary record queries add no `__key__` order, even with a limit.
+For cursor pages, call `forPaging()` on the first read. A supported
 equality-plus-ID page pushes equality, ascending key order, continuation, and
 requested limit to Datastore without the local scan overflow sentinel.
 
@@ -228,8 +230,9 @@ returned byte budget.
 
 The packaged `index.yaml` declares four Inbox composite indexes for shard equality,
 optional status equality, and ascending or descending order by receive
-seconds, nanoseconds, inbox version and inbox UUID. The descending indexes include an ascending key tie
-breaker to match the adapter's provider query. If the application maps Inbox
+seconds, nanoseconds, inbox version and inbox UUID. Ascending cursor pages
+use the key to resume. A descending lookup for the newest message ends its
+order at the inbox UUID. If the application maps Inbox
 records to another kind, deploy equivalent indexes for that kind.
 
 The inbox asks Datastore for the newest pending message when an application

@@ -90,6 +90,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(records.transactionEntity(firstRecord).excludeFromIndexes).toEqual(["bytes"]);
       const builder = spec
         .queryBuilder()
+        .forPaging()
         .where(spec.column("bucket"))
         .isEqualTo(bucket(message("2:a")));
       const equality = await records.queryEntries(builder.limit(3).build());
@@ -174,7 +175,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         toBinary(EventSchema, firstEvent),
       );
       const received = spec.column("received");
-      const builder = spec.queryBuilder().orderBy(received);
+      const builder = spec.queryBuilder().forPaging().orderBy(received);
       const ordered = await storage.query(builder.build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),

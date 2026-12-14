@@ -128,9 +128,10 @@ record columns are not supported by Spine JVM JDBC and are rejected here.
 Queries execute ID filters, ANDed column filters, materialized-column sorts,
 keyset continuations, offsets, and limits in MySQL. Build public filters and
 orders from declared columns. MySQL validates each ID encoding and maps each
-resolved filter and continuation value through the column descriptor. It uses
-the storage ID as the implicit ascending tie order. Large offsets can be
-expensive.
+resolved filter and continuation value through the column descriptor. Ordinary
+queries use only the requested order. Without one, MySQL receives no `ORDER BY`,
+even for a limited query. Use `forPaging()` for a cursor traversal. Starting on
+the first page, MySQL compares storage keys in ascending order to resolve ties. Large offsets can be expensive.
 
 For an application-defined `LONGBLOB` sort column, the server can sort only
 a prefix while a continuation compares the full value. Two payloads with the
@@ -144,7 +145,8 @@ statement. The selected tenant pool is acquired before the resolved family
 table is accessed. Only the validated table and declared columns are
 interpolated; IDs, operands, and limits are bound. MySQL executes the complete
 query and returns rows in its order, including for case-insensitive text and
-`BLOB` columns. An omitted result limit requests all matching rows.
+`BLOB` columns. A normalized plan without an order leaves SQL row order
+unspecified. An omitted result limit requests all matching rows.
 Record query offsets remain a separate provider-side pagination feature.
 The primary key serves ID queries; applications can add indexes for their
 filter and ordering patterns.

@@ -111,6 +111,7 @@ describe("SQL Agent history entries", () => {
     expect(first.after).toBeUndefined();
     expect(first.filters?.[0]?.value).toBe(agent);
     expect(RecordQuery.resolve(next, spec)).toEqual({
+      paged: true,
       filters: [
         { column: "agent_id", value: Buffer.from("ticket/T-42") },
         { column: "conversation_id", value: Buffer.from("draft") },

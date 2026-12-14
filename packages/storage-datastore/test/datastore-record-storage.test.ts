@@ -166,11 +166,25 @@ describe("DatastoreRecordStorage", () => {
 
     expect(values.map((record) => record.value)).toEqual(["bravo", "beta"]);
     expect(client.lastQuery?.filters).toMatchObject([{ name: "initial", op: "=" }]);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: true }]);
+    await records.queryEntries({ limit: 1 });
+    expect(client.lastQuery?.orders).toEqual([]);
+  });
+
+  it("uses the key only for a cursor traversal, including its first page", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["beta", "alpha", "bravo"].map(message));
+    const initial = records.recordSpec.column("initial");
+    const page = records.recordSpec.queryBuilder().orderBy(initial).limit(2);
+    await records.queryEntries(page.build());
+    expect(client.lastQuery?.orders).toEqual([{ field: "initial", descending: false }]);
+    const first = await records.queryEntries(page.forPaging().build());
+    expect(first.map((entry) => entry.id)).toEqual(["alpha", "beta"]);
     expect(client.lastQuery?.orders).toEqual([
-      { field: "value", descending: true },
+      { field: "initial", descending: false },
       { field: "__key__", descending: false },
     ]);
-    expect((await records.queryEntries())[0]?.id).toBe("alpha");
   });
 
   it("uses the same custom stringifier for a stored column and its query operand", async () => {
@@ -316,6 +330,7 @@ describe("DatastoreRecordStorage", () => {
       { name: "initial", op: "=", value: "b" },
     ]);
     expect(client.lastQuery?.limitValue).toBe(1);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: false }]);
   });
 
   it.each([false, true])(
@@ -342,7 +357,7 @@ describe("DatastoreRecordStorage", () => {
         2,
       );
       await records.writeAll(["alpha", "apple", "apricot"].map(message));
-      const builder = spec.queryBuilder().limit(3);
+      const builder = spec.queryBuilder().forPaging().limit(3);
       if (filtered) builder.where(spec.column("initial")).isEqualTo("a");
       const query = builder.build();
       await expect(records.queryEntries(query)).resolves.toHaveLength(3);

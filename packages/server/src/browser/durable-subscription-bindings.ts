@@ -460,6 +460,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
       | undefined;
     for (;;) {
       const page = await this.#storage.queryEntries({
+        paged: true,
         limit: expiryBatchSize,
         ...(after === undefined ? {} : { after }),
       });

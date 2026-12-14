@@ -7580,3 +7580,11 @@ select keys separately from ordering by declared columns.
 The maintainer explicitly retained the complete type URL, including its
 prefix, in the Event Store's `type` column. A query uses that same URL.
 The JVM stores the Proto name there. See the [record query requirements](tasks/entity-query-result-limit/TASK.md#human-imposed-requirements-ledger).
+
+## Ordering ordinary reads and cursor pages (2026-12-14)
+
+The maintainer approved removing the automatic ID order from ordinary
+queries. Follow JVM QueryConverter and the JDBC adapter by applying only
+the requested columns. A limit alone does not request pagination. A record
+traversal that continues by key uses a consistent key order from the first
+page so equal column values cannot cause a skipped row.

@@ -28,8 +28,6 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -43,5 +41,3 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc

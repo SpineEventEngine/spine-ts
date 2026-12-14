@@ -1109,11 +1109,11 @@ class DatastoreQueryPushdownHelper {
   // prettier-ignore
 
   /**
-   * Translates the legacy record-query surface.
+   * Translates a resolved record query into native filters and ordering.
    *
    * @typeParam I Record identifier type used by the query.
    * @param query Mutable Datastore query receiving filters and ordering.
-   * @param recordQuery Legacy record query to translate.
+   * @param recordQuery Resolved record query to translate.
    * @param keyFor Converts a record ID to a Datastore key.
    * @param columnProperty Resolves a declared column to a property name.
    * @param columnValue Converts a column value for the provider.
@@ -1131,7 +1131,7 @@ class DatastoreQueryPushdownHelper {
           descending: order.direction === "desc",
         });
       }
-      query.order("__key__");
+      if (recordQuery.paged) query.order("__key__");
       if (recordQuery.after !== undefined) {
         const fields = (recordQuery.sort ?? []).map((item) => ({
           property: columnProperty(item.field),

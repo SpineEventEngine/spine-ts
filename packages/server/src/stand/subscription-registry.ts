@@ -697,7 +697,11 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     this.#open();
     const rows = await this.#storage.queryEntries();
-    return rows.map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))));
+    return rows
+      .map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))))
+      .sort((left, right) =>
+        subscriptionId(left.subscription).localeCompare(subscriptionId(right.subscription)),
+      );
   }
 
   /**

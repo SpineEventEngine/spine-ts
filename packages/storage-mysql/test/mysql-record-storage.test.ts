@@ -367,7 +367,8 @@ describe("MysqlRecordStorage", () => {
 
     const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(query?.sql).toContain("WHERE `value` = ?");
-    expect(query?.sql).toContain("ORDER BY `value` ASC, ID ASC");
+    expect(query?.sql).toContain("ORDER BY `value` ASC");
+    expect(query?.sql).not.toContain("ID ASC");
     expect(query?.sql).toContain("LIMIT ?");
     expect(query?.values).toEqual(["two", 1]);
   });
@@ -397,7 +398,7 @@ describe("MysqlRecordStorage", () => {
       limit: 1,
     });
     const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC, ID ASC LIMIT ?");
+    expect(query?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC LIMIT ?");
     expect(query?.values).toEqual([2, 1]);
     calls.length = 0;
     await storage.queryPlan({
@@ -406,7 +407,7 @@ describe("MysqlRecordStorage", () => {
       limit: 1,
     });
     const native = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(native?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC, ID ASC LIMIT ?");
+    expect(native?.sql).toContain("WHERE `number` > ? ORDER BY `number` ASC LIMIT ?");
     expect(native?.values).toEqual([2, 1]);
   });
 
@@ -821,7 +822,7 @@ describe("MysqlRecordStorage", () => {
     });
 
     const query = calls.find(({ sql }) => sql.startsWith("SELECT ID, bytes"));
-    expect(query?.sql).toContain("WHERE ID IN (?, ?) ORDER BY ID ASC, ID ASC LIMIT ?");
+    expect(query?.sql).toContain("WHERE ID IN (?, ?) ORDER BY ID ASC LIMIT ?");
     expect(query?.values).toEqual(["one", "two", 1]);
   });
 
@@ -1408,7 +1409,7 @@ describe("MysqlRecordStorage", () => {
 
     const query = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
     expect(query?.sql).toContain("ID IN (?)");
-    expect(query?.sql).toContain("ORDER BY ID ASC");
+    expect(query?.sql).not.toContain("ORDER BY");
     expect(query?.sql).toContain("LIMIT 18446744073709551615 OFFSET ?");
     expect(query?.values?.at(-1)).toBe(3);
   });
@@ -1576,6 +1577,49 @@ describe("MysqlRecordStorage", () => {
     expect(query?.values).toEqual(["middle", 2]);
   });
 
+  it("orders the first cursor page by ID, including tied sort values", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const spec = new RecordSpec<string, StringValue>({
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: (record) => record.value,
+      columns: [
+        new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
+      ],
+    });
+    const storage = new MysqlRecordStorage(
+      { name: "records", multitenant: false },
+      spec,
+      new MysqlTableResolver().resolve(StringValueSchema.typeName, undefined),
+      lifecycle(readyConnection(calls, { columns: ["ID", "bytes", "value"] })),
+      () => undefined,
+    );
+
+    await storage.query({ paged: true, limit: 2 });
+    await storage.query({
+      paged: true,
+      sort: [{ column: storage.recordSpec.column("value"), direction: Ordering.ascending }],
+      limit: 2,
+    });
+
+    const queries = calls.filter(({ sql }) => sql.startsWith("SELECT ID, bytes"));
+    expect(queries[0]?.sql).toContain("ORDER BY ID ASC LIMIT ?");
+    expect(queries[1]?.sql).toContain("ORDER BY `value` ASC, ID ASC LIMIT ?");
+  });
+
+  it("leaves limited ordinary records and unsorted normalized plans unordered", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = stringStorage(readyConnection(calls));
+
+    await storage.query({ limit: 2 });
+    await storage.queryPlan({});
+
+    const queries = calls.filter(({ sql }) => sql.startsWith("SELECT ID, bytes"));
+    expect(queries).toHaveLength(2);
+    expect(queries[0]?.sql).toContain("LIMIT ?");
+    expect(queries.every(({ sql }) => !sql.includes("ORDER BY"))).toBe(true);
+  });
+
   it.each([
     ["8.4.0", "SELECT /*+ SET_VAR(max_sort_length=65535) */ ID, bytes"],
     ["11.4-MariaDB", "SET STATEMENT max_sort_length=65537 FOR SELECT ID, bytes"],
@@ -1627,7 +1671,8 @@ describe("MysqlRecordStorage", () => {
     await storage.query(spec.queryBuilder().orderBy(spec.columns.recordId).build());
 
     expect(calls.at(-1)?.sql).toContain(prefix);
-    expect(calls.at(-1)?.sql).toContain("ORDER BY `record_id` ASC, ID ASC");
+    expect(calls.at(-1)?.sql).toContain("ORDER BY `record_id` ASC");
+    expect(calls.at(-1)?.sql).not.toContain("ID ASC");
   });
 
   it("continues nullable Task assignee order after NULL and before the NULL tail", async () => {

@@ -222,12 +222,18 @@ the key selection leaves every key eligible. For a declared column,
 nothing. Multiple conditions must all match. Each `orderBy(column, direction)`
 adds a term. The default is `Ordering.ascending`.
 
-To continue an ordered read, pass `after({ id, values })` the last returned
+An ordinary read uses only the requested order. With no ordering, the
+provider may return records in any order. A limit does not add a key sort.
+
+For a cursor traversal, call `forPaging()` before reading the first page
+(or pass `paged: true` in a record query). This adds the storage key after
+the requested columns so two equal values can be read on separate pages.
+For subsequent pages, pass `after({ id, values })` the last returned
 storage key and one `{ column, value }` pair per ordering term in the same
 order. A key-only continuation uses `values: []`. The provider uses the key
 to resume among equal values. A caller cannot order by a special key name.
 A positive `limit` bounds one read. A non-negative `offset` skips rows before
-that limit. Normalized Entity plans have no offset.
+that limit. Normalized Entity plans support neither offsets nor record cursors.
 
 MySQL and PostgreSQL support IDs, all five comparisons, nested `all` and
 `either` predicates, declared-column ordering, and positive limits. Datastore

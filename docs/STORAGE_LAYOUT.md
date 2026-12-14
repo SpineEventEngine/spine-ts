@@ -1811,23 +1811,23 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                                                                            |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                                          |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                                        |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                                        |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                               |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                                        |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                               |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                                              |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                                    |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC`, `__key__ ASC` |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                                |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                                        |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                                            |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                                 |
+| Query                                                                | Required composite properties, in order                                                                                             |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                           |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                         |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                         |
+| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                         |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                               |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                     |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC` |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                 |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                         |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                             |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                  |
 
-The key is the final tie-breaker. The descending inbox indexes explicitly order `__key__` ascending.
+Inbox cursor pages use the key to resume among equal values. The newest pending message read ends its order at `message_id`.
 Ascending is the default direction. The Agent `order_key` encoding makes an
 ascending provider scan yield newest-first history.
 
@@ -1937,8 +1937,6 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -1952,8 +1950,6 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc
 
   # Pending-subscription activation expiry cleanup.
   - kind: spine.client.SubscriptionRecord
@@ -3735,23 +3731,23 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                                                                            |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                                          |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                                        |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                                        |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                               |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                                        |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                               |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                                              |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                                    |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC`, `__key__ ASC` |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                                |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                                        |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                                            |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                                 |
+| Query                                                                | Required composite properties, in order                                                                                             |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                                                           |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                                                         |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                                                         |
+| Ticket state history: truncate by time                               | `created`, `version`                                                                                                                |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                                                         |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                                                                |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                               |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version`, `message_id`                     |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`, `version DESC`, `message_id DESC` |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                                                                 |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                                                                                         |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                                                             |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                                                  |
 
-The key is the final tie-breaker. The descending inbox indexes explicitly order `__key__` ascending.
+Inbox cursor pages use the key to resume among equal values. The newest pending message read ends its order at `message_id`.
 Ascending is the default direction. The Agent `order_key` encoding makes an
 ascending provider scan yield newest-first history.
 
@@ -3861,8 +3857,6 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
@@ -3876,8 +3870,6 @@ indexes:
         direction: desc
       - name: message_id
         direction: desc
-      - name: __key__
-        direction: asc
 
   # Pending-subscription activation expiry cleanup.
   - kind: spine.client.SubscriptionRecord

@@ -1505,8 +1505,8 @@ export class Stand {
   static #recordPlan(
     query: ResolvedRecordQuery<unknown>,
   ): NormalizedQueryPlan<unknown> | undefined {
-    if (query.after !== undefined || query.offset)
-      throw new Error("Stand queries do not support record continuations or nonzero offsets.");
+    if (query.paged || query.offset)
+      throw new Error("Stand does not support cursor paging, continuations or nonzero offsets.");
     if (
       query.ids?.length === 0 ||
       query.filters?.some((filter) => !RecordQuery.acceptedValues(filter).length)

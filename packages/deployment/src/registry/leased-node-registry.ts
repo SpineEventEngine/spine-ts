@@ -206,6 +206,7 @@ export class LeasedNodeRegistry {
       signal?.throwIfAborted();
       LeaseRecords.requireTime(now);
       const records = await this.#storage.queryEntries({
+        paged: true,
         ...(this.#cleanupAfter === undefined ? {} : { after: this.#cleanupAfter }),
         limit: this.#cleanupBatchSize,
       });
@@ -280,6 +281,7 @@ export class LeasedNodeRegistry {
     for (;;) {
       signal?.throwIfAborted();
       const page = await this.#storage.queryEntries({
+        paged: true,
         ...(after === undefined ? {} : { after }),
         limit: readPageSize,
       });
