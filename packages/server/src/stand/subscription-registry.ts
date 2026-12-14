@@ -55,7 +55,11 @@ export const subscriptionRecordGroup = (contextName: string): StorageGroup => {
   return new StorageGroup(`sub_${digest}`);
 };
 
-const subscriptionColumns = {
+const subscriptionColumns: {
+  readonly status: RecordColumn<SubscriptionRecord, SubscriptionStatus>;
+
+  readonly whenActivationExpires: RecordColumn<SubscriptionRecord, number>;
+} = {
   status: new RecordColumn<SubscriptionRecord, SubscriptionStatus>(
     "status",
     ColumnTypes.fromField(StandSubscriptionRecords.schema.field.status),
@@ -74,13 +78,16 @@ const subscriptionColumns = {
 /**
  * Exact durable subscription layout shared by the registry and preparation.
  */
-export const subscriptionRecordSpec: RecordSpec<SubscriptionId, SubscriptionRecord> =
-  new RecordSpec<SubscriptionId, SubscriptionRecord>({
-    recordType: StandSubscriptionRecords.schema,
-    idSchema: SubscriptionIdSchema,
-    extractId: (record) => record.id ?? fail("Stand subscription record is invalid."),
-    namedColumns: subscriptionColumns,
-  });
+export const subscriptionRecordSpec: RecordSpec<
+  SubscriptionId,
+  SubscriptionRecord,
+  typeof subscriptionColumns
+> = new RecordSpec<SubscriptionId, SubscriptionRecord, typeof subscriptionColumns>({
+  recordType: StandSubscriptionRecords.schema,
+  idSchema: SubscriptionIdSchema,
+  extractId: (record) => record.id ?? fail("Stand subscription record is invalid."),
+  namedColumns: subscriptionColumns,
+});
 
 /**
  * Describes one canonical durable subscription lifecycle entry.

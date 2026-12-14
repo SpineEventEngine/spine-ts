@@ -47,7 +47,7 @@ import {
   type StorageContext,
 } from "../../src/index.js";
 import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
-import { eventStoreAccess, EventStoreGroups, eventStoreRecordSpec } from "../../src/provider.js";
+import { eventStoreAccess, EventStoreGroups } from "../../src/provider.js";
 
 describe("EventStore", () => {
   it("uses the selected Bounded Context name while retaining the Event Store role", () => {
@@ -337,15 +337,22 @@ describe("EventStore", () => {
 
     await store.appendAll([later, earlier]);
 
-    const { columns } = eventStoreRecordSpec;
-    const read = await store.read(
-      eventStoreRecordSpec.queryBuilder().orderBy(columns.created).build(),
-    );
+    await expect(
+      store.read(
+        store
+          .queryBuilder()
+          .byId(...[])
+          .build(),
+      ),
+    ).resolves.toEqual([]);
+    await expect(store.read()).resolves.toHaveLength(2);
+    const { columns } = store;
+    const read = await store.read(store.queryBuilder().orderBy(columns.created).build());
     const fullType = earlier.message?.typeUrl;
     if (!fullType) throw new Error("Missing Event type URL.");
-    const byType = eventStoreRecordSpec.queryBuilder().where(columns.type).isEqualTo(fullType);
+    const byType = store.queryBuilder().where(columns.type).isEqualTo(fullType);
     await expect(store.read(byType.build())).resolves.toEqual([earlier]);
-    const shortType = eventStoreRecordSpec
+    const shortType = store
       .queryBuilder()
       .where(columns.type)
       .isEqualTo(TaskCreatedSchema.typeName);

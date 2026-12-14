@@ -536,18 +536,17 @@ provide a client query DSL. `SpineServices` adapts this direct read side and
 the context command bus to the Connect/Node `CommandService`,
 `QueryService`, and `SubscriptionService` routes. Projection-state
 `QueryService.Read` calls with `Target.include_all = true` are satisfied through
-`Stand.queryVersioned()` over the stand's `RecordStorage.queryEntries()` path.
+`Stand.queryPlanVersioned()` and the current Entity storage provider.
 ID-filter reads for any registered state route use the same path with a storage
 ID filter. Column filters support `EQUAL`, `GREATER_THAN`, `LESS_THAN`,
 `GREATER_OR_EQUAL`, and `LESS_OR_EQUAL` inside nested `ALL`/`EITHER` composites.
 Each filter path names one declared `(column)` proto field or supported system
 column, and its value must match that column's type. Range comparisons and
-ordering require a string or numeric scalar column, `Timestamp`, or `version`;
+ordering accept string, bytes and numeric scalar columns, `Timestamp`, or `version`;
 ordering accepts only `ASCENDING` or `DESCENDING`. Use proto field names such as
 `open_task_count` (the generated accessor is `openTaskCount`). At most 16 simple filters, 8 composites, and 8
 ordering directives are accepted. An absent or zero wire limit requests every match.
-A positive limit requires ordering and selects at most the requested number of rows. Non-negative storage offsets are applied after sorting and
-before limits. Undeclared columns, wrong value types, unsupported operators,
+A positive limit requires ordering and selects at most the requested number of rows. Normalized Entity plans do not support storage offsets or record continuations. Undeclared columns, wrong value types, unsupported operators,
 invalid ordering or limits, missing criteria, and `include_all = false` reject
 with structured `INVALID_ARGUMENT` and `INVALID_QUERY` before Stand storage reads. The
 imported `ResponseFormat.field_mask` is ignored, so reads return complete states.
@@ -737,9 +736,10 @@ deployment guarantee.
 schema, ID extraction, deterministic query columns, and an optional source
 type (defaulting to the record type). `RecordStorage` stores
 identified Protobuf records, clones them on write/read, deletes by ID, and
-queries by exact IDs, exact column filters, deterministic sort order on `id`,
-stored columns, or dotted record paths, stable continuations after sorted row
-keys, and non-negative offsets applied after sorting and before positive limits.
+queries by exact IDs and declared columns. A record query uses
+`byId(...ids)` to select keys and `orderBy(column, direction)` to order by
+a declared column. The provider can use the key to resume an ordered read.
+A non-negative offset skips rows after sorting and before a positive limit.
 Query results contain complete cloned records.
 `StorageContext` carries a diagnostic Bounded Context name plus the optional
 complete tenant selection for multitenant storage. Providers resolve direct record

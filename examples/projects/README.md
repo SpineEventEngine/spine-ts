@@ -111,8 +111,8 @@ storage factory when building the context; domain handlers continue to work with
 typed IDs and messages, not MySQL rows or Datastore entities. Mark a Proto
 field `(column)` only when a read model needs it for filtering or sorting. The
 [storage guide](../../packages/storage/README.md) explains the shared query
-contract: `RecordQuery<I>` statically types IDs, while query mapping and
-validation are provider-specific. The provider guides explain the physical
+contract. The builder checks ID types and uses each declared column to
+check its comparison values. The provider converts those values for storage. The provider guides explain the physical
 layout and schema requirements.
 
 ## 🧪 Run the example tests

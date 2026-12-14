@@ -476,7 +476,10 @@ and entity ID, can return the stored Spine `Version` through
 `readAllVersioned()`, can clear one registered state type through
 `clear(schema, options?)`, and delivers direct in-process filtered updates.
 `Stand` reads durable version and lifecycle metadata from the authoritative
-current entity record alongside the latest state.
+current entity record alongside the latest state. A direct `queryVersioned()`
+call with an empty ID or membership list selects nothing. Stand rejects a
+nonzero record offset or a continuation because its normalized Entity plan
+cannot express either option.
 `subscribe(schema, { next, error }, options)` runs read policies and observer
 delivery sequentially per subscriber. `ServerEnvironmentSettings.subscriptionQueueCapacity`
 sets the waiting count for direct and server-served subscriptions before their
@@ -511,11 +514,11 @@ Entity reads use registered query-visible routes and target-specific tenant
 admission. `QueryService.Read` supports ID-filter reads for any registered state
 route and projection-state `Target.include_all = true` reads, packing
 `EntityStateWithVersion` replies from
-`Stand.queryVersioned()`. Column filters support `EQUAL`, `GREATER_THAN`,
+`Stand.queryPlanVersioned()`. Column filters support `EQUAL`, `GREATER_THAN`,
 `LESS_THAN`, `GREATER_OR_EQUAL`, and `LESS_OR_EQUAL` inside nested `ALL`/`EITHER`
 composites. Each filter path names one declared `(column)` proto field or
 supported system column, and its value must match that column's type. Range
-comparisons and ordering require a string or numeric scalar column,
+comparisons and ordering accept string, bytes and numeric scalar columns,
 `Timestamp`, or `version`; ordering accepts only `ASCENDING` or `DESCENDING`.
 Use proto field names such as `open_task_count`, not generated TS local names such as
 `openTaskCount`. At most 16 simple filters, 8 composites, and 8
@@ -1133,10 +1136,10 @@ record family on access by default. Pass `{ prepareOnAccess: false }` in
 the choice stays with that handle, and missing structures cause ordinary data
 operation failures. Custom factories reject the option until they implement
 the protected `onCreateUnprepared` hook.
-`RecordStorage` persists identified Protobuf records with deterministic
-ID/column/path queries, stable continuations after sorted row keys,
-non-negative offsets, positive limits, and complete cloned
-results. The in-memory adapter is process-local, tenant-aware through
+`RecordStorage` persists identified Protobuf records. Use
+`spec.queryBuilder().byId(...ids)` to select keys, or compare and order
+declared columns. Record queries support continuations, non-negative offsets
+and positive limits. Results contain complete, cloned records. The in-memory adapter is process-local, tenant-aware through
 `StorageContext`, and non-durable. A factory without an
 `InMemoryStorageBackend` provides an isolated backend; independently constructed
 factories deliberately share compatible tenant and record-family slices only

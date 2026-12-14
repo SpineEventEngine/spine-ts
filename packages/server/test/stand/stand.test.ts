@@ -1136,6 +1136,19 @@ describe("Stand", () => {
         .build(),
     );
 
+    const empty = spec.queryBuilder().where(spec.column("name")).isIn([]).build();
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, empty)).resolves.toEqual([]);
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, { ids: [] })).resolves.toEqual(
+      [],
+    );
+    const offset = spec.queryBuilder().orderBy(spec.column("name")).offset(1).limit(1).build();
+    await expect(stand.queryVersioned(ProjectOverviewStateSchema, offset)).rejects.toThrow(
+      /offset/,
+    );
+    await expect(
+      stand.queryVersioned(ProjectOverviewStateSchema, { after: { id: "task-1", values: [] } }),
+    ).rejects.toThrow(/continuations/);
+
     expect(results).toEqual([
       {
         state: createState("task-2", "Alpha"),

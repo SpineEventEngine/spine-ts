@@ -24,6 +24,15 @@ import { ColumnTypes, type RecordColumnType } from "../../src/record/column-type
 import { RecordSpec, type RecordSpecOptions } from "../../src/record/record-spec.js";
 
 describe("RecordSpec", () => {
+  it("requires the named columns promised by the declared specification", () => {
+    interface Columns {
+      type: RecordColumn<Event, string>;
+    }
+    type Layout = RecordSpecOptions<EventId, Event, Columns>;
+    expectTypeOf<Omit<Layout, "namedColumns">>().not.toExtend<Layout>();
+    expectTypeOf<Layout["namedColumns"]>().toEqualTypeOf<Columns>();
+  });
+
   it("exposes a callable identity extractor on every public record specification", () => {
     expectTypeOf<RecordSpecOptions<EventId, Event>["extractId"]>().toEqualTypeOf<
       (record: Event) => EventId

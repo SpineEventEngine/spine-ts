@@ -498,7 +498,8 @@ export class Stand {
    *
    * @typeParam Schema The registered state schema.
    * @param schema The registered entity state schema.
-   * @param query The legacy record query to apply.
+   * @param query Selection by key, columns, order and limit. Stand cannot apply
+   *   a storage offset or continuation to a normalized Entity plan.
    * @param options The tenant slice to read.
    * @returns The matching current states and versions.
    * @throws If the registered Entity state is internal to its Bounded Context.
@@ -514,10 +515,12 @@ export class Stand {
       const copiedQuery = ReadSideMessages.copy(RecordQuery.resolve(query));
       const registration = this.#registration(schema, "read", true);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
+      const plan = Stand.#recordPlan(copiedQuery);
+      if (!plan) return [];
       const storage = this.#leaseCurrent(registration, tenantId);
       let results: StandReadResult<Schema>[];
       try {
-        const stored = await storage.current.query(Stand.#legacyPlan(copiedQuery));
+        const stored = await storage.current.query(plan);
         results = stored.map((entry) => this.#entryResult(registration, entry.record));
       } finally {
         storage.release();
@@ -1499,10 +1502,16 @@ export class Stand {
   /**
    * Translates a supported RecordQuery into the normalized storage query plan.
    */
-  static #legacyPlan(query: ResolvedRecordQuery<unknown>): NormalizedQueryPlan<unknown> {
-    if (query.after !== undefined) {
-      throw new Error("Stand query continuations require the normalized entity query API.");
-    }
+  static #recordPlan(
+    query: ResolvedRecordQuery<unknown>,
+  ): NormalizedQueryPlan<unknown> | undefined {
+    if (query.after !== undefined || query.offset)
+      throw new Error("Stand queries do not support record continuations or nonzero offsets.");
+    if (
+      query.ids?.length === 0 ||
+      query.filters?.some((filter) => !RecordQuery.acceptedValues(filter).length)
+    )
+      return undefined;
     const predicates = [
       ...(query.ids === undefined ? [] : [{ kind: "ids" as const, ids: query.ids }]),
       ...(query.filters ?? []).map((filter) => {
@@ -1512,9 +1521,8 @@ export class Stand {
           operator: "equal" as const,
           value,
         }));
-        return choices.length === 1 && choices[0]
-          ? choices[0]
-          : { kind: "either" as const, predicates: choices };
+        if (choices.length === 1 && choices[0]) return choices[0];
+        return { kind: "either" as const, predicates: choices };
       }),
     ];
     const order = query.sort?.map(({ field, direction }) => ({

@@ -203,8 +203,8 @@ interface SpineServicesAccess {
  * `EQUAL`, `GREATER_THAN`, `LESS_THAN`, `GREATER_OR_EQUAL`, or `LESS_OR_EQUAL`
  * comparisons inside nested `ALL`/`EITHER` composites. Filter paths name one
  * declared `(column)` proto field or supported system column, and values must
- * match its type. Range comparisons and ordering require a string or numeric
- * scalar column, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
+ * match its type. Range comparisons and ordering accept string, bytes and
+ * numeric scalar columns, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
  * or `DESCENDING`. An absent response format or zero limit leaves the result
  * unbounded. A positive wire limit requires at least one ordering directive.
  * Queries allow at most 16 simple filters, 8 composites, and 8 orderings.
@@ -230,8 +230,9 @@ interface SpineServicesAccess {
  * dispatch. Unknown or expired activation IDs fail with `NOT_FOUND` and
  * `UNKNOWN_SUBSCRIPTION` details. A duplicate active activation completes
  * without another update stream.
- * Cancellation of unknown or already-cleaned IDs returns OK after admission to
- * the bounded unknown-removal pool.
+ * Cancellation returns OK when neither local state nor the registry contains
+ * the ID. The optional subscriptionLimit applies to concurrent internal
+ * removal operations for distinct IDs missing from local state.
  */
 export class SpineServices {
   readonly #contexts: readonly BoundedContext[];

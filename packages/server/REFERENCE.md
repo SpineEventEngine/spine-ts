@@ -1248,8 +1248,8 @@ with a sanitized technical status.
 The operation describes the call that produced the value. `query` includes the
 actual Query and, during an App Query child read, the enclosing AppQuery. `app-query`
 identifies the final application result. `direct` identifies either a typed
-Stand state read by type URL and Entity ID, a caller-supplied RecordQuery, or a
-normalized query plan. `history` distinguishes an Entity state-at timestamp,
+Stand state read by type URL and Entity ID, a record query resolved to
+column names and encoded comparison values, or a normalized query plan. `history` distinguishes an Entity state-at timestamp,
 Entity state/Event history depth, and an Agent view with its page request and
 optional cursor. Direct callers supply actor metadata, verified reader facts,
 and cancellation separately; they cannot override the operation.

@@ -616,7 +616,7 @@ const TenantRecordQuery = {
     entry: StoredEntry<I, R>,
     ids: readonly I[] | undefined,
   ): boolean {
-    if (ids === undefined || ids.length === 0) return true;
+    if (ids === undefined) return true;
     return ids.some((id) => StoredValues.key(spec.cloneId(id)) === StoredValues.key(entry.slotId));
   },
 

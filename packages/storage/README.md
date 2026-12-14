@@ -197,6 +197,40 @@ handle's later operations. Other adapters can close live handles; see their
 [MySQL reference](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/storage-mysql/REFERENCE.md) before choosing shutdown
 behavior.
 
+## Event Store queries by message type and creation time
+
+A Bounded Context can store several Event types together. To read only
+`TaskAdded` Events, use the complete type URL from the packed message.
+The store exposes both query columns directly. The following example opens
+an empty store, so the first read returns an empty list. With matching Events
+in the store, the same query returns their envelopes in creation order.
+
+```ts
+import { Ordering } from "@spine-event-engine/core";
+import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
+
+const factory = new InMemoryStorageFactory();
+const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
+
+try {
+  const query = store
+    .queryBuilder()
+    .where(store.columns.type)
+    .isEqualTo("type.spine.io/spine.test.TaskAdded")
+    .orderBy(store.columns.created, Ordering.ascending)
+    .build();
+
+  const events = await store.read(query);
+} finally {
+  await store.close();
+  await factory.close();
+}
+```
+
+The `type` column retains the prefix from `Any.type_url`. A bare message
+name such as `spine.test.TaskAdded` will miss these Events. The `created`
+column retains the timestamp from the Event context, including nanoseconds.
+
 ## 🧩 Keep compatible record families separate
 
 Most applications only need a `RecordSpec`. Sometimes two record families use

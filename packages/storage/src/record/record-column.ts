@@ -60,7 +60,10 @@ export class RecordColumn<R extends object, V = unknown, Q = V> {
    * @returns The value to pass to the provider.
    */
   queryValue(value: Q): unknown {
-    return this.#codec === undefined ? value : this.#codec.encode(value);
+    const stored = this.#codec === undefined ? value : this.#codec.encode(value);
+    if (stored !== undefined && stored !== null)
+      FixedByteWidthValidation.require(this.type, stored);
+    return stored;
   }
 
   /**

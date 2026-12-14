@@ -70,6 +70,42 @@ function recordQuery<I, R extends Message>(
 }
 
 describe("InMemoryRecordStorage", () => {
+  it("checks fixed bytes after encoding equality, membership and page values", async () => {
+    const suffix = new RecordColumn<Event, Uint8Array, string>(
+      "suffix",
+      ColumnTypes.fixedBytes(2),
+      (event) => Buffer.from(event.id?.value ?? ""),
+      (value) => Buffer.from(value),
+    );
+    const spec = new RecordSpec<EventId, Event>({
+      recordType: EventSchema,
+      idSchema: EventIdSchema,
+      extractId: (event) => event.id ?? create(EventIdSchema),
+      columns: [suffix],
+    });
+    const records = new InMemoryRecordStorage({ name: "FixedBytes", multitenant: false }, spec);
+    const event = createEvent("AB", "type.spine.io/tasks.TaskCreated", 1n, 0);
+    const id = spec.idValueIn(event);
+    try {
+      await records.write(event);
+      await expect(
+        records.query(spec.queryBuilder().where(suffix).isEqualTo("AB").build()),
+      ).resolves.toEqual([event]);
+      const badQueries = [
+        spec.queryBuilder().where(suffix).isEqualTo("A"),
+        spec.queryBuilder().where(suffix).isIn(["AB", "A"]),
+        spec
+          .queryBuilder()
+          .orderBy(suffix)
+          .after({ id, values: [{ column: suffix, value: "A" }] }),
+      ];
+      for (const query of badQueries)
+        await expect(records.query(query.build())).rejects.toThrow(/exactly 2 bytes/);
+    } finally {
+      records.close();
+    }
+  });
+
   it("orders Timestamp columns chronologically in both directions and across pages", async () => {
     const spec = new RecordSpec({
       recordType: EventSchema,

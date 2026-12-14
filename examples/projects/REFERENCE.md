@@ -18,12 +18,11 @@ The `Person` Aggregate is internal. Clients can query the public `PersonIndex`
 Projection for the name announced in `PersonEnrolled`. They cannot query
 the saved `Person` state through the public Stand or QueryService.
 
-The example uses in-memory storage. With a durable storage provider,
-providers can push down record IDs and declared `(column)` filters or sort
-fields, but `RecordQuery<I>` statically types IDs only. The descriptor and
-column mapping behavior is provider-specific: for example, MySQL validates
-declared columns while Datastore maps filter values and preserves requested sort
-field names. Fields without `(column)` are still saved in the complete Proto record. MySQL routes a
+The example uses in-memory storage. With a durable provider the database
+executes supported filters, ordering and limits. A low-level record query
+uses `spec.queryBuilder().byId(...ids)` for keys. For a declared column,
+`where(column).isEqualTo(value)` checks the value type before the provider
+converts the value to its stored representation. Fields without `(column)` are still saved in the complete Proto record. MySQL routes a
 complete tenant to its configured database; Datastore routes it to a native
 namespace. Neither provider uses the Bounded Context name as a physical
 partition.

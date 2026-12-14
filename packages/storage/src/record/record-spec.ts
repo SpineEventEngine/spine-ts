@@ -60,20 +60,26 @@ export type RecordSpecOptions<I, R extends Message, C extends Record<keyof C, Re
   readonly extractId: (record: R) => I;
 
   /**
-   * Declared query columns materialized from each record.
-   */
-  readonly columns?: readonly RecordColumn<R>[];
-
-  /**
-   * Column objects exposed under their typed property names.
-   */
-  readonly namedColumns?: C;
-
-  /**
    * Optional complete non-unique ascending physical lookup requirements.
    */
   readonly indexes?: readonly RecordIndex[];
-} & ([I] extends [Message]
+} & (keyof C extends never
+  ? {
+      /**
+       * Declared query columns in materialization order.
+       */
+      readonly columns?: readonly RecordColumn<R>[];
+
+      readonly namedColumns?: never;
+    }
+  : {
+      readonly columns?: never;
+
+      /**
+       * Named columns exposed to typed queries.
+       */
+      readonly namedColumns: C;
+    }) & ([I] extends [Message]
   ? {
 
       /**

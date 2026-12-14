@@ -215,7 +215,8 @@ predicate, stays as written. Outward read policies can remove selected states
 without replenishing the result limit.
 
 A [record query](README.md#-store-a-protobuf-record-in-memory) starts with
-`spec.queryBuilder()`. Select keys with `byId(...ids)`. For a declared column,
+`spec.queryBuilder()`. Select keys with `byId(...ids)`. An empty list selects no keys. Omitting
+the key selection leaves every key eligible. For a declared column,
 `where(column).isEqualTo(value)` accepts one value and
 `where(column).isIn(values)` accepts alternatives. An empty list selects
 nothing. Multiple conditions must all match. Each `orderBy(column, direction)`
@@ -262,7 +263,8 @@ record family. A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.
 
-The Event Store materializes `created` from the complete Event timestamp
+Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
+to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
 and `type` from the packed message's full type URL. For example, an Event
 packed as `type.spine.io/spine.test.TaskAdded` matches that exact URL.
 The bare name `spine.test.TaskAdded` does not match it.

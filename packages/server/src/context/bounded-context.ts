@@ -5029,10 +5029,7 @@ const ContextParts = Object.freeze({
     const eventStore = new EventStore(context, storageFactory);
 
     try {
-      const query = eventStoreRecordSpec
-        .queryBuilder()
-        .orderBy(eventStoreRecordSpec.columns.created)
-        .build();
+      const query = eventStore.queryBuilder().orderBy(eventStore.columns.created).build();
       return await eventStore.read(query);
     } finally {
       await eventStore.close();
