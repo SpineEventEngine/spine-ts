@@ -231,8 +231,15 @@ authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 
 Record tables and Agent history tables store the complete serialized Proto in
-`LONGBLOB`. A message containing 1 MiB of text has room for its envelope.
-Size `max_allowed_packet` for the largest statement or result row.
+`LONGBLOB`. The column can hold up to 4,294,967,295 bytes, including the
+envelope. A message containing 1 MiB of text fits the column. The server and
+client packet limits can be lower. Size `max_allowed_packet` for the largest
+statement or result row.
+
+A string field materialized for queries can be as large as the text in the
+message. A 100 KiB string fits `LONGTEXT` but exceeds the capacity of `TEXT`.
+The adapter rejects a table with `bytes BLOB` or a `TEXT` column where the
+record specification requires `LONGTEXT`.
 
 MySQL executes ordering and limits on materialized columns. For an ordered
 `limit(1)` query, the adapter returns the row MySQL selects under its column

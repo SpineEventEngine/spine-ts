@@ -125,8 +125,11 @@ by the repository's Agent ID. A conversation read adds a `ConversationId`,
 and a system or domain Event read adds the corresponding entry kind. The
 column conversion encodes these arguments. The database orders seconds and
 nanoseconds descending, then entry kind and record ID ascending. For a page
-of 25 the reader asks for 26 entries. If a 26th exists, the cursor resumes
-after entry 25. An ordinary Entity query with `limit(25)` requests only 25.
+of 25 the reader asks for 26 entries. If a 26th exists and the first 25 fit,
+the cursor resumes after entry 25. A configured `maxBytes` limits the encoded
+entries returned to the caller. The database can still send all 26 records
+to the adapter. If only ten fit, the next page starts after entry ten.
+An ordinary Entity query with `limit(25)` requests only 25.
 
 Providers retain indexed Agent history separately from Entity state. Memory
 groups history by the qualified Proto state name, for example
@@ -274,8 +277,11 @@ history stores generated `EventId`/`Event` rows in that same state-type-named
 group. The Event Store uses a separate group for its Bounded Context and
 store role. State and Event backward history exclude the starting version when supplied.
 For example, `states.backward(id, 1, 7n)` returns the newest state before
-version 7. An absent state timestamp leaves the `created`
-column empty. Trimming retains the requested number of newest versions,
+version 7. MySQL and PostgreSQL store a missing state timestamp as SQL
+`NULL` in `created`. A time comparison cannot select that state. Its version
+still counts for retention. The in-memory state history requires a timestamp.
+The Event history column uses the Unix epoch when the Event timestamp is
+absent. Trimming retains the requested number of newest versions,
 even when timestamps are absent. For example, `states.trim(id, 0)` removes
 all retained states for that Entity.
 A backward history read for one Entity orders Events by

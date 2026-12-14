@@ -81,15 +81,9 @@ export class TenantRecords<I, R extends Message> {
     query: ResolvedRecordQuery<I>,
     traversal?: { readonly after?: I },
   ): readonly RecordEntry<I, R>[] {
-    const entries = Array.from(this.#records.values(), ({ slotId, stored }) => ({
-      id: slotId,
-      record: stored.record,
-      columns: stored.columns,
-    }));
     const plan = RecordQuery.plan(query);
-    if (traversal === undefined)
-      return StorageQueryEvaluator.evaluate(entries, plan, (a, b) => StoredValues.compare(a, b));
-    const matching = StorageQueryEvaluator.evaluate(entries, {
+    if (traversal === undefined) return this.queryPlanEntries(plan);
+    const matching = this.queryPlanEntries({
       ...(plan.predicate && { predicate: plan.predicate }),
     });
     const ordered = [...matching].sort((left, right) =>
@@ -114,7 +108,7 @@ export class TenantRecords<I, R extends Message> {
       record: stored.record,
       columns: stored.columns,
     }));
-    return StorageQueryEvaluator.evaluate(entries, plan);
+    return StorageQueryEvaluator.evaluate(entries, plan, (a, b) => StoredValues.compare(a, b));
   }
 
   /**

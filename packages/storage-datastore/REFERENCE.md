@@ -158,6 +158,8 @@ repetitions. For example, with 31 task-list IDs,
 adapter rejects before contacting Datastore, even if only one list exists.
 The application must choose an ID selection its database supports. The
 adapter does not split an oversized selection into independent queries.
+A direct adapter call rejects with a `TypeError`. A remote caller receives
+the general QueryService failure `Query read failed.`
 The limit counts values in the native key filter. A query without that
 filter can return every matching task list, including 10,000 or more.
 See [Datastore’s native `IN` operator](https://docs.cloud.google.com/datastore/docs/concepts/queries#in).

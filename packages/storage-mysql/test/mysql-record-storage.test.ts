@@ -322,6 +322,30 @@ describe("MysqlRecordStorage", () => {
     expect(query?.values).toEqual(["one", 2]);
   });
 
+  it("keeps the first matching records in SQL and rejects incomplete retention selections", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = schemaStorage(
+      readyConnection(calls, { columns: ["ID", "bytes", "value"] }) as never,
+    );
+    const value = storage.recordSpec.column("value");
+    const selection = storage.recordSpec.queryBuilder().where(value).isGreaterThan("alpha");
+    const ordered = storage.recordSpec.queryBuilder().orderBy(value);
+
+    await expect(storage.deleteAfter(ordered.build(), 1)).rejects.toThrow(/filtered/);
+    await expect(storage.deleteAfter(selection.build(), 1)).rejects.toThrow(/ordered/);
+    const valid = selection.orderBy(value).build();
+    await expect(storage.deleteAfter(selection.limit(2).build(), 1)).rejects.toThrow(/limit/);
+    expect(calls).toHaveLength(0);
+
+    await storage.deleteAfter(valid, 1);
+
+    const deletes = calls.filter(({ sql }) => sql.startsWith("DELETE"));
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.sql).toContain("WHERE `value` > ? AND ID NOT IN");
+    expect(deletes[0]?.sql).toContain("WHERE `value` > ? ORDER BY `value` ASC LIMIT ?");
+    expect(deletes[0]?.values).toEqual(["alpha", "alpha", 1]);
+  });
+
   it("scans matching records after an ID with storage ordering and the requested limit", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = schemaStorage(

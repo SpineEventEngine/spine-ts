@@ -845,8 +845,12 @@ live("MySQL-family record layout", () => {
       await expect(
         history.stateAt(first, create(TimestampSchema, { seconds: 2n })),
       ).resolves.toMatchObject({ title: "state-2" });
+      await history.trim(first, 3);
+      await expect(history.backward(first, 3)).resolves.toHaveLength(2);
       await history.trim(first, 1);
       await expect(history.backward(first, 2)).resolves.toMatchObject([{ version: { number: 2 } }]);
+      await history.trim(first, 0);
+      await expect(history.backward(first, 2)).resolves.toEqual([]);
       await expect(history.backward(other, 2)).resolves.toMatchObject([{ version: { number: 3 } }]);
     } finally {
       preparationTrace.active = false;

@@ -137,8 +137,9 @@ Ordinary queries use only the requested order. Without one, MySQL receives no
 `ORDER BY`, even for a limited query. A caller that continues a read defines
 its boundary with a column comparison and matching order.
 
-For an application-defined `LONGBLOB` sort column, the server can sort only
-a prefix. Values sharing that prefix can appear in either order. Use a column
+For an application-defined `LONGBLOB` or `LONGTEXT` sort column, the server
+can sort only a prefix, depending on the column's collation and the server's
+`max_sort_length` setting. Values sharing that prefix can appear in either order. Use a column
 the database can order in full when the application requires a stable boundary.
 Serialized record bytes are separate from query columns.
 

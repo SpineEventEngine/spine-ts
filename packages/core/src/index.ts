@@ -848,7 +848,7 @@ export interface TypeRegistryLookup {
 /**
  * Options for deriving a schema type URL.
  */
-export interface DeriveTypeUrlOptions {
+export interface TypeUrlOptions {
   // prettier-ignore
 
   /**
@@ -938,7 +938,7 @@ export const TypeUrl = {
    * @param options The fallback options.
    * @returns The canonical type URL.
    */
-  from(schema: MessageSchema, options: DeriveTypeUrlOptions = {}): string {
+  from(schema: MessageSchema, options: TypeUrlOptions = {}): string {
     return `${TypeUrl.prefix(schema, options.fallbackPrefix).replace(/\/+$/u, "")}/${schema.typeName}`;
   },
 

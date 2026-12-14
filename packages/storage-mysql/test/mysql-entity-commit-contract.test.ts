@@ -142,8 +142,7 @@ describe("MysqlEntityStorage independent histories", () => {
       }),
     };
     const read = vi.fn((id: TaskId) => Promise.resolve(id.value === "task" ? value : undefined));
-    const queryPlanEntries = vi.fn((_plan: unknown, signal?: { throwIfAborted(): void }) => {
-      signal?.throwIfAborted();
+    const queryPlanEntries = vi.fn(() => {
       return Promise.resolve([{ record: value }]);
     });
     const current = { ...fakeRecords([]), recordSpec: input.recordSpec, read, queryPlanEntries };
@@ -360,17 +359,11 @@ function fakeRecords(values: object[]) {
       return Promise.resolve();
     },
     query: () => Promise.resolve([...values]),
-    storedIds(query: RecordQuery<unknown>) {
+    deleteAfter(query: RecordQuery<unknown>, keep: number) {
       if (query.predicate?.kind !== "comparison") throw new Error("Missing Entity ID.");
-      return Promise.resolve(
-        historyFor(values, query.predicate.value).map((record) => {
-          if (!isMessage(record, EntityRecordSchema)) throw new Error("Expected Entity record.");
-          return create(EntityStateKeySchema, {
-            entityId: record.entityId,
-            version: versionOf(record),
-          });
-        }),
-      );
+      const obsolete = historyFor(values, query.predicate.value).slice(keep);
+      for (const record of obsolete) values.splice(values.indexOf(record), 1);
+      return Promise.resolve();
     },
     queryEntityHistory(producer: object, depth: number, startingFromVersion?: bigint) {
       return Promise.resolve(

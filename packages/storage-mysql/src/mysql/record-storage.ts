@@ -317,20 +317,26 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   }
 
   /**
-   * Reads only physical identifiers for maintenance of a grouped record family.
+   * Deletes matching records except the first entries in the requested order.
+   * The limited derived table keeps the retained IDs inside MySQL or MariaDB.
+   *
    * @internal
-   * @param selection Typed selection and order.
-   * @returns Storage IDs without fetching the record payloads.
+   * @param selection Ordered selection within the record family.
+   * @param keep Number of matching records to retain.
+   * @returns Completion after the database applies the deletion.
    */
-  storedIds(selection: RecordQuery<I>): Promise<readonly I[]> {
+  deleteAfter(selection: RecordQuery<I>, keep: number): Promise<void> {
     return this.admit(async () => {
-      const query = RecordQuery.resolve(selection, this.recordSpec);
-      if (RecordQuery.isEmpty(query)) return [];
-      const sql = this.planSql(RecordQuery.plan(query), undefined, true);
-      return this.using(async (connection) => {
-        const statement = await this.sortedStatement(connection, query, sql.sql);
-        const [rows] = await connection.query<Row[]>(statement, sql.values);
-        return rows.map((row) => this.decodeId(row.ID));
+      const plan = RecordQuery.plan(RecordQuery.resolve(selection, this.recordSpec));
+      if (!plan.predicate || !plan.order?.length || plan.limit !== undefined)
+        throw new TypeError("Retention requires a filtered, ordered selection without a limit.");
+      const values: unknown[] = [];
+      const predicate = this.planPredicate(plan.predicate, values);
+      const table = `\`${this.table.tableName}\``;
+      const retained = `SELECT ID FROM ${table} WHERE ${predicate} ORDER BY ${this.planOrder(plan)} LIMIT ?`;
+      const sql = `DELETE FROM ${table} WHERE ${predicate} AND ID NOT IN (SELECT ID FROM (${retained}) AS kept)`;
+      await this.using(async (connection) => {
+        await connection.query(sql, [...values, ...values, keep]);
       });
     });
   }
@@ -1312,13 +1318,11 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    *
    * @param plan Specifies the normalized query plan.
    * @param traversal Exclusive storage position for maintenance reads.
-   * @param idsOnly Whether to omit the payload for an identifier scan.
    * @returns The SQL statement and bound values.
    */
   private planSql(
     plan: NormalizedQueryPlan<I>,
     traversal?: { readonly after?: I },
-    idsOnly = false,
   ): { sql: string; values: unknown[] } {
     const values: unknown[] = [];
     const clauses: string[] = [];
@@ -1332,7 +1336,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     const limitClause = plan.limit === undefined ? "" : " LIMIT ?";
     return {
       sql:
-        `SELECT ID${idsOnly ? "" : ", bytes" + this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
+        `SELECT ID, bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\`` +
         (clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "") +
         (order === "" ? "" : ` ORDER BY ${order}`) +
         limitClause,

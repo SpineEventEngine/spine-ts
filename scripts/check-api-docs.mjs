@@ -298,7 +298,7 @@ const expectedCoreExports = [
   "MessageInterfaces.is",
   "RegisterTypeOptions",
   "TypeMetadata",
-  "DeriveTypeUrlOptions",
+  "TypeUrlOptions",
   "MessageValidationResult",
   "RejectionThrowable",
   "ValidationException",

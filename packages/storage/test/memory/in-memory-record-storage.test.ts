@@ -60,6 +60,41 @@ function recordQuery<I, R extends Message>(
 }
 
 describe("InMemoryRecordStorage", () => {
+  it("orders the same declared message column consistently through both record paths", async () => {
+    const originTenant = new RecordColumn<Event>(
+      "origin_tenant",
+      ColumnTypes.message(TenantIdSchema),
+      (event) =>
+        event.context?.origin.case === "pastMessage"
+          ? event.context.origin.value.actorContext?.tenantId
+          : undefined,
+    );
+    const spec = new RecordSpec({
+      recordType: EventSchema,
+      idSchema: EventIdSchema,
+      extractId: (event: Event) => {
+        if (!event.id) throw new Error("Event ID is missing.");
+        return event.id;
+      },
+      columns: [originTenant],
+    });
+    const records = new InMemoryRecordStorage({ name: "Tasks", multitenant: false }, spec);
+    const events = ["beta", "alpha"].map((name) =>
+      create(EventSchema, {
+        id: { value: name },
+        context: {
+          origin: { case: "pastMessage", value: { actorContext: { tenantId: tenant(name) } } },
+        },
+      }),
+    );
+    await records.writeAll(events);
+    const query = spec.queryBuilder().orderBy(originTenant).build();
+    const plan = RecordQuery.plan(RecordQuery.resolve(query, spec));
+    const ordered = await records.query(query);
+    expect(ordered.map((item) => item.id?.value)).toEqual(["alpha", "beta"]);
+    expect(await records.queryPlan(plan)).toEqual(ordered);
+  });
+
   it("keeps array equality distinct from membership through a typed column codec", async () => {
     const tokens = new RecordColumn<Event, string, readonly string[]>(
       "tokens",

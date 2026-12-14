@@ -182,8 +182,10 @@ route, persist, or publish themselves.
 ## Any and envelopes
 
 `TypeUrl.from(schema)` uses the file's `type_url_prefix` option, or
-`type.googleapis.com` when no prefix is present. A fallback prefix must be
-non-empty and whitespace-free. `AnyPacker.pack(schema, message)` preserves
+`type.googleapis.com` when no prefix is present. The optional second argument has type
+`TypeUrlOptions`. For example, `{ fallbackPrefix: "type.example.org" }` supplies
+a prefix for files without that option. The prefix must be non-empty and
+whitespace-free. `AnyPacker.pack(schema, message)` preserves
 unknown fields and does not validate domain constraints; `pack(any)` returns
 the same envelope unchanged. `unpack(packed, schema)` requires the exact
 derived type URL. `unpack(packed)` resolves the exact URL through

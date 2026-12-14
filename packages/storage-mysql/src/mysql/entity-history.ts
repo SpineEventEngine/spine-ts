@@ -658,8 +658,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
       .isEqualTo(this.input.id.pack(id))
       .orderBy(version, Ordering.descending)
       .build();
-    const ids = await this.records.storedIds(query);
-    for (const obsolete of ids.slice(keep)) await this.records.delete(obsolete);
+    await this.records.deleteAfter(query, keep);
   }
 
   /**

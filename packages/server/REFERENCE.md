@@ -504,6 +504,13 @@ an empty array when no state is visible. `Stand.queryVersioned(schema,
 { ids: [id] })` returns state and Version together when a direct in-process
 caller needs both.
 
+For example, `SkuCatalogQuery.create().byId(event.skuId).build()` can select
+an archived or deleted SKU. The same selection through QueryService or
+`stand.queryVersioned(SkuCatalogSchema, { ids: [event.skuId] })` also
+suppresses the active-only default. The state and Version do not tell the
+caller which lifecycle flags were set. Use an explicit lifecycle condition
+when the query requires active states, or a read policy to restrict visibility.
+
 `RepositoryReadQueries<EntityType>` describes the receiving repository's typed
 `findIds`, `findStates`, and `find` reads. A read returns all matches unless the
 shared generated query sets a limit. States are detached messages; `find`
@@ -1371,8 +1378,10 @@ export const scopedOnCreate =
 `Stand` registers entity state for point/list reads, updates current state, and
 offers in-process subscriptions. The local read-side reset helper
 `catchUpReadSide(options?)` clears every registered Projection state and dispatches
-the whole stored event history through matching Projection subscribers; it does
-not append events. Single-tenant contexts reject a tenant option; multitenant
+the whole stored Event history through matching Projection subscribers.
+It reads Events in ascending order of the Event Store's `created` column.
+Two Events with the same timestamp may reach subscribers in either order.
+The helper does not append Events. Single-tenant contexts reject a tenant option; multitenant
 contexts require one. It cannot target a Projection repository, entity IDs, or
 a starting time, and has no durable operation identity, progress, Inbox
 catch-up delivery, restart, resumption, or historical/live coordination. It is

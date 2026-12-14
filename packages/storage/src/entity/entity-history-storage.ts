@@ -132,7 +132,8 @@ export interface EntityEventHistoryPort<I> extends EntityEventStorage<I> {
   append(record: Event): Promise<void>;
 
   /**
-   * Reads diagnostic events backward from an optional version.
+   * Reads diagnostic Events backward by version, then creation time.
+   * Events tied on both columns have no specified relative order.
    * @param entityId The entity whose events are read.
    * @param depth The maximum number of events to return.
    * @param startingFromVersion Only versions strictly below this number are read.

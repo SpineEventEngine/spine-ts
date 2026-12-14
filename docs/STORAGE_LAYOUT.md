@@ -4951,8 +4951,14 @@ those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
 When a handler saves state and final history together, the insert runs on the
 same database connection and in the same transaction as the state update.
 
-Datastore selects a separate kind from the registered state type URL. It
-derives the row key from the typed Agent identity, kind and record ID.
+Datastore uses the qualified Proto state name without its type URL prefix.
+For example, `example.support.ReplyAssistant` uses the kind
+`spine_agent_history_example.support.ReplyAssistant`. Each kind requires
+three composite indexes for the full history, category and conversation
+reads, respectively. Their columns are (`scope_digest`, `order_key`),
+(`scope_digest`, `category`, `order_key`) and
+(`scope_digest`, `conversation_digest`, `order_key`).
+The adapter derives the row key from the typed Agent identity, kind and record ID.
 `scope_digest` narrows a read to the Agent and `conversation_digest` narrows
 a conversation lookup. The full values remain in the stored record.
 

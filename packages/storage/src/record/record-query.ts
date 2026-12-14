@@ -254,7 +254,9 @@ export class RecordQueryBuilder<I, R extends Message> {
   }
 
   /**
-   * Sets the maximum result size.
+   * Sets the maximum result size. Without orderBy(), the provider selects
+   * which matching records to return. EntityQuery requires orderBy() when
+   * a limit is specified.
    *
    * @param count Positive number of records to return.
    * @returns This builder.
