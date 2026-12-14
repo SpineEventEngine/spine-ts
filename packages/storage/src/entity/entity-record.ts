@@ -80,6 +80,8 @@ export interface EntityRecordStorage<I> {
 
   /**
    * Reads normalized current records with provider materialized columns.
+   * Apply EntityCurrentPlans.visible before executing the query so ordinary
+   * collection reads select active records before ordering and limiting.
    *
    * @param plan The normalized current-record query plan.
    * @returns Matching records and materialized columns.

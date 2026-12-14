@@ -12,10 +12,8 @@
  * the License.
  */
 
-import type { Message } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Datastore } from "@google-cloud/datastore";
-import type { RecordSpec, StorageContext } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -28,15 +26,8 @@ import {
 describe("Datastore public compile-consumer contract", () => {
   it("keeps builder overloads and creator aliases available without a public constructor", () => {
     const layout: RecordLayout = { kind: "consumer.records" };
-    const recordCreator: CreateRecordStorage = <I>(
-      _context: StorageContext,
-      _recordSpec: RecordSpec<I, Message>,
-      _client: Datastore,
-      maxClientSideScan: number | undefined,
-    ) => {
-      expect(maxClientSideScan).toBeUndefined();
-      return { close: () => undefined, isOpen: () => true } as never;
-    };
+    const recordCreator: CreateRecordStorage = () =>
+      ({ close: () => undefined, isOpen: () => true }) as never;
     const entityCreator: CreateEntityStorage = () => ({
       current: {} as never,
       states: {} as never,

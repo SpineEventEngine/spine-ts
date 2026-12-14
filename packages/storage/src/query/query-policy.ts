@@ -180,7 +180,9 @@ export const StorageQueryPolicy: Readonly<{
    */
   flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id> {
     if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
-    const children = predicate.predicates.map((child) => this.flattenConjunctions(child));
+    const children = predicate.predicates.map((child) =>
+      StorageQueryPolicy.flattenConjunctions(child),
+    );
     return {
       kind: predicate.kind,
       predicates:

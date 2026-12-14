@@ -5020,7 +5020,7 @@ const ContextParts = Object.freeze({
    *
    * @param context Event-store storage context.
    * @param storageFactory Event storage provider.
-   * @returns Stored events in deterministic order.
+   * @returns Events ordered by creation time. Events with equal timestamps have no specified order.
    */
   async readStoredEvents(
     context: StorageContext,

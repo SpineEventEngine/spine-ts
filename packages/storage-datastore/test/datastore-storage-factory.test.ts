@@ -748,36 +748,31 @@ describe("DatastoreStorageFactory", () => {
     ).toBe(true);
   });
 
-  it("uses the last record-only creator without a default scan bound", () => {
-    const calls: (number | undefined)[] = [];
+  it("passes context, spec, and client to the last record-only creator", () => {
+    const calls: unknown[][] = [];
+    const client = {};
+    const context = { name: "test", multitenant: false } as const;
+    const spec = new RecordSpec({
+      sourceType: StringValueSchema,
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: (record) => record.value,
+    });
     const first = () => {
       throw new Error("first creator must be replaced");
     };
-    const second = (
-      _context: unknown,
-      _spec: unknown,
-      _client: unknown,
-      limit: number | undefined,
-    ) => {
-      calls.push(limit);
+    const second = (...args: unknown[]) => {
+      calls.push(args);
       return { close: () => undefined, isOpen: () => true };
     };
     const factory = DatastoreStorageFactory.newBuilder()
-      .setClient({} as never)
+      .setClient(client as never)
       .useRecordStorage(StringValueSchema, first as never)
       .useRecordStorage(StringValueSchema, second as never)
       .build();
 
-    factory.createRecordStorage(
-      { name: "test", multitenant: false },
-      new RecordSpec({
-        sourceType: StringValueSchema,
-        recordType: StringValueSchema,
-        idKind: "string",
-        extractId: (record) => record.value,
-      }),
-    );
-    expect(calls).toEqual([undefined]);
+    factory.createRecordStorage(context, spec);
+    expect(calls).toEqual([[context, spec, client]]);
   });
 
   it("writes one flat record with scope, bytes, and declared native columns", async () => {

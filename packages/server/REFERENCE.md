@@ -497,6 +497,11 @@ Explicit IDs or an explicit archived or deleted predicate suppress both lifecycl
 For example, an ordered query for deleted Entities can return a deleted state. Read-side policies
 can then remove or redact states from the selected rows. If a policy hides
 the first row of a `limit(1)` query, the response can be empty.
+
+A direct `Stand.read(schema, id)` or `Stand.readVersioned(schema, id)` returns
+`undefined` for a deleted Entity. An Entity query with `byId(id)` can select
+that same deleted state, subject to the configured read policy.
+
 Its ID predicate accepts the explicit IDs supplied by the caller. A generated
 `StateQuery.create()...build()` value also works with `this.select(query).read()`; its read
 binds the current handler actor and tenant. `all()` is a convenience and can be costly on a large read model;

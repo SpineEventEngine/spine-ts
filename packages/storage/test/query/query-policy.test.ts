@@ -62,7 +62,8 @@ describe("StorageQueryPolicy", () => {
       ],
     } as const;
 
-    expect(StorageQueryPolicy.flattenConjunctions(predicate)).toEqual({
+    const { flattenConjunctions } = StorageQueryPolicy;
+    expect(flattenConjunctions(predicate)).toEqual({
       kind: "all",
       predicates: [
         predicate.predicates[0],

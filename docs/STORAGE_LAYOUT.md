@@ -1019,7 +1019,7 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -1048,7 +1048,7 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 
@@ -2861,7 +2861,7 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 | ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | LONGTEXT                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
 | `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
 | `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
 
@@ -2890,7 +2890,7 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 | ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | LONGTEXT                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
 | `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
 

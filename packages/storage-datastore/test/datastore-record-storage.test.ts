@@ -43,8 +43,7 @@ describe("DatastoreRecordStorage", () => {
       indexes: [{ name: "unsupported", columns }],
     });
     expect(
-      () =>
-        new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never, 2),
+      () => new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never),
     ).toThrow(/requires a property and optional id/);
     expect(client.queries).toEqual([]);
   });
@@ -205,7 +204,6 @@ describe("DatastoreRecordStorage", () => {
         columns: [new RecordColumn("owner", ColumnTypes.message(UserIdSchema), () => owner)],
       }),
       client as never,
-      1_000,
       undefined,
       undefined,
       undefined,
@@ -354,7 +352,6 @@ describe("DatastoreRecordStorage", () => {
         { name: "test", multitenant: false },
         spec,
         client as never,
-        2,
       );
       await records.writeAll(["alpha", "apple", "apricot"].map(message));
       const builder = spec.queryBuilder().forPaging().limit(3);
@@ -396,7 +393,7 @@ describe("DatastoreRecordStorage", () => {
           ids: Array.from({ length: 31 }, (_, index) => `id-${String(index)}`),
         },
       }),
-    ).rejects.toThrow("illegal predicate");
+    ).rejects.toThrow("Datastore IN supports at most 30 ID values");
     expect(client.lastQuery).toBeUndefined();
   });
 
@@ -417,7 +414,7 @@ describe("DatastoreRecordStorage", () => {
     expect(client.queries).toEqual([]);
   });
 
-  it("keeps unsupported nested predicates and inequality order illegal with large IDs", async () => {
+  it("keeps nested predicates illegal and reports oversized IDs with an inequality", async () => {
     const client = new PagingFlatDatastore();
     const records = storage(client);
     const ids = Array.from({ length: 31 }, (_, index) => `id-${String(index)}`);
@@ -440,7 +437,7 @@ describe("DatastoreRecordStorage", () => {
           ],
         },
       }),
-    ).rejects.toThrow("illegal predicate");
+    ).rejects.toThrow("Datastore IN supports at most 30 ID values");
     expect(client.queries).toEqual([]);
   });
 
@@ -600,7 +597,6 @@ describe("DatastoreRecordStorage", () => {
         ],
       }),
       client as never,
-      1_000,
     );
 
     await expect(records.write(message("one"))).rejects.toThrow();
@@ -621,7 +617,6 @@ describe("DatastoreRecordStorage", () => {
         ],
       }),
       client as never,
-      1_000,
     );
 
     await records.write(message("missing"));
@@ -689,10 +684,7 @@ function message(value: string): StringValue {
   return create(StringValueSchema, { value });
 }
 
-function storage(
-  client: FlatDatastore,
-  maxClientSideScan = 1_000,
-): DatastoreRecordStorage<string, StringValue> {
+function storage(client: FlatDatastore): DatastoreRecordStorage<string, StringValue> {
   return new DatastoreRecordStorage(
     { name: "test", multitenant: false },
     new RecordSpec<string, StringValue>({
@@ -708,7 +700,6 @@ function storage(
       ],
     }),
     client as never,
-    maxClientSideScan,
   );
 }
 

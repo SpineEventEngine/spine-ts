@@ -2834,15 +2834,18 @@ describe("repository signal routing", () => {
     ) as { current: { write(record: EntityRecord): Promise<void> }; close(): void };
     try {
       await Promise.all(
-        Array.from({ length: 10_002 }, (_, index) => {
+        Array.from({ length: 10_004 }, (_, index) => {
           const id = `item-${String(index).padStart(5, "0")}`;
           return storage.current.write(
             EntityRecords.pack(
               ProjectStateSchema,
               id,
-              create(ProjectStateSchema, { id, name: index === 10_001 ? "late" : "ordinary" }),
+              create(ProjectStateSchema, {
+                id,
+                name: index < 2 || index === 10_001 ? "late" : "ordinary",
+              }),
               1n,
-              { archived: false, deleted: false },
+              { archived: index === 0, deleted: index === 1 },
             ),
           );
         }),
@@ -2883,21 +2886,12 @@ describe("repository signal routing", () => {
         predicates: [
           { column: "name", value: "late" },
           { column: "name", value: "late" },
-          { column: "archived", value: false },
-          { column: "deleted", value: false },
         ],
       });
       expect(factory.plans.at(-2)).toMatchObject({
         order: [{ column: "name", direction: "asc" }],
         limit: 1,
-        predicate: {
-          kind: "all",
-          predicates: [
-            { kind: "comparison", column: "name", operator: "equal", value: "late" },
-            { kind: "comparison", column: "archived", operator: "equal", value: false },
-            { kind: "comparison", column: "deleted", operator: "equal", value: false },
-          ],
-        },
+        predicate: { kind: "comparison", column: "name", operator: "equal", value: "late" },
       });
       reads.close();
     } finally {
@@ -3000,8 +2994,6 @@ describe("repository signal routing", () => {
         predicates: [
           { column: "name", value: "Private" },
           { column: "priority", value: 4 },
-          { column: "archived", value: false },
-          { column: "deleted", value: false },
         ],
       });
       reads.close();

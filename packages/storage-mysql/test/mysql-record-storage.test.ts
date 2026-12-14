@@ -430,21 +430,22 @@ describe("MysqlRecordStorage", () => {
     expect(calls.some((call) => call.sql.startsWith("SELECT ID, bytes"))).toBe(false);
   });
 
-  it("keeps a native current-Entity ID target within the bind budget", async () => {
+  it("binds lifecycle filters just like other comparisons alongside IDs", async () => {
     const calls: { sql: string; values?: readonly unknown[] }[] = [];
     const storage = entitySchemaStorage("tinyint(1)", calls);
     await storage.queryPlan({
       predicate: {
         kind: "all",
         predicates: [
-          { kind: "ids", ids: Array.from({ length: 999 }, (_, index) => String(index)) },
+          { kind: "ids", ids: ["a", "b"] },
           { kind: "comparison", column: "deleted", operator: "equal", value: false },
         ],
       },
     });
     const read = calls.find((call) => call.sql.startsWith("SELECT ID, bytes"));
-    expect(read?.sql).toContain("`deleted` = FALSE");
-    expect(read?.values).toHaveLength(999);
+    expect(read?.sql).toContain("`deleted` = ?");
+    expect(read?.values).toHaveLength(3);
+    expect(read?.values?.at(-1)).toBe(false);
   });
 
   it.each([

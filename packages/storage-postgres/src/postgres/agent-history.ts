@@ -240,6 +240,8 @@ export const PostgresAgentHistorySql = {
 
   /**
    * Rejects extra unique keys that would exclude a distinct immutable entry.
+   * An additional unqualified unique key on ID can also be inferred by
+   * ON CONFLICT (ID). PostgreSQL rejects deferrable keys as conflict arbiters.
    *
    * @param client PostgreSQL connection for this operation.
    * @param table Physical table selected for this Agent state type.
@@ -355,11 +357,18 @@ export const PostgresAgentIndexes = {
    */
   async prepare(client: PoolClient, table: string, mode: StoragePreparationMode): Promise<void> {
     for (const [kind, columns] of [
-      ["full", "md5(agent_id), when_seconds DESC, when_nanos DESC, entry_kind"],
-      ["category", "md5(agent_id), entry_kind, when_seconds DESC, when_nanos DESC"],
+      [
+        "full",
+        "md5(agent_id), when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST, entry_kind NULLS FIRST",
+      ],
+      [
+        "category",
+        "md5(agent_id), entry_kind, when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST",
+      ],
       [
         "conversation",
-        "md5(agent_id), md5(conversation_id), when_seconds DESC, when_nanos DESC, entry_kind",
+        "md5(agent_id), md5(conversation_id), " +
+          "when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST, entry_kind NULLS FIRST",
       ],
     ] as const) {
       const name = `ah_${createHash("sha256").update(table).digest("hex").slice(0, 16)}_${kind}`;

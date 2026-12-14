@@ -90,6 +90,10 @@ Comparison filters and sort fields must name declared columns. The storage
 declared lowercase `id` column uses its declared type. Ordinary offset-only
 queries use PostgreSQL `OFFSET` without adding a result limit.
 
+A large list of IDs can reach PostgreSQL's [65,535 query parameter limit](https://www.postgresql.org/docs/current/limits.html).
+Each ID in an `IN` predicate uses a parameter. Other bound values in the same
+statement count too. This limit does not restrict how many rows a query can return.
+
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column
 ordering; and finite limits. They do not support normalized offsets:
@@ -126,17 +130,20 @@ cross-provider limits.
 ## Agent history
 
 Each registered Agent state type has a separate history table in the selected tenant
-schema. The default table name starts with `agent_history_`, the final state
+schema. Reads use only that table. They never consult the former shared table.
+The default table name starts with `agent_history_`, the final state
 message name, and a digest of its complete state type URL. A configured
 `setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
-table. Existing shared-table entries are outside this reader's scope.
+table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
+as the first argument does not configure any Agent state type.
 
 The table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
 `ID`, and the complete serialized entry in `bytes`. RecordStorage writes the
 entry on the transaction connection. A retry compares the original Agent ID,
 kind, record ID, conversation ID, timestamp, and payload. Three per-table
-B-tree indexes support full, kind-filtered, and conversation pages. Their
+B-tree indexes support full, kind-filtered, and conversation pages. Each uses
+`DESC NULLS LAST` on both time columns to match the record query. Their
 selector expressions use digests so wide original identifiers remain available;
 queries compare the complete original bytes before applying `LIMIT`.
 

@@ -111,8 +111,12 @@ Ordinary record tables use `ID` as the primary key and store serialized Protos i
 `bytes LONGBLOB`. Agent history uses the same primary-key column and a 32-byte
 binary ID. See [Agent history](#agent-history) for the full layout.
 
-Current Entity
-tables declare `archived`, `deleted`, and Entity `version` in addition to model
+The default mapping uses `LONGTEXT` for strings and `LONGBLOB` for unbounded
+byte fields. An existing `bytes BLOB` column fails the schema check. Grouped
+Entity state and Event history tables also require `entity_id LONGBLOB` so
+that identifiers differing only in case remain distinct.
+
+Current Entity tables declare `archived`, `deleted`, and Entity `version` in addition to model
 `(column)` fields. Those three framework columns are non-null and default to
 `false`, `false`, and `0`, respectively; Entity `version` is not a provider
 revision. Proto fields without `(column)` exist only inside the authoritative
@@ -223,7 +227,9 @@ Each registered Agent state type has a separate history table in the selected
 tenant database. The default table name starts with `agent_history_`, the final
 state message name, and a digest of its complete state type URL. A configured
 `setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
-table. Existing shared-table entries are outside this reader's scope.
+table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
+as the first argument does not configure any Agent state type. Reads use only
+the selected table. They never consult the former shared table.
 
 The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
 `conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte

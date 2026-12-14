@@ -213,7 +213,7 @@ behavior.
 ## Event Store queries by message type and creation time
 
 The Todo example defines `TaskCreated` in
-[task_events.proto](../../examples/todo/proto/spine/examples/todo/task_events.proto).
+[task_events.proto](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/todo/proto/spine/examples/todo/task_events.proto).
 The following code runs from `examples/todo/src`. It appends a Task creation
 Event to the store, then reads Events of that type in creation order.
 

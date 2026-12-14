@@ -59,24 +59,6 @@ export const StorageQueryEvaluator: Readonly<{
 });
 
 /**
- * Value comparisons used by the in-memory query evaluator.
- *
- * @internal
- */
-export const StorageQueryValues: Readonly<{
-  equal(left: unknown, right: unknown): boolean;
-  compare(left: unknown, right: unknown): number;
-}> = Object.freeze({
-  equal(left: unknown, right: unknown): boolean {
-    return QueryPredicateMatcher.equalValues(left, right);
-  },
-
-  compare(left: unknown, right: unknown): number {
-    return QueryOrdering.compareStable(left, right);
-  },
-});
-
-/**
  * Matches normalized predicates against materialized storage rows.
  */
 const QueryPredicateMatcher = {

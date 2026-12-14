@@ -1436,7 +1436,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (predicate.kind === "ids")
       return `"ID" IN (${predicate.ids.map((id) => bind.add(this.id(id))).join(", ")})`;
     if (predicate.kind === "comparison") {
-      if (this.systemDeletedFalse(predicate)) return `${this.column("deleted")} = FALSE`;
       const comparisonOperator =
         predicate.operator === "equal"
           ? this.equalityOperator(predicate.column, predicate.value)
@@ -1448,24 +1447,6 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.predicate(child, bind)).join(joiner)})`;
-  }
-
-  /**
-   * Checks the internal lifecycle equality that needs no SQL bind.
-   * @param predicate Comparison inspected for the declared boolean column.
-   * @returns Whether SQL can use its fixed false literal.
-   */
-  private systemDeletedFalse(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
-    return (
-      predicate.column === "deleted" &&
-      predicate.operator === "equal" &&
-      predicate.value === false &&
-      type?.kind === "scalar" &&
-      type.scalar === ScalarType.BOOL
-    );
   }
 
   /**

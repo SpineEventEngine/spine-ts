@@ -516,7 +516,7 @@ describe("PostgreSQL Entity history", () => {
       }),
     ).resolves.toHaveLength(1);
     const bounded = driver.calls.at(-1);
-    expect(bounded?.sql).not.toContain('"deleted" = FALSE');
+    expect(bounded?.sql).not.toContain('"deleted"');
     expect(bounded?.values).toHaveLength(999);
     driver.calls.splice(0);
     driver.setHistoryRecords([]);

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   InboxMessageSchema,
@@ -1432,11 +1432,10 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private planPredicate(predicate: NormalizedQueryPredicate<I>, values: unknown[]): string {
     if (predicate.kind === "ids") {
-      values.push(...predicate.ids.map((id) => this.idKey(id)));
+      for (const id of predicate.ids) values.push(this.idKey(id));
       return `ID IN (${predicate.ids.map(() => "?").join(", ")})`;
     }
     if (predicate.kind === "comparison") {
-      if (this.systemDeletedFalse(predicate)) return `${this.planColumn("deleted")} = FALSE`;
       const column = this.planColumn(predicate.column);
       const operator =
         predicate.operator === "equal"
@@ -1453,24 +1452,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     }
     const joiner = predicate.kind === "all" ? " AND " : " OR ";
     return `(${predicate.predicates.map((child) => this.planPredicate(child, values)).join(joiner)})`;
-  }
-
-  /**
-   * Checks the internal lifecycle equality that needs no SQL bind.
-   * @param predicate Comparison inspected for the declared boolean column.
-   * @returns Whether SQL can use its fixed false literal.
-   */
-  private systemDeletedFalse(
-    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "comparison" }>,
-  ): boolean {
-    const type = this.recordSpec.columns.find((item) => item.name === "deleted")?.type;
-    return (
-      predicate.column === "deleted" &&
-      predicate.operator === "equal" &&
-      predicate.value === false &&
-      type?.kind === "scalar" &&
-      type.scalar === ScalarType.BOOL
-    );
   }
 
   /**

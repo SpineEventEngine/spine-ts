@@ -606,7 +606,6 @@ const expectedDatastoreStorageExports = [
   "DatastoreColumnMapping",
   "DatastoreEntityStorageHandle",
   "DatastoreIdColumn",
-  "DatastoreQueryLimitError",
   "DatastoreStorageFactory",
   "DatastoreStorageFactoryBuilder",
   "DefaultNamespaceConverter",

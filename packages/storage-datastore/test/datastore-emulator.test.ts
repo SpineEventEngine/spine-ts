@@ -78,7 +78,6 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       { name: kind, multitenant: false },
       spec,
       client,
-      2,
       undefined,
       kind,
     );

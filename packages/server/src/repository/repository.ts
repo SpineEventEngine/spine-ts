@@ -96,7 +96,6 @@ import type {
 import type { EntityCommitStorage } from "@spine-event-engine/storage/provider";
 import {
   AgentAttributes,
-  EntityCurrentPlans,
   EntityCommitStorageFactories,
 } from "@spine-event-engine/storage/provider";
 // prettier-ignore
@@ -2920,21 +2919,20 @@ class RepositoryReadScope<
 }
 
 /**
- * Applies repository lifecycle defaults only when IDs and lifecycle filters are absent.
+ * Prepares a repository query for the current-Entity adapter, which applies lifecycle defaults.
  */
 const RepositoryReadPredicates = {
   /**
    * Builds a normalized plan and validates it before provider access.
    *
    * @param compiled Storage-neutral query plan from the shared description.
-   * @returns Plan with repository lifecycle selection and explicit application bounds.
+   * @returns Validated plan with the caller’s filters, ordering and limit.
    */
   plan(compiled: EntityQueryPlan): NormalizedQueryPlan<unknown> {
-    const selected = EntityCurrentPlans.visible<unknown>(compiled);
-    const plan =
-      selected.predicate === undefined
-        ? selected
-        : { ...selected, predicate: StorageQueryPolicy.flattenConjunctions(selected.predicate) };
+    const plan: NormalizedQueryPlan<unknown> =
+      compiled.predicate === undefined
+        ? compiled
+        : { ...compiled, predicate: StorageQueryPolicy.flattenConjunctions(compiled.predicate) };
     StorageQueryPolicy.validate(plan, {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],

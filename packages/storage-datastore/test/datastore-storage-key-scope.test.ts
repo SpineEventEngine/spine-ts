@@ -61,7 +61,6 @@ describe("DatastoreRecordStorage physical identity", () => {
           multitenant("same"),
           spec(),
           client as never,
-          1_000,
           undefined,
           undefined,
           { toNamespace: () => "", fromNamespace: () => undefined },
@@ -78,7 +77,6 @@ describe("DatastoreRecordStorage physical identity", () => {
           { name: "scope", multitenant: false },
           spec(),
           client as never,
-          1_000,
           undefined,
           "x".repeat(1_501),
         ),
@@ -97,7 +95,7 @@ function spec() {
 }
 
 function storage(client: RecordingClient, context: StorageContext) {
-  return new DatastoreRecordStorage(context, spec(), client as never, 1_000);
+  return new DatastoreRecordStorage(context, spec(), client as never);
 }
 
 function multitenant(value: string): StorageContext {

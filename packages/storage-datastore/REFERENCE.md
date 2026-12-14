@@ -7,8 +7,8 @@ This reference is for coding agents configuring the Google Cloud Datastore adapt
 Import `DatastoreStorageFactory`, `DatastoreStorageFactoryBuilder`,
 `RecordLayout`, `CreateRecordStorage`, `CreateEntityStorage`,
 `PrepareDatastoreRecordStorage`, `PrepareDatastoreEntityStorage`,
-`NamespaceConverter`, `DefaultNamespaceConverter`, `DatastoreIdColumn`,
-`DatastoreColumnMapping`, and `DatastoreQueryLimitError` from
+`NamespaceConverter`, `DefaultNamespaceConverter`, `DatastoreIdColumn`, and
+`DatastoreColumnMapping` from
 `@spine-event-engine/storage-datastore`.
 Create a factory with `DatastoreStorageFactory.newBuilder().setClient(client)`.
 The adapter never closes that client.
@@ -213,6 +213,9 @@ namespace. The default names start with `spine_agent_history_` and contain the
 registered state type URL encoded with `encodeURIComponent`, so the Proto state
 type name remains readable. If that kind exceeds Datastore's 1,500-byte kind
 limit, the provider uses `spine_agent_history_` plus its SHA-256 digest instead.
+Reads use the current per-type kind. They do not search the former shared Agent
+history kind.
+
 Each kind contains all instances of that state type. A row retains the complete
 original `AgentHistoryEntry`. SHA-256 digests supply bounded row IDs and indexed
 scope/conversation keys; decoded rows are checked against the complete

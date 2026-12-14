@@ -472,10 +472,11 @@ describe("PostgreSQL Agent history native boundary", () => {
       const suffix = name.slice(name.lastIndexOf("_") + 1);
       const columns =
         suffix === "full"
-          ? "md5(agent_id), when_seconds DESC, when_nanos DESC, entry_kind"
+          ? "md5(agent_id), when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST, entry_kind NULLS FIRST"
           : suffix === "category"
-            ? "md5(agent_id), entry_kind, when_seconds DESC, when_nanos DESC"
-            : "md5(agent_id), md5(conversation_id), when_seconds DESC, when_nanos DESC, entry_kind";
+            ? "md5(agent_id), entry_kind, when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST"
+            : "md5(agent_id), md5(conversation_id), " +
+              "when_seconds DESC NULLS LAST, when_nanos DESC NULLS LAST, entry_kind NULLS FIRST";
       return Promise.resolve({
         rows: [
           {
