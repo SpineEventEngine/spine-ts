@@ -1094,32 +1094,42 @@ describe("SubscriptionGateway", () => {
   });
 
   it("expires a live activation without another gateway request", async () => {
-    let aborted = false;
-    const fixture = setup();
-    fixture.options.sessions.resolve = () =>
-      Promise.resolve({
-        principal: { id: "owner-a" },
-        expiresAt: create(TimestampSchema, { seconds: 10n, nanos: 20_000_000 }),
-      });
-    fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n }) };
-    fixture.options.creator.activate = async (_request, signal) => {
-      await new Promise<void>((resolve) => {
-        signal.addEventListener(
-          "abort",
-          () => {
-            aborted = true;
-            resolve();
-          },
-          { once: true },
-        );
-      });
-    };
-    const subscriptionGateway = gateway(fixture);
-    const wire = await subscribe(subscriptionGateway);
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nanos = 0;
+      const started = Promise.withResolvers<undefined>();
+      fixture.options.sessions.resolve = () =>
+        Promise.resolve({
+          principal: { id: "owner-a" },
+          expiresAt: create(TimestampSchema, { seconds: 10n, nanos: 20_000_000 }),
+        });
+      fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n, nanos }) };
+      fixture.options.creator.activate = async (_request, signal) => {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve();
+            },
+            { once: true },
+          );
+          started.resolve(undefined);
+        });
+      };
+      const subscriptionGateway = gateway(fixture);
+      const wire = await subscribe(subscriptionGateway);
+      const active = subscriptionGateway.handle(request("Activate", wire));
+      const cancelled = expect(active).rejects.toThrow("aborted");
+      await started.promise;
 
-    await expect(subscriptionGateway.handle(request("Activate", wire))).rejects.toThrow("aborted");
-    expect(aborted).toBe(true);
-    expect(fixture.bindings.size).toBe(0);
+      nanos = 20_000_000;
+      await vi.advanceTimersByTimeAsync(20);
+      await cancelled;
+      expect(fixture.bindings.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aborts B3 work and retains the binding when its update sink rejects malformed bytes", async () => {
@@ -2067,6 +2077,14 @@ describe("SubscriptionGateway", () => {
     try {
       const fixture = setup();
       let attempts = 0;
+      let nowMs = 10_000;
+      fixture.options.clock = {
+        now: () =>
+          create(TimestampSchema, {
+            seconds: 10n,
+            nanos: (nowMs - 10_000) * 1_000_000,
+          }),
+      };
       const original = fixture.bindings;
       fixture.options.bindings = {
         create: original.create.bind(original),
@@ -2081,12 +2099,73 @@ describe("SubscriptionGateway", () => {
       };
       const guarded = gateway(fixture);
       guarded.scheduleExpiry(10_001);
+      nowMs = 10_001;
       await vi.advanceTimersByTimeAsync(1);
       expect(attempts).toBe(1);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(attempts).toBe(2);
       await guarded.close();
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for a valid clock before removing a retained subscription", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nanos = 0;
+      fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n, nanos }) };
+      const purge = vi.spyOn(fixture.bindings, "purgeExpired");
+      const guarded = gateway(fixture);
+      guarded.scheduleExpiry(10_001);
+      nanos = -1;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(purge).not.toHaveBeenCalled();
+
+      nanos = 1_000_000;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(purge).toHaveBeenCalledExactlyOnceWith(10_001);
+      await guarded.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a long session expiry pending across platform timer intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nowMs = 10_000;
+      fixture.options.clock = {
+        now: () =>
+          create(TimestampSchema, {
+            seconds: BigInt(Math.floor(nowMs / 1_000)),
+            nanos: (nowMs % 1_000) * 1_000_000,
+          }),
+      };
+      const purges: number[] = [];
+      const original = fixture.bindings;
+      fixture.options.bindings = {
+        create: original.create.bind(original),
+        activate: original.activate.bind(original),
+        cancel: original.cancel.bind(original),
+        purgeExpired: (cutoff) => {
+          purges.push(cutoff);
+          return Promise.resolve();
+        },
+        close: original.close.bind(original),
+      };
+      const guarded = gateway(fixture);
+      const deadline = nowMs + 30 * 24 * 60 * 60 * 1_000;
+      guarded.scheduleExpiry(deadline);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(purges).toEqual([]);
+      nowMs = deadline;
+      await vi.advanceTimersByTimeAsync(2_147_483_646);
+      expect(purges).toEqual([deadline]);
+      await guarded.close();
     } finally {
       vi.useRealTimers();
     }

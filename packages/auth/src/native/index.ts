@@ -79,7 +79,9 @@ export interface SubscriptionRelayLimits {
 export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate> {
   readonly #limits: SubscriptionRelayLimits;
 
-  readonly #queue: Uint8Array[] = [];
+  #incoming: Uint8Array[] = [];
+
+  #outgoing: Uint8Array[] = [];
 
   readonly #waiters: {
     readonly resolve: (result: IteratorResult<SubscriptionUpdate>) => void;
@@ -111,7 +113,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
   push(update: SubscriptionUpdateWire): Promise<void> {
     try {
       if (this.#closed) throw NativeGatewayValues.terminalError(this.#terminal);
-      const nextMessages = this.#queue.length + 1;
+      const nextMessages = this.#incoming.length + this.#outgoing.length + 1;
       if (this.#limits.maxMessages !== undefined && nextMessages > this.#limits.maxMessages)
         return this.#failOverflow("message", this.#limits.maxMessages, nextMessages);
       const bytes = update.bytes.slice();
@@ -135,7 +137,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
         return Promise.resolve();
       }
       this.#bytes = nextBytes;
-      this.#queue.push(bytes);
+      this.#incoming.push(bytes);
       return Promise.resolve();
     } catch (error) {
       return NativeRelayValues.rejectedRelayPromise(error);
@@ -182,7 +184,12 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
    *
    * @returns The next iterator result.
    */ async #next(): Promise<IteratorResult<SubscriptionUpdate>> {
-    const bytes = this.#queue.shift();
+    // Reverse each batch once so removing its oldest update never shifts the rest.
+    if (this.#outgoing.length === 0 && this.#incoming.length > 0) {
+      this.#outgoing = this.#incoming.reverse();
+      this.#incoming = [];
+    }
+    const bytes = this.#outgoing.pop();
     if (bytes !== undefined) {
       this.#bytes -= bytes.byteLength;
       try {
@@ -221,19 +228,14 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
    *
    * @param reason Failure reason returned to the caller.
    */ #finish(reason?: unknown): void {
-    if (this.#closed) {
-      if (this.#terminal !== undefined || reason === undefined) return;
-      this.#terminal = reason;
-      for (const bytes of this.#queue) bytes.fill(0);
-      this.#queue.length = 0;
-      this.#bytes = 0;
-      return;
-    }
+    if (this.#closed && (this.#terminal !== undefined || reason === undefined)) return;
     this.#closed = true;
     this.#terminal = reason;
     if (reason !== undefined) {
-      for (const bytes of this.#queue) bytes.fill(0);
-      this.#queue.length = 0;
+      for (const batch of [this.#incoming, this.#outgoing]) {
+        for (const bytes of batch) bytes.fill(0);
+        batch.length = 0;
+      }
       this.#bytes = 0;
     }
     const waiters = this.#waiters.splice(0);

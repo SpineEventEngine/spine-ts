@@ -175,7 +175,6 @@ describe("SubscriptionUpdateRelay", () => {
     },
   );
   it("copies updates and delivers them in FIFO order", async () => {
-    const relay = new SubscriptionUpdateRelay({ maxMessages: 2, maxBytes: 100 });
     const first = toBinary(
       SubscriptionUpdateSchema,
       create(SubscriptionUpdateSchema, {
@@ -188,14 +187,27 @@ describe("SubscriptionUpdateRelay", () => {
         update: { case: "entityUpdates", value: create(EntityUpdatesSchema) },
       }),
     );
+    const relay = new SubscriptionUpdateRelay({
+      maxMessages: 2,
+      maxBytes: first.byteLength + second.byteLength,
+    });
+    const third = first.slice();
     await relay.push({ kind: "subscription-update", bytes: first });
     await relay.push({ kind: "subscription-update", bytes: second });
     first.fill(9);
-    const firstResult = await relay[Symbol.asyncIterator]().next();
-    const secondResult = await relay[Symbol.asyncIterator]().next();
-    if (firstResult.done || secondResult.done) throw new Error("expected queued updates");
-    expect(firstResult.value.update.case).toBe("eventUpdates");
-    expect(secondResult.value.update.case).toBe("entityUpdates");
+    const iterator = relay[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "eventUpdates" } },
+    });
+    await relay.push({ kind: "subscription-update", bytes: third });
+    relay.close();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "entityUpdates" } },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "eventUpdates" } },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
   it("delivers an update directly to a waiting consumer", async () => {

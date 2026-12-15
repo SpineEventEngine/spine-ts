@@ -15,6 +15,7 @@
 import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS,
+  SUBSCRIPTION_RECONCILIATION_MS,
   SubscriptionCleanupRetry,
 } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import {
@@ -1106,22 +1107,56 @@ export class SubscriptionGateway {
    * @returns Scheduled timer, or nothing when scheduling is unavailable.
    */
   #scheduleExpiry(whenExpires: number): (() => void) | undefined {
-    const nowMs = this.#nowMs();
-    if (nowMs === undefined || this.#closed) return;
-    const timer = setTimeout(
-      () => {
+    if (this.#closed) return;
+    return this.#scheduleDeadline(whenExpires, () => {
+      // spine-log-boundary: auth.subscription_timer_purge
+      void this.#options.bindings.purgeExpired(whenExpires).catch(() => {
+        this.#expiryRetry.retry(whenExpires);
+      });
+    });
+  }
+
+  /**
+   * Rechecks the gateway clock until a deadline is reached, using supported timer intervals.
+   *
+   * @param deadline Expiry in epoch milliseconds.
+   * @param onExpire Runs once when the deadline is reached.
+   * @param onClockFailure Stops activation on an invalid clock. Cleanup waits for the next check.
+   * @returns Cancels the pending deadline timer.
+   */
+  #scheduleDeadline(
+    deadline: number,
+    onExpire: () => void,
+    onClockFailure?: () => void,
+  ): () => void {
+    let timer: unknown;
+    const schedule = () => {
+      if (this.#closed) return;
+      const now = this.#nowMs();
+      if (now === undefined && onClockFailure) {
+        onClockFailure();
+        return;
+      }
+      if (now !== undefined && now >= deadline) {
+        onExpire();
+        return;
+      }
+      const delay =
+        now === undefined
+          ? SUBSCRIPTION_RECONCILIATION_MS
+          : Math.min(Math.ceil(deadline - now), 2_147_483_647);
+      timer = setTimeout(() => {
         this.#expiryTimers.delete(timer);
-        // spine-log-boundary: auth.subscription_timer_purge
-        void this.#options.bindings.purgeExpired(whenExpires).catch(() => {
-          this.#expiryRetry.retry(whenExpires);
-        });
-      },
-      Math.max(0, whenExpires - nowMs),
-    );
-    this.#expiryTimers.add(timer);
+        schedule();
+      }, delay);
+      this.#expiryTimers.add(timer);
+    };
+    schedule();
     return () => {
-      clearTimeout(timer);
-      this.#expiryTimers.delete(timer);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.#expiryTimers.delete(timer);
+      }
     };
   }
 
@@ -1626,7 +1661,7 @@ export class SubscriptionGateway {
       activeController.abort();
     };
     signal?.addEventListener("abort", abort, { once: true });
-    const expiry = this.#activationExpiry(expiresAtMs, nowMs, activeController);
+    const expiry = this.#activationExpiry(expiresAtMs, activeController);
     try {
       const result = await this.#activateBinding(id, context, reader, nowMs, active, updates);
       return result.kind === "activated"
@@ -1637,7 +1672,7 @@ export class SubscriptionGateway {
         return SubscriptionGatewayValues.rejected("binding-busy");
       throw error;
     } finally {
-      if (expiry !== undefined) clearTimeout(expiry);
+      expiry?.();
       signal?.removeEventListener("abort", abort);
     }
   }
@@ -1646,23 +1681,18 @@ export class SubscriptionGateway {
    * Cancels activation when the admitted reader session reaches its expiry.
    *
    * @param expiresAtMs The session expiry in milliseconds, when present.
-   * @param nowMs The current time in milliseconds.
    * @param controller Abort controller for the active operation.
-   * @returns The pending activation expiry.
+   * @returns Cancels the pending activation expiry.
    */
   #activationExpiry(
     expiresAtMs: number | undefined,
-    nowMs: number,
     controller: AbortController,
-  ): unknown {
-    return expiresAtMs === undefined
-      ? undefined
-      : setTimeout(
-          () => {
-            controller.abort();
-          },
-          Math.max(0, expiresAtMs - nowMs),
-        );
+  ): (() => void) | undefined {
+    if (expiresAtMs === undefined) return undefined;
+    const abort = () => {
+      controller.abort();
+    };
+    return this.#scheduleDeadline(expiresAtMs, abort, abort);
   }
 
   /**

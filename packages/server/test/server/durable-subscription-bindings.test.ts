@@ -1926,6 +1926,40 @@ describe("DurableSubscriptionBindings", () => {
     expect(cleaned).toEqual(["expired-1", "expired-2"]);
   });
 
+  it("starts newly expired cleanup while an earlier cleanup is pending", async () => {
+    let releaseCleanup: (() => void) | undefined;
+    const heldCleanup = new Promise<void>((resolve) => {
+      releaseCleanup = resolve;
+    });
+    let next = 0;
+    const cleaned: string[] = [];
+    const bindings = new DurableSubscriptionBindings({
+      storageFactory: new InMemoryStorageFactory(),
+      namespace: "independent-expiry-horizons",
+      nextId: () => `expired-${String(++next)}`,
+      cleanup: async (wire) => {
+        cleaned.push(subscriptionId(wire.bytes));
+        if (subscriptionId(wire.bytes) === "expired-1") await heldCleanup;
+      },
+    });
+    for (const whenExpires of [1, 2])
+      await bindings.create({
+        reader: anonymousReader,
+        topic: { kind: "subscription-topic", bytes: topic() },
+        whenExpires,
+      });
+    const first = bindings.purgeExpired(1);
+    const second = bindings.purgeExpired(2);
+    try {
+      await vi.waitFor(() => {
+        expect(cleaned).toContain("expired-2");
+      });
+    } finally {
+      releaseCleanup?.();
+      await Promise.all([first, second]);
+    }
+  });
+
   it("retains a coalesced later purge horizon after the active purge fails", async () => {
     const backing = new InMemoryStorageFactory();
     let releaseFailure: (() => void) | undefined;

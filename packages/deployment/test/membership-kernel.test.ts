@@ -103,6 +103,29 @@ describe("BackendMembershipKernel", () => {
     await owner.close();
   });
 
+  it("does not start queued children after their definition is cancelled", async () => {
+    const first = deferred<Child>();
+    const started: string[] = [];
+    const owner = kernel({
+      maxConcurrentStarts: 1,
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            started.push(member.id);
+            return member.id === "a" ? first.promise : child(member.id, wire);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }, { id: "b" }, { id: "c" }]);
+    const subscribing = owner.subscribe(definition("x"), new AbortController().signal);
+    await vi.waitFor(() => expect(started).toEqual(["a"]));
+    await owner.cancel(definition("x"), new AbortController().signal);
+    first.resolve(child("a", definition("x")));
+    await expect(subscribing).rejects.toThrow("cancelled");
+    expect(started).toEqual(["a"]);
+    await owner.close();
+  });
+
   it("stops waiting for child disposal when cancellation is aborted", async () => {
     const pending = deferred();
     const entered = deferred();
@@ -123,6 +146,37 @@ describe("BackendMembershipKernel", () => {
     controller.abort();
     await expect(cancelling).rejects.toThrow("cleanup remains incomplete");
     pending.resolve(undefined);
+    await owner.close();
+  });
+
+  it("creates an independent subscription while an earlier disposal ignores abort", async () => {
+    const entered = deferred();
+    const release = deferred();
+    const started: string[] = [];
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            started.push(decoder.decode(wire));
+            return child(member.id, wire);
+          },
+          dispose: async () => {
+            entered.resolve(undefined);
+            await release.promise;
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("A"), new AbortController().signal);
+    const controller = new AbortController();
+    const cancelling = owner.cancel(definition("A"), controller.signal);
+    await entered.promise;
+    controller.abort();
+    await expect(cancelling).rejects.toThrow("cleanup remains incomplete");
+    const second = owner.subscribe(definition("B"), new AbortController().signal);
+    await vi.waitFor(() => expect(started).toContain("B/a"));
+    await second;
+    release.resolve(undefined);
     await owner.close();
   });
 

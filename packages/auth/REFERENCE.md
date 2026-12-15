@@ -258,7 +258,12 @@ Authenticated durable definitions instead use the real session-derived expiry
 stored with the definition. Expiry maintenance first stops an active binding,
 waits for its serialized work, cancels the backend subscription once, and then
 deletes the stored record. Concurrent maintenance callers join the same purge
-operation. Public mode has no session expiry and does not use that durable
+operation. If B expires while A is still waiting for its backend, B can stop
+and start cleanup independently. For a session longer than a single platform
+timer can represent, the Gateway checks the clock again and schedules the
+remaining time until expiry.
+
+Public mode has no session expiry and does not use that durable
 authenticated record; its process-local definitions disappear when the Gateway
 process ends. Neither mode stores a replayable history of emitted updates, so a
 reconnecting browser queries authoritative state before subscribing again.

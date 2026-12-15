@@ -823,7 +823,8 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     if (generation !== this.#generation || this.#isClosed()) return;
     await this.#retryDisposals();
     if (generation !== this.#generation || this.#isClosed()) return;
-    if (this.#failedChildCleanup.size > 0) await this.#retryChildCleanup();
+    if (this.#failedChildCleanup.size > 0)
+      await this.#retryChildCleanup(undefined, undefined, true);
     if (generation !== this.#generation || this.#isClosed()) return;
     const wanted = this.#desiredMembers(members);
     for (const [key, current] of this.#members) {
@@ -987,7 +988,12 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     current: Current<Member, Request, Child, Update>,
     generation: number,
   ): Promise<void> {
-    if (this.#closed || generation !== this.#generation || state.lifetime?.failure !== undefined)
+    if (
+      this.#closed ||
+      generation !== this.#generation ||
+      this.#definitions.get(state.key) !== state ||
+      state.lifetime?.failure !== undefined
+    )
       return;
     const controller = new AbortController();
     state.starts.add(controller);
@@ -1432,11 +1438,13 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
    *
    * @param key Logical subscription identifier, omitted for a global pass.
    * @param signal Optional cancellation of this pass.
+   * @param skipRunning Leaves an already running cleanup to settle independently.
    * @returns Completion after the selected attempts settle or the caller cancels.
    */
-  async #retryChildCleanup(key?: string, signal?: AbortSignal): Promise<void> {
+  async #retryChildCleanup(key?: string, signal?: AbortSignal, skipRunning = false): Promise<void> {
     for (const pending of [...this.#failedChildCleanup]) {
       if (key !== undefined && pending.key !== key) continue;
+      if (skipRunning && pending.running !== undefined) continue;
       if (signal?.aborted) return;
       await this.#disposeChild(pending, signal ?? new AbortController().signal);
     }

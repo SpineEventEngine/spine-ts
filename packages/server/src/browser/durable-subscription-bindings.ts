@@ -139,6 +139,8 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
 
   #purging: Promise<void> | undefined;
 
+  #purgeWake: (() => void) | undefined;
+
   #closed = false;
 
   #closing: Promise<void> | undefined;
@@ -374,21 +376,16 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
         this.#activePurgeHorizon ?? Number.NEGATIVE_INFINITY,
         this.#purgeHorizon ?? Number.NEGATIVE_INFINITY,
       );
-      if (nowMs > coveredHorizon) this.#purgeHorizon = nowMs;
+      if (nowMs > coveredHorizon) {
+        this.#purgeHorizon = nowMs;
+        this.#purgeWake?.();
+      }
       return this.#purging;
     }
     this.#purgeHorizon = Math.max(this.#purgeHorizon ?? nowMs, nowMs);
     const task = this.#drainPurges();
     this.#purging = task;
     this.#track(task);
-    void task.then(
-      () => {
-        if (this.#purging === task) this.#purging = undefined;
-      },
-      () => {
-        if (this.#purging === task) this.#purging = undefined;
-      },
-    );
     return task;
   }
 
@@ -397,51 +394,91 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    *
    * @returns Completion after the operation settles.
    */ async #drainPurges(): Promise<void> {
-    while (this.#purgeHorizon !== undefined) {
-      const horizon = this.#purgeHorizon;
-      this.#purgeHorizon = undefined;
-      this.#activePurgeHorizon = horizon;
-      try {
-        await this.#purgeExpired(horizon);
-      } finally {
-        this.#activePurgeHorizon = undefined;
+    const pending = new Set<string>();
+    let failure: Error | undefined;
+    const onFailure = (reason: unknown) => {
+      failure ??=
+        reason instanceof Error
+          ? reason
+          : new Error("Subscription purge failed.", { cause: reason });
+    };
+    try {
+      while (this.#purgeHorizon !== undefined || pending.size > 0) {
+        const horizon = this.#purgeHorizon;
+        if (horizon === undefined) {
+          await new Promise<void>((resolve) => {
+            this.#purgeWake = resolve;
+          });
+          this.#purgeWake = undefined;
+          continue;
+        }
+        this.#purgeHorizon = undefined;
+        this.#activePurgeHorizon = horizon;
+        await this.#scanExpired(horizon, pending, onFailure).catch(onFailure);
       }
+    } finally {
+      this.#activePurgeHorizon = undefined;
+      this.#purging = undefined;
+    }
+    if (failure !== undefined) throw failure;
+  }
+
+  /**
+   * Starts cleanup once per expired ID while allowing a later scan to proceed.
+   *
+   * @param horizon Latest expiry in epoch milliseconds to include.
+   * @param pending IDs being cleaned up across overlapping scans.
+   * @param onFailure Records a failure for the caller after all pending work settles.
+   * @returns Completion of the storage scan.
+   */
+  async #scanExpired(
+    horizon: number,
+    pending: Set<string>,
+    onFailure: (reason: unknown) => void,
+  ): Promise<void> {
+    const query = this.#storage.recordSpec
+      .queryBuilder()
+      .where(whenExpires)
+      .isLessThan(horizon + 1);
+    const records = await this.#storage.queryEntries(query.build());
+    for (const { id, record } of records) {
+      if (pending.has(id.value)) continue;
+      pending.add(id.value);
+      void this.#purgeOne(id, record, horizon)
+        .catch(onFailure)
+        .finally(() => {
+          pending.delete(id.value);
+          if (pending.size === 0) this.#purgeWake?.();
+        });
     }
   }
 
   /**
-   * Deletes expired durable subscriptions from storage.
+   * Stops delivery for an expired binding and rechecks it under per-ID serialization.
    *
-   * @param nowMs The current time in milliseconds.
-   * @returns Completion after the operation settles.
-   */ async #purgeExpired(nowMs: number): Promise<void> {
-    const layout = this.#storage.recordSpec;
-    const query = layout
-      .queryBuilder()
-      .where(whenExpires)
-      .isLessThan(nowMs + 1);
-    const records = await this.#storage.queryEntries(query.build());
-    const outcomes = await Promise.allSettled(
-      records.map(async ({ id: slotId, record }) => {
-        DurableSubscriptionValues.validate(record, slotId);
-        if (!this.#expired(record, nowMs)) return;
-        const id = slotId.value;
-        this.#active.get(id)?.abort();
-        await this.#forId(
-          id,
-          async () => {
-            const current = await this.#read(id);
-            if (current !== undefined && this.#expired(current, nowMs))
-              await this.#removeExpired(current);
-          },
-          true,
-        );
-      }),
+   * @param slotId Subscription identifier from storage.
+   * @param record Stored binding selected by the expiry scan.
+   * @param nowMs Cutoff in epoch milliseconds.
+   * @returns Completion of this binding's cleanup.
+   */
+  async #purgeOne(
+    slotId: SubscriptionId,
+    record: GatewayAuthenticatedSubscription,
+    nowMs: number,
+  ): Promise<void> {
+    DurableSubscriptionValues.validate(record, slotId);
+    if (!this.#expired(record, nowMs)) return;
+    const id = slotId.value;
+    this.#active.get(id)?.abort();
+    await this.#forId(
+      id,
+      async () => {
+        const current = await this.#read(id);
+        if (current !== undefined && this.#expired(current, nowMs))
+          await this.#removeExpired(current);
+      },
+      true,
     );
-    const failure = outcomes.find(
-      (result): result is PromiseRejectedResult => result.status === "rejected",
-    );
-    if (failure !== undefined) throw failure.reason;
   }
 
   /**
