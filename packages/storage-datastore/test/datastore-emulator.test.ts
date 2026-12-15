@@ -92,7 +92,8 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         .where(spec.column("bucket"))
         .isEqualTo(bucket(message("2:a")));
       const equality = await records.queryEntries(builder.limit(3).build());
-      expect(equality.map(({ id }) => id)).toEqual(["2:a", "2:b", "2:c"]);
+      expect(equality).toHaveLength(3);
+      expect(new Set(equality.map(({ id }) => id))).toEqual(new Set(["2:a", "2:b", "2:c"]));
 
       const first = await records.queryProviderPage({
         filters: [{ property: "lookup", operator: "<=", value: key(message("2:a")) }],

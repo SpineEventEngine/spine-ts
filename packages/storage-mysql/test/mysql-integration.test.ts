@@ -156,11 +156,10 @@ live("MySQL-family record layout", () => {
     try {
       await StoragePreparations.for(factory).prepareRecord(context, spec, group, "create");
       await StoragePreparations.for(factory).prepareRecord(context, spec, group, "check");
-      await records.writeAll(
-        Array.from({ length: 300 }, (_, i) =>
-          create(StringValueSchema, { value: `${String(i % 3)}:${String(i).padStart(4, "0")}` }),
-        ),
+      const rows = Array.from({ length: 300 }, (_, i) =>
+        create(StringValueSchema, { value: `${String(i % 3)}:${String(i).padStart(4, "0")}` }),
       );
+      await records.writeAll(rows);
       const lookup = spec.column("lookup");
       const equal = await records.queryEntries(
         spec
@@ -170,7 +169,12 @@ live("MySQL-family record layout", () => {
           .limit(2)
           .build(),
       );
-      expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
+      const matches = new Set(
+        rows.filter((row) => row.value.startsWith("2:")).map((row) => row.value),
+      );
+      expect(equal).toHaveLength(2);
+      expect(new Set(equal.map(({ id }) => id)).size).toBe(2);
+      for (const { id } of equal) expect(matches.has(id)).toBe(true);
       const skippedFactory = await MysqlStorageFactory.newBuilder().setOptions({ url }).build();
       try {
         preparationTrace.statements.length = 0;

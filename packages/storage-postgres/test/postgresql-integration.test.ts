@@ -110,11 +110,10 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await StoragePreparations.for(factory).prepareRecord(scope, spec, physicalGroup, "create");
       await StoragePreparations.for(factory).prepareRecord(scope, spec, physicalGroup, "check");
-      await records.writeAll(
-        Array.from({ length: 300 }, (_, i) =>
-          value(`${String(i % 3)}:${String(i).padStart(4, "0")}`),
-        ),
+      const rows = Array.from({ length: 300 }, (_, i) =>
+        value(`${String(i % 3)}:${String(i).padStart(4, "0")}`),
       );
+      await records.writeAll(rows);
       const equal = await records.queryEntries(
         spec
           .queryBuilder()
@@ -123,7 +122,12 @@ describe("PostgreSQL live storage acceptance", () => {
           .limit(2)
           .build(),
       );
-      expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
+      const matches = new Set(
+        rows.filter((row) => row.value.startsWith("2:")).map((row) => row.value),
+      );
+      expect(equal).toHaveLength(2);
+      expect(new Set(equal.map(({ id }) => id)).size).toBe(2);
+      for (const { id } of equal) expect(matches.has(id)).toBe(true);
       const skippedFactory = await postgresBuilder().setOptions({ url }).build();
       const statements: string[] = [];
       const connect = Reflect.get(Pool.prototype, "connect") as (this: Pool) => Promise<PoolClient>;

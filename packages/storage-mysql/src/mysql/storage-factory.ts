@@ -1911,7 +1911,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   #history: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
 
   /**
-   * Reuses completed native history table preparation.
+   * Stores the active Agent attributes for this commit handle.
    */
   #attributes: MysqlRecordStorage<string, ActiveAgentRecord> | undefined;
 
