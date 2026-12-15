@@ -33,6 +33,25 @@ import { describe, expect, it } from "vitest";
 import { NativeSubscriptionCreator, SubscriptionUpdateRelay } from "../src/index.js";
 
 describe("SubscriptionUpdateRelay", () => {
+  it("queues more than 64 updates when no count limit is configured", async () => {
+    const relay = new SubscriptionUpdateRelay();
+    const bytes = toBinary(SubscriptionUpdateSchema, create(SubscriptionUpdateSchema));
+    for (let index = 0; index < 65; index++)
+      await relay.push({ kind: "subscription-update", bytes });
+    const iterator = relay[Symbol.asyncIterator]();
+    for (let index = 0; index < 65; index++)
+      await expect(iterator.next()).resolves.toMatchObject({ done: false });
+  });
+
+  it("applies a count limit without a byte limit", async () => {
+    const relay = new SubscriptionUpdateRelay({ maxMessages: 1 });
+    const bytes = toBinary(SubscriptionUpdateSchema, create(SubscriptionUpdateSchema));
+    await relay.push({ kind: "subscription-update", bytes });
+    await expect(relay.push({ kind: "subscription-update", bytes })).rejects.toMatchObject({
+      code: Code.ResourceExhausted,
+    });
+  });
+
   it.each(["proof", "trusted-network"] as const)(
     "retains reader facts on Subscribe, Cancel and disposal with %s forwarding",
     async (mode) => {

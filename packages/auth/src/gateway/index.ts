@@ -155,7 +155,7 @@ export interface UnaryGatewayCollaborators {
   /**
    * Limits the number of request bytes accepted by the gateway.
    */
-  readonly maxRequestBytes: number;
+  readonly maxRequestBytes?: number;
 
   /**
    * Allows or rejects an admitted principal for each decoded request.
@@ -179,7 +179,7 @@ export interface UnaryGatewayCollaborators {
 }
 
 /**
- * Gateway collaborators, one admission mode, and a finite byte ownership limit.
+ * Gateway collaborators, one admission mode, and an optional request byte limit.
  */
 export type UnaryGatewayOptions = UnaryGatewayCollaborators & GatewayAdmission;
 
@@ -285,7 +285,10 @@ export class UnaryGateway {
    * @param options Configures admission, authorization, context, and forwarding collaborators.
    */
   constructor(options: UnaryGatewayOptions) {
-    if (!Number.isSafeInteger(options.maxRequestBytes) || options.maxRequestBytes < 0)
+    if (
+      options.maxRequestBytes !== undefined &&
+      (!Number.isSafeInteger(options.maxRequestBytes) || options.maxRequestBytes < 0)
+    )
       throw new RangeError("maxRequestBytes must be a finite non-negative integer");
     if ((options.sessions === undefined) === (options.publicAccess !== true))
       throw new Error("Unary gateway requires exactly one of sessions or publicAccess.");
@@ -299,7 +302,10 @@ export class UnaryGateway {
    * @returns Resolves to forwarded bytes, a trusted context, or a rejection.
    */
   async handle(request: UnaryGatewayRequest): Promise<UnaryGatewayResult> {
-    if (request.value.byteLength > this.#options.maxRequestBytes)
+    if (
+      this.#options.maxRequestBytes !== undefined &&
+      request.value.byteLength > this.#options.maxRequestBytes
+    )
       return UnaryGatewayValues.reject("request-too-large");
     const operation = UnaryGatewayValues.operationFor(request);
     if (operation === undefined) return UnaryGatewayValues.reject("unknown-operation");

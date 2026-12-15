@@ -57,8 +57,7 @@ import type {
 } from "../subscriptions/index.js";
 
 /**
- * Finite public-stream bounds. Defaults are 64 messages and 1,048,576 bytes;
- * supplied bounds must be positive safe integers.
+ * Optional public-stream bounds. Supplied bounds must be positive safe integers.
  */
 export interface SubscriptionRelayLimits {
   // prettier-ignore
@@ -74,16 +73,11 @@ export interface SubscriptionRelayLimits {
   readonly maxBytes?: number;
 }
 
-const relayDefaults: Required<SubscriptionRelayLimits> = {
-  maxMessages: 64,
-  maxBytes: 1_048_576,
-};
-
 /**
- * A bounded asynchronous FIFO relay between one private backend stream and one public Connect stream.
+ * An asynchronous FIFO relay between one private backend stream and one public Connect stream.
  */
 export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate> {
-  readonly #limits: Required<SubscriptionRelayLimits>;
+  readonly #limits: SubscriptionRelayLimits;
 
   readonly #queue: Uint8Array[] = [];
 
@@ -99,7 +93,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
   #closed = false;
 
   /**
-   * Creates a bounded FIFO relay.
+   * Creates a FIFO relay with optional bounds.
    *
    * @param limits The optional message and byte bounds.
    */
@@ -118,7 +112,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
     try {
       if (this.#closed) throw NativeGatewayValues.terminalError(this.#terminal);
       const nextMessages = this.#queue.length + 1;
-      if (nextMessages > this.#limits.maxMessages)
+      if (this.#limits.maxMessages !== undefined && nextMessages > this.#limits.maxMessages)
         return this.#failOverflow("message", this.#limits.maxMessages, nextMessages);
       const bytes = update.bytes.slice();
       let decoded: SubscriptionUpdate;
@@ -130,7 +124,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
         throw error;
       }
       const nextBytes = this.#bytes + bytes.byteLength;
-      if (nextBytes > this.#limits.maxBytes) {
+      if (this.#limits.maxBytes !== undefined && nextBytes > this.#limits.maxBytes) {
         bytes.fill(0);
         return this.#failOverflow("byte", this.#limits.maxBytes, nextBytes);
       }
@@ -287,19 +281,19 @@ export class NativeSubscriptionCreator implements SubscriptionCreator, UnaryForw
    * Creates a native adapter over one Connect transport.
    *
    * @param transport The native Connect transport.
-   * @param forwarding Proof issuer or network trust choice and existing request-size bound.
+   * @param forwarding Proof issuer or network trust choice and optional request-size bound.
    */
   constructor(
     transport: Transport,
     forwarding?:
       | {
           readonly issuer: ReaderProofIssuer;
-          readonly maxBytes: number;
+          readonly maxBytes?: number;
           readonly forwarding?: never;
         }
       | {
           readonly forwarding: "trusted-network";
-          readonly maxBytes: number;
+          readonly maxBytes?: number;
           readonly issuer?: never;
         },
   ) {
@@ -312,7 +306,7 @@ export class NativeSubscriptionCreator implements SubscriptionCreator, UnaryForw
     this.#transport = transport;
     this.#issuer = forwarding?.issuer;
     this.#trustedNetwork = forwarding?.forwarding === "trusted-network";
-    this.#maxBytes = forwarding?.maxBytes ?? 4 * 1024 * 1024;
+    this.#maxBytes = forwarding?.maxBytes ?? 0xffff_ffff;
   }
 
   /**
@@ -1029,13 +1023,13 @@ const NativeGatewayValues = Object.freeze({
   },
 
   /**
-   * Validates and fills the update relay limits.
+   * Validates the supplied update relay limits.
    *
    * @param input Caller-supplied limits.
    * @returns Validated relay limits.
    */
-  relayLimits(input: SubscriptionRelayLimits): Required<SubscriptionRelayLimits> {
-    const limits = { ...relayDefaults, ...input };
+  relayLimits(input: SubscriptionRelayLimits): SubscriptionRelayLimits {
+    const limits = { ...input };
     for (const limit of Object.values(limits))
       if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new RangeError("subscription relay limits must be positive safe integers");
