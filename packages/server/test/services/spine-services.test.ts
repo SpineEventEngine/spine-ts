@@ -6301,6 +6301,8 @@ describe("SpineServices", () => {
     const handlers = registeredSubscriptionHandlers(
       await createFakeContext({ stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)] }),
     );
+    const longName = "n".repeat(129);
+    const longPath = Array.from({ length: 17 }, () => "name");
     const cases = [
       {
         filter: create(FilterSchema, {
@@ -6320,21 +6322,19 @@ describe("SpineServices", () => {
       },
       {
         filter: create(FilterSchema, {
-          fieldPath: { fieldName: [Array.from({ length: 129 }, () => "n").join("")] },
+          fieldPath: { fieldName: [longName] },
           value: packStringId("Open"),
           operator: Filter_Operator.EQUAL,
         }),
-        message:
-          "SubscriptionService.Subscribe field filter path components may contain at most 128 characters.",
+        message: `SubscriptionService.Subscribe field filter "${longName}" is not a state field.`,
       },
       {
         filter: create(FilterSchema, {
-          fieldPath: { fieldName: Array.from({ length: 17 }, () => "name") },
+          fieldPath: { fieldName: longPath },
           value: packStringId("Open"),
           operator: Filter_Operator.EQUAL,
         }),
-        message:
-          "SubscriptionService.Subscribe field filter path may contain at most 16 components.",
+        message: `SubscriptionService.Subscribe field filter "${longPath.join(".")}" is not a message path.`,
       },
       {
         filter: create(FilterSchema, {

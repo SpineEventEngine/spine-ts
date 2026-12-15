@@ -570,9 +570,13 @@ operators, ordering and query size.
 `SubscriptionService` applies the same rule to the number and nesting of
 conditions on Entity and Event Topics. A subscription with 17 alternatives
 can deliver an update matching only the last alternative. Each condition
-must still be valid for its target. A field path identifies one field and
-has separate validation rules. Remote requests must fit the transport
-and Protobuf codec, including the decoder's nesting constraints.
+must still be valid for its target. For an Entity subscription, the server
+checks each field name against the declared state. For example, the path
+`["author", "value"]` selects `UserId.value` when `author` is a `UserId`.
+If `author` is a string, the server rejects the second step. It imposes no
+limit on the number of steps or the length of a field name. Remote requests
+must fit the transport and Protobuf codec, including the decoder's nesting
+constraints.
 
 `Subscribe` validates the complete Topic before allocating an opaque ID and creating one pending
 definition in the context's Stand registry. `Activate` changes that definition

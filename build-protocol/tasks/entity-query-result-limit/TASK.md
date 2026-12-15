@@ -48,6 +48,14 @@ unsupported query. See the [Datastore reference](../../../packages/storage-datas
 
 ## Human-imposed requirements ledger
 
+On December 15 the maintainer also approved removing both size checks on
+Entity subscription field paths. Resolve each path against the state schema
+regardless of the number of components or the length of an individual field
+name. Keep the checks for empty paths, blank names, missing fields, attempts
+to descend through scalar fields, and invalid values. The separate audit of
+remaining QueryService and SubscriptionService limits does not authorize
+other behavior changes.
+
 On December 15 the maintainer approved removing the remaining query structure
 limits. Accept more than 16 simple comparisons, more than 8 composite groups
 or order clauses, and groups deeper than 8. Remove the 64-level and 10,000-node

@@ -2937,14 +2937,6 @@ function createReadPlan(
 }
 
 /**
- * Holds field-path validation limits for SubscriptionService.
- */
-const SubscriptionLimits = Object.freeze({
-  pathComponentCount: 16,
-  pathSegmentLength: 128,
-});
-
-/**
  * Validates the configured maximum concurrent subscriptions.
  *
  * @param value Configured maximum concurrent subscriptions.
@@ -3138,18 +3130,6 @@ function validateSubscriptionPath(fieldPath: readonly string[], label: "field fi
   if (fieldPath.length === 0 || fieldPath.some((field) => field.trim().length === 0)) {
     throw new ConnectError(
       `SubscriptionService.Subscribe ${label} path is required.`,
-      Code.InvalidArgument,
-    );
-  }
-  if (fieldPath.length > SubscriptionLimits.pathComponentCount) {
-    throw new ConnectError(
-      `SubscriptionService.Subscribe ${label} path may contain at most 16 components.`,
-      Code.InvalidArgument,
-    );
-  }
-  if (fieldPath.some((field) => field.length > SubscriptionLimits.pathSegmentLength)) {
-    throw new ConnectError(
-      `SubscriptionService.Subscribe ${label} path components may contain at most 128 characters.`,
       Code.InvalidArgument,
     );
   }
