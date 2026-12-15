@@ -1,5 +1,19 @@
 # Entity query result limits
 
+## Release verification and temporary files
+
+On December 15 the maintainer required a single successful `pnpm verify:release`
+without longer timeouts, followed by successful Build and Security runs for
+the final commit. The earlier request to skip waiting for CI applied once.
+The maintainer also requested removal of idle build artifacts and cleanup
+after future runs.
+
+Tests that install and bundle applications compete for resources with
+tests that measure process startup or RPC deadlines. Run those files
+sequentially in the same Vitest invocation and preserve the existing coverage
+thresholds, provider exclusions and test inventory. Remove temporary fixtures
+after the run so successive builds do not accumulate directories.
+
 ## Concurrent subscription cleanup limit
 
 The December 10 directive removes the framework's default 100-operation bound

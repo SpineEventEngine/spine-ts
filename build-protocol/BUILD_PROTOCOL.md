@@ -13,6 +13,19 @@ messages, logs, task records, and review decisions. The language of a chat
 does not change this rule. Translate instructions and excerpts into English
 before recording them. Check the diff for untranslated text before committing.
 
+## Temporary files and test worktrees
+
+Each build, test, experiment and review must clean up the temporary files,
+directories and test worktrees it creates. Keep scratch data in a unique
+directory for the run. Register cleanup when allocating it and run cleanup
+on success, failure and cancellation. Close processes and remove temporary
+Git worktrees with Git before removing their parent directory.
+
+Before handing off, check for leftovers, including after an interrupted run.
+Remove only confirmed artifacts of completed work. Preserve active runs,
+user files, requested deliverables and the branch worktree. A shared filename
+prefix alone does not establish that a directory is safe to remove.
+
 ## No Migrations
 
 We do not provide migrations for anyone. This rule remains in force until the

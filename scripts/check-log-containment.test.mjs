@@ -1,12 +1,19 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
+import { createTestTemporarySpace } from "./test-temporary.mjs";
+
+const temporarySpace = createTestTemporarySpace();
+after(() => temporarySpace.cleanup());
+
+function temporaryDirectory() {
+  return mkdtempSync(join(temporarySpace.directory, "fixture-"));
+}
 
 function check(source, boundaries, sourcePath = "source.ts") {
-  const root = mkdtempSync(join(tmpdir(), "spine-log-check-"));
+  const root = temporaryDirectory();
   const file = join(root, sourcePath);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, source);
@@ -111,7 +118,7 @@ test("requires one adjacent source comment for each manifest ID and resolves sou
 });
 
 test("validates manifest roots and every required boundary field", () => {
-  const root = mkdtempSync(join(tmpdir(), "spine-log-manifest-"));
+  const root = temporaryDirectory();
   writeFileSync(
     join(root, "source.ts"),
     "// spine-log-boundary: retry\ntry {} catch { report(); }\n",
