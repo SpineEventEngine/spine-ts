@@ -29,13 +29,17 @@ export const EntityCurrentPlans = {
    * @typeParam I Entity identifier type.
    */
   visible<I>(plan: NormalizedQueryPlan<I>): NormalizedQueryPlan<I> {
-    const selected = (predicate: NormalizedQueryPredicate<I>): boolean => {
-      if (predicate.kind === "ids") return predicate.ids.length > 0;
-      if (predicate.kind === "comparison")
-        return predicate.column === "archived" || predicate.column === "deleted";
-      return predicate.predicates.some(selected);
-    };
-    if (plan.predicate !== undefined && selected(plan.predicate)) return plan;
+    const pending = plan.predicate === undefined ? [] : [plan.predicate];
+    for (let predicate = pending.pop(); predicate !== undefined; predicate = pending.pop()) {
+      if (
+        (predicate.kind === "ids" && predicate.ids.length > 0) ||
+        (predicate.kind === "comparison" &&
+          (predicate.column === "archived" || predicate.column === "deleted"))
+      )
+        return plan;
+      if (predicate.kind === "all" || predicate.kind === "either")
+        for (const child of predicate.predicates) pending.push(child);
+    }
     const active: readonly NormalizedQueryPredicate<I>[] = ["archived", "deleted"].map(
       (column) => ({ kind: "comparison", column, operator: "equal", value: false }),
     );

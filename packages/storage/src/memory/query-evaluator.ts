@@ -89,24 +89,107 @@ const QueryPredicateMatcher = {
     predicate: NormalizedQueryPredicate<Id>,
     compareValues?: (left: unknown, right: unknown) => number,
   ): (entry: NormalizedQueryEntry<Id, Record>) => boolean {
-    if (predicate.kind === "ids") {
-      const ids = new IdentifierSet(predicate.ids);
-      return (entry) => ids.has(entry.id);
+    const ids = new WeakMap<object, IdentifierSet<Id>>();
+    const pending: NormalizedQueryPredicate<Id>[] = [predicate];
+    while (pending.length > 0) {
+      const node = pending.pop();
+      if (node === undefined) break;
+      if (node.kind === "ids") ids.set(node, new IdentifierSet(node.ids));
+      else if (node.kind !== "comparison") {
+        for (const child of node.predicates) pending.push(child);
+      }
     }
-    if (predicate.kind === "comparison") {
-      return (entry) => QueryPredicateMatcher.comparePredicate(
-        entry.columns.get(predicate.column),
-        predicate.operator,
-        predicate.value,
-        compareValues,
-      );
+    return (entry) => QueryPredicateMatcher.matches(predicate, ids, entry, compareValues);
+  },
+
+  /**
+   * Checks one prepared predicate tree with short-circuit semantics.
+   *
+   * @typeParam Id Record identifier type.
+   * @typeParam Record Stored record type.
+   * @param predicate Root predicate.
+   * @param ids Prepared ID selections.
+   * @param entry Current materialized row.
+   * @param compareValues Optional value comparator.
+   * @returns Whether the row matches.
+   */
+  matches<Id, Record>(
+    predicate: NormalizedQueryPredicate<Id>,
+    ids: WeakMap<object, IdentifierSet<Id>>,
+    entry: NormalizedQueryEntry<Id, Record>,
+    compareValues?: (left: unknown, right: unknown) => number,
+  ): boolean {
+    const frames: { node: NormalizedQueryPredicate<Id>; next: number }[] = [
+      { node: predicate, next: 0 },
+    ];
+    let result = false;
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      const node = frame.node;
+      if (node.kind === "ids" || node.kind === "comparison") {
+        result = QueryPredicateMatcher.leafMatches(node, ids, entry, compareValues);
+        frames.pop();
+      } else if (frame.next > 0) {
+        if ((node.kind === "all" && !result) || (node.kind === "either" && result)) {
+          frames.pop();
+        } else if (frame.next < node.predicates.length) {
+          QueryPredicateMatcher.pushChildFrame(node, frame, frames);
+        } else {
+          result = node.kind === "all";
+          frames.pop();
+        }
+      } else if (node.predicates.length === 0) {
+        result = node.kind === "all";
+        frames.pop();
+      } else {
+        QueryPredicateMatcher.pushChildFrame(node, frame, frames);
+      }
     }
-    const tests = predicate.predicates.map((child) =>
-      QueryPredicateMatcher.prepare<Id, Record>(child, compareValues),
-    );
-    return predicate.kind === "all"
-      ? (entry) => tests.every((matches) => matches(entry))
-      : (entry) => tests.some((matches) => matches(entry));
+    return result;
+  },
+
+  /**
+   * Adds the next child of one logical group to the traversal.
+   *
+   * @param node Current logical group.
+   * @param frame Current traversal frame.
+   * @param frames Evaluation stack.
+   * @typeParam Id Record identifier type.
+   */
+  pushChildFrame<Id>(
+    node: Extract<NormalizedQueryPredicate<Id>, { kind: "all" | "either" }>,
+    frame: { next: number },
+    frames: { node: NormalizedQueryPredicate<Id>; next: number }[],
+  ): void {
+    const child = node.predicates[frame.next++];
+    if (child === undefined) throw new TypeError("Query predicate is incomplete.");
+    frames.push({ node: child, next: 0 });
+  },
+
+  /**
+   * Checks one ID or column leaf against a row.
+   *
+   * @typeParam Id Record identifier type.
+   * @typeParam Record Stored record type.
+   * @param node Leaf predicate.
+   * @param ids Prepared ID selections.
+   * @param entry Current row.
+   * @param compareValues Optional value comparator.
+   * @returns Whether the leaf matches.
+   */
+  leafMatches<Id, Record>(
+    node: Extract<NormalizedQueryPredicate<Id>, { kind: "ids" | "comparison" }>,
+    ids: WeakMap<object, IdentifierSet<Id>>,
+    entry: NormalizedQueryEntry<Id, Record>,
+    compareValues?: (left: unknown, right: unknown) => number,
+  ): boolean {
+    return node.kind === "ids"
+      ? (ids.get(node)?.has(entry.id) ?? false)
+      : QueryPredicateMatcher.comparePredicate(
+          entry.columns.get(node.column),
+          node.operator,
+          node.value,
+          compareValues,
+        );
   },
 
   /**

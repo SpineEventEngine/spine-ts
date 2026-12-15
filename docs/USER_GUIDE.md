@@ -494,6 +494,13 @@ returns all 1,500. A positive limit returns at most the number of rows requested
 by the caller. Rows with equal values in every order column have no guaranteed
 relative order.
 
+The number of conditions is independent of the result limit. For example,
+an `EITHER` group can select 17 different values of a declared column.
+An ordered query with `limit(1)` still considers all 17 alternatives. A
+subscription using those alternatives also matches an update that satisfies
+only the last one. Check the provider's support for the requested conditions
+and the transport's limits on message size and nesting.
+
 Direct storage callers can also set a result limit on a normalized plan. With
 no limit, that plan requests every match. The native Datastore query path uses
 provider cursors internally. A custom Datastore record creator receives

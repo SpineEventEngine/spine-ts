@@ -12,6 +12,15 @@ This package starts the composed Message Board and announcements Bounded Context
 - ✅ Framework validation rejects missing usernames and messages before a
   handler runs.
 
+## Board access for queries and subscriptions
+
+`BoardAccessPolicy` checks which boards a `BoardMessageView` query or
+subscription can match. For example, suppose a reader can access only
+`board-a`. With `ALL`, requiring `board = board-a` alongside an author filter
+keeps every match on that board. With `EITHER`, the same author could also
+have posted on `board-b`, so the policy denies that request. It checks the
+conditions regardless of how many there are or how deeply they are nested.
+
 ## 🚀 Start the server
 
 From the repository root:

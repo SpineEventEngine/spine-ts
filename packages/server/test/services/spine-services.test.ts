@@ -442,7 +442,7 @@ describe("SpineServices", () => {
     await iterator.return?.();
   });
 
-  it("streams Event and Entity state targets under one activation", async () => {
+  it("delivers wide EITHER Event and Entity subscription filters", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("MixedSubscriptionTargets")
         .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
@@ -452,6 +452,41 @@ describe("SpineServices", () => {
     const handlers = registeredSubscriptionHandlers(context);
     const topic = createTopic();
     topic.target.push(createEventSubscriptionTarget(TaskCreatedSchema));
+    for (const [target, field, matched] of [
+      [required(topic.target[0]), "name", "Open"],
+      [required(topic.target[1]), "title", "Created"],
+    ] as const) {
+      target.criterion = {
+        case: "filters",
+        value: create(TargetFiltersSchema, {
+          filter: [
+            create(CompositeFilterSchema, {
+              operator: CompositeFilter_CompositeOperator.EITHER,
+              filter: Array.from({ length: 16 }, () =>
+                create(FilterSchema, {
+                  fieldPath: { fieldName: [field] },
+                  operator: Filter_Operator.EQUAL,
+                  value: packStringId("Missing"),
+                }),
+              ),
+              compositeFilter: [
+                create(CompositeFilterSchema, {
+                  operator: CompositeFilter_CompositeOperator.ALL,
+                  filter: [
+                    create(FilterSchema, {
+                      fieldPath: { fieldName: [field] },
+                      operator: Filter_Operator.EQUAL,
+                      value: packStringId(matched),
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        }),
+      };
+    }
+
     const subscription = await handlers.subscribe(topic);
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     await iterator.next();
@@ -2970,6 +3005,38 @@ describe("SpineServices", () => {
     ).toEqual(["task-2"]);
   });
 
+  it("returns the last matching branch of a wide EITHER query with an explicit limit", async () => {
+    const repository = new Repository({
+      entityType: TaskProjection,
+      schema: ProjectOverviewStateSchema,
+    });
+    const context = await buildTestContext(
+      BoundedContext.singleTenant("WideEitherQuery").add(repository),
+    );
+    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Open", 1));
+    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Closed", 2));
+    const query = createColumnFilterQueryWithFilters(17);
+    if (query.target?.criterion.case !== "filters") throw new Error("Expected filters.");
+    const composite = required(query.target.criterion.value.filter[0]);
+    composite.operator = CompositeFilter_CompositeOperator.EITHER;
+    for (let index = 0; index < 16; index += 1)
+      required(composite.filter[index]).value = packStringId("Missing");
+    query.format = create(ResponseFormatSchema, {
+      orderBy: [
+        create(OrderBySchema, {
+          column: "priority",
+          direction: OrderBy_Direction.ASCENDING,
+        }),
+      ],
+      limit: 1,
+    });
+    const response = await registeredQueryHandlers(context).read(query);
+    expect(response.response?.status?.status.case).toBe("ok");
+    expect(
+      response.message.map((message) => unpackProjectOverviewState(message.state)?.id),
+    ).toEqual(["task-1"]);
+  });
+
   it("rejects undefined, empty, and blank column filter names before reading storage", async () => {
     const context = await createRejectingReadContext();
     const handlers = registeredQueryHandlers(context);
@@ -2997,7 +3064,7 @@ describe("SpineServices", () => {
     expect(responseErrorMessage(blank)).toBe("QueryService.Read column filter field is required.");
   });
 
-  it("rejects excessive query breadth before reading storage", async () => {
+  it("accepts wide query filters before reading storage", async () => {
     const context = await createRejectingReadContext();
     const handlers = registeredQueryHandlers(context);
 
@@ -3025,18 +3092,12 @@ describe("SpineServices", () => {
       ),
     );
 
-    expect(responseErrorMessage(tooManyFilters)).toBe(
-      "QueryService.Read may contain at most 16 simple column filters.",
-    );
+    expect(responseErrorMessage(tooManyFilters)).toBe("Query read failed.");
     expect(responseErrorMessage(tooManyInvalidFilters)).toBe(
-      "QueryService.Read may contain at most 16 simple column filters.",
+      'QueryService.Read column filter "unknown" is not a declared column.',
     );
-    expect(responseErrorMessage(tooManyComposites)).toBe(
-      "QueryService.Read may contain at most 8 composite filters.",
-    );
-    expect(responseErrorMessage(tooManyOrderings)).toBe(
-      "QueryService.Read order_by may contain at most 8 entries.",
-    );
+    expect(responseErrorMessage(tooManyComposites)).toBe("Query read failed.");
+    expect(responseErrorMessage(tooManyOrderings)).toBe("Query read failed.");
   });
 
   it("rejects non-column filter and order_by names before reading storage", async () => {
@@ -3164,7 +3225,7 @@ describe("SpineServices", () => {
     );
   });
 
-  it("rejects a wide nested composite before reading or enqueueing children", async () => {
+  it("accepts a wide nested composite before reading storage", async () => {
     const handlers = registeredQueryHandlers(await createRejectingReadContext());
     const query = createColumnFilterQuery();
     if (query.target?.criterion.case !== "filters") throw new Error("Expected filters.");
@@ -3186,9 +3247,7 @@ describe("SpineServices", () => {
 
     const response = await queryFailure(handlers.read(query));
 
-    expect(responseErrorMessage(response)).toBe(
-      "QueryService.Read may contain at most 8 composite filters.",
-    );
+    expect(responseErrorMessage(response)).toBe("Query read failed.");
   });
 
   it("normalizes typed system-column predicates before provider access", async () => {
@@ -6834,7 +6893,7 @@ describe("SpineServices", () => {
     await iterator.return?.();
   });
 
-  it("rejects over-depth subscription composites before activation attaches Stand delivery", async () => {
+  it("accepts deep subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
       stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
@@ -6852,13 +6911,12 @@ describe("SpineServices", () => {
       filter: [createNestedSubscriptionComposite(10)],
     });
 
-    expect(() => handlers.subscribe(topic)).toThrow(
-      "SubscriptionService.Subscribe composite filters may nest at most 8 levels.",
-    );
+    const subscription = await handlers.subscribe(topic);
+    expect(subscription.id).toBeDefined();
     expect(subscribeCalls).toBe(0);
   });
 
-  it("rejects too many nested subscription composites before activation attaches Stand delivery", async () => {
+  it("accepts wide nested subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
       stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
@@ -6878,6 +6936,13 @@ describe("SpineServices", () => {
           compositeFilter: Array.from({ length: 8 }, () =>
             create(CompositeFilterSchema, {
               operator: CompositeFilter_CompositeOperator.ALL,
+              filter: [
+                create(FilterSchema, {
+                  fieldPath: { fieldName: ["name"] },
+                  value: packStringId("Open"),
+                  operator: Filter_Operator.EQUAL,
+                }),
+              ],
             }),
           ),
           operator: CompositeFilter_CompositeOperator.ALL,
@@ -6885,13 +6950,12 @@ describe("SpineServices", () => {
       ],
     });
 
-    expect(() => handlers.subscribe(topic)).toThrow(
-      "SubscriptionService.Subscribe may contain at most 8 composite filters.",
-    );
+    const subscription = await handlers.subscribe(topic);
+    expect(subscription.id).toBeDefined();
     expect(subscribeCalls).toBe(0);
   });
 
-  it("rejects too many top-level subscription composites before walking fields", async () => {
+  it("validates fields in wide top-level subscription composites", async () => {
     const context = await createFakeContext({
       stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
       subscribe: () => {
@@ -6914,9 +6978,7 @@ describe("SpineServices", () => {
       ),
     });
 
-    expect(() => handlers.subscribe(topic)).toThrow(
-      "SubscriptionService.Subscribe may contain at most 8 composite filters.",
-    );
+    expect(() => handlers.subscribe(topic)).toThrow("is not a state field");
   });
 
   it("rejects empty undefined-operator subscription composites before activation attaches Stand delivery", async () => {
@@ -8083,6 +8145,16 @@ function createMessageIdFilteredTopic(id: ProjectOverviewId) {
 function createNestedSubscriptionComposite(depth: number): CompositeFilter {
   return create(CompositeFilterSchema, {
     compositeFilter: depth <= 0 ? [] : [createNestedSubscriptionComposite(depth - 1)],
+    filter:
+      depth <= 0
+        ? [
+            create(FilterSchema, {
+              fieldPath: { fieldName: ["name"] },
+              value: packStringId("Open"),
+              operator: Filter_Operator.EQUAL,
+            }),
+          ]
+        : [],
     operator: CompositeFilter_CompositeOperator.ALL,
   });
 }

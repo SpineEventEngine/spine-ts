@@ -48,6 +48,22 @@ unsupported query. See the [Datastore reference](../../../packages/storage-datas
 
 ## Human-imposed requirements ledger
 
+On December 15 the maintainer approved removing the remaining query structure
+limits. Accept more than 16 simple comparisons, more than 8 composite groups
+or order clauses, and groups deeper than 8. Remove the 64-level and 10,000-node
+checks in Entity queries and storage plans. Apply the same rule to the matching
+limits on Entity and Event subscriptions, including delivery. Validate operators,
+columns and values, reject malformed or cyclic conditions, and process deep
+filters without depending on the JavaScript call stack. Preserve the selected
+AND/OR semantics, declared order and explicit result limits. Do not add a
+replacement budget. Provider and wire-format constraints still apply.
+
+The Message Board example duplicated the 8-group and 16-comparison checks
+in its access policy for both queries and subscriptions. Remove those counts
+there too. Access still requires proof that every possible match is on an
+allowed board. For example, an `EITHER` with 17 alternatives is unsafe if
+the last alternative allows a board outside the caller's permissions.
+
 On December 15 the maintainer required English throughout the repository
 and approved two changes to time handling. The system clock adds a random
 integer from 0 through 999 nanoseconds after the existing microsecond step.

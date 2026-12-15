@@ -118,6 +118,14 @@ interface LifecycleMessage extends Message {
 }
 
 /**
+ * Stores a compiled Entity state comparison group.
+ */
+interface StateFilterNode {
+  kind: "all" | "either";
+  parts: (StateFilterNode | ((state: Message) => boolean))[];
+}
+
+/**
  * Groups the internal operations that observe and render canonical Stand
  * subscription definitions.
  *
@@ -624,16 +632,51 @@ export class SubscriptionObservers {
     filter: CompositeFilter,
     schema: MessageSchema,
   ): (state: Message) => boolean {
-    const parts = [
-      ...filter.filter.map((value) => SubscriptionObservers.#simplePredicate(value, schema)),
-      ...filter.compositeFilter.map((value) =>
-        SubscriptionObservers.#compositePredicate(value, schema),
-      ),
+    const root: StateFilterNode = { kind: "all", parts: [] };
+    const pending: { source: CompositeFilter; result: StateFilterNode }[] = [
+      { source: filter, result: root },
     ];
-    if (filter.operator === CompositeFilter_CompositeOperator.EITHER) {
-      return (state) => parts.some((predicate) => predicate(state));
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      frame.result.kind =
+        frame.source.operator === CompositeFilter_CompositeOperator.EITHER ? "either" : "all";
+      for (const value of frame.source.filter)
+        frame.result.parts.push(SubscriptionObservers.#simplePredicate(value, schema));
+      for (const child of frame.source.compositeFilter) {
+        const result: StateFilterNode = { kind: "all", parts: [] };
+        frame.result.parts.push(result);
+        pending.push({ source: child, result });
+      }
     }
-    return (state) => parts.every((predicate) => predicate(state));
+    return (state) => SubscriptionObservers.#matchesComposite(root, state);
+  }
+
+  /**
+   * Evaluates a compiled Entity state filter in declared order.
+   *
+   * @param root Compiled filter.
+   * @param state State to test.
+   * @returns Whether the state matches.
+   */
+  static #matchesComposite(root: StateFilterNode, state: Message): boolean {
+    const frames: { node: StateFilterNode; next: number }[] = [{ node: root, next: 0 }];
+    let result = false;
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      if (
+        frame.next > 0 &&
+        ((frame.node.kind === "all" && !result) || (frame.node.kind === "either" && result))
+      ) {
+        frames.pop();
+      } else if (frame.next < frame.node.parts.length) {
+        const part = frame.node.parts[frame.next++];
+        if (part === undefined) throw new TypeError("Compiled state filter is incomplete.");
+        if (typeof part === "function") result = part(state);
+        else frames.push({ node: part, next: 0 });
+      } else {
+        result = frame.node.kind === "all";
+        frames.pop();
+      }
+    }
+    return result;
   }
 
   /**

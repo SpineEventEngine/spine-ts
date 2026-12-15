@@ -499,13 +499,13 @@ describe("MessageBoard gateway policy", () => {
     ).resolves.toBe(true);
   });
 
-  it("accepts exactly eight composites and denies a ninth", async () => {
+  it("accepts more than eight composites", async () => {
     const policy = new BoardAccessPolicy();
     await expect(policy.authorize(principal, boardRequestWithComposites(8))).resolves.toBe(true);
-    await expect(policy.authorize(principal, boardRequestWithComposites(9))).resolves.toBe(false);
+    await expect(policy.authorize(principal, boardRequestWithComposites(9))).resolves.toBe(true);
   });
 
-  it("stops the parent traversal when a nested child exhausts the composite budget", async () => {
+  it("accepts deep authorized board conditions", async () => {
     const policy = new BoardAccessPolicy();
     let nested = boardComposite(CompositeFilter_CompositeOperator.ALL, ["board-a"]);
     for (let index = 0; index < 8; index += 1) {
@@ -516,11 +516,11 @@ describe("MessageBoard gateway policy", () => {
     }
 
     await expect(policy.authorize(principal, nestedBoardRequest("query", nested))).resolves.toBe(
-      false,
+      true,
     );
   });
 
-  it("accepts sixteen simple filters and denies a seventeenth", async () => {
+  it("accepts more than sixteen simple filters", async () => {
     const policy = new BoardAccessPolicy();
     await expect(
       policy.authorize(
@@ -539,20 +539,40 @@ describe("MessageBoard gateway policy", () => {
           boardComposite(CompositeFilter_CompositeOperator.ALL, Array(17).fill("board-a")),
         ),
       ),
-    ).resolves.toBe(false);
+    ).resolves.toBe(true);
   });
 
-  it("denies a wide tree without visiting siblings after budget exhaustion", async () => {
+  it("denies a wide EITHER tree with an unauthorized final branch", async () => {
     const policy = new BoardAccessPolicy();
-    const poison = create(CompositeFilterSchema);
-    Object.defineProperty(poison, "filter", {
-      get: () => {
-        throw new Error("budget-exhausted sibling was visited");
-      },
-    });
-    const request = boardRequestWithComposites(9, poison);
-
+    const request = nestedBoardRequest(
+      "query",
+      boardComposite(CompositeFilter_CompositeOperator.EITHER, [
+        ...Array.from({ length: 16 }, () => "board-a"),
+        "board-b",
+      ]),
+    );
     await expect(policy.authorize(principal, request)).resolves.toBe(false);
+  });
+
+  it("accepts a shared authorized board subtree", async () => {
+    const policy = new BoardAccessPolicy();
+    const shared = boardComposite(CompositeFilter_CompositeOperator.ALL, ["board-a"]);
+    const root = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.EITHER,
+      compositeFilter: [shared, shared],
+    });
+    await expect(policy.authorize(principal, nestedBoardRequest("query", root))).resolves.toBe(
+      true,
+    );
+  });
+
+  it("rejects a cyclic board condition", async () => {
+    const policy = new BoardAccessPolicy();
+    const cyclic = boardComposite(CompositeFilter_CompositeOperator.ALL, ["board-a"]);
+    cyclic.compositeFilter.push(cyclic);
+    await expect(policy.authorize(principal, nestedBoardRequest("query", cyclic))).resolves.toBe(
+      false,
+    );
   });
 
   it("fails closed for unscoped and unsupported requests while allowing bound lifecycle calls", async () => {

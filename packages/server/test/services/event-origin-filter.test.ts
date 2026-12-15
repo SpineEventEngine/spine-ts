@@ -618,7 +618,7 @@ describe("Event origin filters", () => {
           ],
         }),
       ),
-    ).toThrow("empty or exceeds subscription limits");
+    ).toThrow("Event filter tree is empty.");
     expect(() =>
       EventOriginFilters.compile(
         create(TargetFiltersSchema, {
@@ -642,7 +642,7 @@ describe("Event origin filters", () => {
       });
     expect(() =>
       EventOriginFilters.compile(create(TargetFiltersSchema, { filter: [overdeep] })),
-    ).toThrow("exceeds subscription limits");
+    ).not.toThrow();
     expect(() =>
       EventOriginFilters.compile(
         create(TargetFiltersSchema, {
@@ -654,7 +654,56 @@ describe("Event origin filters", () => {
           ],
         }),
       ),
-    ).toThrow("require supported EQUAL criteria");
+    ).not.toThrow();
+  });
+
+  it("evaluates a deeply nested Event payload filter without using the call stack", () => {
+    const expected = AnyPacker.pack(
+      StringValueSchema,
+      create(StringValueSchema, { value: "Matched" }),
+    );
+    let nested = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+      filter: [
+        create(FilterSchema, {
+          fieldPath: { fieldName: ["name"] },
+          operator: Filter_Operator.EQUAL,
+          value: expected,
+        }),
+      ],
+    });
+    for (let depth = 0; depth < 12_000; depth += 1)
+      nested = create(CompositeFilterSchema, {
+        operator: CompositeFilter_CompositeOperator.ALL,
+        compositeFilter: [nested],
+      });
+
+    const matches = EventOriginFilters.compile(
+      create(TargetFiltersSchema, { filter: [nested] }),
+      ProjectCreatedSchema,
+    );
+    const event = (name: string) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          ProjectCreatedSchema,
+          create(ProjectCreatedSchema, {
+            id: "project",
+            name,
+          }),
+        ),
+      });
+    expect(matches(event("Matched"))).toBe(true);
+    expect(matches(event("Other"))).toBe(false);
+  });
+
+  it("rejects a cyclic Event filter tree", () => {
+    const cyclic = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+    });
+    cyclic.compositeFilter.push(cyclic);
+    expect(() =>
+      EventOriginFilters.compile(create(TargetFiltersSchema, { filter: [cyclic] })),
+    ).toThrow("must not contain cycles");
   });
 });
 

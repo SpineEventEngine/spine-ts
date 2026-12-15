@@ -17,11 +17,9 @@ import { AnyPacker } from "../index.js";
 import {
   clone,
   create,
-  fromBinary,
   getOption,
   hasOption,
   ScalarType,
-  toBinary,
   type Message,
   type MessageShape,
 } from "@bufbuild/protobuf";
@@ -122,8 +120,6 @@ export type ColumnSchema<Column> = Column extends EntityColumn<infer Schema> ? S
 export type ColumnName<Column> =
   Column extends EntityColumn<GenMessage<Message>, infer Name> ? Name : never;
 
-const maximumPredicateDepth = 64;
-const maximumPredicateNodes = 10_000;
 const queryHost = globalThis as typeof globalThis & {
   /**
    * Copies a query plan including message values, bigint values, and bytes.
@@ -345,7 +341,7 @@ export class EntityQueryBuilder<
     if (ids.length === 0 || ids.some((id) => id === undefined)) {
       throw new TypeError("Entity query ID filter must not be empty.");
     }
-    this.#ids.push(...ids);
+    for (const id of ids) this.#ids.push(id);
     return this;
   }
 
@@ -359,11 +355,6 @@ export class EntityQueryBuilder<
   where<Predicate extends EntityPredicate>(
     predicate: EntityQueryPredicateFor<Schema, Columns, Predicate>,
   ): this {
-    if (this.#predicates.length >= maximumPredicateNodes) {
-      throw new TypeError(
-        `Entity query predicate exceeds maximum node count ${String(maximumPredicateNodes)}.`,
-      );
-    }
     this.#predicates.push(predicate);
     return this;
   }
@@ -526,7 +517,85 @@ export class EntityQueryBuilder<
  * @typeParam Id Identifier type declared by the state's first field.
  */
 export class EntityQueryDescription<Schema extends GenMessage<Message>, Id> {
-  readonly #wire: Uint8Array;
+  /**
+   * Copies a validated plan without recursing through its predicate tree.
+   *
+   * @param original Plan to detach.
+   * @returns Independent query plan.
+   */
+  static #clonePlan(original: EntityQueryPlan): EntityQueryPlan {
+    return {
+      ...original,
+      ...(original.predicate === undefined
+        ? {}
+        : {
+            predicate: EntityQueryDescription.#clonePlanPredicate(original.predicate),
+          }),
+      ...(original.order === undefined
+        ? {}
+        : {
+            order: original.order.map((item) => ({ ...item })),
+          }),
+    };
+  }
+
+  /**
+   * Copies each predicate node after its children.
+   *
+   * @param root Predicate to detach.
+   * @returns Detached predicate tree.
+   */
+  static #clonePlanPredicate(root: EntityQueryPlanPredicate): EntityQueryPlanPredicate {
+    const mapped = new WeakMap<object, EntityQueryPlanPredicate>();
+    const active = new WeakSet<object>();
+    const pending: { node: EntityQueryPlanPredicate; expanded: boolean }[] = [
+      { node: root, expanded: false },
+    ];
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      const node = frame.node;
+      if (node.kind === "ids")
+        mapped.set(node, { kind: "ids", ids: node.ids.map((id) => queryHost.structuredClone(id)) });
+      else if (node.kind === "comparison")
+        mapped.set(node, { ...node, value: queryHost.structuredClone(node.value) });
+      else if (frame.expanded) {
+        active.delete(node);
+        mapped.set(node, EntityQueryDescription.#clonePlanGroup(node, mapped));
+      } else {
+        if (active.has(node))
+          throw new TypeError("Entity query predicate must not contain cycles.");
+        active.add(node);
+        pending.push({ node, expanded: true });
+        for (const child of node.predicates.slice().reverse())
+          pending.push({ node: child, expanded: false });
+      }
+    }
+    const result = mapped.get(root);
+    if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
+    return result;
+  }
+
+  /**
+   * Copies one plan group after its children.
+   *
+   * @param node Logical group.
+   * @param mapped Copied child predicates.
+   * @returns Detached group.
+   */
+  static #clonePlanGroup(
+    node: Extract<EntityQueryPlanPredicate, { kind: "all" | "either" }>,
+    mapped: WeakMap<object, EntityQueryPlanPredicate>,
+  ): EntityQueryPlanPredicate {
+    return {
+      kind: node.kind,
+      predicates: node.predicates.map((child) => {
+        const result = mapped.get(child);
+        if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
+        return result;
+      }),
+    };
+  }
+
+  readonly #wire: Query;
 
   readonly #plan: EntityQueryPlan;
 
@@ -545,8 +614,8 @@ export class EntityQueryDescription<Schema extends GenMessage<Message>, Id> {
    */
   constructor(schema: Schema, wire: Query, plan: EntityQueryPlan) {
     this.#schema = schema;
-    this.#wire = toBinary(QuerySchema, wire);
-    this.#plan = queryHost.structuredClone(plan);
+    this.#wire = EntityQueryDescription.#copyQuery(wire);
+    this.#plan = EntityQueryDescription.#clonePlan(plan);
     Object.freeze(this);
   }
 
@@ -565,9 +634,88 @@ export class EntityQueryDescription<Schema extends GenMessage<Message>, Id> {
    * @returns Wire query with a new request ID.
    */
   build(): Query {
-    const wire = fromBinary(QuerySchema, this.#wire);
-    wire.id = create(QueryIdSchema, { value: EntityQueryWire.nextId() });
-    return wire;
+    return EntityQueryDescription.#copyQuery(this.#wire);
+  }
+
+  /**
+   * Copies the query envelope and its validated filter tree.
+   *
+   * @param original Query to detach.
+   * @returns Detached wire query.
+   */
+  static #copyQuery(original: Query): Query {
+    const source = original.target?.criterion;
+    const filters = source?.case === "filters" ? source.value : undefined;
+    if (filters === undefined) {
+      const detached = clone(QuerySchema, original);
+      detached.id = create(QueryIdSchema, { value: EntityQueryWire.nextId() });
+      return detached;
+    }
+    const copiedFilters = clone(TargetFiltersSchema, { ...filters, filter: [] });
+    copiedFilters.filter = filters.filter.map((root) => EntityQueryDescription.#copyFilter(root));
+    const stripped = {
+      ...original,
+      ...(original.target === undefined
+        ? {}
+        : {
+            target: { ...original.target, criterion: { case: undefined } },
+          }),
+    };
+    const detached = clone(QuerySchema, stripped);
+    detached.id = create(QueryIdSchema, { value: EntityQueryWire.nextId() });
+    if (detached.target !== undefined)
+      detached.target.criterion = { case: "filters", value: copiedFilters };
+    return detached;
+  }
+
+  /**
+   * Copies a composite filter using postorder traversal.
+   *
+   * @param root Filter to copy.
+   * @returns Detached filter.
+   */
+  static #copyFilter(root: CompositeFilter): CompositeFilter {
+    const mapped = new WeakMap<object, CompositeFilter>();
+    const active = new WeakSet<object>();
+    const pending: { node: CompositeFilter; expanded: boolean }[] = [
+      { node: root, expanded: false },
+    ];
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      if (frame.expanded) {
+        active.delete(frame.node);
+        mapped.set(frame.node, EntityQueryDescription.#copyFilterNode(frame.node, mapped));
+      } else {
+        if (active.has(frame.node))
+          throw new TypeError("Entity query filter must not contain cycles.");
+        active.add(frame.node);
+        pending.push({ node: frame.node, expanded: true });
+        for (const child of frame.node.compositeFilter.slice().reverse())
+          pending.push({ node: child, expanded: false });
+      }
+    }
+    const result = mapped.get(root);
+    if (result === undefined) throw new TypeError("Entity query filter is incomplete.");
+    return result;
+  }
+
+  /**
+   * Copies one wire filter after its children.
+   *
+   * @param node Composite filter.
+   * @param mapped Copied child filters.
+   * @returns Detached filter.
+   */
+  static #copyFilterNode(
+    node: CompositeFilter,
+    mapped: WeakMap<object, CompositeFilter>,
+  ): CompositeFilter {
+    const detached = clone(CompositeFilterSchema, { ...node, compositeFilter: [] });
+    detached.compositeFilter = node.compositeFilter.map((child) => {
+      const result = mapped.get(child);
+      if (result === undefined) throw new TypeError("Entity query filter is incomplete.");
+      return result;
+    });
+    return detached;
   }
 
   /**
@@ -576,7 +724,7 @@ export class EntityQueryDescription<Schema extends GenMessage<Message>, Id> {
    * @returns Independent copy of the compiled plan.
    */
   buildPlan(): EntityQueryPlan {
-    return queryHost.structuredClone(this.#plan);
+    return EntityQueryDescription.#clonePlan(this.#plan);
   }
 }
 
@@ -1000,8 +1148,7 @@ const EntityQueryCompiler = Object.freeze({
     columns: EntityColumnCollection<Schema>,
   ): readonly EntityQueryPlanPredicate[] {
     // Reuse the iterative wire traversal as the single validation boundary. The
-    // storage plan has the same predicate graph but must not recurse before
-    // cycle, depth, and breadth limits have been checked.
+    // storage plan has the same predicate graph and uses the validated result.
     EntityQueryCompiler.compileGroups(roots, schema, columns);
     return roots.map((predicate) =>
       EntityQueryCompiler.compilePlanPredicate(predicate, schema, columns),
@@ -1022,26 +1169,68 @@ const EntityQueryCompiler = Object.freeze({
     schema: Schema,
     columns: EntityColumnCollection<Schema>,
   ): EntityQueryPlanPredicate {
-    const predicate = EntityQueryWire.requirePredicate(value);
-    if (predicate.kind === "comparison") {
-      EntityQueryWire.requireOwnedColumn(schema, columns, predicate.column);
-      EntityQueryWire.requireValue(predicate.column, predicate.value);
-      return Object.freeze({
-        kind: "comparison",
-        column: predicate.column.name,
-        operator: predicate.operator,
-        value: predicate.value,
-      });
+    const compiled = new WeakMap<object, EntityQueryPlanPredicate>();
+    const pending: { value: unknown; expanded: boolean }[] = [{ value, expanded: false }];
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      const predicate = EntityQueryWire.requirePredicate(frame.value);
+      if (predicate.kind === "comparison")
+        compiled.set(predicate, EntityQueryCompiler.planComparison(predicate, schema, columns));
+      else if (frame.expanded)
+        compiled.set(predicate, EntityQueryCompiler.planGroup(predicate, compiled));
+      else {
+        pending.push({ value: predicate, expanded: true });
+        for (let index = predicate.predicates.length - 1; index >= 0; index -= 1)
+          pending.push({ value: predicate.predicates[index], expanded: false });
+      }
     }
-    if (predicate.predicates.length === 0) {
-      throw new TypeError(`${predicate.kind.toUpperCase()} predicate must not be empty.`);
-    }
+    const result = compiled.get(EntityQueryWire.requirePredicate(value));
+    if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
+    return result;
+  },
+
+  /**
+   * Builds one validated comparison in a plan.
+   *
+   * @typeParam Schema Generated Entity state schema.
+   * @param predicate Typed comparison.
+   * @param schema State schema selected by the query.
+   * @param columns Registered columns.
+   * @returns Storage comparison.
+   */
+  planComparison<Schema extends GenMessage<Message>>(
+    predicate: EntityComparisonPredicate,
+    schema: Schema,
+    columns: EntityColumnCollection<Schema>,
+  ): EntityQueryPlanPredicate {
+    EntityQueryWire.requireOwnedColumn(schema, columns, predicate.column);
+    EntityQueryWire.requireValue(predicate.column, predicate.value);
+    return Object.freeze({
+      kind: "comparison",
+      column: predicate.column.name,
+      operator: predicate.operator,
+      value: predicate.value,
+    });
+  },
+
+  /**
+   * Copies one logical group after its children were copied.
+   *
+   * @param predicate Validated logical group.
+   * @param compiled Child plan nodes.
+   * @returns Storage logical group.
+   */
+  planGroup(
+    predicate: EntityGroup,
+    compiled: WeakMap<object, EntityQueryPlanPredicate>,
+  ): EntityQueryPlanPredicate {
     return Object.freeze({
       kind: predicate.kind,
       predicates: Object.freeze(
-        predicate.predicates.map((child) =>
-          EntityQueryCompiler.compilePlanPredicate(child, schema, columns),
-        ),
+        predicate.predicates.map((child) => {
+          const result = compiled.get(child);
+          if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
+          return result;
+        }),
       ),
     });
   },
@@ -1105,94 +1294,127 @@ const EntityQueryCompiler = Object.freeze({
     const compiled = new WeakMap<object, CompiledPredicate>();
     const seen = new WeakSet<object>();
     const pending: CompileFrame[] = [];
-    let scheduled = 0;
     for (let index = roots.length - 1; index >= 0; index -= 1) {
-      pending.push({ predicate: roots[index], depth: 0, expanded: false });
-      scheduled += 1;
+      pending.push({ predicate: roots[index], expanded: false });
     }
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (current === undefined) break;
-      const predicate = EntityQueryWire.requirePredicate(current.predicate);
-      if (current.expanded) {
-        if (predicate.kind === "comparison") {
-          throw new TypeError("Entity query predicate compilation state is invalid.");
-        }
-        const simple = [];
-        const nested = [];
-        for (const child of predicate.predicates) {
-          const childResult = compiled.get(child);
-          if (childResult === undefined)
-            throw new TypeError("Entity query predicate is incomplete.");
-          if (childResult.kind === "comparison") simple.push(childResult.filter);
-          else nested.push(childResult.filter);
-        }
-        compiled.set(predicate, {
-          kind: "group",
-          filter: create(CompositeFilterSchema, {
-            operator:
-              predicate.kind === "either"
-                ? CompositeFilter_CompositeOperator.EITHER
-                : CompositeFilter_CompositeOperator.ALL,
-            filter: simple,
-            compositeFilter: nested,
-          }),
-        });
-        continue;
-      }
-      if (seen.has(predicate))
-        throw new TypeError("Entity query predicate must not contain cycles.");
-      seen.add(predicate);
-      if (current.depth > maximumPredicateDepth) {
-        throw new TypeError(
-          `Entity query predicate exceeds maximum depth ${String(maximumPredicateDepth)}.`,
-        );
-      }
-      if (predicate.kind === "comparison") {
-        EntityQueryWire.requireOwnedColumn(schema, columns, predicate.column);
-        compiled.set(predicate, {
-          kind: "comparison",
-          filter: EntityQueryWire.compileComparison(predicate),
-        });
-        continue;
-      }
-      if (predicate.predicates.length === 0) {
-        throw new TypeError(`${predicate.kind.toUpperCase()} predicate must not be empty.`);
-      }
-      if (scheduled + predicate.predicates.length > maximumPredicateNodes) {
-        throw new TypeError(
-          `Entity query predicate exceeds maximum node count ${String(maximumPredicateNodes)}.`,
-        );
-      }
-      scheduled += predicate.predicates.length;
-      pending.push({ ...current, expanded: true });
-      for (let index = predicate.predicates.length - 1; index >= 0; index -= 1) {
-        if (!Object.hasOwn(predicate.predicates, index)) {
-          throw new TypeError("Entity query predicate entries must be defined.");
-        }
-        pending.push({
-          predicate: predicate.predicates[index],
-          depth: current.depth + 1,
-          expanded: false,
-        });
-      }
+    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+      EntityQueryCompiler.compileGroupFrame(current, pending, compiled, seen, schema, columns);
     }
-    return roots.map((root) => {
-      const result = compiled.get(root);
+    return roots.map((root) => EntityQueryCompiler.wireRoot(root, compiled));
+  },
+
+  /**
+   * Maps one wire compilation frame and schedules its children.
+   *
+   * @typeParam Schema Generated Entity state schema.
+   * @param current Current predicate frame.
+   * @param pending Remaining frames.
+   * @param compiled Encoded predicates.
+   * @param seen Active predicates for cycle detection.
+   * @param schema State schema selected by the query.
+   * @param columns Registered columns.
+   */
+  compileGroupFrame<Schema extends GenMessage<Message>>(
+    current: CompileFrame,
+    pending: CompileFrame[],
+    compiled: WeakMap<object, CompiledPredicate>,
+    seen: WeakSet<object>,
+    schema: Schema,
+    columns: EntityColumnCollection<Schema>,
+  ): void {
+    const predicate = EntityQueryWire.requirePredicate(current.predicate);
+    if (current.expanded) {
+      seen.delete(predicate);
+      if (predicate.kind === "comparison")
+        throw new TypeError("Entity query predicate compilation state is invalid.");
+      compiled.set(predicate, EntityQueryCompiler.compiledGroup(predicate, compiled));
+      return;
+    }
+    if (seen.has(predicate)) throw new TypeError("Entity query predicate must not contain cycles.");
+    seen.add(predicate);
+    if (predicate.kind === "comparison") {
+      EntityQueryWire.requireOwnedColumn(schema, columns, predicate.column);
+      compiled.set(predicate, {
+        kind: "comparison",
+        filter: EntityQueryWire.compileComparison(predicate),
+      });
+      seen.delete(predicate);
+      return;
+    }
+    if (predicate.predicates.length === 0) {
+      throw new TypeError(`${predicate.kind.toUpperCase()} predicate must not be empty.`);
+    }
+    EntityQueryCompiler.enqueueGroupChildren(predicate, pending);
+  },
+
+  /**
+   * Schedules a logical group and its children in postorder.
+   *
+   * @param predicate Group to expand.
+   * @param pending Traversal stack.
+   */
+  enqueueGroupChildren(predicate: EntityGroup, pending: CompileFrame[]): void {
+    pending.push({ predicate, expanded: true });
+    for (let index = predicate.predicates.length - 1; index >= 0; index -= 1) {
+      if (!Object.hasOwn(predicate.predicates, index))
+        throw new TypeError("Entity query predicate entries must be defined.");
+      pending.push({ predicate: predicate.predicates[index], expanded: false });
+    }
+  },
+
+  /**
+   * Builds one wire group from compiled child filters.
+   *
+   * @param predicate Logical group to encode.
+   * @param compiled Child filters.
+   * @returns Wire group.
+   */
+  compiledGroup(
+    predicate: EntityGroup,
+    compiled: WeakMap<object, CompiledPredicate>,
+  ): CompiledPredicate {
+    const simple = [];
+    const nested = [];
+    for (const child of predicate.predicates) {
+      const result = compiled.get(child);
       if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
-      return result.kind === "group"
-        ? result.filter
-        : create(CompositeFilterSchema, {
-            operator: CompositeFilter_CompositeOperator.ALL,
-            filter: [result.filter],
-          });
-    });
+      if (result.kind === "comparison") simple.push(result.filter);
+      else nested.push(result.filter);
+    }
+    return {
+      kind: "group",
+      filter: create(CompositeFilterSchema, {
+        operator:
+          predicate.kind === "either"
+            ? CompositeFilter_CompositeOperator.EITHER
+            : CompositeFilter_CompositeOperator.ALL,
+        filter: simple,
+        compositeFilter: nested,
+      }),
+    };
+  },
+
+  /**
+   * Wraps a root comparison or returns a root group.
+   *
+   * @param root Top-level predicate.
+   * @param compiled Encoded predicates.
+   * @returns Wire composite filter.
+   */
+  wireRoot(root: EntityPredicate, compiled: WeakMap<object, CompiledPredicate>): CompositeFilter {
+    const result = compiled.get(root);
+    if (result === undefined) throw new TypeError("Entity query predicate is incomplete.");
+    return result.kind === "group"
+      ? result.filter
+      : create(CompositeFilterSchema, {
+          operator: CompositeFilter_CompositeOperator.ALL,
+          filter: [result.filter],
+        });
   },
 });
 
 interface CompileFrame {
   readonly predicate: unknown;
-  readonly depth: number;
   readonly expanded: boolean;
 }
 

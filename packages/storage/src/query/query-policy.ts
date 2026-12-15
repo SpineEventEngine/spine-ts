@@ -137,8 +137,6 @@ export interface StorageQueryCapabilities {
   readonly features: readonly StorageQueryFeature[];
 }
 
-const maximumPredicateDepth = 64;
-const maximumPredicateNodes = 10_000;
 const knownComparisons = new Set<NormalizedComparisonOperator>([
   "equal",
   "greaterThan",
@@ -148,6 +146,19 @@ const knownComparisons = new Set<NormalizedComparisonOperator>([
 ]);
 const knownFeatures = new Set<StorageQueryFeature>(["either", "nested", "order", "limit"]);
 const knownPlanProperties = new Set(["predicate", "order", "limit"]);
+
+/**
+ * Stores one frame in the iterative conjunction flattener.
+ *
+ * @typeParam Id Record identifier type.
+ */
+type FlattenFrame<Id> =
+  | {
+      node: NormalizedQueryPredicate<Id>;
+      output: NormalizedQueryPredicate<Id>[];
+      parentKind?: "all" | "either";
+    }
+  | { leave: object };
 
 /**
  * Shared fail-fast validation for normalized plans before provider execution.
@@ -179,17 +190,35 @@ export const StorageQueryPolicy: Readonly<{
    * @returns Equivalent predicate with no directly nested conjunctions.
    */
   flattenConjunctions<Id>(predicate: NormalizedQueryPredicate<Id>): NormalizedQueryPredicate<Id> {
-    if (predicate.kind === "comparison" || predicate.kind === "ids") return predicate;
-    const children = predicate.predicates.map((child) =>
-      StorageQueryPolicy.flattenConjunctions(child),
-    );
-    return {
-      kind: predicate.kind,
-      predicates:
-        predicate.kind === "all"
-          ? children.flatMap((child) => (child.kind === "all" ? child.predicates : [child]))
-          : children,
-    };
+    if (predicate.kind === "ids" || predicate.kind === "comparison") return predicate;
+    type Group = Extract<NormalizedQueryPredicate<Id>, { kind: "all" | "either" }>;
+    const result: Group = { kind: predicate.kind, predicates: [] };
+    const active = new WeakSet<object>();
+    const pending: FlattenFrame<Id>[] = [
+      { node: predicate, output: result.predicates as NormalizedQueryPredicate<Id>[] },
+    ];
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      if ("leave" in frame) {
+        active.delete(frame.leave);
+        continue;
+      }
+      const node = frame.node;
+      if (active.has(node)) throw new TypeError("query predicate must not contain cycles.");
+      if (node.kind === "ids" || node.kind === "comparison") {
+        frame.output.push(node);
+        continue;
+      }
+      active.add(node);
+      pending.push({ leave: node });
+      const output = QueryPlanValidator.flattenOutput(
+        node,
+        frame.output,
+        node === predicate || (node.kind === "all" && frame.parentKind === "all"),
+      );
+      for (const child of node.predicates.slice().reverse())
+        pending.push({ node: child, output, parentKind: node.kind });
+    }
+    return result;
   },
 
   /**
@@ -234,6 +263,29 @@ interface QueryRequirements {
  * Validates normalized plan values and accumulates their required capabilities.
  */
 const QueryPlanValidator = {
+  /**
+   * Returns an output group for adjacent conjunctions.
+   *
+   * @typeParam Id Record identifier type.
+   * @param node Current logical group.
+   * @param parent Parent output predicates.
+   * @param flatten Whether to write into the parent group.
+   * @returns Output array for this group's children.
+   */
+  flattenOutput<Id>(
+    node: Extract<NormalizedQueryPredicate<Id>, { kind: "all" | "either" }>,
+    parent: NormalizedQueryPredicate<Id>[],
+    flatten: boolean,
+  ): NormalizedQueryPredicate<Id>[] {
+    if (flatten) return parent;
+    const group: Extract<NormalizedQueryPredicate<Id>, { kind: "all" | "either" }> = {
+      kind: node.kind,
+      predicates: [],
+    };
+    parent.push(group);
+    return group.predicates as NormalizedQueryPredicate<Id>[];
+  },
+
   // prettier-ignore
 
   /**
@@ -253,92 +305,105 @@ const QueryPlanValidator = {
   },
 
   /**
+   * Validates one ID selection leaf.
+   *
+   * @param predicate Candidate leaf.
+   */
+  validateIds(predicate: Record<string, unknown>): void {
+    if (!Array.isArray(predicate.ids)) throw new TypeError("ID predicate IDs must be an array.");
+    if (predicate.ids.length === 0) throw new TypeError("ID predicate must not be empty.");
+    for (let index = 0; index < predicate.ids.length; index += 1)
+      if (!Object.hasOwn(predicate.ids, index) || predicate.ids[index] === undefined)
+        throw new TypeError("ID predicate entries must be defined.");
+  },
+
+  /**
+   * Validates one column comparison leaf and records its operator.
+   *
+   * @param predicate Candidate leaf.
+   * @param requirements Collected provider requirements.
+   */
+  validateComparison(predicate: Record<string, unknown>, requirements: QueryRequirements): void {
+    if (typeof predicate.column !== "string")
+      throw new TypeError("comparison column must be a string.");
+    if (predicate.column.trim().length === 0)
+      throw new TypeError("comparison column must not be blank.");
+    if (
+      typeof predicate.operator !== "string" ||
+      !knownComparisons.has(predicate.operator as never)
+    )
+      throw new TypeError("comparison operator must be recognized.");
+    if (predicate.value === undefined) throw new TypeError("comparison value must be defined.");
+    requirements.comparisons.add(predicate.operator as NormalizedComparisonOperator);
+  },
+
+  /**
+   * Validates and schedules one logical group.
+   *
+   * @param predicate Candidate group.
+   * @param depth Current nesting depth.
+   * @param requirements Collected provider requirements.
+   * @param pending Traversal stack.
+   */
+  validateGroup(
+    predicate: Record<string, unknown>,
+    depth: number,
+    requirements: QueryRequirements,
+    pending: ({ predicate: unknown; depth: number } | { leave: object })[],
+  ): void {
+    if (predicate.kind !== "all" && predicate.kind !== "either") {
+      throw new TypeError("query predicate kind must be recognized.");
+    }
+    if (!Array.isArray(predicate.predicates)) {
+      throw new TypeError(`${predicate.kind.toUpperCase()} predicate predicates must be an array.`);
+    }
+    if (predicate.predicates.length === 0) {
+      throw new TypeError(`${predicate.kind.toUpperCase()} predicate must not be empty.`);
+    }
+    if (predicate.kind === "either") requirements.features.add("either");
+    if (depth > 0) requirements.features.add("nested");
+    for (let index = predicate.predicates.length - 1; index >= 0; index -= 1) {
+      if (!Object.hasOwn(predicate.predicates, index)) {
+        throw new TypeError("query predicate entries must be defined.");
+      }
+      pending.push({ predicate: predicate.predicates[index], depth: depth + 1 });
+    }
+  },
+
+  /**
    * Validates a normalized predicate tree and records its required capabilities.
    *
    * @param root The root predicate to traverse.
    * @param requirements Comparison and feature sets populated during traversal.
    */
   validatePredicate(root: unknown, requirements: QueryRequirements): void {
-    const pending: { readonly predicate: unknown; readonly depth: number }[] = [
-      { predicate: root, depth: 0 },
-    ];
-    const seen = new WeakSet<object>();
-    let visited = 0;
+    const pending: (
+      { readonly predicate: unknown; readonly depth: number } | { readonly leave: object }
+    )[] = [{ predicate: root, depth: 0 }];
+    const active = new WeakSet<object>();
 
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (current === undefined) break;
-      visited += 1;
-      if (visited > maximumPredicateNodes) {
-        throw new TypeError(
-          `query predicate exceeds maximum node count ${String(maximumPredicateNodes)}.`,
-        );
+    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+      if ("leave" in current) {
+        active.delete(current.leave);
+        continue;
       }
-      if (current.depth > maximumPredicateDepth) {
-        throw new TypeError(
-          `query predicate exceeds maximum depth ${String(maximumPredicateDepth)}.`,
-        );
-      }
-
       const predicate = QueryPlanValidator.requireRecord(
         current.predicate,
         "query predicate must be an object.",
       );
-      if (seen.has(predicate)) throw new TypeError("query predicate must not contain cycles.");
-      seen.add(predicate);
+      if (active.has(predicate)) throw new TypeError("query predicate must not contain cycles.");
+      active.add(predicate);
+      pending.push({ leave: predicate });
 
       if (predicate.kind === "ids") {
-        if (!Array.isArray(predicate.ids))
-          throw new TypeError("ID predicate IDs must be an array.");
-        if (predicate.ids.length === 0) throw new TypeError("ID predicate must not be empty.");
-        for (let index = 0; index < predicate.ids.length; index += 1) {
-          if (!Object.hasOwn(predicate.ids, index) || predicate.ids[index] === undefined) {
-            throw new TypeError("ID predicate entries must be defined.");
-          }
-        }
+        QueryPlanValidator.validateIds(predicate);
         continue;
       }
       if (predicate.kind === "comparison") {
-        if (typeof predicate.column !== "string") {
-          throw new TypeError("comparison column must be a string.");
-        }
-        if (predicate.column.trim().length === 0) {
-          throw new TypeError("comparison column must not be blank.");
-        }
-        if (
-          typeof predicate.operator !== "string" ||
-          !knownComparisons.has(predicate.operator as never)
-        ) {
-          throw new TypeError("comparison operator must be recognized.");
-        }
-        if (predicate.value === undefined) throw new TypeError("comparison value must be defined.");
-        requirements.comparisons.add(predicate.operator as NormalizedComparisonOperator);
+        QueryPlanValidator.validateComparison(predicate, requirements);
         continue;
       }
-      if (predicate.kind !== "all" && predicate.kind !== "either") {
-        throw new TypeError("query predicate kind must be recognized.");
-      }
-      if (!Array.isArray(predicate.predicates)) {
-        throw new TypeError(
-          `${predicate.kind.toUpperCase()} predicate predicates must be an array.`,
-        );
-      }
-      if (predicate.predicates.length === 0) {
-        throw new TypeError(`${predicate.kind.toUpperCase()} predicate must not be empty.`);
-      }
-      if (predicate.kind === "either") requirements.features.add("either");
-      if (current.depth > 0) requirements.features.add("nested");
-      if (visited + pending.length + predicate.predicates.length > maximumPredicateNodes) {
-        throw new TypeError(
-          `query predicate exceeds maximum node count ${String(maximumPredicateNodes)}.`,
-        );
-      }
-      for (let index = predicate.predicates.length - 1; index >= 0; index -= 1) {
-        if (!Object.hasOwn(predicate.predicates, index)) {
-          throw new TypeError("query predicate entries must be defined.");
-        }
-        pending.push({ predicate: predicate.predicates[index], depth: current.depth + 1 });
-      }
+      QueryPlanValidator.validateGroup(predicate, current.depth, requirements, pending);
     }
   },
 

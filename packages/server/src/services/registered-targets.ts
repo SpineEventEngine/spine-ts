@@ -109,7 +109,7 @@ export class RegisteredTargets {
         );
       }
       if (predicate?.kind === "all" || predicate?.kind === "either") {
-        predicates.push(...predicate.predicates);
+        for (const child of predicate.predicates) predicates.push(child);
       }
     }
     for (const order of plan.order ?? []) {

@@ -7613,3 +7613,11 @@ the suffix in Datastore and replaces the separate seconds and nanos in Inbox
 ordering and indexes. Other Datastore timestamps retain native time semantics,
 including the Inbox retention deadline. The maintainer also required English
 for all repository text, as recorded in the build protocol.
+
+## Query and subscription filter structure (2026-12-15)
+
+The maintainer approved removing the framework's filter count, group count,
+nesting depth, node count and ordering count limits. For example, a remote
+query with 17 conditions and a result limit of one should reach storage.
+Entity and Event subscriptions must accept the same larger filter trees during
+registration and delivery. Keep checks for malformed and cyclic conditions.

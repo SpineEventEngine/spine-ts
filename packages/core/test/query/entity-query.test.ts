@@ -18,14 +18,18 @@ import { UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
+  CompositeFilterSchema,
   Filter_Operator,
   OrderBy_Direction,
   QuerySchema,
+  TargetFiltersSchema,
+  TargetSchema,
 } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker, EntityColumn, EntityQuery, Ordering } from "../../src/index.js";
+import { AnyPacker, EntityColumn, EntityQuery, Ordering, TypeUrl } from "../../src/index.js";
 import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
+import { EntityQueryDescription } from "../../src/query/entity-query.js";
 import {
   ProjectStatus,
   ProjectOverviewStateSchema,
@@ -591,7 +595,7 @@ describe("EntityQuery", () => {
     ).toBe(4_294_967_295);
   });
 
-  it("rejects cyclic, over-depth, and over-wide authored predicate graphs", () => {
+  it("rejects cyclic graphs and accepts deep and wide predicates", () => {
     const leaf = eq(columns.title, "A");
     const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
     cyclic.predicates.push(cyclic);
@@ -605,27 +609,80 @@ describe("EntityQuery", () => {
     for (let depth = 0; depth < 66; depth += 1) {
       deep = { kind: "all", predicates: [deep] };
     }
-    expect(() =>
+    expect(
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
         .where(deep as never)
-        .buildPlan(),
-    ).toThrow("maximum depth 64");
+        .buildPlan().predicate,
+    ).toBeDefined();
 
     const wide = { kind: "all", predicates: new Array(10_001).fill(leaf) };
-    expect(() =>
+    expect(
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
         .where(wide as never)
-        .buildPlan(),
-    ).toThrow("maximum node count 10000");
+        .buildPlan().predicate,
+    ).toBeDefined();
   });
 
-  it("rejects more than 10000 distinct top-level predicates before build", () => {
+  it("accepts more than 10000 distinct top-level predicates", () => {
     const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
     for (let index = 0; index < 10_000; index += 1) {
       builder.where(eq(columns.title, `Task ${String(index)}`));
     }
 
-    expect(() => builder.where(eq(columns.title, "Overflow"))).toThrow("maximum node count 10000");
+    expect(() => builder.where(eq(columns.title, "Overflow"))).not.toThrow();
+  });
+
+  it("detaches includeAll criteria in a query description", () => {
+    const input = create(QuerySchema, {
+      target: {
+        type: TypeUrl.from(ProjectOverviewStateSchema),
+        criterion: { case: "includeAll", value: true },
+      },
+    });
+    const description = new EntityQueryDescription(ProjectOverviewStateSchema, input, {});
+    const left = description.build();
+    const right = description.build();
+    if (left.target?.criterion.case !== "includeAll") throw new Error("Expected includeAll.");
+    left.target.criterion.value = false;
+    if (input.target?.criterion.case !== "includeAll")
+      throw new Error("Expected input includeAll.");
+    input.target.criterion.value = false;
+    expect(right.target?.criterion).toEqual({ case: "includeAll", value: true });
+    expect(description.build().target?.criterion).toEqual({ case: "includeAll", value: true });
+  });
+
+  it("keeps unknown wire fields when detaching a query description", () => {
+    const unknownField = Uint8Array.of(0xa0, 0x06, 0x01);
+    const wire = fromBinary(QuerySchema, unknownField);
+    const description = new EntityQueryDescription(ProjectOverviewStateSchema, wire, {});
+    expect(toBinary(QuerySchema, description.build()).slice(-3)).toEqual(unknownField);
+  });
+
+  it("rejects cyclic wire filters supplied to the public query description", () => {
+    const cyclic = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+    });
+    cyclic.compositeFilter.push(cyclic);
+    const wire = create(QuerySchema, {
+      target: create(TargetSchema, {
+        type: TypeUrl.from(ProjectOverviewStateSchema),
+        criterion: { case: "filters", value: create(TargetFiltersSchema, { filter: [cyclic] }) },
+      }),
+    });
+    expect(() => new EntityQueryDescription(ProjectOverviewStateSchema, wire, {})).toThrow(
+      "must not contain cycles",
+    );
+  });
+
+  it("rejects a cyclic plan passed to the public query description", () => {
+    const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
+    cyclic.predicates.push(cyclic);
+    expect(
+      () =>
+        new EntityQueryDescription(ProjectOverviewStateSchema, create(QuerySchema), {
+          predicate: cyclic as never,
+        }),
+    ).toThrow("must not contain cycles");
   });
 
   it("rejects malformed authored predicate shapes before wire allocation", () => {

@@ -544,8 +544,10 @@ Each filter path names one declared `(column)` proto field or supported system
 column, and its value must match that column's type. Range comparisons and
 ordering accept string, bytes and numeric scalar columns, `Timestamp`, or `version`;
 ordering accepts only `ASCENDING` or `DESCENDING`. Use proto field names such as
-`open_task_count` (the generated accessor is `openTaskCount`). At most 16 simple filters, 8 composites, and 8
-ordering directives are accepted. An absent or zero wire limit requests every match.
+`open_task_count` (the generated accessor is `openTaskCount`). The framework
+imposes no count limit on comparisons, logical groups or ordering clauses,
+and no depth limit on nested groups.
+An absent or zero wire limit requests every match.
 A positive limit requires ordering and selects at most the requested number of rows. Normalized Entity plans do not support storage offsets or record continuations. Undeclared columns, wrong value types, unsupported operators,
 invalid ordering or limits, missing criteria, and `include_all = false` reject
 with structured `INVALID_ARGUMENT` and `INVALID_QUERY` before Stand storage reads. The
@@ -553,6 +555,13 @@ imported `ResponseFormat.field_mask` is ignored, so reads return complete states
 Direct list reads and `QueryService.Read` include-all calls follow the same
 tenant rules as point reads: single-tenant contexts reject tenant options, and
 multitenant contexts require `tenantId`.
+
+Entity and Event subscriptions follow the same rule for filter count and
+logical group depth. Validation checks each comparison and rejects malformed
+or cyclic filters. For example, an `EITHER` group with 17 comparisons matches
+when only the last comparison succeeds. The Protobuf codec and the storage
+provider can still constrain remote and durable operations.
+
 Service subscription delivery starts only when a client activates the opaque
 subscription ID. `Subscribe` creates one definition in the configured Stand
 registry; the default uses the application storage factory, while a builder can
@@ -568,10 +577,10 @@ fields, including nested message fields. Missing ID filters match all IDs.
 Filtered delivery compares previous and new Stand state: matching new states
 are delivered, and matched-to-unmatched transitions emit `no_longer_matching`.
 Incoming `Topic.field_mask` is ignored; delivered states contain every saved
-field. Event topics support
-`include_all = true` in this runtime implementation and stream wire-level
-`event_updates` with cloned framework `Event` envelopes for matching event
-message type URLs. Application handlers remain on generated domain event
+field. Event Topics can request all Events of the selected type, select
+Event IDs, or match supported payload fields or the immediate Origin by
+equality. They stream wire-level `event_updates` with cloned framework
+`Event` envelopes for matching Event message type URLs. Application handlers remain on generated domain event
 messages; framework envelopes stay inside service/runtime data. Client
 rejection updates redact rejected-command payload forms and throwable stack;
 internal generated handlers retain full defensive context. Single-tenant

@@ -547,8 +547,9 @@ supported system column, and its value must match that column's type. Range
 comparisons and ordering accept string, bytes and numeric scalar columns,
 `Timestamp`, or `version`; ordering accepts only `ASCENDING` or `DESCENDING`.
 Use proto field names such as `open_task_count`, not generated TS local names such as
-`openTaskCount`. At most 16 simple filters, 8 composites, and 8
-ordering directives are accepted. An absent or zero wire limit requests every match.
+`openTaskCount`. The framework imposes no count limit on comparisons, logical
+groups or ordering clauses, and no depth limit on nested groups.
+An absent or zero wire limit requests every match.
 A positive limit requires ordering and selects at most the requested number of rows.
 The imported `ResponseFormat.field_mask` field is ignored; reads return complete states.
 Undeclared columns, wrong value types, unsupported operators, invalid ordering
@@ -559,6 +560,20 @@ constraint failures include a packed `ValidationError`; native gRPC also sends
 the same Spine Error in `spine-error-bin`. Unexpected read failures reject with
 sanitized `INTERNAL`. A valid read with no matching states succeeds with an
 empty message list.
+
+For example, an `EITHER` group can contain 17 comparisons on
+`open_task_count`. If only the last comparison matches, an ordered query
+with `limit(1)` returns one matching list. The result limit applies to rows,
+not to the number of conditions. The database must support the requested
+operators, ordering and query size.
+
+`SubscriptionService` applies the same rule to the number and nesting of
+conditions on Entity and Event Topics. A subscription with 17 alternatives
+can deliver an update matching only the last alternative. Each condition
+must still be valid for its target. A field path identifies one field and
+has separate validation rules. Remote requests must fit the transport
+and Protobuf codec, including the decoder's nesting constraints.
+
 `Subscribe` validates the complete Topic before allocating an opaque ID and creating one pending
 definition in the context's Stand registry. `Activate` changes that definition
 to active before attaching this process's delivery. A well-formed activation

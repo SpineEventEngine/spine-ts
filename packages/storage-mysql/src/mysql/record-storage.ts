@@ -1385,8 +1385,42 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       values.push(this.queryValue(predicate.column, predicate.value));
       return `${column} ${operator} ?`;
     }
-    const joiner = predicate.kind === "all" ? " AND " : " OR ";
-    return `(${predicate.predicates.map((child) => this.planPredicate(child, values)).join(joiner)})`;
+    return this.planGroupPredicate(predicate, values);
+  }
+
+  /**
+   * Renders nested logical groups without recursive calls.
+   *
+   * @param predicate Root logical group.
+   * @param values Bound value collector.
+   * @returns Group SQL in declared order.
+   */
+  private planGroupPredicate(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "all" | "either" }>,
+    values: unknown[],
+  ): string {
+    const parts: string[] = [];
+    const pending: ({ node: NormalizedQueryPredicate<I> } | { text: string })[] = [
+      { node: predicate },
+    ];
+    for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+      if ("text" in item) {
+        parts.push(item.text);
+      } else if (item.node.kind === "all" || item.node.kind === "either") {
+        const separator = item.node.kind === "all" ? " AND " : " OR ";
+        parts.push("(");
+        pending.push({ text: ")" });
+        for (let index = item.node.predicates.length - 1; index >= 0; index -= 1) {
+          const child = item.node.predicates[index];
+          if (child === undefined) throw new TypeError("Query predicate is incomplete.");
+          pending.push({ node: child });
+          if (index > 0) pending.push({ text: separator });
+        }
+      } else {
+        parts.push(this.planPredicate(item.node, values));
+      }
+    }
+    return parts.join("");
   }
 
   /**

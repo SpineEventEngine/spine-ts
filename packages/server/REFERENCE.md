@@ -1387,12 +1387,17 @@ a starting time, and has no durable operation identity, progress, Inbox
 catch-up delivery, restart, resumption, or historical/live coordination. It is
 not JVM-equivalent Projection catch-up.
 
-Event Topics accept `include_all` or equality filters on the complete
-`context.past_message` Origin. The filter value must be a valid packed
-`spine.core.Origin`; other Event field paths, operators, ID filters, empty
-filter trees, and malformed values are rejected. Existing composite-filter
-limits apply. This is the immediate previous signal, not any ancestor in a
-causal chain. Tenant isolation remains independent of the filter.
+Event Topics accept `include_all`, Event ID selections and equality filters
+on supported payload fields or the complete `context.past_message` Origin.
+The Origin comparison requires a valid packed `spine.core.Origin` and
+matches the immediate previous signal. Tenant isolation applies independently.
+
+For Entity and Event subscriptions, an `ALL` group requires every condition
+to match. An `EITHER` group needs one match. A group with 17 alternatives
+therefore delivers an update matching only its last condition. The framework
+does not cap condition counts or logical nesting. It rejects cyclic groups,
+unsupported operators and invalid values. A remote Topic must also
+be encodable and decodable by the transport's Protobuf implementation.
 
 Origin filters use Protobuf value equality for the entire supported message,
 including actor context and grand-origin. Packed `Any` payloads retain their

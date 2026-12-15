@@ -227,7 +227,7 @@ describe("StorageQueryPolicy", () => {
     }).toThrow(/provider does not support nested predicates/);
   });
 
-  it("rejects cycles and bounded traversal overflow without recursion", () => {
+  it("rejects cycles and accepts deep and wide predicates without recursion", () => {
     const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
     cyclic.predicates.push(cyclic);
     expect(() => {
@@ -246,7 +246,7 @@ describe("StorageQueryPolicy", () => {
         { predicate: tooDeep } as NormalizedQueryPlan<string>,
         completeCapabilities,
       );
-    }).toThrow(/predicate exceeds maximum depth 64/);
+    }).not.toThrow();
 
     const tooWide = {
       kind: "all",
@@ -257,7 +257,24 @@ describe("StorageQueryPolicy", () => {
         { predicate: tooWide } as NormalizedQueryPlan<string>,
         completeCapabilities,
       );
-    }).toThrow(/predicate exceeds maximum node count 10000/);
+    }).not.toThrow();
+  });
+
+  it("accepts a shared comparison in both EITHER branches", () => {
+    const comparison = {
+      kind: "comparison" as const,
+      column: "name",
+      operator: "equal" as const,
+      value: "Open",
+    };
+    expect(() => {
+      StorageQueryPolicy.validate(
+        {
+          predicate: { kind: "either", predicates: [comparison, comparison] },
+        },
+        completeCapabilities,
+      );
+    }).not.toThrow();
   });
 
   it("validates every normalized runtime shape before capability admission", () => {
@@ -322,26 +339,6 @@ describe("StorageQueryPolicy", () => {
         { comparisons: [], features: [] },
       );
     }).toThrow(/ID predicate must not be empty/);
-  });
-
-  it("rejects an over-budget group before reading or enqueueing its children", () => {
-    const children = Array<NormalizedQueryPlan<string>["predicate"]>(10_000);
-    let childReads = 0;
-    Object.defineProperty(children, 0, {
-      configurable: true,
-      get() {
-        childReads += 1;
-        return { kind: "ids", ids: ["task-1"] };
-      },
-    });
-
-    expect(() => {
-      StorageQueryPolicy.validate(
-        { predicate: { kind: "all", predicates: children as never } },
-        completeCapabilities,
-      );
-    }).toThrow(/predicate exceeds maximum node count 10000/);
-    expect(childReads).toBe(0);
   });
 
   it("validates capability containers and discriminants", () => {

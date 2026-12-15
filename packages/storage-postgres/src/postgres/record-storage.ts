@@ -816,12 +816,12 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    */
   private validatePlan(plan: NormalizedQueryPlan<I>): void {
     for (const item of plan.order ?? []) this.column(item.column);
-    const visit = (predicate: NormalizedQueryPredicate<I>): void => {
+    const pending = plan.predicate === undefined ? [] : [plan.predicate];
+    for (let predicate = pending.pop(); predicate !== undefined; predicate = pending.pop()) {
       if (predicate.kind === "comparison") this.column(predicate.column);
       if (predicate.kind === "all" || predicate.kind === "either")
-        for (const child of predicate.predicates) visit(child);
-    };
-    if (plan.predicate !== undefined) visit(plan.predicate);
+        for (const child of predicate.predicates) pending.push(child);
+    }
   }
 
   /**
@@ -1340,8 +1340,42 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
         bind.add(this.value(predicate.column, predicate.value))
       );
     }
-    const joiner = predicate.kind === "all" ? " AND " : " OR ";
-    return `(${predicate.predicates.map((child) => this.predicate(child, bind)).join(joiner)})`;
+    return this.groupPredicate(predicate, bind);
+  }
+
+  /**
+   * Renders nested logical groups without recursive calls.
+   *
+   * @param predicate Root logical group.
+   * @param bind Bound value collector.
+   * @returns Group SQL in declared order.
+   */
+  private groupPredicate(
+    predicate: Extract<NormalizedQueryPredicate<I>, { kind: "all" | "either" }>,
+    bind: Binds,
+  ): string {
+    const parts: string[] = [];
+    const pending: ({ node: NormalizedQueryPredicate<I> } | { text: string })[] = [
+      { node: predicate },
+    ];
+    for (let item = pending.pop(); item !== undefined; item = pending.pop()) {
+      if ("text" in item) {
+        parts.push(item.text);
+      } else if (item.node.kind === "all" || item.node.kind === "either") {
+        const separator = item.node.kind === "all" ? " AND " : " OR ";
+        parts.push("(");
+        pending.push({ text: ")" });
+        for (let index = item.node.predicates.length - 1; index >= 0; index -= 1) {
+          const child = item.node.predicates[index];
+          if (child === undefined) throw new TypeError("Query predicate is incomplete.");
+          pending.push({ node: child });
+          if (index > 0) pending.push({ text: separator });
+        }
+      } else {
+        parts.push(this.predicate(item.node, bind));
+      }
+    }
+    return parts.join("");
   }
 
   /**
