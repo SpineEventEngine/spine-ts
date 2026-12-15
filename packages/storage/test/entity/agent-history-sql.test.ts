@@ -13,8 +13,8 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { Ordering } from "@spine-event-engine/core";
-import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
+import { AgentIdSchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
@@ -31,6 +31,68 @@ import {
 import { conversation, event, modelRequest, occurredAt, scope } from "./agent-history-fixtures.js";
 
 describe("SQL Agent history entries", () => {
+  it("uses the same case-sensitive ID text for materialized rows and queries", async () => {
+    const text = AgentHistoryRecords.sqlIdText({
+      idText: scope.idText,
+      unpackId: (packed) => AnyPacker.unpack(packed, SupportReplyAgentIdSchema).ticketNumber,
+    });
+    const spec = AgentHistoryRecords.sqlSpec(text, scope.idText);
+    const factory = new InMemoryStorageFactory();
+    const records = factory.createRecordStorage(scope.context, spec);
+    try {
+      for (const id of ["T-42", "t-42"])
+        await records.write(
+          AgentHistoryRecords.capture(scope.agent(id), modelRequest(`call-${id}`, occurredAt(1n))),
+        );
+      for (const id of ["T-42", "t-42"]) {
+        const page = await AgentHistoryPages.readSql(
+          spec,
+          records,
+          {
+            entityId: id,
+            view: { kind: "full" },
+            count: 10,
+          },
+          scope.agent(id),
+        );
+        expect(page.entries).toHaveLength(1);
+        expect(page.entries[0]?.agent).toEqual(scope.agent(id));
+      }
+    } finally {
+      records.close();
+      await factory.close();
+    }
+  });
+
+  it("rejects a missing or undecodable repository ID before producing SQL text", () => {
+    const convert = AgentHistoryRecords.sqlIdText({
+      idText: scope.idText,
+      unpackId: () => undefined,
+    });
+    const missing = create(AgentIdSchema, { stateTypeUrl: scope.stateTypeUrl });
+    expect(() => convert(missing)).toThrow("cannot be unpacked");
+    expect(() => convert(scope.agent("T-42"))).toThrow("cannot be unpacked");
+  });
+
+  it("allows SQL query construction but rejects materialization without unpackId", () => {
+    const spec = AgentHistoryRecords.sqlSpec(
+      AgentHistoryRecords.sqlIdText({ idText: scope.idText }),
+      scope.idText,
+    );
+    expect(() =>
+      AgentHistoryPages.sqlQuery(spec, {
+        entityId: "T-42",
+        view: { kind: "full" },
+        count: 1,
+      }),
+    ).not.toThrow();
+    const entry = AgentHistoryRecords.capture(
+      scope.agent("T-42"),
+      modelRequest("call", occurredAt(1n)),
+    );
+    expect(() => spec.materialize(entry)).toThrow("requires unpackId");
+  });
+
   it("reads every SQL view through the same record handle and resumes a conversation", async () => {
     const entityId = "T-42";
     const agent = scope.agent(entityId);

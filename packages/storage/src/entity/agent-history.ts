@@ -115,19 +115,21 @@ export interface AgentHistoryStorageInput<Id> {
   readonly stateTypeUrl: string;
 
   /**
-   * Converts the repository identifier to its configured storage text.
+   * Converts the repository identifier to stable storage text, unique for each
+   * distinct repository ID. SQL history materialization also requires
+   * `unpackId` to recover this text from a captured Agent identity.
    *
    * @param id Repository identifier.
-   * @returns Stable ID text for physical lookup.
+   * @returns Stable, distinct ID text for physical lookup.
    */
   readonly idText: (id: Id) => string;
 
   /**
    * Restores the repository identifier from a captured Agent identity.
    *
-   * SQL providers compose this with `idText` to materialize their record
-   * specification. Existing callers may omit it when a typed ID is supplied
-   * to each write.
+   * SQL providers compose this with `idText` to materialize a captured record.
+   * It may be omitted when a typed ID is supplied to each write; SQL queries
+   * and preparation also work without it.
    * @param packed Packed repository identifier.
    * @returns Restored repository identifier, if valid.
    */

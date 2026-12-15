@@ -470,10 +470,38 @@ metadata to register known state types with their direct read-side `Stand`.
 `StandSubscriptionCapacityError`, and `StandStateTypeError` form the
 direct read-side entity-state API. A stand registers known generated state
 schemas, rejects unknown state types on read/update/subscribe, queries current
-states by ID or by column through `queryVersioned()`. For example,
-`stand.queryVersioned(SkuSchema, { ids: [id] }, { tenantId })` selects that
-SKU and returns its state and version when visible. `readAllVersioned()`
-delegates to the same query with an empty selection. A Stand can clear one registered state type through
+states by ID or by column through `queryVersioned()`.
+
+For example, the Orders application exposes a catalog entry as a
+`SkuCatalog` Projection. In a multitenant Stand,
+`stand.queryVersioned(SkuCatalogSchema, { ids: ["A"] }, { tenantId })`
+can return the state and version of entry A even when it is archived or
+deleted. Explicit IDs suppress both default lifecycle conditions. The
+application's read policy can still withhold the entry.
+
+When only active entries are wanted, include both conditions in the
+Entity query. The Orders example generates this builder from the catalog
+Projection's schema.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
+
+```ts
+import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
+
+const activeEntry = SkuCatalogQuery.create()
+  .byId("A")
+  .archived()
+  .is(false)
+  .deleted()
+  .is(false)
+  .build();
+```
+
+If A is archived, this query returns no entries. A collection read with
+`readAllVersioned()` applies the same two conditions by default because it
+delegates to `queryVersioned()` with an empty selection.
+
+A Stand can clear one registered state type through
 `clear(schema, options?)`, and delivers direct in-process filtered updates.
 `Stand` reads durable version and lifecycle metadata from the authoritative
 current entity record alongside the latest state. A direct `queryVersioned()`

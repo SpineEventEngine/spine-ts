@@ -139,8 +139,13 @@ its boundary with a column comparison and matching order.
 
 For an application-defined `LONGBLOB` or `LONGTEXT` sort column, the server
 can sort only a prefix, depending on the column's collation and the server's
-`max_sort_length` setting. Values sharing that prefix can appear in either order. Use a column
-the database can order in full when the application requires a stable boundary.
+`max_sort_length` setting. Values sharing that prefix can appear in either order.
+The adapter maps a declared string to `LONGTEXT`. It has no option to map
+that string to a length-limited `VARCHAR`. For example, two descriptions
+that first differ beyond the sorted prefix cannot reliably define a page
+boundary. If the application pages by a unique numeric sequence, order by
+that sequence and compare it with the last sequence on the previous page.
+This gives sequence order. It does not provide full description order.
 Serialized record bytes are separate from query columns.
 
 Normalized projection plans compile IDs, equality, all five comparisons,

@@ -495,7 +495,7 @@ describe("MySQL Agent history native boundary", () => {
     const agent = scope.agent("ticket-a");
     const first = AgentHistoryRecords.capture(agent, event("first", occurredAt(3n), true));
     const second = AgentHistoryRecords.capture(agent, event("second", occurredAt(2n), true));
-    const spec = historySpec;
+    const spec = AgentHistoryRecords.sqlSpec(() => scope.idText("ticket-a"));
     const row = (entry: typeof first) => ({
       ID: Buffer.from(spec.materialize(entry).id),
       bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, entry)),

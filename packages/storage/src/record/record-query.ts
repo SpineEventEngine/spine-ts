@@ -178,7 +178,8 @@ export interface RecordQuery<I> {
 }
 
 /**
- * Builds a record selection from declared columns.
+ * Builds a record selection from declared columns. Each method updates this builder.
+ * Later builder calls leave previously built selections unchanged.
  *
  * @typeParam I Storage slot identifier type.
  * @typeParam R Stored Protobuf record type.

@@ -60,6 +60,14 @@ Explicit IDs or a lifecycle predicate anywhere in the query suppress both defaul
 For example, an ordered `archived == true` query with a limit of one selects one archived
 record in database order.
 
+These defaults apply to the whole selection. Consider a TaskList query for
+`archived == true OR open_task_count > 0`. The first branch explicitly
+selects a lifecycle value, so storage adds neither default. A deleted list
+with an open task can match the second branch. To exclude every deleted
+list, request `deleted == false AND (archived == true OR open_task_count > 0)`.
+The same rule applies to a nonempty ID selection inside a provider plan.
+A configured outward read policy still applies to the selected rows.
+
 `StorageFactory.close()` synchronously rejects new handles and returns a Promise
 for admitted provider work and cleanup. Await it to observe cleanup failures;
 repeated calls return the same completion. Provider-only Entity commit handles
@@ -100,8 +108,17 @@ is rejected. `AgentHistoryConformance` runs reusable view, order, paging,
 scope, and retention checks for adapter implementations. The memory provider
 retains entries across handles sharing a backend during the process lifetime;
 it does not provide restart durability.
+
 PostgreSQL and MySQL/MariaDB use one history table per registered Agent state
-type within the tenant. A SQL row stores the full `agent_id`, numeric
+type within the tenant. The repository's `idText` must produce the same text
+for every use of a given ID and distinct text for different IDs in that table.
+If `T-A` and `t-a` identify different tickets, lowercasing both would select
+the same history. Preserve the case in that repository's ID conversion.
+When a provider starts from a captured history entry, it needs `unpackId`
+to recover the typed ID before applying `idText`. An append that already
+has the typed ID can use it directly.
+
+A SQL row stores the full `agent_id`, numeric
 `entry_kind`, original `record_id`, optional `conversation_id`, timestamp
 parts `when_seconds` and `when_nanos`, and the serialized Proto in `bytes`.
 The record’s `ID` contains 32 bytes of SHA-256 computed from the instance ID,

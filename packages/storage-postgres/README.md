@@ -109,6 +109,11 @@ names use the JVM physical-name renderer: ASCII unquoted spelling folds to
 lowercase; names are limited to 63 UTF-8 bytes, and case-folded or byte-limit
 collisions are rejected before the database is accessed.
 
+For example, the Agent state `example.support.ReplyAssistant` gives the default
+history table `agent_history_example_support_replyassistant` in PostgreSQL.
+The MySQL adapter preserves the Proto name's case when it generates
+`agent_history_example_support_ReplyAssistant`.
+
 ## Live integration checks
 
 The live suite is opt-in and requires an already running PostgreSQL service.

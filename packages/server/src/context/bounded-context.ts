@@ -1844,6 +1844,8 @@ export class BoundedContext {
 
   /**
    * Clears registered Projection state and processes already-stored Events locally.
+   * Stored Events are read by creation time ascending. Events with the same
+   * creation time have no guaranteed relative order.
    *
    * This process-local maintenance helper provides no Projection targeting,
    * historical starting point, durable operation identity, progress,

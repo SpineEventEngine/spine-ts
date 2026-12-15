@@ -159,7 +159,12 @@ Each record source uses a separate private table. An ungrouped family defaults t
 its Proto full name with dots replaced by underscores. A grouped family uses
 the group name with dots replaced by underscores, followed by the record type's
 short name. Agent history uses `agent_history_` followed by the qualified
-Agent state name with dots replaced by underscores. Tables include native
+Agent state name with dots replaced by underscores. For `example.support.ReplyAssistant`,
+the MySQL adapter generates `agent_history_example_support_ReplyAssistant`.
+The PostgreSQL adapter generates `agent_history_example_support_replyassistant`.
+The MySQL server's table-name case settings can affect the name visible on disk.
+
+Tables include native
 declared columns, but the adapter never adds user-column indexes automatically.
 
 An ordinary record-family table contains exactly `ID`, the serialized `bytes`, the framework columns

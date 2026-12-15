@@ -170,8 +170,10 @@ interface AgentHistoryLayout {
 
   /**
    * Builds the configured converter for a captured Agent identity.
+   *
    * @param input Repository ID conversion and optional unpack operation.
    * @returns Converter used for SQL history materialization.
+   * @throws TypeError when materialization lacks an ID decoder.
    * @typeParam Id Repository identifier type.
    */
   sqlIdText<Id>(input: AgentSqlIdConversion<Id>): (agent: AgentId) => string;
@@ -345,16 +347,19 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
   },
 
   /**
-   * Returns repository ID text from a captured Agent identity when unpack is available.
+   * Returns repository ID text from a captured Agent identity.
+   *
    * @param input Repository ID conversion and optional unpack operation.
    * @returns Converter for materializing SQL history records.
+   * @throws TypeError when materialization lacks an ID decoder.
    * @typeParam Id Repository identifier type.
    */
   sqlIdText<Id>(input: AgentSqlIdConversion<Id>): (agent: AgentId) => string {
-    if (input.unpackId === undefined) return (agent) => this.scope(agent);
     return (agent) => {
+      if (input.unpackId === undefined)
+        throw new TypeError("Agent history SQL materialization requires unpackId.");
       const packed = agent.entityId;
-      const id = packed === undefined ? undefined : input.unpackId?.(packed);
+      const id = packed === undefined ? undefined : input.unpackId(packed);
       if (id === undefined) throw new TypeError("Agent history identity cannot be unpacked.");
       return input.idText(id);
     };

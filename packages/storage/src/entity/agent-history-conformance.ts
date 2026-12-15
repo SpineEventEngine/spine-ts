@@ -480,16 +480,28 @@ const Checks = Object.freeze({
           (await this.read(storage, "ticket-scope", { kind: "full" }, 1)).entries.length === 0,
           "state type and tenant must isolate history",
         );
-      this.assert(
-        (await this.read(first, "other-ticket", { kind: "full" }, 1)).entries.length === 0,
-        "typed Agent ID must isolate history",
-      );
+      await this.emptyScope(first, "other-ticket");
+      await this.emptyScope(first, "TICKET-SCOPE");
     } finally {
       first.close();
       otherType.close();
       tenantA.close();
       tenantB.close();
     }
+  },
+
+  /**
+   * Checks that a distinct repository ID has no history in this scope.
+   *
+   * @param storage Baseline provider history handle.
+   * @param id Repository ID to inspect.
+   * @returns Completion after checking the empty history page.
+   */
+  async emptyScope(storage: AgentHistoryStorage<string>, id: string): Promise<void> {
+    this.assert(
+      (await this.read(storage, id, { kind: "full" }, 1)).entries.length === 0,
+      "distinct repository IDs must isolate history",
+    );
   },
 
   /**
