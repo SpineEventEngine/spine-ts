@@ -29,6 +29,17 @@ describe("EntityCurrentPlans", () => {
     });
   });
 
+  it("keeps an invalid empty group for provider validation", () => {
+    const plan = { predicate: { kind: "all" as const, predicates: [] } };
+    const visible = EntityCurrentPlans.visible(plan);
+    expect(visible.predicate?.kind).toBe("all");
+    expect(
+      visible.predicate && "predicates" in visible.predicate
+        ? visible.predicate.predicates[0]
+        : undefined,
+    ).toEqual(plan.predicate);
+  });
+
   it("preserves a nonempty explicit ID selection", () => {
     const plan = { predicate: { kind: "ids" as const, ids: ["A", "B", "C"] } };
     expect(EntityCurrentPlans.visible(plan)).toBe(plan);

@@ -54,6 +54,7 @@ const expectedStorageProviderExports = [
   "EntityStorageInput",
   "EntityStoragePreparationInput",
   "ActiveAgentRecord",
+  "RecordPredicateTraversal",
   "ResolvedRecordFilter",
   "ResolvedRecordPredicate",
   "ResolvedRecordOrder",
@@ -139,6 +140,7 @@ describe("storage API documentation inventory", () => {
     const providerExports = moduleExports(resolve(repoRoot, "packages/storage/src/provider.ts"));
 
     for (const name of [
+      "RecordPredicateTraversal",
       "ResolvedRecordFilter",
       "ResolvedRecordPredicate",
       "ResolvedRecordOrder",

@@ -32,6 +32,8 @@ export * from "./internal/tenancy.js";
  */
 export type EntityRecord = EntityRecordValue;
 
+export { RecordPredicateTraversal } from "./record/record-query.js";
+
 export type {
   ResolvedRecordQuery,
   ResolvedRecordFilter,

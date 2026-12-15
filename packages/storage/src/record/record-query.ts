@@ -557,11 +557,15 @@ const RecordPredicates = {
    * @returns Whether this predicate has no possible matches.
    */
   empty(predicate: ResolvedRecordPredicate): boolean {
-    if (predicate.kind === "comparison")
-      return predicate.operator === "in" && (predicate.value as readonly unknown[]).length === 0;
-    return predicate.kind === "all"
-      ? predicate.predicates.some((child) => RecordPredicates.empty(child))
-      : predicate.predicates.every((child) => RecordPredicates.empty(child));
+    return RecordPredicateTraversal.map<ResolvedRecordPredicate, boolean>(
+      predicate,
+      (node, children) =>
+        node.kind === "comparison"
+          ? node.operator === "in" && (node.value as readonly unknown[]).length === 0
+          : node.kind === "all"
+            ? children.some(Boolean)
+            : children.every(Boolean),
+    );
   },
 
   /**
@@ -576,20 +580,50 @@ const RecordPredicates = {
     predicate: RecordPredicate,
     spec?: Pick<RecordSpec<I, Message>, "requireColumn">,
   ): ResolvedRecordPredicate {
-    const kind: unknown = Reflect.get(predicate, "kind");
-    if (kind !== "comparison" && kind !== "all" && kind !== "either")
-      throw new TypeError("Unknown record query predicate kind.");
-    if (predicate.kind !== "comparison") {
-      const members: unknown = predicate.predicates;
-      if (!Array.isArray(members) || members.length === 0)
-        throw new TypeError("Record query groups require a column comparison.");
-      const children = predicate.predicates.map((child) => RecordPredicates.resolve(child, spec));
-      if (predicate.kind === "all") return { kind: "all", predicates: children };
-      const alternatives = children.filter((child) => !RecordPredicates.empty(child));
-      if (alternatives.length === 1 && alternatives[0]) return alternatives[0];
-      return { kind: "either", predicates: alternatives };
-    }
-    const { column, operator, value } = predicate;
+    const empty = new WeakMap<object, boolean>();
+    return RecordPredicateTraversal.map<RecordPredicate, ResolvedRecordPredicate>(
+      predicate,
+      (node, children) => {
+        if (node.kind !== "comparison") {
+          if (node.predicates.length === 0)
+            throw new TypeError("Record query groups require a column comparison.");
+          const alternatives =
+            node.kind === "either" ? children.filter((child) => !empty.get(child)) : children;
+          const resolved: ResolvedRecordPredicate =
+            alternatives.length === 1 && alternatives[0] !== undefined
+              ? alternatives[0]
+              : { kind: node.kind, predicates: alternatives };
+          empty.set(
+            resolved,
+            node.kind === "all"
+              ? children.some((child) => empty.get(child))
+              : alternatives.length === 0,
+          );
+          return resolved;
+        }
+        const resolved = RecordPredicates.comparison(node, spec);
+        empty.set(
+          resolved,
+          node.operator === "in" && (node.value as readonly unknown[]).length === 0,
+        );
+        return resolved;
+      },
+    );
+  },
+
+  /**
+   * Encodes a comparison with the declared column's value converter.
+   *
+   * @typeParam I Storage slot identifier type.
+   * @param node Comparison using the application's typed value.
+   * @param spec Record layout used to validate the column.
+   * @returns Comparison with a physical name and encoded value.
+   */
+  comparison<I>(
+    node: RecordFilter,
+    spec?: Pick<RecordSpec<I, Message>, "requireColumn">,
+  ): ResolvedRecordPredicate {
+    const { column, operator, value } = node;
     if (!["equal", "in", "greaterThan", "lessThan"].includes(operator))
       throw new TypeError("Unsupported record query comparison operator.");
     spec?.requireColumn(column);
@@ -612,24 +646,70 @@ const RecordPredicates = {
    * @returns Predicate ready for storage execution.
    */
   normalize<I>(predicate: ResolvedRecordPredicate): NormalizedQueryPredicate<I> {
-    if (predicate.kind !== "comparison") {
-      return {
-        kind: predicate.kind,
-        predicates: predicate.predicates.map((child) => RecordPredicates.normalize<I>(child)),
-      };
+    return RecordPredicateTraversal.map<ResolvedRecordPredicate, NormalizedQueryPredicate<I>>(
+      predicate,
+      (node, children) => {
+        if (node.kind !== "comparison") return { kind: node.kind, predicates: children };
+        const { column, operator, value } = node;
+        if (operator === "in")
+          return {
+            kind: "either",
+            predicates: (value as readonly unknown[]).map((choice) => ({
+              kind: "comparison",
+              column,
+              operator: "equal",
+              value: choice,
+            })),
+          };
+        return { kind: "comparison", column, operator, value };
+      },
+    );
+  },
+};
+
+/**
+ * Evaluates record predicates from the leaves up for storage providers.
+ */
+export const RecordPredicateTraversal = {
+  /**
+   * Translates a record predicate from its leaves to its root without using recursion.
+   *
+   * @typeParam T Input predicate type.
+   * @typeParam R Result of translating one comparison or group.
+   * @param root Predicate to translate.
+   * @param onVisit Builds one result from its child results in query order.
+   * @returns Translated root.
+   */
+  map<T extends RecordPredicate | ResolvedRecordPredicate, R>(
+    root: T,
+    onVisit: (node: T, children: R[]) => R,
+  ): R {
+    const active = new WeakSet<object>();
+    const results = new WeakMap<object, R>();
+    const stack: { node: T; leaving: boolean }[] = [{ node: root, leaving: false }];
+    for (let frame = stack.pop(); frame !== undefined; frame = stack.pop()) {
+      const { node } = frame;
+      const children = node.kind === "comparison" ? [] : node.predicates;
+      if (frame.leaving) {
+        const values = children.map((child) => results.get(child) as R);
+        results.set(node, onVisit(node, values));
+        active.delete(node);
+        continue;
+      }
+      if (active.has(node)) throw new TypeError("Record query predicate must not contain cycles.");
+      if (results.has(node)) continue;
+      if (node.kind === "comparison") {
+        results.set(node, onVisit(node, []));
+        continue;
+      }
+      if (!["all", "either"].includes(node.kind))
+        throw new TypeError("Unknown record query predicate kind.");
+      if (!Array.isArray(children))
+        throw new TypeError("Record query groups require a column comparison.");
+      active.add(node);
+      stack.push({ node, leaving: true });
+      for (const child of children) stack.push({ node: child as T, leaving: false });
     }
-    const { column, operator, value } = predicate;
-    if (operator === "in") {
-      return {
-        kind: "either",
-        predicates: (value as readonly unknown[]).map((choice) => ({
-          kind: "comparison",
-          column,
-          operator: "equal",
-          value: choice,
-        })),
-      };
-    }
-    return { kind: "comparison", column, operator, value };
+    return results.get(root) as R;
   },
 };

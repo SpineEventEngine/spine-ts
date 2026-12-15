@@ -574,6 +574,7 @@ const expectedStorageProviderDocumentedExports = [
   "EntityStoragePreparationInput",
   "EventStoreGroups",
   "ActiveAgentRecord",
+  "RecordPredicateTraversal",
   "ResolvedRecordFilter",
   "ResolvedRecordOrder",
   "ResolvedRecordPredicate",

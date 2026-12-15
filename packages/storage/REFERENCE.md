@@ -31,6 +31,13 @@ A wrapper forwarding a query to another record handle passes the original
 query through unchanged. A record selection accepts `ids`, `predicate`, `sort`
 and `limit`. Unsupported selection fields are rejected before storage access.
 
+For a native filter, `RecordPredicateTraversal.map(predicate, onVisit)` from
+`@spine-event-engine/storage/provider` visits each comparison before its
+enclosing group. For example, for `value > "a" AND value < "z"`, the Datastore
+adapter can build two property filters and then combine them in query order.
+A group around a single comparison resolves to that comparison. Cycles are
+rejected during resolution.
+
 A branch of `anyOf()` must add its comparisons synchronously. For example,
 when a branch selects labels greater than M and less than Z, resolve both
 bounds before calling `anyOf()`. An asynchronous branch could otherwise
@@ -274,9 +281,8 @@ selects no records.
 Chained `where()` comparisons form a conjunction. Use
 `anyOf((branch) => branch.where(first).isEqualTo(a),
 (branch) => branch.where(second).isGreaterThan(b))` for alternatives. Each
-branch can chain multiple `where()` comparisons. Nested groups retain their
-logical boundaries. `RecordQuery.resolve()` keeps this predicate tree for
-provider compilation.
+branch can chain multiple `where()` comparisons. `RecordQuery.resolve()`
+preserves the meaning of nested groups when it prepares the provider query.
 
 Each `orderBy(column, direction)` adds a term. The default is
 `Ordering.ascending`. An ordinary read uses only the requested order. With no

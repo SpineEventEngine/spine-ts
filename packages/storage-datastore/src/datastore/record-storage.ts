@@ -44,7 +44,7 @@ import {
   type StorageGroup,
   type StorageQueryCapabilities,
 } from "@spine-event-engine/storage";
-import { TenantBoundary } from "@spine-event-engine/storage/provider";
+import { RecordPredicateTraversal, TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreColumnMapping } from "./column-mapping.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
@@ -1084,27 +1084,27 @@ class DatastoreQueryPushdownHelper {
     columnProperty: (column: string) => string,
     columnValue: (column: string, value: unknown) => unknown,
   ): PropertyFilter<string> | ReturnType<typeof and> {
-    if (condition.kind !== "comparison") {
-      const children = condition.predicates.map((child) =>
-        this.recordFilter(child, columnProperty, columnValue),
-      );
-      return condition.kind === "all" ? and(children) : or(children);
-    }
-    const { column, operator, value } = condition;
-    const name = columnProperty(column);
-    if (operator === "in") {
-      const values = (value as readonly unknown[]).map((item) => columnValue(column, item));
+    return RecordPredicateTraversal.map<
+      ResolvedRecordPredicate,
+      PropertyFilter<string> | ReturnType<typeof and>
+    >(condition, (node, children) => {
+      if (node.kind !== "comparison") return node.kind === "all" ? and(children) : or(children);
+      const { column, operator, value } = node;
+      const name = columnProperty(column);
+      if (operator === "in") {
+        const values = (value as readonly unknown[]).map((item) => columnValue(column, item));
+        return new PropertyFilter(
+          name,
+          values.length === 1 ? "=" : "IN",
+          values.length === 1 ? values[0] : values,
+        );
+      }
       return new PropertyFilter(
         name,
-        values.length === 1 ? "=" : "IN",
-        values.length === 1 ? values[0] : values,
+        operator === "equal" ? "=" : operator === "lessThan" ? "<" : ">",
+        columnValue(column, value),
       );
-    }
-    return new PropertyFilter(
-      name,
-      operator === "equal" ? "=" : operator === "lessThan" ? "<" : ">",
-      columnValue(column, value),
-    );
+    });
   }
 
   /**

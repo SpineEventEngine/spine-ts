@@ -30,7 +30,10 @@ export const EntityCurrentPlans = {
    */
   visible<I>(plan: NormalizedQueryPlan<I>): NormalizedQueryPlan<I> {
     const pending = plan.predicate === undefined ? [] : [plan.predicate];
+    const visited = new WeakSet<object>();
     for (let predicate = pending.pop(); predicate !== undefined; predicate = pending.pop()) {
+      if (visited.has(predicate)) continue;
+      visited.add(predicate);
       if (
         (predicate.kind === "ids" && predicate.ids.length > 0) ||
         (predicate.kind === "comparison" &&
@@ -51,7 +54,9 @@ export const EntityCurrentPlans = {
           : {
               kind: "all",
               predicates: [
-                ...(plan.predicate.kind === "all" ? plan.predicate.predicates : [plan.predicate]),
+                ...(plan.predicate.kind === "all" && plan.predicate.predicates.length > 0
+                  ? plan.predicate.predicates
+                  : [plan.predicate]),
                 ...active,
               ],
             },

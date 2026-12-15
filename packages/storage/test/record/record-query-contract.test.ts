@@ -20,7 +20,7 @@ import { describe, expect, it } from "vitest";
 import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
 import { ColumnTypes } from "../../src/record/column-type.js";
 import { RecordColumn } from "../../src/record/record-column.js";
-import { RecordQuery } from "../../src/record/record-query.js";
+import { RecordQuery, type RecordPredicate } from "../../src/record/record-query.js";
 import { RecordSpec } from "../../src/record/record-spec.js";
 
 const value = new RecordColumn<StringValue>(
@@ -73,6 +73,25 @@ describe("RecordQuery contract", () => {
     expect(RecordQuery.isEmpty(RecordQuery.resolve({ ids: [] }, spec))).toBe(true);
     const noValues = spec.queryBuilder().where(value).isIn([]).build();
     expect(RecordQuery.isEmpty(RecordQuery.resolve(noValues, spec))).toBe(true);
+  });
+
+  it("resolves and plans a deeply nested predicate without overflowing the stack", () => {
+    let predicate = spec.queryBuilder().where(value).isEqualTo("a").build().predicate;
+    if (!predicate) throw new Error("Expected a comparison.");
+    for (let index = 0; index < 12_000; index++)
+      predicate = { kind: index % 2 === 0 ? "all" : "either", predicates: [predicate] };
+    const resolved = RecordQuery.resolve({ predicate }, spec);
+    expect(RecordQuery.isEmpty(resolved)).toBe(false);
+    expect(RecordQuery.plan(resolved).predicate).toBeDefined();
+  });
+
+  it("rejects cyclic predicate groups with a domain error", () => {
+    const predicate: { kind: "all"; predicates: RecordPredicate[] } = {
+      kind: "all",
+      predicates: [],
+    };
+    predicate.predicates.push(predicate);
+    expect(() => RecordQuery.resolve({ predicate }, spec)).toThrow(/cycles/);
   });
 
   it("rejects unsupported query fields even beside a valid limit", () => {

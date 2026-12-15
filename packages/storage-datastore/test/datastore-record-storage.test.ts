@@ -216,6 +216,24 @@ describe("DatastoreRecordStorage", () => {
     expect(client.lastQuery?.limitValue).toBe(1);
   });
 
+  it("sends one native filter for a deeply nested single comparison", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const value = records.recordSpec.column("value");
+    let predicate = records.recordSpec
+      .queryBuilder()
+      .where(value)
+      .isEqualTo("alpha")
+      .build().predicate;
+    if (!predicate) throw new Error("Expected a comparison.");
+    for (let index = 0; index < 12_000; index++)
+      predicate = { kind: "all", predicates: [predicate] };
+
+    await records.query({ predicate });
+
+    expect(client.lastQuery?.filters).toEqual([{ name: "value", op: "=", value: "alpha" }]);
+  });
+
   it("executes nested alternatives of typed ranges through native filters", async () => {
     const client = new FlatDatastore();
     const records = storage(client);
