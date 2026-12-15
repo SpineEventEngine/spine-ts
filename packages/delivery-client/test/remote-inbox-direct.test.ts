@@ -18,7 +18,7 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Time } from "@spine-event-engine/core/time";
 
-import { DeliveryClient } from "../src/client/client.js";
+import { DeliveryClient, DeliveryProtocolError } from "../src/client/client.js";
 import { RemoteInbox } from "../src/remote/adapters.js";
 import { DeliveryMessageCodec } from "../src/wire/codec.js";
 import { domainMessage } from "./shared-fixtures.js";
@@ -83,6 +83,19 @@ describe("RemoteInbox direct behavior", () => {
     ).resolves.toEqual([beforeEpoch, afterEpoch]);
     expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toBeUndefined();
     expect(client.readPage.mock.calls[1]?.[1]?.sinceWhen).toEqual(beforeEpoch.whenReceived);
+  });
+
+  it("returns an epoch row but cannot use it to start the next RPC page", async () => {
+    const client = new Client();
+    client.pageSize = 1;
+    const epoch = { ...domainMessage("epoch"), whenReceived: create(TimestampSchema) };
+    client.readPage.mockResolvedValueOnce([epoch]).mockResolvedValueOnce([epoch]);
+    const inbox = new RemoteInbox(client as never);
+    const shard = ShardIndex.single();
+
+    await expect(inbox.read(shard, { limit: 1 })).resolves.toEqual([epoch]);
+    await expect(inbox.read(shard)).rejects.toThrow(DeliveryProtocolError);
+    expect(client.readPage).toHaveBeenCalledTimes(2);
   });
 
   it("stops a filtered multi-page read when the total deadline expires between pages", async () => {

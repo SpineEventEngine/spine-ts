@@ -29,6 +29,10 @@ export const StorageQueryEvaluator: Readonly<{
    *
    * @typeParam Id Record identifier type.
    * @typeParam Record Stored record type.
+   * @param entries Rows with their column values and identifiers.
+   * @param plan Selection, ordering and optional result limit.
+   * @param compareValues Optional comparator shared by range filters and sorting.
+   * @returns Matching rows in the requested order, limited when specified.
    */
   evaluate<Id, Record>(
     entries: readonly NormalizedQueryEntry<Id, Record>[],
@@ -41,6 +45,10 @@ export const StorageQueryEvaluator: Readonly<{
    *
    * @typeParam Id Record identifier type.
    * @typeParam Record Stored record type.
+   * @param entries Rows with their column values and identifiers.
+   * @param plan Selection, ordering and optional result limit.
+   * @param compareValues Optional comparator shared by range filters and sorting.
+   * @returns Matching rows in the requested order, limited when specified.
    */
   evaluate<Id, Record>(
     entries: readonly NormalizedQueryEntry<Id, Record>[],
