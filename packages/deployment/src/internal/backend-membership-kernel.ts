@@ -845,7 +845,7 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
         ),
       );
     if (generation !== this.#generation) return;
-    for (const state of this.#definitions.values()) await this.#syncDefinition(state, generation);
+    await this.#syncDefinitions(generation);
     if (generation !== this.#generation || this.#isClosed()) return;
     this.#publishMembers(wanted);
   }
@@ -931,14 +931,40 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
   }
 
   /**
-   * Removes departed children and starts missing subscriptions on current backends.
+   * Starts missing children across all retained definitions using one concurrency budget.
+   *
+   * @param generation Snapshot that selected the backends.
+   * @returns Completion after child starts and activation are reconciled.
+   */
+  async #syncDefinitions(generation: number): Promise<void> {
+    const starts: { state: DefinitionState<Child, Update>; start: () => Promise<void> }[] = [];
+    for (const state of this.#definitions.values())
+      for (const start of this.#prepareDefinition(state, generation)) starts.push({ state, start });
+    const results = await this.#runStarts(starts.map(({ start }) => start));
+    results.forEach((result, index) => {
+      const state = starts[index]?.state;
+      if (result.status === "rejected" && state !== undefined && state.failure === undefined)
+        state.failure =
+          result.reason instanceof Error
+            ? result.reason
+            : new Error("native subscription creation failed");
+    });
+    if (generation !== this.#generation || this.#closed) return;
+    for (const state of this.#definitions.values()) this.#activateDefinition(state);
+  }
+
+  /**
+   * Removes departed children and lists missing child starts for one definition.
    *
    * @param state Logical subscription being reconciled.
    * @param generation Snapshot that selected the backends.
-   * @returns Completion after all requested child starts settle.
+   * @returns Starts still needed by this definition.
    */
-  async #syncDefinition(state: DefinitionState<Child, Update>, generation: number): Promise<void> {
-    if (state.lifetime?.failure !== undefined) return;
+  #prepareDefinition(
+    state: DefinitionState<Child, Update>,
+    generation: number,
+  ): (() => Promise<void>)[] {
+    if (state.lifetime?.failure !== undefined) return [];
     state.failure = undefined;
     for (const [key, child] of state.children)
       if (!this.#members.has(key)) {
@@ -949,23 +975,23 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
         child.controller.abort();
         child.activationController?.abort();
         // The detached stream can finish after delivery has stopped.
-        if (generation !== this.#generation || this.#closed) return;
+        if (generation !== this.#generation || this.#closed) return [];
       }
-    const missing = [...this.#members.entries()].filter(([key]) => !state.children.has(key));
-    if (missing.length > 0)
-      for (const result of await this.#runStarts(
-        missing.map(
-          ([key, current]) =>
-            () =>
-              this.#startChild(state, key, current, generation),
-        ),
-      ))
-        if (result.status === "rejected" && state.failure === undefined)
-          state.failure =
-            result.reason instanceof Error
-              ? result.reason
-              : new Error("native subscription creation failed");
-    if (generation !== this.#generation || this.#closed) return;
+    return [...this.#members.entries()]
+      .filter(([key]) => !state.children.has(key))
+      .map(
+        ([key, current]) =>
+          () =>
+            this.#startChild(state, key, current, generation),
+      );
+  }
+
+  /**
+   * Activates installed children after the shared start queue settles.
+   *
+   * @param state Retained logical definition.
+   */
+  #activateDefinition(state: DefinitionState<Child, Update>): void {
     if (state.active && state.updates !== undefined)
       for (const [key, child] of state.children) {
         const current = this.#members.get(key);
@@ -1344,7 +1370,8 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     const state = this.#definitions.get(key);
     if (state === undefined) return;
     this.#definitions.delete(key);
-    state.activationController?.abort();
+    if (state.activationController !== undefined)
+      this.#abortActivation(state, state.readiness, state.activationController);
     for (const start of state.starts) start.abort();
     for (const child of state.children.values()) child.activationController?.abort();
     await Promise.all(

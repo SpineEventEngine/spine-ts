@@ -293,6 +293,21 @@ export type EntityQueryPlanPredicate =
     };
 
 /**
+ * Compiles the two representations of a generated draft without exposing an unchecked plan builder.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ * @typeParam Columns Registered columns for this schema.
+ * @param builder Selection being captured by the draft.
+ * @returns Wire query and storage plan for this selection.
+ */
+let compileDraft: <
+  Schema extends GenMessage<Message>,
+  Columns extends EntityColumnCollection<Schema>,
+>(
+  builder: EntityQueryBuilder<Schema, Columns>,
+) => { wire: Query; plan: EntityQueryPlan };
+
+/**
  * Builds a typed Entity query for the frozen Spine wire contract.
  *
  * @typeParam Schema Generated Entity state schema selected by the query.
@@ -428,6 +443,24 @@ export class EntityQueryBuilder<
     if (this.#limit !== undefined && this.#order.length === 0) {
       throw new TypeError("Entity query limit requires ordering.");
     }
+    EntityQueryCompiler.compileGroups(this.#predicates, this.#schema, this.#columns);
+    return this.#validatedPlan();
+  }
+
+  static {
+    compileDraft = (builder) => {
+      // Building the wire query validates the complete predicate graph for this draft.
+      const wire = builder.build();
+      return { wire, plan: builder.#validatedPlan() };
+    };
+  }
+
+  /**
+   * Converts the selection to a plan after checking its predicate graph.
+   *
+   * @returns Immutable plan for this selection.
+   */
+  #validatedPlan(): EntityQueryPlan {
     const predicate = this.#planPredicate();
     return Object.freeze({
       ...(predicate === undefined ? {} : { predicate }),
@@ -453,10 +486,8 @@ export class EntityQueryBuilder<
    * @returns The predicate, or undefined when every state matches.
    */
   #planPredicate(): EntityQueryPlanPredicate | undefined {
-    const predicates = EntityQueryCompiler.compilePlanGroups(
-      this.#predicates,
-      this.#schema,
-      this.#columns,
+    const predicates = this.#predicates.map((predicate) =>
+      EntityQueryCompiler.compilePlanPredicate(predicate, this.#schema, this.#columns),
     );
     const all = [
       ...(this.#ids.length === 0
@@ -468,6 +499,11 @@ export class EntityQueryBuilder<
     return Object.freeze({ kind: "all", predicates: Object.freeze(all) });
   }
 
+  /**
+   * Packs ID and column filters, validating all predicate groups.
+   *
+   * @returns Target filters or undefined for the full selection.
+   */
   #filters() {
     const idField = this.#schema.fields[0];
     if (this.#ids.length > 0 && idField === undefined) {
@@ -823,10 +859,10 @@ export class EntityQueryDraft<
    * @returns Context-free query value with detached wire and plan copies.
    */
   build(): EntityQueryDescription<Schema, Exclude<MessageShape<Schema>[Name], undefined>> {
-    const wire = this.#builder.build();
+    const { wire, plan } = compileDraft(this.#builder);
     wire.context = undefined;
     wire.id = undefined;
-    return new EntityQueryDescription(this.#schema, wire, this.#builder.buildPlan());
+    return new EntityQueryDescription(this.#schema, wire, plan);
   }
 }
 
@@ -1133,28 +1169,6 @@ export const EntityQuery: Readonly<{
  * Internal compiler for predicates, descriptors, and wire query messages.
  */
 const EntityQueryCompiler = Object.freeze({
-  /**
-   * Validates predicate graphs and compiles them to storage-neutral plan nodes.
-   *
-   * @typeParam Schema Generated Entity state schema.
-   * @param roots Top-level predicates in query order.
-   * @param schema State schema selected by the query.
-   * @param columns Registered columns allowed in comparisons.
-   * @returns Validated immutable plan predicates.
-   */
-  compilePlanGroups<Schema extends GenMessage<Message>>(
-    roots: readonly EntityPredicate[],
-    schema: Schema,
-    columns: EntityColumnCollection<Schema>,
-  ): readonly EntityQueryPlanPredicate[] {
-    // Reuse the iterative wire traversal as the single validation boundary. The
-    // storage plan has the same predicate graph and uses the validated result.
-    EntityQueryCompiler.compileGroups(roots, schema, columns);
-    return roots.map((predicate) =>
-      EntityQueryCompiler.compilePlanPredicate(predicate, schema, columns),
-    );
-  },
-
   /**
    * Converts a validated predicate tree to a storage-neutral plan node.
    *

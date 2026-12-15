@@ -160,7 +160,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
       if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new Error("subscription limits must be positive safe integers");
     this.#nextId = options.nextId;
-    this.#expiryRetry = new SubscriptionCleanupRetry((cutoff) => this.purgeExpired(cutoff));
+    this.#expiryRetry = new SubscriptionCleanupRetry((cutoff) => this.#requestPurge(cutoff, true));
     this.#storage = options.storageFactory.createRecordStorage(
       { name: `spine.auth.${options.namespace}`, multitenant: false },
       new RecordSpec({
@@ -366,6 +366,17 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    * @returns A completion result after the cleanup pass.
    */
   purgeExpired(nowMs: number): Promise<void> {
+    return this.#requestPurge(nowMs, false);
+  }
+
+  /**
+   * Joins duplicate purges but schedules an explicit retry even at an active cutoff.
+   *
+   * @param nowMs Requested expiry cutoff.
+   * @param retry Whether a failed cleanup requested another scan.
+   * @returns Completion after the joined purge work settles.
+   */
+  #requestPurge(nowMs: number, retry: boolean): Promise<void> {
     try {
       this.#open();
     } catch {
@@ -376,8 +387,8 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
         this.#activePurgeHorizon ?? Number.NEGATIVE_INFINITY,
         this.#purgeHorizon ?? Number.NEGATIVE_INFINITY,
       );
-      if (nowMs > coveredHorizon) {
-        this.#purgeHorizon = nowMs;
+      if (retry || nowMs > coveredHorizon) {
+        this.#purgeHorizon = Math.max(nowMs, coveredHorizon);
         this.#purgeWake?.();
       }
       return this.#purging;

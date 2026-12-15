@@ -286,6 +286,80 @@ describe("BackendMembershipKernel", () => {
     ]).toEqual(["current", "joining"]);
     await owner.close();
   });
+  it.each([undefined, 2])(
+    "starts separate retained definitions on a joining member with limit %s",
+    async (maxConcurrentStarts) => {
+      const release = deferred();
+      const started: string[] = [];
+      const delivered: string[] = [];
+      const owner = kernel({
+        ...(maxConcurrentStarts === undefined ? {} : { maxConcurrentStarts }),
+        create: async (member) =>
+          client(member, {
+            activate: async (value, updates, signal) => {
+              await updates(decoder.decode(value.bytes));
+              await waitForAbort(signal);
+            },
+            subscribe: async (wire) => {
+              if (member.id === "b") {
+                started.push(decoder.decode(wire));
+                if (decoder.decode(wire) === "one/b") await release.promise;
+              }
+              return child(member.id, wire);
+            },
+          }),
+      });
+      await owner.reconcile([{ id: "a" }]);
+      await owner.subscribe(definition("one"), new AbortController().signal);
+      await owner.subscribe(definition("two"), new AbortController().signal);
+      const controller = new AbortController();
+      const active = owner.activate(
+        definition("two"),
+        async (update) => {
+          delivered.push(update);
+        },
+        controller.signal,
+      );
+      await vi.waitFor(() => expect(delivered).toEqual(["two/a"]));
+      const joining = owner.reconcile([{ id: "a" }, { id: "b" }]);
+      try {
+        await vi.waitFor(() => expect(delivered).toEqual(["two/a", "two/b"]));
+        expect(started).toEqual(["one/b", "two/b"]);
+      } finally {
+        release.resolve(undefined);
+        controller.abort();
+        await Promise.all([joining, active]);
+      }
+      await owner.close();
+    },
+  );
+  it("skips a cancelled definition queued behind another joining child", async () => {
+    const release = deferred();
+    const started: string[] = [];
+    const owner = kernel({
+      maxConcurrentStarts: 1,
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            if (member.id === "b") {
+              started.push(decoder.decode(wire));
+              if (decoder.decode(wire) === "one/b") await release.promise;
+            }
+            return child(member.id, wire);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("one"), new AbortController().signal);
+    await owner.subscribe(definition("two"), new AbortController().signal);
+    const joining = owner.reconcile([{ id: "a" }, { id: "b" }]);
+    await vi.waitFor(() => expect(started).toEqual(["one/b"]));
+    await owner.cancel(definition("two"), new AbortController().signal);
+    release.resolve(undefined);
+    await joining;
+    expect(started).toEqual(["one/b"]);
+    await owner.close();
+  });
   it("keeps a joining member out of unary selection when retained child creation fails", async () => {
     const owner = kernel({
       create: async (member) =>
@@ -805,6 +879,31 @@ describe("BackendMembershipKernel", () => {
       controller.abort();
       await owner.close();
     }
+  });
+  it("settles strict activation when a separate cancellation removes its definition", async () => {
+    const entered = deferred();
+    const owner = kernel({
+      isActivationAck: (update) => update.startsWith("ack:"),
+      create: async (member) =>
+        client(member, {
+          activate: async (_child, _updates, signal) => {
+            entered.resolve(undefined);
+            await waitForAbort(signal);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("x"), new AbortController().signal);
+    const activation = owner.activate(
+      definition("x"),
+      async () => {},
+      new AbortController().signal,
+    );
+    await entered.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await owner.cancel(definition("x"), new AbortController().signal);
+    await expect(activation).resolves.toBeUndefined();
+    await owner.close();
   });
   it.each([
     { first: "event:before-ack", failure: "activation ACK is missing or invalid" },

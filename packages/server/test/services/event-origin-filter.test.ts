@@ -300,7 +300,15 @@ describe("Event origin filters", () => {
   it("matches Event IDs and payload fields together", () => {
     const filters = create(TargetFiltersSchema, {
       idFilter: {
-        id: [AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-1" }))],
+        id: [
+          ...Array.from({ length: 1_000 }, (_, index) =>
+            AnyPacker.pack(
+              EventIdSchema,
+              create(EventIdSchema, { value: `other-${String(index)}` }),
+            ),
+          ),
+          AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-1" })),
+        ],
       },
       filter: [
         create(CompositeFilterSchema, {

@@ -1960,6 +1960,44 @@ describe("DurableSubscriptionBindings", () => {
     }
   });
 
+  it("retries a failed ID at the same cutoff while another ID remains pending", async () => {
+    vi.useFakeTimers();
+    const releaseFirst = Promise.withResolvers<undefined>();
+    const failedSecond = Promise.withResolvers<undefined>();
+    let secondAttempts = 0;
+    let next = 0;
+    const bindings = new DurableSubscriptionBindings({
+      storageFactory: new InMemoryStorageFactory(),
+      namespace: "same-cutoff-retry-with-pending-cleanup",
+      nextId: () => `expired-${String(++next)}`,
+      cleanup: async (wire) => {
+        if (subscriptionId(wire.bytes) === "expired-1") await releaseFirst.promise;
+        else if (++secondAttempts === 1) {
+          failedSecond.resolve(undefined);
+          throw new Error("temporary cleanup failure");
+        }
+      },
+    });
+    try {
+      for (let index = 0; index < 2; index++)
+        await bindings.create({
+          reader: anonymousReader,
+          topic: { kind: "subscription-topic", bytes: topic() },
+          whenExpires: 1,
+        });
+      const purge = bindings.purgeExpired(1);
+      await failedSecond.promise;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(secondAttempts).toBe(2);
+      releaseFirst.resolve(undefined);
+      await purge;
+    } finally {
+      releaseFirst.resolve(undefined);
+      await bindings.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("retains a coalesced later purge horizon after the active purge fails", async () => {
     const backing = new InMemoryStorageFactory();
     let releaseFailure: (() => void) | undefined;

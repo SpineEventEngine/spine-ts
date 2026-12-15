@@ -696,11 +696,19 @@ describe("EntityQuery", () => {
     ];
 
     for (const [predicate, expected] of malformed) {
-      expect(() =>
-        EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
-          .where(predicate as never)
-          .build(),
-      ).toThrow(expected);
+      const builder = EntityQuery.select({
+        schema: ProjectOverviewStateSchema,
+        columns,
+        context,
+      }).where(predicate as never);
+      expect(() => builder.build()).toThrow(expected);
+      expect(() => builder.buildPlan()).toThrow(expected);
+      const draft = EntityQuery.describe({
+        schema: ProjectOverviewStateSchema,
+        columns,
+        idField: "id",
+      }).where(predicate as never);
+      expect(() => draft.build()).toThrow(expected);
     }
   });
 

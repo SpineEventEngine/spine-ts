@@ -68,9 +68,10 @@ export class EventOriginFilters {
     if (ids?.length === 0) throw this.#invalid("Event id_filter requires at least one EventId.");
     if ((ids?.length ?? 0) === 0 && filters.filter.length === 0)
       throw this.#invalid("Event filters require a nonempty field or ID filter.");
+    const idSet = ids === undefined ? undefined : new Set(ids);
     const predicates = filters.filter.map((filter) => this.#compileComposite(filter, schema));
     return (event) =>
-      (ids === undefined || ids.includes(event.id?.value ?? "")) &&
+      (idSet === undefined || idSet.has(event.id?.value ?? "")) &&
       predicates.every((predicate) => predicate(event));
   }
 

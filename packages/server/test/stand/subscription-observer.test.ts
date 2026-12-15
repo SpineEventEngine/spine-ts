@@ -64,11 +64,23 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const selected = create(ProjectOverviewIdSchema, { value: "selected" });
-    const observer = observeSubscription(
-      filteredSubscription(
-        ProjectPortfolioStateSchema,
-        AnyPacker.pack(ProjectOverviewIdSchema, selected),
+    const subscription = filteredSubscription(
+      ProjectPortfolioStateSchema,
+      AnyPacker.pack(ProjectOverviewIdSchema, selected),
+    );
+    const criterion = subscription.topic?.target[0]?.criterion;
+    if (criterion?.case !== "filters" || criterion.value.idFilter === undefined)
+      throw new Error("Expected ID filter.");
+    criterion.value.idFilter.id.unshift(
+      ...Array.from({ length: 1_000 }, (_, index) =>
+        AnyPacker.pack(
+          ProjectOverviewIdSchema,
+          create(ProjectOverviewIdSchema, { value: `unrelated-${String(index)}` }),
+        ),
       ),
+    );
+    const observer = observeSubscription(
+      subscription,
       bus,
       (typeUrl) =>
         typeUrl === TypeUrl.from(ProjectPortfolioStateSchema)
