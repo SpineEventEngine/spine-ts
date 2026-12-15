@@ -43,17 +43,17 @@ Storage providers retain their existing date ranges: SQL timestamp indexes use
 signed 64-bit epoch nanoseconds, approximately years 1677–2262. The Protobuf
 Timestamp range does not expand those database columns.
 
-The system provider follows Spine JVM `IncrementalNanos`: its first reading of
-a millisecond has no added offset; further readings add 1,000 nanoseconds each,
-through 999,000 nanoseconds. The next reading in that same millisecond wraps to
-zero. A changed millisecond resets the offset, including when the system clock
-moves backward. `currentTime()` with the system provider and `systemTime()`
-share that sequence.
+The system clock uses the Spine JVM microsecond counter. Within one
+millisecond the counter runs from 0 to 999 and wraps to 0. A change of
+millisecond resets it, even when the clock moves backward. Each reading
+also adds a random integer from 0 through 999 nanoseconds. Two successive
+readings in the same millisecond could end in `.123000999` and `.123001000`.
 
-This behavior is local to one loaded Time module. It does not establish unique
-or increasing timestamps across separate workers, processes, duplicate package
-installations, restarts or backward clock adjustments. Preserve the supplied
-timestamp when copying a message instead of reading Time again.
+The random suffix reduces the chance that independent processes report
+the same time. It cannot guarantee uniqueness or establish order across
+processes. `Time.systemTime()` and the default `Time.currentTime()` share
+the counter. A replacement provider's `currentTime()` result is returned
+unchanged. Preserve the supplied timestamp when copying a message.
 
 ### Controlled time in tests
 

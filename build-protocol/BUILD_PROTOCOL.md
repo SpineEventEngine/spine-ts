@@ -5,6 +5,14 @@ Navigation: [README](README.md) | Related: [Code Quality](CODE_QUALITY.md)
 This protocol governs future autonomous development of the TypeScript framework
 in Codex on macOS with sub-agents and worktrees available.
 
+## Repository language
+
+Use English for all text added to the repository. This includes documentation,
+code comments, TSDoc, Protobuf descriptions, examples, tests, fixtures, error
+messages, logs, task records, and review decisions. The language of a chat
+does not change this rule. Translate instructions and excerpts into English
+before recording them. Check the diff for untranslated text before committing.
+
 ## No Migrations
 
 We do not provide migrations for anyone. This rule remains in force until the

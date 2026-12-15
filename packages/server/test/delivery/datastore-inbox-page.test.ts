@@ -205,10 +205,7 @@ it("reads the current completion deadline when an ordered query spans native rep
     expect(query.mock.lastCall?.[0]).toMatchObject({
       query: {
         limit: { value: 1 },
-        order: [
-          { property: { name: "when_received_seconds" }, direction: "DESCENDING" },
-          { property: { name: "when_received_nanos" }, direction: "DESCENDING" },
-        ],
+        order: [{ property: { name: "when_received" }, direction: "DESCENDING" }],
       },
     });
 

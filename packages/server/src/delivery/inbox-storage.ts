@@ -118,40 +118,17 @@ export class InboxStorage {
         .isEqualTo(requested.index)
         .where(columns.shardTotal)
         .isEqualTo(requested.ofTotal)
-        .orderBy(columns.whenReceivedSeconds, Ordering.ascending)
-        .orderBy(columns.whenReceivedNanos, Ordering.ascending)
+        .orderBy(columns.whenReceived, Ordering.ascending)
         .orderBy(columns.version, Ordering.ascending);
       if (options.statuses !== undefined)
         query.where(columns.status).isIn(options.statuses.map(Values.status));
-      if (sinceWhen !== undefined) this.#receivedAfter(query, sinceWhen);
+      if (sinceWhen !== undefined) query.where(columns.whenReceived).isGreaterThan(sinceWhen);
       if (limit !== undefined) query.limit(limit);
       const rows = await this.#queryEntries(storage, query.build());
       return Object.freeze(rows.map((row) => this.#decodeEntry(row)));
     } finally {
       this.#finish();
     }
-  }
-
-  /**
-   * Selects messages received strictly after the previous page.
-   *
-   * @param query Selection for one shard.
-   * @param sinceWhen Last receive time, with its original nanoseconds.
-   */
-  #receivedAfter(
-    query: ReturnType<typeof inboxRecordSpec.queryBuilder>,
-    sinceWhen: Timestamp,
-  ): void {
-    const columns = inboxRecordSpec.columns;
-    query.anyOf(
-      (q) => q.where(columns.whenReceivedSeconds).isGreaterThan(sinceWhen.seconds),
-      (q) =>
-        q
-          .where(columns.whenReceivedSeconds)
-          .isEqualTo(sinceWhen.seconds)
-          .where(columns.whenReceivedNanos)
-          .isGreaterThan(sinceWhen.nanos),
-    );
   }
 
   /**
@@ -186,8 +163,7 @@ export class InboxStorage {
         .isEqualTo(requested.ofTotal)
         .where(columns.status)
         .isEqualTo(Values.status("TO_DELIVER"))
-        .orderBy(columns.whenReceivedSeconds, Ordering.descending)
-        .orderBy(columns.whenReceivedNanos, Ordering.descending)
+        .orderBy(columns.whenReceived, Ordering.descending)
         .limit(1);
       const rows = await this.#queryEntries(storage, query.build());
       const row = rows[0];

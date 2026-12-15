@@ -7602,3 +7602,14 @@ Use a generated Entity query in Process Managers. Stand executes one query
 path, including explicit IDs. Apply default lifecycle conditions once in the
 shared current Entity storage. Use TypeUrl.from(schema) for complete message
 URLs and the qualified Proto name for an Agent history storage group.
+
+## System time and Inbox receipt time (2026-12-15)
+
+The maintainer approved a random 0–999 nanosecond suffix on the system clock's
+microsecond increments to reduce equal readings across processes. This carries
+no uniqueness guarantee. The Inbox record specification converts receive times
+and query arguments to signed epoch nanoseconds. One integer column preserves
+the suffix in Datastore and replaces the separate seconds and nanos in Inbox
+ordering and indexes. Other Datastore timestamps retain native time semantics,
+including the Inbox retention deadline. The maintainer also required English
+for all repository text, as recorded in the build protocol.

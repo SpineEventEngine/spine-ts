@@ -203,7 +203,8 @@ written. Separate saves can interleave, including current-state writes.
 History reads use the native Datastore cursor to continue in the requested
 order. State history provides backward,
 state-at-time, trim, and truncate behavior; event history provides backward and
-truncate behavior. Timestamp comparisons include seconds and nanoseconds.
+truncate behavior. Comparisons on native Datastore timestamp properties
+use microsecond precision. The serialized messages retain the original nanos.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
@@ -231,11 +232,17 @@ remain in the payload, so their original strings are not indexed. Reads use
 native pages and sum serialized entry bytes. A fetched chunk can exceed the
 returned byte budget.
 
+The Inbox stores `when_received` as signed 64-bit nanoseconds since the Unix
+epoch. For example, 42 seconds and 7 nanoseconds become `42000000007`. Native
+Datastore timestamps would lose the final 7 nanoseconds. The serialized
+message retains its Protobuf Timestamp. The retention deadline
+`when_keep_until` and ordinary timestamp properties keep their native type.
+
 The packaged `index.yaml` declares three Inbox composite indexes. Two serve
 ascending reads by shard, with and without a status filter. They order by
-receive seconds, nanoseconds and Inbox version. A page resumes strictly after
-the previous receive timestamp. The third index serves the newest pending
-message query, which orders only by receive seconds and nanoseconds descending.
+`when_received` and then by version. A page resumes strictly after the last
+receive timestamp. The newest pending message query uses the third index to
+order by `when_received` descending.
 If the application maps Inbox
 records to another kind, deploy equivalent indexes for that kind.
 

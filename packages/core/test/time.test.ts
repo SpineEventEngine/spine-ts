@@ -19,10 +19,14 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Time } from "../src/time/index.js";
 import { Time as BarrelTime } from "../src/index.js";
+
+beforeEach(() => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+});
 
 afterEach(() => {
   Time.resetProvider();
@@ -58,6 +62,16 @@ describe("Time", () => {
     Time.setProvider({ currentTime: () => create(TimestampSchema, { seconds: 99n }) });
     expect(Time.currentTime().seconds).toBe(99n);
     expect(Time.systemTime()).toMatchObject({ seconds: 1n, nanos: 234_000_000 });
+  });
+
+  it("adds a deterministic nanosecond suffix only to system readings", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_250);
+    vi.mocked(Math.random).mockReturnValue(0.999);
+    expect(Time.systemTime()).toMatchObject({ seconds: 1n, nanos: 250_000_999 });
+    const custom = create(TimestampSchema, { seconds: 7n, nanos: 123 });
+    Time.setProvider({ currentTime: () => custom });
+    expect(Time.currentTime()).toBe(custom);
+    expect(Time.systemTime()).toMatchObject({ seconds: 1n, nanos: 250_001_999 });
   });
 
   it("increments by one microsecond, wraps after 1,000 calls, and resets on a new millisecond", () => {

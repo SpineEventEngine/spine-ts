@@ -48,6 +48,19 @@ unsupported query. See the [Datastore reference](../../../packages/storage-datas
 
 ## Human-imposed requirements ledger
 
+On December 15 the maintainer required English throughout the repository
+and approved two changes to time handling. The system clock adds a random
+integer from 0 through 999 nanoseconds after the existing microsecond step.
+Keep custom time providers unchanged. Preserve the existing clock reset and
+wrap rules. Independent processes can still generate equal timestamps.
+
+Declare `InboxMessage.when_received` as one signed 64-bit count of nanoseconds
+since the Unix epoch in the record specification. Accept a Protobuf Timestamp
+in queries. Use that single column for ordering and exclusive continuation.
+Remove the split seconds and nanos columns and update the Datastore indexes.
+Preserve the complete Proto, version ordering, and native Datastore timestamps
+for `when_keep_until` and ordinary time properties. No migration.
+
 On December 14 the maintainer approved matching JVM query ordering. An
 ordinary record or Entity query without ordering must not sort by storage ID.
 When the caller orders by priority, apply only that order, including for
@@ -299,7 +312,7 @@ reads without a limit continue to the end of the selection. The RPC page size
 controls one call. `InboxStorage.readAll()` and
 `Inbox.readAll()` return an `InboxPage` whose `contents()` holds the current
 result and whose `next()` loads rows after its last receive time. Delivery scans
-use the same boundary. The local query orders by full receive time and version;
+use the same boundary. The local query orders by signed epoch nanoseconds and version;
 the newest pending query follows JVM's receive-time order. Remote reads pass
 the exact timestamp to `FindManyInShard` and no longer replay rows or grow
 pages around equal receive times. Offset and message-ID continuation APIs were

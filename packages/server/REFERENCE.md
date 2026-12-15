@@ -1941,7 +1941,10 @@ trying another update. Omitting the option sets no deadline.
 The delivery-client `DeliveryBuilder.remote({ endpoint, notifications? })` produces an environment-installable remote facility. `DeliveryBuilder.local({ storageFactory, shardObserver })` configures shared application storage and a custom observer. An application-managed multi-process deployment must share its inbox, session registry, and Entity storage across replicas. The framework starts no remote work stream in custom mode.
 
 The worker requests one page at a time. Each following page starts strictly
-after the last receive timestamp, including nanoseconds. A local Inbox read
+after the last receive timestamp, including nanoseconds. The Inbox converts
+both the stored receipt time and the query boundary to signed 64-bit epoch
+nanoseconds. Receipt times outside this range (roughly 1677–2262) cannot
+be represented. The message itself retains its Protobuf Timestamp. A local Inbox read
 without a limit returns every matching row. The worker scans until the page
 source runs out. It restarts from the beginning only if the completed scan delivered
 messages, allowing it to find work added during delivery. It finishes after a

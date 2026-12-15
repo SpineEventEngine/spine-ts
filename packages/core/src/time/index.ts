@@ -52,7 +52,7 @@ interface MonotonicClock {
 
 const systemProvider: Required<TimeProvider> = {
   /**
-   * Reads the system wall clock with the JVM-style microsecond increment.
+   * Reads the system wall clock with a microsecond increment and random nanosecond suffix.
    * @returns Current UTC timestamp.
    */
   currentTime(): Timestamp {
@@ -64,7 +64,10 @@ const systemProvider: Required<TimeProvider> = {
       previousMillis = millis;
     }
     const seconds = Math.floor(millis / 1_000);
-    const nanos = (millis - seconds * 1_000) * 1_000_000 + increment * 1_000;
+    const nanos =
+      (millis - seconds * 1_000) * 1_000_000 +
+      increment * 1_000 +
+      Math.floor(Math.random() * 1_000);
     return { $typeName: "google.protobuf.Timestamp", seconds: BigInt(seconds), nanos };
   },
 
@@ -102,10 +105,11 @@ export const Time = {
 
   /**
    * Reads the system clock regardless of the configured provider. Consecutive calls in the same
-   * millisecond have microsecond offsets 0 through 999, then wrap. The sequence is local to this
+   * millisecond have microsecond offsets 0 through 999, then wrap, with a random 0 through 999
+   * nanosecond suffix. The sequence is local to this
    * module instance and provides no uniqueness guarantee across workers, processes, restarts, or
    * backward wall-clock changes.
-   * @returns System UTC time with an emulated microsecond offset.
+   * @returns System UTC time with an emulated microsecond offset and nanosecond suffix.
    */
   systemTime(): Timestamp {
     return systemProvider.currentTime();

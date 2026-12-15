@@ -50,15 +50,15 @@ describe("direct InboxMessage storage", () => {
     await expect(storage.readMessage(message.id)).rejects.toThrow("closed");
   });
 
-  it("preserves microsecond order across an Inbox page anchor", async () => {
+  it("preserves adjacent nanosecond order across an Inbox page anchor", async () => {
     const storage = new InboxStorage({
       context: { name: "Precise", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const firstTime = create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 123_456_000 });
-    const secondTime = create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 123_457_000 });
-    const first = { ...createMessage("first", "signal-1", 1n), whenReceived: firstTime };
-    const second = { ...createMessage("second", "signal-2", 1n), whenReceived: secondTime };
+    const firstTime = create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 123_456_001 });
+    const secondTime = create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 123_456_002 });
+    const first = { ...createMessage("zeta", "signal-1", 100n), whenReceived: firstTime };
+    const second = { ...createMessage("alpha", "signal-2", 1n), whenReceived: secondTime };
     await storage.write(first);
     await storage.write(second);
     const page = await storage.read(first.shard, { limit: 1 });
@@ -71,7 +71,44 @@ describe("direct InboxMessage storage", () => {
       storage.read(first.shard, {
         sinceWhen: pageEntry.whenReceived,
       }),
-    ).resolves.toMatchObject([{ id: { value: "second" }, whenReceived: secondTime }]);
+    ).resolves.toMatchObject([{ id: { value: "alpha" }, whenReceived: secondTime }]);
+    expect((await storage.newestPending(first.shard))?.id.value).toBe("alpha");
+  });
+
+  it("rejects receive times outside signed 64-bit epoch nanoseconds", () => {
+    const column = inboxRecordSpec.columns.whenReceived;
+    expect(
+      column.queryValue(
+        create(TimestampSchema, {
+          seconds: 9_223_372_036n,
+          nanos: 854_775_807,
+        }),
+      ),
+    ).toBe((1n << 63n) - 1n);
+    expect(
+      column.queryValue(
+        create(TimestampSchema, {
+          seconds: -9_223_372_037n,
+          nanos: 145_224_192,
+        }),
+      ),
+    ).toBe(-(1n << 63n));
+    expect(() =>
+      column.queryValue(
+        create(TimestampSchema, {
+          seconds: 9_223_372_036n,
+          nanos: 854_775_808,
+        }),
+      ),
+    ).toThrow(RangeError);
+    expect(() =>
+      column.queryValue(
+        create(TimestampSchema, {
+          seconds: -9_223_372_037n,
+          nanos: 145_224_191,
+        }),
+      ),
+    ).toThrow(RangeError);
   });
 
   it("has no per-message exclusion or separate duplicate persistence", async () => {
@@ -92,9 +129,7 @@ describe("direct InboxMessage storage", () => {
       ["shard_total", "scalar"],
       ["status", "enum"],
       ["when_keep_until", "message"],
-      ["when_received", "message"],
-      ["when_received_seconds", "scalar"],
-      ["when_received_nanos", "scalar"],
+      ["when_received", "scalar"],
       ["version", "scalar"],
       ["message_id", "scalar"],
     ]);

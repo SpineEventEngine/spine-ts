@@ -3,23 +3,19 @@ indexes:
     properties:
       - name: shard_index
       - name: shard_total
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
+      - name: when_received
         direction: desc

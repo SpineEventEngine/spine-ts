@@ -55,9 +55,10 @@ const occurredAt = Time.currentTime();
 console.log(occurredAt.seconds, occurredAt.nanos);
 ```
 
-Keep the complete timestamp when storing or comparing occurrences. The system
-provider adds microsecond increments to readings within one millisecond;
-converting those readings to `Date` would lose that distinction.
+Keep the complete timestamp when storing or comparing Events. Within a
+millisecond the system clock steps through microsecond offsets and adds a
+random 0–999 nanoseconds to each reading. Converting a reading to `Date`
+discards both parts. A custom provider supplies its timestamp unchanged.
 
 `Time.currentTimeMillis()` returns integer milliseconds since the Unix epoch
 for APIs that require that unit. `Time.monotonicTime()` returns milliseconds

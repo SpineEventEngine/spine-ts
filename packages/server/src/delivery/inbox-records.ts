@@ -106,11 +106,7 @@ interface InboxColumns {
 
   readonly whenKeepUntil: RecordColumn<WireInboxMessage, WireInboxMessage["keepUntil"]>;
 
-  readonly whenReceived: RecordColumn<WireInboxMessage, WireInboxMessage["whenReceived"]>;
-
-  readonly whenReceivedSeconds: RecordColumn<WireInboxMessage, bigint>;
-
-  readonly whenReceivedNanos: RecordColumn<WireInboxMessage, number>;
+  readonly whenReceived: RecordColumn<WireInboxMessage, bigint, Timestamp>;
 
   readonly version: RecordColumn<WireInboxMessage, number>;
 
@@ -149,18 +145,9 @@ export const inboxRecordSpec: RecordSpec<WireInboxMessageId, WireInboxMessage, I
       ),
       whenReceived: new RecordColumn(
         "when_received",
-        ColumnTypes.fromField(InboxMessageSchema.field.whenReceived),
-        (record) => record.whenReceived,
-      ),
-      whenReceivedSeconds: new RecordColumn(
-        "when_received_seconds",
         ColumnTypes.scalar(ScalarType.INT64),
-        (record) => record.whenReceived?.seconds ?? 0n,
-      ),
-      whenReceivedNanos: new RecordColumn(
-        "when_received_nanos",
-        ColumnTypes.scalar(ScalarType.INT32),
-        (record) => record.whenReceived?.nanos ?? 0,
+        (record) => Values.receivedEpochNanos(record.whenReceived),
+        (timestamp) => Values.receivedEpochNanos(timestamp),
       ),
       version: new RecordColumn(
         "version",
@@ -174,6 +161,27 @@ export const inboxRecordSpec: RecordSpec<WireInboxMessageId, WireInboxMessage, I
   });
 
 const Values = Object.freeze({
+  /**
+   * Encodes a receive timestamp as a signed epoch nanosecond count.
+   *
+   * @param timestamp The complete receive timestamp.
+   * @returns Nanoseconds since the Unix epoch.
+   * @throws RangeError when the count cannot fit in a signed 64-bit column.
+   */
+  receivedEpochNanos(timestamp: Timestamp | undefined): bigint {
+    if (timestamp === undefined) throw new TypeError("Inbox receive timestamp is required.");
+    if (
+      !Number.isInteger(timestamp.nanos) ||
+      timestamp.nanos < 0 ||
+      timestamp.nanos >= 1_000_000_000
+    )
+      throw new RangeError("Inbox receive timestamp nanoseconds are invalid.");
+    const value = timestamp.seconds * 1_000_000_000n + BigInt(timestamp.nanos);
+    if (value < -(1n << 63n) || value > (1n << 63n) - 1n)
+      throw new RangeError("Inbox receive timestamp exceeds signed 64-bit epoch nanoseconds.");
+    return value;
+  },
+
   /**
    * Validates and serializes an inbox message into the generated durable record.
    *

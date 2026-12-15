@@ -228,8 +228,9 @@ them automatically.
 
 ## 📏 Understand query limits
 
-For an inbox page, the query orders messages by receive seconds, nanoseconds,
-and inbox version. Datastore applies the continuation and page size.
+Inbox pages use a single integer `when_received` property for the number of
+nanoseconds since the Unix epoch. Datastore orders messages by that property
+and then by version. It applies the continuation and page size.
 The newest-pending query asks Datastore for one matching message.
 
 For an ordinary Entity query, Datastore applies the requested filters,

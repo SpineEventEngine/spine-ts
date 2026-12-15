@@ -671,19 +671,17 @@ postgresBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 
 **Created by:** The PostgreSQL adapter issues `CREATE TABLE IF NOT EXISTS` and validates this table on its first Inbox storage use, normally when an Entity Inbox receives its first routed signal. The application must provision the database first. Administrators may precreate the table, but first use still issues creation SQL and validates its layout; SQL privileges must allow that path. Bounded Context build alone does not prepare this Delivery table, and no public standalone checker is available.
 
-| Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
-| ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BYTEA NOT NULL          | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
-| `shard_index`           | INTEGER                 | `InboxMessage.id.index.index`                                               | `2`                                                                                |
-| `shard_total`           | INTEGER                 | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
-| `status`                | INTEGER                 | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
-| `when_keep_until`       | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
-| `when_received`         | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
-| `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`   | INTEGER                 | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
-| `version`               | INTEGER                 | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| Physical field     | Database type           | Exact source                                                                | Example value                                                                      |
+| ------------------ | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `shard_index`      | INTEGER                 | `InboxMessage.id.index.index`                                               | `2`                                                                                |
+| `shard_total`      | INTEGER                 | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
+| `status`           | INTEGER                 | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
+| `when_keep_until`  | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
+| `when_received`    | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
+| `version`          | INTEGER                 | `InboxMessage.version`                                                      | `1`                                                                                |
+| `message_id`       | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -697,8 +695,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -1208,19 +1207,17 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 
 **Created by:** The MySQL/MariaDB adapter issues `CREATE TABLE IF NOT EXISTS` and validates this table on its first Inbox storage use, normally when an Entity Inbox receives its first routed signal. The application must provision the database first. Administrators may precreate the table, but first use still issues creation SQL and validates its layout; SQL privileges must allow that path. Bounded Context build alone does not prepare this Delivery table, and no public standalone checker is available.
 
-| Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
-| ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
-| `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
-| `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
-| `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
-| `when_keep_until`       | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
-| `when_received`         | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
-| `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
-| `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| Physical field     | Database type           | Exact source                                                                | Example value                                                                      |
+| ------------------ | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `shard_index`      | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
+| `shard_total`      | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
+| `status`           | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
+| `when_keep_until`  | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
+| `when_received`    | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
+| `version`          | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
+| `message_id`       | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -1234,8 +1231,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -1640,9 +1638,7 @@ datastoreBuilder.organizeRecords(SubscriptionRecordSchema, { kind: "support_subs
 | `shard_total`                      | Integer            | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                           | Integer            | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
 | `when_keep_until`                  | Timestamp          | `InboxMessage.keep_until` after acknowledgement                             | `1970-01-01T00:00:47Z`                                                             |
-| `when_received`                    | Timestamp          | `InboxMessage.when_received`                                                | `1970-01-01T00:00:42Z`                                                             |
-| `when_received_seconds`            | Integer            | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`              | Integer            | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
+| `when_received`                    | Integer            | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
 | `version`                          | Integer            | `InboxMessage.version`                                                      | `1`                                                                                |
 | `message_id`                       | String             | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
@@ -1658,8 +1654,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -1811,21 +1808,21 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                           |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                         |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                       |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                       |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                              |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                       |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                              |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`           |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version` |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`  |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                               |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                       |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                           |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                |
+| Query                                                                | Required composite properties, in order                            |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                          |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                        |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                        |
+| Ticket state history: truncate by time                               | `created`, `version`                                               |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                        |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                               |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received`, `version`           |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received`, `version` |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received DESC`       |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                        |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                            |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                 |
 
 The newest pending message query orders by receive time descending and requests one row.
 Ascending is the default direction. The Agent `order_key` encoding makes an
@@ -1912,25 +1909,21 @@ indexes:
     properties:
       - name: shard_index
       - name: shard_total
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
+      - name: when_received
         direction: desc
 
   # Pending-subscription activation expiry cleanup.
@@ -2477,19 +2470,17 @@ postgresBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 
 **Created by:** The PostgreSQL adapter issues `CREATE TABLE IF NOT EXISTS` and validates this table on its first Inbox storage use, normally when an Entity Inbox receives its first routed signal. The application must provision the database first. Administrators may precreate the table, but first use still issues creation SQL and validates its layout; SQL privileges must allow that path. Bounded Context build alone does not prepare this Delivery table, and no public standalone checker is available.
 
-| Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
-| ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | BYTEA NOT NULL          | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
-| `shard_index`           | INTEGER                 | `InboxMessage.id.index.index`                                               | `2`                                                                                |
-| `shard_total`           | INTEGER                 | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
-| `status`                | INTEGER                 | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
-| `when_keep_until`       | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
-| `when_received`         | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
-| `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`   | INTEGER                 | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
-| `version`               | INTEGER                 | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| Physical field     | Database type           | Exact source                                                                | Example value                                                                      |
+| ------------------ | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `shard_index`      | INTEGER                 | `InboxMessage.id.index.index`                                               | `2`                                                                                |
+| `shard_total`      | INTEGER                 | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
+| `status`           | INTEGER                 | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
+| `when_keep_until`  | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
+| `when_received`    | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
+| `version`          | INTEGER                 | `InboxMessage.version`                                                      | `1`                                                                                |
+| `message_id`       | TEXT                    | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -2503,8 +2494,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -3032,19 +3024,17 @@ mysqlBuilder.setTableName(SubscriptionRecordSchema, "support_subscriptions");
 
 **Created by:** The MySQL/MariaDB adapter issues `CREATE TABLE IF NOT EXISTS` and validates this table on its first Inbox storage use, normally when an Entity Inbox receives its first routed signal. The application must provision the database first. Administrators may precreate the table, but first use still issues creation SQL and validates its layout; SQL privileges must allow that path. Bounded Context build alone does not prepare this Delivery table, and no public standalone checker is available.
 
-| Physical field          | Database type           | Exact source                                                                | Example value                                                                      |
-| ----------------------- | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `ID` (primary key)      | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
-| `bytes`                 | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
-| `shard_index`           | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
-| `shard_total`           | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
-| `status`                | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
-| `when_keep_until`       | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
-| `when_received`         | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
-| `when_received_seconds` | BIGINT                  | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`   | INT                     | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
-| `version`               | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
-| `message_id`            | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
+| Physical field     | Database type           | Exact source                                                                | Example value                                                                      |
+| ------------------ | ----------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | InboxMessage.id: InboxMessageId, encoded with the configured key conversion | `{"uuid":"f09fb90e-78d9-41da-a798-df165708b249","index":{"index":2,"ofTotal":16}}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `InboxMessage`                                            | Protobuf message serialized into binary array                                      |
+| `shard_index`      | INT                     | `InboxMessage.id.index.index`                                               | `2`                                                                                |
+| `shard_total`      | INT                     | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
+| `status`           | INT                     | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
+| `when_keep_until`  | BIGINT                  | `InboxMessage.keep_until` after acknowledgement                             | `47000000000`                                                                      |
+| `when_received`    | BIGINT                  | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
+| `version`          | INT                     | `InboxMessage.version`                                                      | `1`                                                                                |
+| `message_id`       | LONGTEXT                | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
 Each Entity has a distinct Inbox. This table stores messages for those Inboxes,
 including messages for different tenants. The packed signal supplies the Tenant
@@ -3058,8 +3048,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -3534,9 +3525,7 @@ datastoreBuilder.organizeRecords(SubscriptionRecordSchema, { kind: "support_subs
 | `shard_total`                      | Integer            | `InboxMessage.id.index.of_total`                                            | `16`                                                                               |
 | `status`                           | Integer            | `InboxMessage.status`                                                       | `1 (TO_DELIVER)`                                                                   |
 | `when_keep_until`                  | Timestamp          | `InboxMessage.keep_until` after acknowledgement                             | `1970-01-01T00:00:47Z`                                                             |
-| `when_received`                    | Timestamp          | `InboxMessage.when_received`                                                | `1970-01-01T00:00:42Z`                                                             |
-| `when_received_seconds`            | Integer            | `InboxMessage.when_received.seconds`                                        | `42`                                                                               |
-| `when_received_nanos`              | Integer            | `InboxMessage.when_received.nanos`                                          | `7`                                                                                |
+| `when_received`                    | Integer            | `InboxMessage.when_received`                                                | `42000000007`                                                                      |
 | `version`                          | Integer            | `InboxMessage.version`                                                      | `1`                                                                                |
 | `message_id`                       | String             | `InboxMessage.id.uuid`                                                      | `f09fb90e-78d9-41da-a798-df165708b249`                                             |
 
@@ -3552,8 +3541,9 @@ Delivery uses these fields when reading or cleaning a shard.
 - `shard_index` and `shard_total` select one Delivery shard.
 - `status` filters messages when `DeliveryInbox.read()` is given a `statuses`
   option. For example, `["TO_DELIVER"]` selects messages waiting for delivery.
-- `when_received_seconds` and `when_received_nanos` preserve the exact receive
-  time. A shard read orders messages by receive time and then by `version`.
+- `when_received` counts nanoseconds since the Unix epoch. For example, 42
+  seconds and 7 nanoseconds become `42000000007`. A shard read orders
+  messages by `when_received` and then by `version`.
   The next page selects messages received strictly after the last timestamp.
 - `when_keep_until` records when a delivered message becomes eligible for
   cleanup. A pending message remains available for delivery.
@@ -3713,21 +3703,21 @@ follows covers this example's declared application query and enabled framework
 features; arbitrary additional application queries cannot be predicted from the
 Entity schema alone.
 
-| Query                                                                | Required composite properties, in order                                                           |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                                                         |
-| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                                                       |
-| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                                                       |
-| Ticket state history: truncate by time                               | `created`, `version`                                                                              |
-| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                                                       |
-| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                                                              |
-| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received_seconds`, `when_received_nanos`, `version`           |
-| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received_seconds`, `when_received_nanos`, `version` |
-| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received_seconds DESC`, `when_received_nanos DESC`  |
-| Pending subscription expiry                                          | `status`, `when_activation_expires`                                                               |
-| Full Agent history                                                   | `scope_digest`, `order_key`                                                                       |
-| Agent history category                                               | `scope_digest`, `category`, `order_key`                                                           |
-| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                                                |
+| Query                                                                | Required composite properties, in order                            |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Ticket: priority equality, when_opened ascending                     | `priority`, `when_opened`                                          |
+| Ticket state history: Entity/version backward page or retention trim | `entity_id`, `version DESC`, `created DESC`                        |
+| Ticket state history: state at a time                                | `entity_id`, `created DESC`, `version DESC`                        |
+| Ticket state history: truncate by time                               | `created`, `version`                                               |
+| Ticket diagnostic Event history: backward page                       | `entity_id`, `version DESC`, `created DESC`                        |
+| Ticket diagnostic Event history: truncate by time                    | `created`, `version`                                               |
+| Inbox shard read without statuses                                    | `shard_index`, `shard_total`, `when_received`, `version`           |
+| Inbox shard read with statuses                                       | `shard_index`, `shard_total`, `status`, `when_received`, `version` |
+| Newest pending inbox message                                         | `shard_index`, `shard_total`, `status`, `when_received DESC`       |
+| Pending subscription expiry                                          | `status`, `when_activation_expires`                                |
+| Full Agent history                                                   | `scope_digest`, `order_key`                                        |
+| Agent history category                                               | `scope_digest`, `category`, `order_key`                            |
+| Agent conversation history                                           | `scope_digest`, `conversation_digest`, `order_key`                 |
 
 The newest pending message query orders by receive time descending and requests one row.
 Ascending is the default direction. The Agent `order_key` encoding makes an
@@ -3814,25 +3804,21 @@ indexes:
     properties:
       - name: shard_index
       - name: shard_total
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
+      - name: when_received
         direction: desc
 
   # Pending-subscription activation expiry cleanup.
