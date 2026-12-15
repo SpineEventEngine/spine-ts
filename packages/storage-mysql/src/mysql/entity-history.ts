@@ -635,7 +635,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param id Identifies the Entity.
    * @param keep Counts newest states to retain.
-   * @returns Completion after independent deletions.
+   * @returns Completion after one filtered deletion retains the latest versions.
    */
   async trim(id: I, keep: number): Promise<void> {
     return this.onAdmit(() => this.trimAdmitted(id, keep));

@@ -173,10 +173,14 @@ ORDER BY version DESC, created DESC LIMIT 1
 ```
 
 `stateAt(id, time)` selects the latest state at or before the timestamp.
-`trim(id, keep)` identifies the newest `keep` state IDs of that Entity and
-deletes the remaining records individually. A count of zero retains no states. Timestamp truncation reads
-the history family to identify expired records. A failed deletion can leave
-earlier deletions in effect. Current state and history use separate writes.
+`trim(id, keep)` runs one filtered `DELETE`. Its inner query selects the newest
+`keep` state IDs of that Entity by descending version. The statement deletes
+only that Entity's other states. For versions 1, 2 and 3, `trim(id, 1)`
+retains version 3. A count of zero retains no states for that Entity.
+
+Timestamp truncation reads the history family to identify expired records
+and deletes them individually. If a deletion fails, earlier deletions can
+remain in effect. Current state and history use separate writes.
 
 The internal Entity commit port writes state history, diagnostic Events,
 framework delivery Events, then current state as independent records. A failure

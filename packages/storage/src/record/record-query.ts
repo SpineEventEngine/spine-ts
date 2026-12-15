@@ -25,6 +25,15 @@ import type { RecordSpec } from "./record-spec.js";
 type QueryColumn = RecordColumn<never>;
 
 /**
+ * Rejects inferred asynchronous alternative callbacks.
+ *
+ * @typeParam Builder Branch builder supplied to each callback.
+ * @typeParam Branches Inferred callback tuple.
+ */
+type SynchronousBranches<Builder, Branches extends readonly ((builder: Builder) => unknown)[]> =
+  Extract<ReturnType<Branches[number]>, PromiseLike<unknown>> extends never ? Branches : never;
+
+/**
  * One declared column in the requested order.
  */
 export interface RecordOrder {
@@ -219,15 +228,26 @@ export class RecordQueryBuilder<I, R extends Message> {
   /**
    * Adds alternatives, each of which can chain comparisons as a conjunction.
    *
+   * @typeParam Clauses Synchronous branch callbacks.
    * @param clauses Functions that describe each alternative using a branch builder.
    * @returns This builder with the alternatives joined by OR.
    */
-  anyOf(...clauses: readonly ((builder: RecordQueryBuilder<I, R>) => unknown)[]): this {
+  anyOf<const Clauses extends readonly ((builder: RecordQueryBuilder<I, R>) => unknown)[]>(
+    ...clauses: SynchronousBranches<RecordQueryBuilder<I, R>, Clauses>
+  ): this {
     if (!clauses.length)
       throw new TypeError("Record query alternatives require a column comparison.");
     const predicates = clauses.map((clause) => {
       const branch = new RecordQueryBuilder(this.spec);
-      clause(branch);
+      const result: unknown = clause(branch);
+      if (
+        result !== null &&
+        (typeof result === "object" || typeof result === "function") &&
+        typeof Reflect.get(result, "then") === "function"
+      ) {
+        void Promise.resolve(result).catch(() => undefined);
+        throw new TypeError("Record query alternatives must be synchronous.");
+      }
       if (branch.#ids !== undefined || branch.#sort.length || branch.#limit !== undefined) {
         throw new Error("Record query groups may contain only column comparisons.");
       }
@@ -555,7 +575,13 @@ const RecordPredicates = {
     predicate: RecordPredicate,
     spec?: Pick<RecordSpec<I, Message>, "requireColumn">,
   ): ResolvedRecordPredicate {
+    const kind: unknown = Reflect.get(predicate, "kind");
+    if (kind !== "comparison" && kind !== "all" && kind !== "either")
+      throw new TypeError("Unknown record query predicate kind.");
     if (predicate.kind !== "comparison") {
+      const members: unknown = predicate.predicates;
+      if (!Array.isArray(members) || members.length === 0)
+        throw new TypeError("Record query groups require a column comparison.");
       const children = predicate.predicates.map((child) => RecordPredicates.resolve(child, spec));
       if (predicate.kind === "all") return { kind: "all", predicates: children };
       const alternatives = children.filter((child) => !RecordPredicates.empty(child));
@@ -563,6 +589,8 @@ const RecordPredicates = {
       return { kind: "either", predicates: alternatives };
     }
     const { column, operator, value } = predicate;
+    if (!["equal", "in", "greaterThan", "lessThan"].includes(operator))
+      throw new TypeError("Unsupported record query comparison operator.");
     spec?.requireColumn(column);
     return {
       kind: "comparison",

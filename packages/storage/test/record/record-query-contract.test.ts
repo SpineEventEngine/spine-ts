@@ -40,6 +40,41 @@ function storage() {
 }
 
 describe("RecordQuery contract", () => {
+  it("rejects asynchronous alternatives before or after their first await", async () => {
+    const builder = spec.queryBuilder();
+    const before = async (branch: typeof builder) => {
+      branch.where(value).isGreaterThan("m");
+      await Promise.resolve();
+      branch.where(value).isLessThan("z");
+      throw new Error("late branch failure");
+    };
+    const after = async (branch: typeof builder) => {
+      await Promise.resolve();
+      branch.where(value).isEqualTo("a");
+    };
+    // @ts-expect-error Async alternatives are rejected by the public builder signature.
+    const rejectedAtCompileTime = () => builder.anyOf(before);
+    void rejectedAtCompileTime;
+    expect(() => builder.anyOf(before as never)).toThrow("must be synchronous");
+    expect(() => builder.anyOf(after as never)).toThrow("must be synchronous");
+    await Promise.resolve();
+    expect(builder.build().predicate).toBeUndefined();
+  });
+
+  it("rejects malformed predicate groups and operators before provider access", () => {
+    for (const predicate of [
+      { kind: "all", predicates: [] },
+      { kind: "either", predicates: [] },
+      { kind: "unknown", predicates: [] },
+      { kind: "comparison", column: value, operator: "between", value: "a" },
+    ]) {
+      expect(() => RecordQuery.resolve({ predicate } as never, spec)).toThrow(TypeError);
+    }
+    expect(RecordQuery.isEmpty(RecordQuery.resolve({ ids: [] }, spec))).toBe(true);
+    const noValues = spec.queryBuilder().where(value).isIn([]).build();
+    expect(RecordQuery.isEmpty(RecordQuery.resolve(noValues, spec))).toBe(true);
+  });
+
   it("rejects unsupported query fields even beside a valid limit", () => {
     expect(() => RecordQuery.resolve({ limit: 1, filters: [] } as never, spec)).toThrow(
       "Unsupported record query field: filters.",

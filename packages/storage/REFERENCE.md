@@ -31,6 +31,13 @@ A wrapper forwarding a query to another record handle passes the original
 query through unchanged. A record selection accepts `ids`, `predicate`, `sort`
 and `limit`. Unsupported selection fields are rejected before storage access.
 
+A branch of `anyOf()` must add its comparisons synchronously. For example,
+when a branch selects labels greater than M and less than Z, resolve both
+bounds before calling `anyOf()`. An asynchronous branch could otherwise
+add the upper bound after the query was built. The builder rejects such
+callbacks. A hand-built `all` or `either` group must contain at least one
+predicate. An empty list of IDs or values for `in` still selects no records.
+
 Providers that run tenant enumeration or cleanup in batches also implement
 `scan(query, after?)`. The default method rejects the call. For example, the
 in-memory provider forwards it to `this.readBatch(query, after)`. This helper
