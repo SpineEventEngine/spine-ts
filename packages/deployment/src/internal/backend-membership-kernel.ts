@@ -940,7 +940,9 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     const starts: { state: DefinitionState<Child, Update>; start: () => Promise<void> }[] = [];
     for (const state of this.#definitions.values())
       for (const start of this.#prepareDefinition(state, generation)) starts.push({ state, start });
-    const results = await this.#runStarts(starts.map(({ start }) => start));
+    // Already installed children can activate immediately when no starts are pending.
+    const results =
+      starts.length === 0 ? [] : await this.#runStarts(starts.map(({ start }) => start));
     results.forEach((result, index) => {
       const state = starts[index]?.state;
       if (result.status === "rejected" && state !== undefined && state.failure === undefined)
