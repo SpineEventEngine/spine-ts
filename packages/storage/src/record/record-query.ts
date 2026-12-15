@@ -386,7 +386,7 @@ export interface ResolvedRecordQuery<I> {
  */
 export const RecordQuery: Readonly<{
   /**
-   * Checks the requested count and ordering directions.
+   * Checks supported fields, the requested count, and ordering directions.
    *
    * @typeParam I Storage slot identifier type.
    * @param query Selection to validate.
@@ -431,6 +431,9 @@ export const RecordQuery: Readonly<{
    * @param query Selection to validate.
    */
   validate<I>(query: RecordQuery<I>): void {
+    for (const field of Object.keys(query))
+      if (field !== "ids" && field !== "predicate" && field !== "sort" && field !== "limit")
+        throw new TypeError(`Unsupported record query field: ${field}.`);
     if (query.limit !== undefined && (!Number.isSafeInteger(query.limit) || query.limit <= 0)) {
       throw new Error("Record query limit must be positive.");
     }

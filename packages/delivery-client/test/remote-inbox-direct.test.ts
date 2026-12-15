@@ -62,6 +62,29 @@ describe("RemoteInbox direct behavior", () => {
     expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toEqual(sinceWhen);
   });
 
+  it("treats an explicit zero receive time as the RPC start sentinel", async () => {
+    const client = new Client();
+    client.pageSize = 1;
+    const beforeEpoch = {
+      ...domainMessage("before-epoch"),
+      whenReceived: create(TimestampSchema, { seconds: -1n, nanos: 999_999_999 }),
+    };
+    const afterEpoch = {
+      ...domainMessage("after-epoch"),
+      whenReceived: create(TimestampSchema, { seconds: 1n }),
+    };
+    client.readPage.mockResolvedValueOnce([beforeEpoch]).mockResolvedValueOnce([afterEpoch]);
+    const inbox = new RemoteInbox(client as never);
+    await expect(
+      inbox.read(ShardIndex.single(), {
+        sinceWhen: create(TimestampSchema),
+        limit: 2,
+      }),
+    ).resolves.toEqual([beforeEpoch, afterEpoch]);
+    expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toBeUndefined();
+    expect(client.readPage.mock.calls[1]?.[1]?.sinceWhen).toEqual(beforeEpoch.whenReceived);
+  });
+
   it("stops a filtered multi-page read when the total deadline expires between pages", async () => {
     let now = 0;
     const previous = Time.setProvider({

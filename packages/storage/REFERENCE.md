@@ -28,7 +28,24 @@ Its nested predicate carries declared column names and the operations `equal`,
 `in`, `greaterThan`, and `lessThan`. Its sort terms carry declared column names
 and directions. `RecordQuery.plan()` converts that query to a normalized plan.
 A wrapper forwarding a query to another record handle passes the original
-query through unchanged.
+query through unchanged. A record selection accepts `ids`, `predicate`, `sort`
+and `limit`. Unsupported selection fields are rejected before storage access.
+
+Providers that run tenant enumeration or cleanup in batches also implement
+`scan(query, after?)`. The default method rejects the call. For example, the
+in-memory provider forwards it to `this.readBatch(query, after)`. This helper
+rejects caller-supplied sorting and passes a second argument to
+`queryRecordEntries(query, traversal)`.
+
+| `traversal`     | Provider behavior                                       |
+| --------------- | ------------------------------------------------------- |
+| `undefined`     | Run an ordinary query. A limit alone adds no key order. |
+| `{}`            | Start the scan in stable storage key order.             |
+| `{ after: id }` | Continue strictly after that key in the same order.     |
+
+Suppose cleanup reads keys A and B, then deletes both. The next batch starts
+after B and can return C. Use the supplied key as a boundary even if the
+corresponding row has already been removed.
 
 The shared `EntityRecordStorage.query()` method adds the default lifecycle conditions before the adapter executes the query.
 An ordinary collection query selects `archived == false AND deleted == false`.

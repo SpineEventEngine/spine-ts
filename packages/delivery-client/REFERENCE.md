@@ -49,6 +49,12 @@ also preserve that timestamp.
 The RPC cannot resume inside a group with the same receive time. Messages at
 the last timestamp of a page are excluded from the next page.
 
+The zero timestamp is also the Unix epoch. A bounded read can return a
+message received at that instant. If a full page ends there, the RPC cannot
+express the next exclusive boundary. A client collecting more pages reports
+a protocol error. The delivery worker rejects a repeated page before
+processing any of its messages again.
+
 ## Observation and topology
 
 `observeAvailableShards({ signal })` opens one call to

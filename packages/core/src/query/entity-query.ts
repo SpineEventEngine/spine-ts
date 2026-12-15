@@ -381,6 +381,8 @@ export class EntityQueryBuilder<
     direction: Ordering = Ordering.ascending,
   ): this {
     EntityQueryWire.requireOwnedColumn(this.#schema, this.#columns, column);
+    if (column.comparison !== "ordering")
+      throw new TypeError(`Entity column "${column.name}" does not support ordering.`);
     if (!Object.values(Ordering).includes(direction))
       throw new TypeError("Unknown Entity query ordering direction.");
     this.#order.push({ column, direction });

@@ -810,7 +810,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Checks plan columns and bind count before connecting to PostgreSQL.
+   * Checks plan columns before connecting to PostgreSQL.
    *
    * @param plan The normalized query definition.
    */

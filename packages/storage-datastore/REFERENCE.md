@@ -186,9 +186,10 @@ filtering or sorting.
 For normalized Entity query plans, the adapter rejects nested or disjunctive
 predicates and unsupported inequality and order combinations before provider
 access. A typed `RecordQuery` can combine native comparisons. For example,
-the Inbox requests `seconds > s OR (seconds = s AND nanos > n)` to continue
-strictly after time `(s, n)`. Datastore applies that filter and the requested
-ordering. The adapter uses native cursors internally to finish a read.
+after a message received 42 seconds and 7 nanoseconds after the Unix epoch,
+the Inbox requests `when_received > 42000000007` in the same shard. Datastore
+orders the matching messages by `when_received` and then by `version`, both
+ascending. The adapter uses native cursors internally to finish a read.
 
 The provider Entity commit writes state history, diagnostic Events, delivery
 Events, and current state as independent records in that order. A later failure

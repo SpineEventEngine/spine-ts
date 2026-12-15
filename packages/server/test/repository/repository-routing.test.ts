@@ -3583,6 +3583,34 @@ describe("repository signal routing", () => {
       }
     }
   });
+
+  it("reloads state history after maintenance on the same loaded Aggregate", async () => {
+    const setup = createTestSetup(true);
+    const repository = createExecutingRepository();
+    repository.setStateHistoryEnabled(true);
+    await configureStorage(setup, new InMemoryStorageFactory());
+    const context = await buildContext(
+      BoundedContext.singleTenant("TrimmedHistory").add(repository),
+      setup,
+    );
+    try {
+      await context.commandBus().post(createAggregateCommand("trimmed-first", "trimmed-entity"));
+      await context.commandBus().post(createAggregateCommand("trimmed-second", "trimmed-entity"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      const entity = ExecutingProjectAggregate.latest;
+      if (entity === undefined) throw new Error("Expected a loaded Aggregate.");
+      expect((await entity.readStateHistory(10)).length).toBeGreaterThan(1);
+      await entity.maintainState("trim");
+      expect(await entity.readStateHistory(10)).toHaveLength(1);
+      await entity.maintainState("truncate");
+      expect(await entity.readStateHistory(10)).toHaveLength(0);
+      expect((await entity.readEventHistory(10)).length).toBeGreaterThan(0);
+      await entity.maintainEvents();
+      expect(await entity.readEventHistory(10)).toHaveLength(0);
+    } finally {
+      await context.close();
+    }
+  });
   it("keeps constructor services separate for the same Entity class in two contexts", async () => {
     const setup = createTestSetup(true);
     const handlers = HandlerMetadataValues.defineArity(

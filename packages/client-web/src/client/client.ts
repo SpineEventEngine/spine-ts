@@ -1961,7 +1961,7 @@ class TopicSubscription implements Subscription {
   #firstUpdateExpired = false;
 
   /**
-   * Creates an optionally limited update queue and a limited lifecycle queue.
+   * Creates an optionally limited update queue and an optional lifecycle queue.
    *
    * @param owner The client lifecycle coordinator for this scope.
    * @param topic The requested topic with its target.

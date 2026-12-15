@@ -75,6 +75,14 @@ describe("direct InboxMessage storage", () => {
     expect((await storage.newestPending(first.shard))?.id.value).toBe("alpha");
   });
 
+  it("rejects a missing receive time and invalid nanoseconds before encoding", () => {
+    const column = inboxRecordSpec.columns.whenReceived;
+    expect(() => column.valueIn(create(InboxMessageSchema))).toThrow(TypeError);
+    expect(() => column.queryValue(create(TimestampSchema, { nanos: 1_000_000_000 }))).toThrow(
+      RangeError,
+    );
+  });
+
   it("rejects receive times outside signed 64-bit epoch nanoseconds", () => {
     const column = inboxRecordSpec.columns.whenReceived;
     expect(

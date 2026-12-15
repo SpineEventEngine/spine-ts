@@ -277,7 +277,7 @@ export class RemoteInbox implements DeliveryInbox {
     deadline: number,
   ): Promise<readonly InboxMessage[]> {
     const { limit } = options;
-    let sinceWhen = options.sinceWhen;
+    let sinceWhen = RemoteInbox.#initialSinceWhen(options.sinceWhen);
     const result: InboxMessage[] = [];
     if (options.statuses?.length === 0) return Object.freeze(result);
     while (limit === undefined || result.length < limit) {
@@ -326,6 +326,16 @@ export class RemoteInbox implements DeliveryInbox {
     )
       throw DeliveryRequestCodec.protocol();
     return next;
+  }
+
+  /**
+   * Treats zero as the start of the inbox on the first RPC request.
+   *
+   * @param sinceWhen Caller supplied exclusive receive time.
+   * @returns The usable first-page boundary.
+   */
+  static #initialSinceWhen(sinceWhen: Timestamp | undefined): Timestamp | undefined {
+    return sinceWhen?.seconds === 0n && sinceWhen.nanos === 0 ? undefined : sinceWhen;
   }
 
   /**

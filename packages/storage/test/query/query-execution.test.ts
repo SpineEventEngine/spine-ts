@@ -31,6 +31,19 @@ const rows: readonly NormalizedQueryEntry<string, Row>[] = [
 ];
 
 describe("StorageQueryEvaluator", () => {
+  it("uses the record ordering comparator for boolean range boundaries", () => {
+    const entries = [entry("true", { flag: true }), entry("false", { flag: false })];
+    expect(
+      StorageQueryEvaluator.evaluate(
+        entries,
+        {
+          predicate: { kind: "comparison", column: "flag", operator: "greaterThan", value: false },
+          order: [{ column: "flag", direction: "asc" }],
+        },
+        (left, right) => Number(left) - Number(right),
+      ).map(({ id }) => id),
+    ).toEqual(["true"]);
+  });
   it("orders timestamps by seconds before comparing nanos", () => {
     const earlier = create(TimestampSchema, { seconds: 100n, nanos: 900_000_000 });
     const later = create(TimestampSchema, { seconds: 101n, nanos: 100_000_000 });

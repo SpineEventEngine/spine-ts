@@ -40,6 +40,35 @@ function storage() {
 }
 
 describe("RecordQuery contract", () => {
+  it("rejects unsupported query fields even beside a valid limit", () => {
+    expect(() => RecordQuery.resolve({ limit: 1, filters: [] } as never, spec)).toThrow(
+      "Unsupported record query field: filters.",
+    );
+    expect(() => RecordQuery.resolve({ limit: 1, offset: 2 } as never, spec)).toThrow(
+      "Unsupported record query field: offset.",
+    );
+  });
+
+  it("matches a typed boolean range and orders its records", async () => {
+    const flag = new RecordColumn<StringValue, boolean>(
+      "flag",
+      ColumnTypes.scalar(ScalarType.BOOL),
+      (record) => record.value === "true",
+    );
+    const booleanSpec = new RecordSpec({
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: (record: StringValue) => record.value,
+      columns: [flag],
+    });
+    const records = new InMemoryRecordStorage({ name: "Flags", multitenant: false }, booleanSpec);
+    await records.writeAll([
+      create(StringValueSchema, { value: "true" }),
+      create(StringValueSchema, { value: "false" }),
+    ]);
+    const query = booleanSpec.queryBuilder().where(flag).isGreaterThan(false).orderBy(flag).build();
+    expect((await records.query(query)).map((record) => record.value)).toEqual(["true"]);
+  });
   it("selects typed ranges inside disjunctions and preserves encounter order for ties", async () => {
     const records = storage();
     await records.writeAll(

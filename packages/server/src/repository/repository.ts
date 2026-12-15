@@ -11694,10 +11694,46 @@ const RepositoryHistoryInternals = {
         stateCache,
         eventCache,
       }),
-      stateMaintenance: this.boundStateMaintenance(repository, lifetime, storage.states, onAdmit),
-      eventMaintenance: this.boundEventMaintenance(repository, lifetime, storage.events, onAdmit),
+      ...this.historyMaintenance(repository, lifetime, storage, onAdmit, stateCache, eventCache),
     });
     return eventCache;
+  },
+
+  /**
+   * Connects history maintenance operations to the caches they must clear.
+   *
+   * @param repository Registered repository.
+   * @param lifetime Captured storage lifetime.
+   * @param storage State and Event history ports.
+   * @param onAdmit Checks live membership.
+   * @param stateCache State history cache.
+   * @param eventCache Event history cache.
+   * @returns Bound maintenance callbacks.
+   */
+  historyMaintenance(
+    repository: RepositoryView,
+    lifetime: RepositoryStorageLifetime,
+    storage: Pick<RepositoryReadEntityPort, "states" | "events">,
+    onAdmit: () => Promise<void>,
+    stateCache: HistoryAccess<EntityRecord>,
+    eventCache: HistoryAccess<Event>,
+  ) {
+    return {
+      stateMaintenance: this.boundStateMaintenance(
+        repository,
+        lifetime,
+        storage.states,
+        onAdmit,
+        stateCache,
+      ),
+      eventMaintenance: this.boundEventMaintenance(
+        repository,
+        lifetime,
+        storage.events,
+        onAdmit,
+        eventCache,
+      ),
+    };
   },
 
   /**
@@ -11834,6 +11870,7 @@ const RepositoryHistoryInternals = {
    * @param lifetime Runtime that provided the retained port.
    * @param states Retained state-history port.
    * @param onAdmit Checks current membership before physical work.
+   * @param cache State history cache to clear after maintenance.
    * @returns Guarded maintenance methods.
    */
   boundStateMaintenance(
@@ -11841,15 +11878,24 @@ const RepositoryHistoryInternals = {
     lifetime: RepositoryStorageLifetime,
     states: EntityStateHistoryPort<unknown, Message>,
     onAdmit: () => Promise<void>,
+    cache: HistoryAccess<EntityRecord>,
   ): Pick<EntityStateHistoryPort<unknown, Message>, "trim" | "truncate"> {
     return {
       trim: async (id, keep) => {
         await onAdmit();
-        return RepositoryStorage.track(repository, () => states.trim(id, keep), lifetime);
+        try {
+          await RepositoryStorage.track(repository, () => states.trim(id, keep), lifetime);
+        } finally {
+          cache.clear();
+        }
       },
       truncate: async (time) => {
         await onAdmit();
-        return RepositoryStorage.track(repository, () => states.truncate(time), lifetime);
+        try {
+          await RepositoryStorage.track(repository, () => states.truncate(time), lifetime);
+        } finally {
+          cache.clear();
+        }
       },
     };
   },
@@ -11861,6 +11907,7 @@ const RepositoryHistoryInternals = {
    * @param lifetime Runtime that provided the retained port.
    * @param events Retained Event-history port.
    * @param onAdmit Checks current membership before physical work.
+   * @param cache Event history cache to clear after maintenance.
    * @returns Guarded maintenance method.
    */
   boundEventMaintenance(
@@ -11868,11 +11915,16 @@ const RepositoryHistoryInternals = {
     lifetime: RepositoryStorageLifetime,
     events: EntityEventHistoryPort<unknown>,
     onAdmit: () => Promise<void>,
+    cache: HistoryAccess<Event>,
   ): Pick<EntityEventHistoryPort<unknown>, "truncate"> {
     return {
       truncate: async (time) => {
         await onAdmit();
-        return RepositoryStorage.track(repository, () => events.truncate(time), lifetime);
+        try {
+          await RepositoryStorage.track(repository, () => events.truncate(time), lifetime);
+        } finally {
+          cache.clear();
+        }
       },
     };
   },

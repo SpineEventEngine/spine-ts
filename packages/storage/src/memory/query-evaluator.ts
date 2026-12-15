@@ -51,7 +51,7 @@ export const StorageQueryEvaluator: Readonly<{
     const matching =
       predicate === undefined
         ? [...entries]
-        : entries.filter(QueryPredicateMatcher.prepare<Id, Record>(predicate));
+        : entries.filter(QueryPredicateMatcher.prepare<Id, Record>(predicate, compareValues));
     const ordered =
       plan.order === undefined || plan.order.length === 0
         ? matching
@@ -74,10 +74,12 @@ const QueryPredicateMatcher = {
    * @typeParam Id Record identifier type.
    * @typeParam Record Stored record type.
    * @param predicate Normalized predicate for this part of the query.
+   * @param compareValues Optional record-value comparator.
    * @returns A test for one materialized row.
    */
   prepare<Id, Record>(
     predicate: NormalizedQueryPredicate<Id>,
+    compareValues?: (left: unknown, right: unknown) => number,
   ): (entry: NormalizedQueryEntry<Id, Record>) => boolean {
     if (predicate.kind === "ids") {
       const ids = new IdentifierSet(predicate.ids);
@@ -88,10 +90,11 @@ const QueryPredicateMatcher = {
         entry.columns.get(predicate.column),
         predicate.operator,
         predicate.value,
+        compareValues,
       );
     }
     const tests = predicate.predicates.map((child) =>
-      QueryPredicateMatcher.prepare<Id, Record>(child),
+      QueryPredicateMatcher.prepare<Id, Record>(child, compareValues),
     );
     return predicate.kind === "all"
       ? (entry) => tests.every((matches) => matches(entry))
@@ -104,16 +107,18 @@ const QueryPredicateMatcher = {
    * @param actual Materialized column value.
    * @param expected Required comparison value.
    * @param operator Normalized comparison operator.
+   * @param compareValues Optional record-value comparator.
    * @returns Whether the comparison matches.
    */
   comparePredicate(
     actual: unknown,
     operator: NormalizedComparisonOperator,
     expected: unknown,
+    compareValues?: (left: unknown, right: unknown) => number,
   ): boolean {
     if (operator === "equal") return QueryPredicateMatcher.equalValues(actual, expected);
     if (QueryOrdering.isMissing(actual) || QueryOrdering.isMissing(expected)) return false;
-    const result = QueryOrdering.compareOrdered(actual, expected);
+    const result = (compareValues ?? QueryOrdering.compareOrdered)(actual, expected);
     if (operator === "greaterThan") return result > 0;
     if (operator === "lessThan") return result < 0;
     if (operator === "greaterOrEqual") return result >= 0;

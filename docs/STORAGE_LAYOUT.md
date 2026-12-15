@@ -722,8 +722,9 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-The table has eleven columns, including the primary key and the encoded message. The adapter creates the primary key; it does not create an additional
-Inbox SQL index for every query column.
+The table stores the seven delivery fields alongside `ID` and `bytes`.
+The adapter creates the primary key. Applications can add secondary indexes
+for the query patterns they use.
 
 JVM storage has a different column set. Its `InboxColumn` also declares
 `inbox_id` and `signal_id`, even though its current Inbox query does not filter
@@ -1258,8 +1259,9 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-The table has eleven columns, including the primary key and the encoded message. The adapter creates the primary key; it does not create an additional
-Inbox SQL index for every query column.
+The table stores the seven delivery fields alongside `ID` and `bytes`.
+The adapter creates the primary key. Applications can add secondary indexes
+for the query patterns they use.
 
 JVM storage has a different column set. Its `InboxColumn` also declares
 `inbox_id` and `signal_id`, even though its current Inbox query does not filter
@@ -1681,7 +1683,7 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-Datastore has a native key, `bytes`, and the nine delivery fields listed above. The
+Datastore has a native key, `bytes`, and the seven delivery fields listed above. The
 composite-index checklist below supplies the indexes for these query shapes.
 
 JVM storage has a different column set. Its `InboxColumn` also declares
@@ -2521,8 +2523,9 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-The table has eleven columns, including the primary key and the encoded message. The adapter creates the primary key; it does not create an additional
-Inbox SQL index for every query column.
+The table stores the seven delivery fields alongside `ID` and `bytes`.
+The adapter creates the primary key. Applications can add secondary indexes
+for the query patterns they use.
 
 JVM storage has a different column set. Its `InboxColumn` also declares
 `inbox_id` and `signal_id`, even though its current Inbox query does not filter
@@ -3075,8 +3078,9 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-The table has eleven columns, including the primary key and the encoded message. The adapter creates the primary key; it does not create an additional
-Inbox SQL index for every query column.
+The table stores the seven delivery fields alongside `ID` and `bytes`.
+The adapter creates the primary key. Applications can add secondary indexes
+for the query patterns they use.
 
 JVM storage has a different column set. Its `InboxColumn` also declares
 `inbox_id` and `signal_id`, even though its current Inbox query does not filter
@@ -3568,7 +3572,7 @@ a filter. This is why the Datastore checklist includes both query forms.
 
 `inbox_id` and `signal_id` have no separate query fields because Delivery does
 not filter or sort by them. They remain available in the complete record.
-Datastore has a native key, `bytes`, and the nine delivery fields listed above. The
+Datastore has a native key, `bytes`, and the seven delivery fields listed above. The
 composite-index checklist below supplies the indexes for these query shapes.
 
 JVM storage has a different column set. Its `InboxColumn` also declares

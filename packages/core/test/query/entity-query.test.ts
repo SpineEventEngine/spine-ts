@@ -713,6 +713,11 @@ describe("EntityQuery", () => {
     void compileAssertions;
   });
 
+  it("rejects equality-only generated columns from untyped order requests", () => {
+    const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    expect(() => builder.orderBy(columns.deleted as never)).toThrow("does not support ordering");
+  });
+
   it("offers no field-selection method on the authored builder", () => {
     const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
     expect("mask" in builder).toBe(false);

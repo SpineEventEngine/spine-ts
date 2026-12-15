@@ -1891,6 +1891,22 @@ describe("Delivery direct worker", () => {
     expect([...pending].map((row) => row.signalId)).toEqual(["blocked"]);
   });
 
+  it("rejects a repeated epoch page instead of scanning it forever", async () => {
+    const shard = ShardIndex.single();
+    const epoch = {
+      ...message("epoch", "epoch", shard),
+      whenReceived: timestampFromDate(new Date(0)),
+    };
+    const delivery = createDelivery({
+      pageSize: 1,
+      read: async () => [epoch],
+      mark: async () => epoch,
+    });
+    const onMessage = vi.fn();
+    await expect(delivery.drain(shard, { onMessage })).rejects.toThrow("page did not advance");
+    expect(onMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("rescans rows that arrive while a preceding page is dispatched", async () => {
     const shard = ShardIndex.single();
     const rows = [message("first", "first", shard)];

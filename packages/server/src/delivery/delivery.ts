@@ -1468,6 +1468,7 @@ class DeliveryDrain {
       if (this.#stopped || this.#ownershipLost || this.input.options.operation?.signal?.aborted)
         return this.#complete("STOPPED");
       const messages = await this.#readPage(sinceWhen);
+      this.#requirePageAdvance(messages, sinceWhen);
       sawPending ||= messages.some((message) => message.status === "TO_DELIVER");
       if (messages.length === 0) {
         if (this.#emptyPageDrained(deliveredInScan, scanGeneration))
@@ -1490,6 +1491,26 @@ class DeliveryDrain {
       }
       sinceWhen = messages.at(-1)?.whenReceived;
     }
+  }
+
+  /**
+   * Checks that the next page starts after the previous receive time.
+   *
+   * @param messages Page returned by the inbox.
+   * @param sinceWhen Previous page boundary, when present.
+   */
+  #requirePageAdvance(
+    messages: readonly InboxMessage[],
+    sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined,
+  ): void {
+    const first = messages[0]?.whenReceived;
+    if (
+      sinceWhen !== undefined &&
+      first !== undefined &&
+      (first.seconds < sinceWhen.seconds ||
+        (first.seconds === sinceWhen.seconds && first.nanos <= sinceWhen.nanos))
+    )
+      throw new Error("Delivery Inbox page did not advance beyond the receive time.");
   }
 
   /**
