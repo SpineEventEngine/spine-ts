@@ -328,38 +328,17 @@
       "test": "packages/deployment/test/membership-kernel.test.ts"
     },
     {
-      "id": "deployment.membership_child_cleanup",
-      "source": "../../packages/deployment/src/internal/backend-membership-kernel.ts",
-      "operation": "deployment.membership.child_cleanup",
-      "disposition": "no-log",
-      "test": "packages/deployment/test/membership-kernel.test.ts"
-    },
-    {
       "id": "deployment.membership_child_cleanup_retained",
       "source": "../../packages/deployment/src/internal/backend-membership-kernel.ts",
       "operation": "deployment.membership.child_cleanup_retained",
       "disposition": "no-log",
       "test": "packages/deployment/test/membership-kernel.test.ts",
-      "rationale": "Member removal retains failed child-cleanup tombstones for bounded later retry; the reconciliation path deliberately does not duplicate a diagnostic."
+      "rationale": "Member removal retains failed cancellations for later retry without duplicating diagnostics."
     },
     {
       "id": "deployment.membership_reconciliation",
       "source": "../../packages/deployment/src/internal/backend-membership-kernel.ts",
       "operation": "deployment.membership.reconcile",
-      "disposition": "no-log",
-      "test": "packages/deployment/test/membership-kernel.test.ts"
-    },
-    {
-      "id": "deployment.membership_child_cleanup_retry",
-      "source": "../../packages/deployment/src/internal/backend-membership-kernel.ts",
-      "operation": "deployment.membership.child_cleanup",
-      "disposition": "no-log",
-      "test": "packages/deployment/test/membership-kernel.test.ts"
-    },
-    {
-      "id": "deployment.membership_child_completion",
-      "source": "../../packages/deployment/src/internal/backend-membership-kernel.ts",
-      "operation": "deployment.membership.child_completion",
       "disposition": "no-log",
       "test": "packages/deployment/test/membership-kernel.test.ts"
     },
@@ -487,6 +466,14 @@
       "operation": "managed_replica.close_failed_ipc",
       "disposition": "no-log",
       "test": "packages/server/test/server/managed-server-application.test.ts"
+    },
+    {
+      "id": "core.subscription_expiry_retry",
+      "source": "../../packages/core/src/internal/subscription-lifecycle.ts",
+      "operation": "core.subscription.expiry_retry",
+      "disposition": "no-log",
+      "test": "packages/core/test/subscription-cleanup-retry.test.ts",
+      "rationale": "A rejected expiry purge schedules another attempt. The retry has no reader or record details to log."
     }
   ]
 }

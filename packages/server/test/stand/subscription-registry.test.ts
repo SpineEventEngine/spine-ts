@@ -13,7 +13,8 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
+import { StringValueSchema } from "@bufbuild/protobuf/wkt";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -138,15 +139,40 @@ describe("SubscriptionRecord codec", () => {
       } as never),
     ).toThrow("invalid");
   });
-  it("round-trips active records and rejects records beyond the durable size limit", () => {
-    const active = StandSubscriptionRecords.write({
-      subscription: subscription("active"),
+  it("round-trips a subscription with more than a MiB of Project IDs", () => {
+    const ids = Array.from({ length: 16_000 }, (_, index) =>
+      AnyPacker.pack(
+        StringValueSchema,
+        create(StringValueSchema, {
+          value: `project-${index.toString().padStart(24, "0")}`,
+        }),
+      ),
+    );
+    const definition = create(SubscriptionSchema, {
+      id: id("active"),
+      topic: {
+        id: { value: "projects" },
+        target: [
+          {
+            type: TypeUrl.from(ProjectOverviewStateSchema),
+            criterion: { case: "filters", value: { idFilter: { id: ids } } },
+          },
+        ],
+        context: { actor: { value: "alex" } },
+      },
+    });
+    const record = StandSubscriptionRecords.write({
+      subscription: definition,
       phase: "active",
       createdAt: 1_500,
     });
-
-    expect(StandSubscriptionRecords.read(active)).toMatchObject({ phase: "active" });
-    expect(() => StandSubscriptionRecords.decode(new Uint8Array(1_048_577))).toThrow("Malformed");
+    const bytes = toBinary(SubscriptionRecordSchema, record);
+    expect(bytes.byteLength).toBeGreaterThan(1_048_576);
+    const decoded = StandSubscriptionRecords.decode(bytes, "active");
+    const criterion = decoded.subscription.topic?.target[0]?.criterion;
+    if (criterion?.case !== "filters") throw new Error("Missing Project selection.");
+    expect(criterion.value.idFilter?.id).toHaveLength(ids.length);
+    expect(criterion.value.idFilter?.id.at(-1)).toEqual(ids.at(-1));
   });
   it("rejects timestamps that cannot be represented as a safe millisecond value", () => {
     expect(() =>
@@ -351,23 +377,16 @@ describe.each([
     await expect(registry.snapshot()).resolves.toHaveLength(2);
     await registry.close();
   });
-  it("cleans exactly one full page without reporting more", async () => {
+  it("removes all expired definitions in one pass including the exact deadline", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     const registry = make();
-    for (let index = 0; index < 25; index += 1) await registry.create(subscription(String(index)));
+    for (let index = 0; index < 60; index += 1) await registry.create(subscription(String(index)));
+    vi.setSystemTime(1_001);
+    await registry.create(subscription("later"));
     vi.setSystemTime(31_000);
-    await expect(registry.cleanup()).resolves.toEqual({ scanned: 25, deleted: 25, more: false });
-    await registry.close();
-  });
-  it("cleans at most 25 expired rows and reports the observed lookahead row", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
-    const registry = make();
-    for (let index = 0; index < 26; index += 1)
-      await registry.create(subscription(String(index).padStart(2, "0")));
-    vi.setSystemTime(31_000);
-    await expect(registry.cleanup()).resolves.toEqual({ scanned: 25, deleted: 25, more: true });
+    await expect(registry.cleanup()).resolves.toEqual({ scanned: 60, deleted: 60, more: false });
+    expect(await registry.snapshot()).toMatchObject([{ subscription: { id: { value: "later" } } }]);
     await registry.close();
   });
 });
@@ -446,7 +465,7 @@ describe("storage subscription context boundaries", () => {
 });
 
 describe("storage registry compare-and-set retries", () => {
-  it("requests and validates one 25-plus-one pending cleanup page", async () => {
+  it("selects expired pending records in storage without sorting or limiting them", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     let query: unknown;
@@ -467,13 +486,15 @@ describe("storage registry compare-and-set retries", () => {
       await expect(registry.cleanup()).resolves.toEqual({ scanned: 25, deleted: 25, more: false });
       expect(query).toMatchObject({
         predicate: {
-          kind: "comparison",
-          column: { name: "status" },
-          value: SubscriptionStatus.PENDING,
+          kind: "all",
+          predicates: [
+            { column: { name: "status" }, operator: "equal", value: SubscriptionStatus.PENDING },
+            { column: { name: "when_activation_expires" }, operator: "lessThan", value: 31_001 },
+          ],
         },
-        limit: 26,
-        sort: [{ column: { name: "when_activation_expires" } }],
       });
+      expect(query).not.toHaveProperty("limit");
+      expect(query).not.toHaveProperty("sort");
     } finally {
       await registry.close();
       vi.useRealTimers();

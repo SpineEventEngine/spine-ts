@@ -917,7 +917,7 @@ const NativeGatewayValues = Object.freeze({
   /**
    * Wraps a relay as an asynchronous update stream.
    *
-   * @param relay The bounded update relay.
+   * @param relay The update relay for the current stream.
    * @param onClose Callback invoked when the stream closes.
    * @returns An asynchronous stream of subscription updates.
    */

@@ -688,7 +688,6 @@ describe("UnaryGateway", () => {
     const gateway = new UnaryGateway({
       authorize: fixture.options.authorize,
       clock: fixture.options.clock,
-      maxRequestBytes: fixture.options.maxRequestBytes,
       publicAccess: true,
       contexts: {
         ...fixture.options.contexts,

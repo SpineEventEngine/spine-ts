@@ -85,9 +85,9 @@ Clients query only for initial state, a real reconnect, a possible gap, malforme
 payload, or another explicit recovery need. One standalone Gateway dynamically
 discovers application nodes on GKE or GCE: GKE headless-Service DNS or GCE
 leased discovery provides the authoritative complete membership. It reconciles
-every discovered node with bounded connection starts; the expected count of 32
-is an operational expectation, not a hard runtime maximum. The platform, not
-Spine TS, scales identical application versions. Cloud Run and multiple
+every discovered node. By default all missing clients start concurrently.
+Set `maxConcurrentStarts` to limit parallel starts. The expected count of 32
+nodes is a sizing example. The platform scales identical application versions. Cloud Run and multiple
 Gateways are outside this deployment model.
 
 ## Proto Contract Boundary

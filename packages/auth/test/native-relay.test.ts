@@ -16,7 +16,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { AckSchema, ErrorSchema } from "@spine-event-engine/proto";
 import { ActorContextSchema } from "@spine-event-engine/proto";
-import { TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { TaskCreatedSchema } from "../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
@@ -41,6 +41,31 @@ describe("SubscriptionUpdateRelay", () => {
     const iterator = relay[Symbol.asyncIterator]();
     for (let index = 0; index < 65; index++)
       await expect(iterator.next()).resolves.toMatchObject({ done: false });
+  });
+
+  it("queues a batch larger than one MiB when only the update count is bounded", async () => {
+    const relay = new SubscriptionUpdateRelay({ maxMessages: 1 });
+    const event = Array.from({ length: 8_192 }, (_, index) => ({
+      id: { value: `event-${String(index)}` },
+      message: AnyPacker.pack(
+        TaskCreatedSchema,
+        create(TaskCreatedSchema, {
+          id: { value: `task-${String(index)}` },
+          title: `Complete the release documentation for the next milestone, item ${String(index)}`,
+          taskListId: { value: "release" },
+        }),
+      ),
+    }));
+    const update = create(SubscriptionUpdateSchema, {
+      update: { case: "eventUpdates", value: { event } },
+    });
+    const bytes = toBinary(SubscriptionUpdateSchema, update);
+    expect(bytes.byteLength).toBeGreaterThan(1_048_576);
+    await relay.push({ kind: "subscription-update", bytes });
+    const result = await relay[Symbol.asyncIterator]().next();
+    if (result.done || result.value.update.case !== "eventUpdates")
+      throw new Error("expected a batch of Events");
+    expect(result.value.update.value.event).toHaveLength(event.length);
   });
 
   it("applies a count limit without a byte limit", async () => {

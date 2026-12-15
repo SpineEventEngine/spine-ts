@@ -13,6 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
+import { SUBSCRIPTION_RECONCILIATION_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import { ReaderIdentities } from "@spine-event-engine/core/spi/trusted-reader";
 import type { ILogLayer } from "loglayer";
 import {
@@ -163,7 +164,7 @@ export class SubscriptionRuntime {
     if (this.#timer !== undefined || this.#closing) return;
     this.#timer = setInterval(() => {
       void this.#reconcileTimer();
-    }, 10_000);
+    }, SUBSCRIPTION_RECONCILIATION_MS);
     this.#timer.unref();
   }
 

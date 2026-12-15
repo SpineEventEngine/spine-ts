@@ -344,3 +344,31 @@ removed. A page split within an identical receive timestamp can exclude a
 pending message while an earlier completion is retained. The next page can
 select later work first. This is a limitation of the approved timestamp-only
 boundary. The JVM wire request cannot select a position within that time.
+
+## Subscription and transport decisions of 15 December
+
+The maintainer approved audit items 1–5 and follow-up options 1A, 2A, 3A,
+4B and the independent cancellation fix. These high-risk changes affect
+concurrent operations, durable records, authorization and public options.
+
+- Remove the 4 MiB transport defaults and the extra 1 MiB Gateway and Stand
+  checks. Keep explicit transport and Gateway limits. A large Topic, query
+  response or update should reach its transport or storage provider.
+- Make relay counts and bytes, pending work, operation and shutdown timeouts
+  opt-in. Preserve per-subscription serialization and explicit overflow handling.
+- Remove all pending subscriptions expired at the start of a Stand cleanup,
+  checking the exact stored record before deletion. Retain the 30-second
+  activation window and 10-second registry reconciliation.
+- Restore all authenticated subscriptions without a page size. Clean up expired
+  bindings independently of client requests, checking expiry and reader identity
+  on access. Failed cleanup must leave other records eligible and allow retry.
+- Start clients and child subscriptions without a default concurrency limit.
+  When configured, reuse each available slot immediately.
+- Stop delivery on cancellation. Honor caller cancellation and optional
+  childCleanupTimeoutMs, account for late completion and isolate failures by
+  logical subscription. A failure cancelling A must not fail cancellation of B.
+
+For option 2A, an expired binding must remain unusable while cleanup is
+pending. A failed cleanup schedules another attempt on the existing ten-second
+subscription reconciliation cadence, including after restart and without
+another client request. Coalesce failures by cutoff and stop retries on close.

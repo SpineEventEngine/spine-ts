@@ -13,6 +13,10 @@
  */
 
 /**
- * Exports subscription-lifecycle timing shared by framework integrations.
+ * Exports subscription timing and cleanup retries for framework integrations.
  */
-export { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "../internal/subscription-lifecycle.js";
+export {
+  SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS,
+  SUBSCRIPTION_RECONCILIATION_MS,
+  SubscriptionCleanupRetry,
+} from "../internal/subscription-lifecycle.js";

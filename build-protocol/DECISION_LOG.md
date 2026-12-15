@@ -7621,3 +7621,13 @@ nesting depth, node count and ordering count limits. For example, a remote
 query with 17 conditions and a result limit of one should reach storage.
 Entity and Event subscriptions must accept the same larger filter trees during
 registration and delivery. Keep checks for malformed and cyclic conditions.
+
+## Subscription cleanup and optional limits (2026-12-15)
+
+The maintainer approved removing default byte, queue, concurrency and operation
+limits in the query and subscription paths. Applications can set explicit
+limits. The storage provider and transport still enforce their technical
+constraints. Pending activation expires after 30 seconds and nodes reconcile
+every 10 seconds. Cleanup processes all expired records. A Gateway request
+does not wait for unrelated cleanup. Cancellation stops delivery and reports
+the outcome for the requested subscription only.

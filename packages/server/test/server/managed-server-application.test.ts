@@ -214,6 +214,8 @@ describe("ManagedServerApplication", () => {
         moduleUrl: import.meta.url,
         createServer: () => Promise.reject(new Error("unused")),
         subscriptionQueueCapacity: 0,
+        childCleanupTimeoutMs: 500,
+        maxConcurrentStarts: 3,
         manageProcessSignals: false,
       },
       {
@@ -236,6 +238,8 @@ describe("ManagedServerApplication", () => {
     expect(openCoordinator).toHaveBeenCalledWith(
       expect.objectContaining({
         subscriptionQueueCapacity: 0,
+        childCleanupTimeoutMs: 500,
+        maxConcurrentStarts: 3,
       }),
     );
     acknowledgeFakeChildClose(child, incarnation);

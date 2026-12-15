@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { connectMessageMaxBytes } from "./message-size.js";
 import * as http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { clone, type Message } from "@bufbuild/protobuf";
@@ -45,8 +46,6 @@ import { Application, applicationAccess } from "./application.js";
 
 const defaultHost = "127.0.0.1";
 const defaultPort = 0;
-const defaultMessageMaxBytes = 4_194_304;
-const maximumMessageMaxBytes = 0xffff_ffff;
 const gracefulSessionDrainMs = 100;
 
 /**
@@ -152,11 +151,11 @@ export class Server {
     this.#host = ServerValues.normalizeHost(options.host);
     this.#port = options.port ?? defaultPort;
     this.#readMaxBytes = ServerValues.normalizeMessageMaxBytes(
-      options.readMaxBytes ?? defaultMessageMaxBytes,
+      options.readMaxBytes ?? connectMessageMaxBytes,
       "readMaxBytes",
     );
     this.#writeMaxBytes = ServerValues.normalizeMessageMaxBytes(
-      options.writeMaxBytes ?? defaultMessageMaxBytes,
+      options.writeMaxBytes ?? connectMessageMaxBytes,
       "writeMaxBytes",
     );
     this.#appQueries = Object.freeze([...(options.appQueries ?? [])]);
@@ -813,14 +812,14 @@ export interface ServerOptions {
 
   /**
    * Maximum uncompressed bytes accepted for one RPC request message.
-   * Defaults to 4,194,304 bytes. Must be an integer from 1 through
+   * Uses the Connect maximum unless set to an integer from 1 through
    * 4,294,967,295.
    */
   readonly readMaxBytes?: number;
 
   /**
    * Maximum uncompressed bytes emitted for one RPC or auth-callback response.
-   * Defaults to 4,194,304 bytes. Must be an integer from 1 through
+   * Uses the Connect maximum unless set to an integer from 1 through
    * 4,294,967,295. An auth callback exceeding this bound receives 413.
    */
   readonly writeMaxBytes?: number;
@@ -1383,7 +1382,7 @@ const ServerValues = Object.freeze({
    * @returns Accepted byte limit.
    */
   normalizeMessageMaxBytes(value: number, name: "readMaxBytes" | "writeMaxBytes"): number {
-    if (!Number.isInteger(value) || value < 1 || value > maximumMessageMaxBytes) {
+    if (!Number.isInteger(value) || value < 1 || value > connectMessageMaxBytes) {
       throw new Error(`Server ${name} must be an integer from 1 through 4294967295.`);
     }
     return value;

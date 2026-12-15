@@ -685,9 +685,12 @@ describe("Server", () => {
     expect(native.close).toHaveBeenCalledOnce();
   });
 
-  it("aborts owned dynamic session managers on removal and browser close", async () => {
+  it("aborts dynamic session managers on removal and browser close", async () => {
     let publish: ((nodes: readonly ApplicationNode[]) => void) | undefined;
     const aborted: string[] = [];
+    const firstStarted = Promise.withResolvers<undefined>();
+    const firstStopped = Promise.withResolvers<undefined>();
+    const secondStarted = Promise.withResolvers<undefined>();
     const running = await BrowserServer.open("http://127.0.0.1:65534", {
       ...browserGateway(),
       bindings: inMemoryBindings(),
@@ -697,12 +700,15 @@ describe("Server", () => {
           return async () => {};
         },
       },
-      dynamicManagerFactory: (node) =>
-        ({
+      dynamicManagerFactory: (node) => {
+        (node.id === "a" ? firstStarted : secondStarted).resolve(undefined);
+        return {
           abort: () => {
             aborted.push(node.id);
+            if (node.id === "a") firstStopped.resolve(undefined);
           },
-        }) as never,
+        } as never;
+      },
       host: "127.0.0.1",
       port: 0,
       readMaxBytes: 1_048_576,
@@ -712,13 +718,13 @@ describe("Server", () => {
     publish?.([
       new ApplicationNode({ id: "a", endpoint: "https://10.0.0.1", tlsServerName: "a.test" }),
     ]);
-    await Promise.resolve();
+    await firstStarted.promise;
     publish?.([]);
-    await Promise.resolve();
+    await firstStopped.promise;
     publish?.([
       new ApplicationNode({ id: "b", endpoint: "https://10.0.0.2", tlsServerName: "b.test" }),
     ]);
-    await Promise.resolve();
+    await secondStarted.promise;
     await running.close();
     expect(aborted.sort()).toEqual(["a", "b"]);
   });

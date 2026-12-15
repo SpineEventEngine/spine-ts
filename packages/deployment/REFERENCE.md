@@ -3,7 +3,7 @@
 Read the [deployment guide](README.md) for the fixed-list-to-leased-discovery
 journey. This reference defines the exact discovery and lease limits.
 
-`ApplicationNode` validates stable opaque IDs, canonical HTTP(S) origins, and optional HTTPS DNS TLS authorities; IDNs normalize to ASCII lowercase and IP literals are rejected as TLS authorities. `StaticNodeDiscovery` emits initial and replacement complete snapshots, including empty snapshots. `ScheduledNodeDiscovery` manages its injected schedule and aborts its current reader on close. Consumers retain only the latest complete snapshot and reconcile in bounded batches; closing the consumer stops later work. The expected 32 nodes is an operational expectation, not a cap.
+`ApplicationNode` validates stable opaque IDs, canonical HTTP(S) origins, and optional HTTPS DNS TLS authorities; IDNs normalize to ASCII lowercase and IP literals are rejected as TLS authorities. `StaticNodeDiscovery` emits initial and replacement complete snapshots, including empty snapshots. `ScheduledNodeDiscovery` manages its injected schedule and aborts its current reader on close. Consumers retain only the latest complete snapshot. By default the Gateway starts all missing clients concurrently. If configured, `maxConcurrentStarts` admits a new start each time a slot becomes available. Closing the consumer stops later work. The expected 32 nodes is an operational expectation, not a cap.
 
 A consumer treats conflicting descriptors for one stable ID in one snapshot as an invalid snapshot. The dynamic unary consumer contains that invalid input, keeps its last valid membership, and waits for a later complete snapshot; it does not emit operational logging in this package.
 

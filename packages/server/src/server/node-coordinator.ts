@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { connectMessageMaxBytes } from "./message-size.js";
 import { SubscriptionBacklog } from "../stand/subscription-backlog.js";
 import * as http2 from "node:http2";
 import { randomUUID } from "node:crypto";
@@ -86,7 +87,6 @@ import { NativeOperation } from "../services/native-operation.js";
 
 const defaultHost = "127.0.0.1";
 const defaultPort = 0;
-const defaultMessageMaxBytes = 4_194_304;
 const gracefulSessionDrainMs = 100;
 
 /**
@@ -233,6 +233,18 @@ export interface NodeCoordinatorOptions {
   readonly writeMaxBytes?: number;
 
   /**
+   * Limits simultaneous client starts and child subscription starts when supplied.
+   * Each free slot admits the next start immediately.
+   */
+  readonly maxConcurrentStarts?: number;
+
+  /**
+   * Limits the wait for each backend cancellation in milliseconds when supplied.
+   * A timeout reports incomplete cleanup. A later successful result clears that failure.
+   */
+  readonly childCleanupTimeoutMs?: number;
+
+  /**
    * Capacity for updates waiting behind an active Coordinator subscription result.
    */
   readonly subscriptionQueueCapacity?: number;
@@ -349,37 +361,36 @@ export class NodeCoordinator {
    * @param server The HTTP/2 server.
    * @param address The listening address.
    * @param sessions Tracked HTTP/2 sessions.
-   * @param subscriptionQueueCapacity Optional bound for each managed subscriber.
    */
   private constructor(
     options: NodeCoordinatorOptions,
     server: http2.Http2Server,
     address: AddressInfo,
     sessions: Set<http2.ServerHttp2Session>,
-    subscriptionQueueCapacity: number | undefined,
   ) {
     this.#members = options.members;
     this.#readerAdmission = options.readerAdmission;
     this.#forwarding = options.forwarding ?? options.forwardingProof;
-    this.#readMaxBytes = options.readMaxBytes ?? defaultMessageMaxBytes;
-    this.#subscriptionQueueCapacity = subscriptionQueueCapacity;
-    this.#unaryKernel = new BackendMembershipKernel(
-      NodeCoordinatorValues.unaryKernelOptions(
+    this.#readMaxBytes = options.readMaxBytes ?? connectMessageMaxBytes;
+    this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity;
+    this.#unaryKernel = new BackendMembershipKernel({
+      ...(options.maxConcurrentStarts !== undefined && {
+        maxConcurrentStarts: options.maxConcurrentStarts,
+      }),
+      ...NodeCoordinatorValues.unaryKernelOptions(
         undefined,
         this.#forwarding,
         this.#readMaxBytes,
         (bytes) => this.#readerFor(bytes),
       ),
-    );
-    this.#subscriptionKernel = this.#makeSubscriptionKernel(options.members);
+    });
+    this.#subscriptionKernel = this.#makeSubscriptionKernel(options);
     this.#server = server;
     this.#sessions = sessions;
     this.host = address.address;
     this.port = address.port;
     this.baseUrl = `http://${NodeCoordinatorValues.formatHostForUrl(this.host)}:${this.port.toString()}`;
-    const reconcile = () => {
-      this.#scheduleReconciliation();
-    };
+    const reconcile = this.#scheduleReconciliation.bind(this);
     this.#stopMembers = [
       options.members.onReadyMembersChange(reconcile),
       options.members.onRelayMembersChange(reconcile),
@@ -389,13 +400,19 @@ export class NodeCoordinator {
   /**
    * Builds the subscription kernel with reader provenance for each child.
    *
-   * @param members The available backend member source.
+   * @param options The backend membership source and optional operation limits.
    * @returns The native subscription kernel.
    */
-  #makeSubscriptionKernel(members: ReadyMemberSource) {
-    return new BackendMembershipKernel(
-      NodeCoordinatorValues.unaryKernelOptions(
-        members,
+  #makeSubscriptionKernel(options: NodeCoordinatorOptions) {
+    return new BackendMembershipKernel({
+      ...(options.maxConcurrentStarts !== undefined && {
+        maxConcurrentStarts: options.maxConcurrentStarts,
+      }),
+      ...(options.childCleanupTimeoutMs !== undefined && {
+        childCleanupTimeoutMs: options.childCleanupTimeoutMs,
+      }),
+      ...NodeCoordinatorValues.unaryKernelOptions(
+        options.members,
         this.#forwarding,
         this.#readMaxBytes,
         (bytes) => this.#readerFor(bytes),
@@ -403,7 +420,7 @@ export class NodeCoordinator {
           this.#rememberChild(definition, child);
         },
       ),
-    );
+    });
   }
 
   /**
@@ -426,12 +443,6 @@ export class NodeCoordinator {
    */
   static async open(options: NodeCoordinatorOptions): Promise<NodeCoordinator> {
     NodeCoordinatorValues.validateReaderModes(options);
-    const subscriptionQueueCapacity = options.subscriptionQueueCapacity;
-    if (
-      subscriptionQueueCapacity !== undefined &&
-      (!Number.isSafeInteger(subscriptionQueueCapacity) || subscriptionQueueCapacity < 0)
-    )
-      throw new Error("Coordinator subscriptionQueueCapacity must be a nonnegative safe integer.");
     const { host, port, readMaxBytes, writeMaxBytes } = this.#listenerOptions(options);
     // eslint-disable-next-line prefer-const -- routes capture the Coordinator before the listener exists.
     let coordinator: NodeCoordinator;
@@ -447,13 +458,7 @@ export class NodeCoordinator {
     );
     this.#trackSessions(server, sessions);
     const address = await NodeCoordinatorValues.listen(server, host, port);
-    coordinator = new NodeCoordinator(
-      options,
-      server,
-      address,
-      sessions,
-      subscriptionQueueCapacity,
-    );
+    coordinator = new NodeCoordinator(options, server, address, sessions);
     await coordinator.#reconcile();
     return coordinator;
   }
@@ -491,14 +496,25 @@ export class NodeCoordinator {
     readMaxBytes: number;
     writeMaxBytes: number;
   } {
+    const subscriptionQueueCapacity = options.subscriptionQueueCapacity;
+    if (
+      subscriptionQueueCapacity !== undefined &&
+      (!Number.isSafeInteger(subscriptionQueueCapacity) || subscriptionQueueCapacity < 0)
+    )
+      throw new Error("Coordinator subscriptionQueueCapacity must be a nonnegative safe integer.");
+    for (const limit of [options.maxConcurrentStarts, options.childCleanupTimeoutMs])
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
+        throw new RangeError(
+          "Coordinator start and cleanup limits must be positive safe integers.",
+        );
     return {
       host: NodeCoordinatorValues.host(options.host ?? defaultHost),
       port: NodeCoordinatorValues.port(options.port ?? defaultPort),
       readMaxBytes: NodeCoordinatorValues.messageLimit(
-        options.readMaxBytes ?? defaultMessageMaxBytes,
+        options.readMaxBytes ?? connectMessageMaxBytes,
       ),
       writeMaxBytes: NodeCoordinatorValues.messageLimit(
-        options.writeMaxBytes ?? defaultMessageMaxBytes,
+        options.writeMaxBytes ?? connectMessageMaxBytes,
       ),
     };
   }
@@ -1439,7 +1455,7 @@ const NodeCoordinatorValues = Object.freeze({
   unaryKernelOptions(
     members?: ReadyMemberSource,
     forwarding?: OutgoingReaderForwarding,
-    maxBytes = defaultMessageMaxBytes,
+    maxBytes = connectMessageMaxBytes,
     readerFor?: (definition: Uint8Array) => TrustedReaderContext | undefined,
     onRememberChild?: (definition: Uint8Array, child: Uint8Array) => void,
   ): BackendMembershipKernelOptions<
@@ -1553,7 +1569,7 @@ const NodeCoordinatorValues = Object.freeze({
     member: ReadyCoordinatorMember,
     members: ReadyMemberSource | undefined,
     forwarding?: OutgoingReaderForwarding,
-    maxBytes = defaultMessageMaxBytes,
+    maxBytes = connectMessageMaxBytes,
     readerFor?: (definition: Uint8Array) => TrustedReaderContext | undefined,
     onRememberChild?: (definition: Uint8Array, child: Uint8Array) => void,
   ): BackendMemberClient<CoordinatorRequest, Uint8Array, Uint8Array> {
@@ -1768,7 +1784,7 @@ const NodeCoordinatorValues = Object.freeze({
     transport: ReturnType<typeof createGrpcTransport>,
     request: CoordinatorRequest,
     forwarding?: OutgoingReaderForwarding,
-    maxBytes = defaultMessageMaxBytes,
+    maxBytes = connectMessageMaxBytes,
   ): Promise<Uint8Array> {
     const headers = await NodeCoordinatorValues.forwardHeaders(request, forwarding, maxBytes);
     if (request.signal.aborted)
@@ -1905,7 +1921,7 @@ const NodeCoordinatorValues = Object.freeze({
     signal: AbortSignal,
     reader?: TrustedReaderContext,
     forwarding?: OutgoingReaderForwarding,
-    maxBytes = defaultMessageMaxBytes,
+    maxBytes = connectMessageMaxBytes,
   ): Promise<void> {
     const subscription = fromBinary(SubscriptionSchema, child);
     const headers = await NodeCoordinatorValues.readerHeaders(
@@ -2084,7 +2100,7 @@ const NodeCoordinatorValues = Object.freeze({
    * @returns The validated message limit.
    */
   messageLimit(value: number): number {
-    if (!Number.isSafeInteger(value) || value < 1 || value > 0xffff_ffff)
+    if (!Number.isSafeInteger(value) || value < 1 || value > connectMessageMaxBytes)
       throw new Error(
         "Managed server message limit must be a safe integer between 1 and 4294967295.",
       );

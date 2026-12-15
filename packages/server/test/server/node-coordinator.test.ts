@@ -2048,6 +2048,8 @@ describe("NodeCoordinator", () => {
 
   it.each([
     [{ host: " " }, "Server host must not be blank."],
+    [{ maxConcurrentStarts: 0 }, "Coordinator start and cleanup limits"],
+    [{ childCleanupTimeoutMs: -1 }, "Coordinator start and cleanup limits"],
     [{ port: -1 }, "Managed server port must be a safe integer between 0 and 65535."],
     [{ port: 65_536 }, "Managed server port must be a safe integer between 0 and 65535."],
     [

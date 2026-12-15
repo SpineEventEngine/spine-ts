@@ -840,12 +840,13 @@ managed mode does not infer or certify configuration provenance.
 
 Create records begin `pending` and expire after 30 seconds unless activated.
 Active records have no framework TTL. Cancellation physically deletes the
-definition; no tombstone remains. A stored definition is at most 1 MiB
-(1,048,576 bytes). Its physical provider columns are `status` and
-`when_activation_expires`. `cleanup()` asks the provider for 26 pending rows
-ordered by `when_activation_expires`, validates that finite result,
-deletes at most 25 expired definitions, and reports `more` only when its
-observed 26th row is expired. Cleanup can run idempotently on every node.
+definition. The storage provider determines how large a serialized
+`SubscriptionRecord` can be. At the start of `cleanup()`, Stand captures
+the time once. Storage selects records with `status` pending and
+`when_activation_expires` at or before that time. For example, if 60
+definitions have expired, all 60 are eligible in that pass. Each deletion
+compares the stored record with the one read, so a concurrent change survives.
+Both built-in registries return `more: false`.
 
 Context close drains and closes Stand before its registry, then closes tenant,
 repository, and storage resources; it attempts every close and reports
@@ -1155,7 +1156,8 @@ thereby an external dispatch route.
 `new SpineServices({ application }).register(router)` registers the JVM-compatible
 CommandService, QueryService, and SubscriptionService contracts. `Server`
 opens the local Node HTTP/2 listener; default host is `127.0.0.1`. Set
-`readMaxBytes` and `writeMaxBytes` only to integers 1–4294967295; defaults are 4194304. `RunningServer.close()` stops intake, closes sessions, waits for active
+`readMaxBytes` and `writeMaxBytes` to positive integers up to the Connect
+message length maximum of 4,294,967,295 bytes. Omission uses that maximum. `RunningServer.close()` stops intake, closes sessions, waits for active
 endpoint work to finish and closes endpoint resources. It leaves shared Bounded
 Contexts, Delivery, monitoring, and reads available to sibling endpoints. With
 caller-managed start(), close every endpoint before Application.close(). The final
@@ -1531,12 +1533,19 @@ and the native listener. It has no `browser` option and the root package does
 not load `@spine-event-engine/auth`. The explicit browser entry point handles browser hosting:
 `@spine-event-engine/server/browser` entry point; see the [browser/auth guide](https://github.com/SpineEventEngine/spine-ts/blob/master/docs/BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md).
 
-Browser unary gateway admission has a fixed 1 MiB (1,048,576-byte) request
-limit. A larger unary gateway request is rejected with `ResourceExhausted`.
-This is an additional boundary: `readMaxBytes` still limits the Connect or
-gRPC-Web transport message accepted by the public listener, so the effective
-inbound limit is the stricter applicable limit. `writeMaxBytes` limits public
-transport responses independently.
+The browser listener applies `readMaxBytes` to incoming RPC messages and
+`writeMaxBytes` to responses when supplied. For example, a 2 MiB query can
+pass through a listener configured for 16 MiB. The unary Gateway adds no
+second default request limit. Backend listeners, proxies and storage providers
+can impose their own constraints.
+
+For a Gateway or managed server, `maxConcurrentStarts` limits simultaneous
+client starts and child subscription starts when supplied. Each completed
+start frees a slot immediately. Without it all necessary starts can proceed.
+`childCleanupTimeoutMs` sets the wait for a backend cancellation. By default
+the coordinator waits for confirmation or caller cancellation. It stops
+forwarding updates immediately. A failure cancelling one subscription cannot
+fail cancellation of a different subscription.
 
 ### Native reader admission
 
@@ -1739,9 +1748,11 @@ or record mutation. Changed authority facts do not change the principal ID.
 An explicit anonymous binding remains distinct from missing legacy identity;
 records with missing identity cannot be claimed by a caller. Create assigns
 the public ID directly; no quota, reservation, fingerprint, or lease is
-persisted. Cleanup remains bounded and restart-safe at the record level. It
-cleans the backend definition before deleting its record. It is not a cleaner
-lock between Gateway processes: this store supports one Gateway process. Active streams do not resume,
+persisted. Recovery reads every record. It restores live subscriptions without
+waiting for expired ones to finish cleanup. The Gateway cancels each expired
+backend definition before deleting its exact stored record. Failed cleanup
+leaves the record in place and schedules a retry after ten seconds. No client
+request is needed. This store supports one Gateway process. Active streams do not resume,
 updates are not replayed, and the registry provides neither exactly-once
 delivery, global update ordering, nor cluster-complete notification delivery.
 

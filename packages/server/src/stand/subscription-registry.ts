@@ -42,8 +42,6 @@ import {
 
 import { StandSubscriptionRecords } from "./subscription-records.js";
 
-const cleanupPageSize = 25;
-
 /**
  * Maps a logical Bounded Context name to one provider-safe durable record family.
  *
@@ -225,7 +223,8 @@ export interface StandCleanupResult {
   readonly deleted: number;
 
   /**
-   * Indicates that one observed expired definition remains for a later pass.
+   * Indicates that a custom registry retained expired definitions for a later pass.
+   * Built-in registries attempt the complete selection and return false.
    */
   readonly more: boolean;
 }
@@ -301,7 +300,7 @@ export interface StandSubscriptionRegistry {
   snapshot(): Promise<readonly StandSubscriptionEntry[]>;
 
   /**
-   * Deletes one bounded page of expired pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
@@ -435,29 +434,21 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Deletes a bounded page of expired in-memory pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
   async cleanup(): Promise<StandCleanupResult> {
     await Promise.resolve();
     this.#open();
-    const candidates = [...this.#entries.entries()]
-      .filter(([, entry]) => entry.phase === "pending")
-      .sort(([, left], [, right]) => expiresAt(left) - expiresAt(right))
-      .slice(0, cleanupPageSize + 1);
-    const page = candidates
-      .slice(0, cleanupPageSize)
-      .filter(([, entry]) => expiresAt(entry) <= Time.currentTimeMillis());
-    for (const [id] of page) this.#entries.delete(id);
-    return Promise.resolve({
-      scanned: page.length,
-      deleted: page.length,
-      more:
-        candidates.length > cleanupPageSize &&
-        expiresAt(candidates[cleanupPageSize]?.[1] ?? fail("cleanup candidate is missing.")) <=
-          Time.currentTimeMillis(),
-    });
+    const now = Time.currentTimeMillis();
+    let deleted = 0;
+    for (const [id, entry] of this.#entries) {
+      if (entry.phase !== "pending" || entry.pendingUntil > now) continue;
+      this.#entries.delete(id);
+      deleted += 1;
+    }
+    return { scanned: deleted, deleted, more: false };
   }
 
   /**
@@ -694,36 +685,28 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Deletes a bounded page of expired durable pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
   async cleanup(): Promise<StandCleanupResult> {
     this.#open();
-    const spec = this.#storage.recordSpec;
-    const query = spec
+    // Deadlines are integer milliseconds. An exclusive upper bound includes this millisecond.
+    const before = Time.currentTimeMillis() + 1;
+    const query = this.#storage.recordSpec
       .queryBuilder()
       .where(subscriptionColumns.status)
       .isEqualTo(SubscriptionStatus.PENDING)
-      .orderBy(subscriptionColumns.whenActivationExpires)
-      .limit(cleanupPageSize + 1);
-    const rows = await this.#storage.queryEntries(query.build());
-    const candidates = rows.map((row) => ({
-      row,
-      entry: StandSubscriptionRecords.read(row.record, idValue(row.id)),
-    }));
-    const page = candidates
-      .slice(0, cleanupPageSize)
-      .filter((candidate) => expiresAt(candidate.entry) <= Time.currentTimeMillis());
+      .where(subscriptionColumns.whenActivationExpires)
+      .isLessThan(before)
+      .build();
+    const rows = await this.#storage.queryEntries(query);
     let deleted = 0;
-    for (const { row } of page)
+    for (const row of rows) {
+      StandSubscriptionRecords.read(row.record, idValue(row.id));
       if (await this.#storage.compareAndSet(row.id, row.record, undefined)) deleted += 1;
-    const lookahead = candidates[cleanupPageSize];
-    return {
-      scanned: page.length,
-      deleted,
-      more: lookahead !== undefined && expiresAt(lookahead.entry) <= Time.currentTimeMillis(),
-    };
+    }
+    return { scanned: rows.length, deleted, more: false };
   }
 
   /**

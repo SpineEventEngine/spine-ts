@@ -489,7 +489,7 @@ describe("DurableSubscriptionBindings", () => {
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
-          scan: () =>
+          queryEntries: () =>
             Promise.resolve([
               {
                 id: { value: "slot" },
@@ -758,6 +758,163 @@ describe("DurableSubscriptionBindings", () => {
     expect(restored).toEqual([created.bytes]);
   });
 
+  it("retries failed expired recovery cleanup without another request", async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const bindings = new DurableSubscriptionBindings({
+        storageFactory: new InMemoryStorageFactory(),
+        namespace: "recovery-cleanup-retry",
+        nextId: () => "s-one",
+        cleanup: () => {
+          attempts++;
+          return attempts === 1
+            ? Promise.reject(new Error("transient cleanup"))
+            : Promise.resolve();
+        },
+      });
+      await bindings.create({
+        reader: anonymousReader,
+        topic: { kind: "subscription-topic", bytes: topic() },
+        whenExpires: 1,
+      });
+      await bindings.recoverActive({ nowMs: 2, onDefinition: () => Promise.resolve() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toBe(1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(attempts).toBe(2);
+      await bindings.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a failed durable cleanup retry on close", async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const bindings = new DurableSubscriptionBindings({
+        storageFactory: new InMemoryStorageFactory(),
+        namespace: "recovery-cleanup-close",
+        nextId: () => "s-one",
+        cleanup: () => {
+          attempts++;
+          return Promise.reject(new Error("cleanup failed"));
+        },
+      });
+      await bindings.create({
+        reader: anonymousReader,
+        topic: { kind: "subscription-topic", bytes: topic() },
+        whenExpires: 1,
+      });
+      await bindings.recoverActive({ nowMs: 2, onDefinition: () => Promise.resolve() });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      await bindings.close();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(attempts).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for expired cleanup started after close begins during recovery query", async () => {
+    const backing = new InMemoryStorageFactory();
+    const queryStarted = Promise.withResolvers<undefined>();
+    const releaseQuery = Promise.withResolvers<undefined>();
+    const cleanupStarted = Promise.withResolvers<undefined>();
+    const releaseCleanup = Promise.withResolvers<undefined>();
+    // @ts-expect-error Port-fault fixture intentionally supplies only record storage.
+    const factory: StorageFactory = {
+      createRecordStorage: ((
+        storageContext: StorageContext,
+        spec: RecordSpec<SubscriptionId, GatewayAuthenticatedSubscription>,
+      ) => {
+        const storage = backing.createRecordStorage(storageContext, spec);
+        const queryEntries = storage.queryEntries.bind(storage);
+        storage.queryEntries = async (query) => {
+          const rows = await queryEntries(query);
+          queryStarted.resolve(undefined);
+          await releaseQuery.promise;
+          return rows;
+        };
+        return storage;
+      }) as never,
+    };
+    const bindings = new DurableSubscriptionBindings({
+      storageFactory: factory,
+      namespace: "close-during-recovery-query",
+      nextId: () => "s-one",
+      cleanup: () => {
+        cleanupStarted.resolve(undefined);
+        return releaseCleanup.promise;
+      },
+    });
+    await bindings.create({
+      reader: anonymousReader,
+      topic: { kind: "subscription-topic", bytes: topic() },
+      whenExpires: 1,
+    });
+    const recovery = bindings.recoverActive({ nowMs: 2, onDefinition: () => Promise.resolve() });
+    await queryStarted.promise;
+    let closed = false;
+    const closing = bindings.close().then(() => {
+      closed = true;
+    });
+    releaseQuery.resolve(undefined);
+    await recovery;
+    await cleanupStarted.promise;
+    expect(closed).toBe(false);
+    releaseCleanup.resolve(undefined);
+    await closing;
+    expect(closed).toBe(true);
+  });
+
+  it("restores live rows while expired recovery cleanup remains pending", async () => {
+    const factory = new InMemoryStorageFactory();
+    const release = Promise.withResolvers<undefined>();
+    const cleanupStarted = Promise.withResolvers<undefined>();
+    let next = 0;
+    const bindings = new DurableSubscriptionBindings({
+      storageFactory: factory,
+      namespace: "recover-live-during-expired-cleanup",
+      nextId: () => `s-${String(++next)}`,
+      cleanup: (wire) => {
+        if (subscriptionId(wire.bytes) === "s-1") {
+          cleanupStarted.resolve(undefined);
+          return release.promise;
+        }
+        return Promise.resolve();
+      },
+    });
+    await bindings.create({
+      reader: anonymousReader,
+      topic: { kind: "subscription-topic", bytes: topic() },
+      whenExpires: 1,
+    });
+    await bindings.create({
+      reader: anonymousReader,
+      topic: { kind: "subscription-topic", bytes: topic() },
+      whenExpires: 100,
+    });
+    const restored: string[] = [];
+    await bindings.recoverActive({
+      nowMs: 2,
+      onDefinition: (wire) => {
+        restored.push(subscriptionId(wire.bytes));
+        return Promise.resolve();
+      },
+    });
+    await cleanupStarted.promise;
+    expect(restored).toEqual(["s-2"]);
+    const closing = bindings.close();
+    release.resolve(undefined);
+    await closing;
+  });
+
   it("does not recover a row canceled after its page was read", async () => {
     const backing = new InMemoryStorageFactory();
     const pageRead = Promise.withResolvers<undefined>();
@@ -769,9 +926,9 @@ describe("DurableSubscriptionBindings", () => {
         spec: RecordSpec<unknown, unknown>,
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
-        const scan = storage.scan.bind(storage);
-        storage.scan = async (query, after) => {
-          const page = await scan(query, after);
+        const queryEntries = storage.queryEntries.bind(storage);
+        storage.queryEntries = async (query) => {
+          const page = await queryEntries(query);
           if (page.length > 0) {
             pageRead.resolve(undefined);
             await releasePage.promise;
@@ -827,9 +984,9 @@ describe("DurableSubscriptionBindings", () => {
         spec: RecordSpec<SubscriptionId, GatewayAuthenticatedSubscription>,
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
-        const scan = storage.scan.bind(storage);
-        storage.scan = async (query, after) => {
-          const page = await scan(query, after);
+        const queryEntries = storage.queryEntries.bind(storage);
+        storage.queryEntries = async (query) => {
+          const page = await queryEntries(query);
           if (page.length > 0) {
             pageRead.resolve(undefined);
             await releasePage.promise;
@@ -889,7 +1046,7 @@ describe("DurableSubscriptionBindings", () => {
       ) => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
-          scan: () =>
+          queryEntries: () =>
             Promise.resolve([
               {
                 id: { value: "malformed" },
@@ -926,7 +1083,7 @@ describe("DurableSubscriptionBindings", () => {
         ) => {
           const storage = backing.createRecordStorage(storageContext, spec);
           Object.assign(storage, {
-            scan: () =>
+            queryEntries: () =>
               Promise.resolve([
                 {
                   id: { value: "raw" },
@@ -1331,6 +1488,7 @@ describe("DurableSubscriptionBindings", () => {
     const bindings = new DurableSubscriptionBindings({
       storageFactory: new InMemoryStorageFactory(),
       namespace: "bounded-same-id-work",
+      limits: { pendingOperationLimit: 1 },
       nextId: () => "s-one",
       cleanup: () => Promise.resolve(),
     });
@@ -1378,6 +1536,7 @@ describe("DurableSubscriptionBindings", () => {
     const bindings = new DurableSubscriptionBindings({
       storageFactory: new InMemoryStorageFactory(),
       namespace: "reopened-same-id-queue",
+      limits: { pendingOperationLimit: 1 },
       nextId: () => "s-one",
       cleanup: () => Promise.resolve(),
     });
@@ -1716,13 +1875,13 @@ describe("DurableSubscriptionBindings", () => {
 
     const initial = bindings.purgeExpired(1);
     await vi.waitFor(() => {
-      expect(cleaned).toHaveLength(1);
+      expect(cleaned).toHaveLength(26);
     });
     const duplicate = bindings.purgeExpired(1);
     releaseCleanup?.();
 
     await expect(Promise.all([initial, duplicate])).resolves.toEqual([undefined, undefined]);
-    expect(cleaned).toHaveLength(25);
+    expect(cleaned).toHaveLength(26);
   });
 
   it("runs one later bounded purge horizon after an overlapping cleanup", async () => {
@@ -2029,7 +2188,7 @@ describe("DurableSubscriptionBindings", () => {
         const storage = backing.createRecordStorage(storageContext, spec);
         Object.assign(storage, {
           read: () => Promise.resolve(stored),
-          scan: () => Promise.resolve([{ id: { value: "raw" }, record: stored }]),
+          queryEntries: () => Promise.resolve([{ id: { value: "raw" }, record: stored }]),
         });
         return storage;
       }) as never,

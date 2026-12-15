@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { connectMessageMaxBytes } from "../server/message-size.js";
 import { SubscriptionBacklog } from "../stand/subscription-backlog.js";
 import { randomUUID } from "node:crypto";
 import type { ILogLayer } from "loglayer";
@@ -291,7 +292,7 @@ export class SpineServices {
         ? undefined
         : { limit: ServiceValues.subscriptionLimit(options.subscriptionLimit), ids: new Set() };
     this.#readerAdmission = options.readerAdmission;
-    this.#readMaxBytes = options.readMaxBytes ?? 4_194_304;
+    this.#readMaxBytes = options.readMaxBytes ?? connectMessageMaxBytes;
     this.#registerSignalRoutes();
     this.#registerStateRoutes(applicationAccess.targets(options.application));
   }

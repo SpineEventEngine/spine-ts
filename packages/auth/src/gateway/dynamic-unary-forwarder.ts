@@ -450,7 +450,7 @@ export class DynamicUnaryForwarder implements UnaryForwarder {
    * @param wire Supplies the public subscription wire.
    * @param updates Receives relayed subscription updates.
    * @param signal Cancels update relay.
-   * @returns Completion after cancellation; rejects on unexpected child or bounded cleanup failure.
+   * @returns Completion after cancellation; rejects on incomplete child cleanup.
    */
   activateDefinition(
     wire: PublicSubscriptionWire,

@@ -78,12 +78,11 @@ configuration. Physical Entity deletion remains a separate feature.
 
 `StandSubscriptionRegistry.get(id)` returns one clone of an admitted definition
 or `undefined`; it never exposes an in-flight reservation. `cleanup()` removes
-at most 25 expired pending definitions and returns its scanned/deleted counts
-plus `more` when another expired page remains. `close()` is idempotent, waits
-for admitted operations, and makes every later registry operation reject as
-closed. A built-in durable registry uses three storage handles: definition,
-control, and fixed staging. The context closes a supplied custom
-registry implementation.
+pending definitions that have expired by the start of the pass. The built-in
+registries return the numbers examined and deleted with `more: false`.
+The durable registry stores one `SubscriptionRecord` per subscription and
+conditionally deletes the exact record read. The Bounded Context closes
+its registry, including a custom implementation, during shutdown.
 
 ## Verification
 

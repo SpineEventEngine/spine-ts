@@ -1238,7 +1238,7 @@ describe("SpineServices", () => {
     }
   });
 
-  it("defaults the request message bound to 4,194,304 uncompressed bytes", async () => {
+  it("accepts an RPC message larger than 4 MiB without an application limit", async () => {
     const observed: string[] = [];
     const dispatcher = createCommandDispatcher((command) => {
       observed.push(command.id?.uuid ?? "missing");
@@ -1254,10 +1254,11 @@ describe("SpineServices", () => {
         createGrpcTransport({ baseUrl: server.baseUrl, writeMaxBytes: 5_000_000 }),
       );
 
-      await expect(
-        client.post(createProjectionCommand("default-bound", undefined, "x".repeat(4_194_304))),
-      ).rejects.toMatchObject({ code: Code.ResourceExhausted } satisfies Partial<ConnectError>);
-      expect(observed).toEqual([]);
+      const ack = await client.post(
+        createProjectionCommand("large-command", undefined, "x".repeat(4_194_304)),
+      );
+      expect(ack.status?.status.case).toBe("ok");
+      expect(observed).toEqual(["large-command"]);
     } finally {
       await server.close();
     }
@@ -1509,7 +1510,7 @@ describe("SpineServices", () => {
     }
   });
 
-  it("reads Stand state through QueryService over a real gRPC transport", async () => {
+  it("reads a state larger than 4 MiB through QueryService over real gRPC", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
       schema: ProjectOverviewStateSchema,
@@ -1519,7 +1520,8 @@ describe("SpineServices", () => {
         .add(repository)
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"), {
+    const state = createState("task-1", "x".repeat(4_194_304));
+    await context.stand().update(ProjectOverviewStateSchema, state, {
       version: create(VersionSchema, { number: 7 }),
     });
     const server = await startServices(context);
@@ -1542,7 +1544,7 @@ describe("SpineServices", () => {
           response.message[0]?.state ?? packMissing(),
           ProjectOverviewStateSchema,
         ),
-      ).toEqual(createState("task-1", "First"));
+      ).toEqual(state);
       expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 7 }));
     } finally {
       await server.close();

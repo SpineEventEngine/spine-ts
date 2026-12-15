@@ -240,8 +240,9 @@ tenant context when it executes the query.
 Omit `limit()` to request every matching state. For a report on the newest 10,000
 states, order by creation time descending and apply `limit(10_000)`.
 A client receives the selected states in one response. For example, 10,000
-states of 1 KiB each exceed the server’s default 4 MiB response limit.
-The response must fit both the transport settings and available memory.
+states of 1 KiB each require more than 9 MiB before the response envelope.
+Spine adds no default byte limit. The complete response must fit the transport,
+any application limits and available memory.
 An in-process handler materializes the same rows in memory without sending that
 collection over the network.
 

@@ -451,7 +451,7 @@ import { BrowserServer, DurableSubscriptionBindings } from "@spine-event-engine/
 `BrowserServer.open(...)` composes a browser listener around a caller-managed
 native server; `BrowserServer.run(...)` starts and manages a standalone or
 combined browser host. Supply exact allowed origins, a session or intentional
-public admission, authorization and trusted-context resolvers, finite limits,
+public admission, authorization and trusted-context resolvers,
 and backend forwarding. Authenticated durable bindings are browser-host
 infrastructure, not native `Server` state. See the [browser/auth extension guide](https://github.com/SpineEventEngine/spine-ts/blob/master/docs/BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md)
 before exposing a backend to a browser.

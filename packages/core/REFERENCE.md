@@ -133,10 +133,20 @@ An Entity query with no limit requests every match. An ordered query with
 
 ## Subscription lifecycle SPI
 
-Framework integrations that coordinate subscription activation import
-`SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS` from
-`@spine-event-engine/core/spi/subscription-lifecycle`. This is not an
-application subscription API and is not exported from the core root.
+Framework integrations import the following from
+`@spine-event-engine/core/spi/subscription-lifecycle`. The core root does not
+export these symbols.
+
+- `SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS` gives a client 30 seconds to activate
+  a pending subscription. Active subscriptions have no such deadline.
+- `SUBSCRIPTION_RECONCILIATION_MS` sets the 10-second interval between registry
+  reconciliations.
+- `new SubscriptionCleanupRetry(purge)` schedules work only after a failure.
+  Call `retry(cutoff)` with the failed pass's expiry cutoff in epoch milliseconds.
+  After 10 seconds, the helper calls `purge` with the latest reported cutoff.
+  If that call fails, it retries at the same interval. A successful pass needs
+  no further timer. Calling `close()` cancels a pending retry and prevents
+  another retry if a running pass fails later.
 
 ## Storage value helpers
 

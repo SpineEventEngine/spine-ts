@@ -1430,8 +1430,16 @@ const publishedModuleInventories = [
     packageName: "@spine-event-engine/core/spi/subscription-lifecycle",
     documentedModulePath: "packages/core/src/spi/subscription-lifecycle",
     sourcePath: join("packages", "core", "src", "spi", "subscription-lifecycle.ts"),
-    expectedDeclaredExports: ["SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS"],
-    expectedDocumentedExports: ["SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS"],
+    expectedDeclaredExports: [
+      "SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS",
+      "SUBSCRIPTION_RECONCILIATION_MS",
+      "SubscriptionCleanupRetry",
+    ],
+    expectedDocumentedExports: [
+      "SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS",
+      "SUBSCRIPTION_RECONCILIATION_MS",
+      "SubscriptionCleanupRetry",
+    ],
   },
   {
     packageName: "@spine-event-engine/deployment/spi/backend-membership",

@@ -20,6 +20,8 @@ import type {
   RequestCredential,
   SessionResolver,
   SubscriptionBindings,
+  SubscriptionGatewayLimits,
+  SubscriptionRelayLimits,
 } from "@spine-event-engine/auth";
 import type { ReaderProofIssuer } from "@spine-event-engine/core/spi/reader-forwarding";
 import type { NodeDiscovery } from "@spine-event-engine/deployment";
@@ -158,7 +160,7 @@ export interface BrowserServerCollaborators {
   readonly port?: number;
 
   /**
-   * Maximum accepted request bytes; defaults to 4 MiB.
+   * Maximum accepted RPC request bytes. Omit to use the Connect maximum.
    */
   readonly readMaxBytes?: number;
 
@@ -173,9 +175,33 @@ export interface BrowserServerCollaborators {
   readonly forwarding?: "trusted-network";
 
   /**
-   * Maximum emitted response or auth callback bytes; defaults to 4 MiB.
+   * Maximum response or auth callback bytes. Omit to use the Connect maximum.
    */
   readonly writeMaxBytes?: number;
+
+  /**
+   * Limits simultaneous client starts and child subscription starts when supplied.
+   * Each free slot admits the next start immediately.
+   */
+  readonly maxConcurrentStarts?: number;
+
+  /**
+   * Limits the wait for each backend cancellation in milliseconds when supplied.
+   * A timeout reports incomplete cleanup. A later successful result clears that failure.
+   */
+  readonly childCleanupTimeoutMs?: number;
+
+  /**
+   * Optional bounds for the Gateway and its built-in in-memory bindings.
+   * Configure a separately supplied binding store in its constructor.
+   */
+  readonly subscriptionLimits?: SubscriptionGatewayLimits;
+
+  /**
+   * Optional message and byte bounds for each stream of subscription updates.
+   * Exceeding either closes the stream with ResourceExhausted.
+   */
+  readonly subscriptionRelay?: SubscriptionRelayLimits;
 
   /**
    * Fixed canonical HTTP(S) backends for standalone forwarding.
