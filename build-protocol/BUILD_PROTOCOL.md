@@ -620,6 +620,21 @@ historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
 
+### Significance in pull request descriptions
+
+During the critic pass, compare the branch diff with the summary and section
+headings. For each change, identify who sees it, what changes by default and
+whether it affects existing code, stored data or deployment. Lead with the
+changes that matter most to framework users. A reader scanning the summary
+and headings should be able to tell which parts of an application are affected.
+
+Flag any change whose placement understates its scope, even if the description
+is accurate. For example, a change to the default `Time` provider
+affects every caller that uses the system clock. Explain it in the summary and
+a section on time. Use the Inbox section to explain how paging uses timestamps.
+Call out the opposite problem too when a local detail reads like a framework
+guarantee. Give the author a specific correction and check the revised text.
+
 ## Framework behavior and example applications
 
 When an example appears to need a workaround, trace the real application call
