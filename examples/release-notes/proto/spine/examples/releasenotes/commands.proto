@@ -126,11 +126,8 @@ message EditReleaseNotes {
     (validate) = true
   ];
 
-  reserved 3;
-  reserved "document";
-
   // Exact replacement Markdown, including empty content.
-  ReleaseMarkdownContent markdown = 4 [(validate) = true];
+  ReleaseMarkdownContent markdown = 3 [(validate) = true];
 }
 
 // Stops a matching pending generation without changing current Markdown.

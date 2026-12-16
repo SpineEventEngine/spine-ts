@@ -258,7 +258,8 @@ class EntityQueryGeneratorRuntime {
     state: Imported,
     imports: QueryImports,
   ): void {
-    output.print(`const ${columnsName}: `, imports.columnTypes, "<typeof ", state, ", {");
+    output.print(`/** Registered columns accepted by this Entity query. */`);
+    output.print(`export const ${columnsName}: `, imports.columnTypes, "<typeof ", state, ", {");
     EntityQueryGeneratorRuntime.#emitColumnEntries(output, fields, state, true);
     output.print(
       "}> = ",

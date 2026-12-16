@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrls, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl, Validate } from "@spine-event-engine/core";
 import type { MessageSchema } from "@spine-event-engine/core";
 import {
   ModelRef as ModelRefFactory,
@@ -350,7 +350,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
           : { kind: "tenant", id: clone(TenantIdSchema, tenantId) },
       agent: create(MessageIdSchema, {
         id: clone(AnySchema, invocation.recipientId),
-        typeUrl: TypeUrls.derive(state),
+        typeUrl: TypeUrl.from(state),
       }),
       source: AgentLiveSource.create(source, payloadType),
     };

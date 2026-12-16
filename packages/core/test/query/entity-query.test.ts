@@ -18,14 +18,18 @@ import { UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
+  CompositeFilterSchema,
   Filter_Operator,
   OrderBy_Direction,
   QuerySchema,
+  TargetFiltersSchema,
+  TargetSchema,
 } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker, EntityColumn, EntityQuery } from "../../src/index.js";
+import { AnyPacker, EntityColumn, EntityQuery, Ordering, TypeUrl } from "../../src/index.js";
 import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
+import { EntityQueryDescription } from "../../src/query/entity-query.js";
 import {
   ProjectStatus,
   ProjectOverviewStateSchema,
@@ -93,6 +97,15 @@ const scalarColumns = EntityColumn.register(
 const selectedColumns: Pick<typeof columns, "priority" | "status"> = columns;
 
 describe("EntityQuery", () => {
+  it("rejects an unknown direction before the query reaches storage", () => {
+    const builder = EntityQuery.describe({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      idField: "id",
+    });
+    expect(() => builder.orderBy(columns.priority, "foobar" as never)).toThrow(/direction/i);
+  });
+
   it("builds nested generated-style conditions with typed ordered and lifecycle columns", () => {
     const generated = GeneratedEntityQueries.define({
       schema: ProjectOverviewStateSchema,
@@ -116,7 +129,7 @@ describe("EntityQuery", () => {
       )
       .version()
       .isAtLeast(create(VersionSchema, { number: 2 }))
-      .orderBy("priority", "desc")
+      .orderBy(columns.priority, Ordering.descending)
       .limit(4)
       .build();
 
@@ -167,7 +180,7 @@ describe("EntityQuery", () => {
           branch.priority().isAtMost(5);
         },
       )
-      .orderBy("priority")
+      .orderBy(columns.priority)
       .limit(3)
       .build();
     expect(query.buildPlan()).toMatchObject({
@@ -322,7 +335,7 @@ describe("EntityQuery", () => {
     const plan = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
       .byId("task-1")
       .where(EntityQuery.eq(columns.title, "Awaiting"))
-      .orderBy(columns.priority, "desc")
+      .orderBy(columns.priority, Ordering.descending)
       .limit(10)
       .buildPlan();
 
@@ -351,8 +364,8 @@ describe("EntityQuery", () => {
           ),
         ),
       )
-      .orderBy(columns.priority, "desc")
-      .orderBy(columns.title, "asc")
+      .orderBy(columns.priority, Ordering.descending)
+      .orderBy(columns.title, Ordering.ascending)
       .limit(10)
       .build();
 
@@ -455,10 +468,24 @@ describe("EntityQuery", () => {
     expect(documented.target?.criterion.case).toBe("filters");
   });
 
+  it("accepts the full uint32 range of positive ResponseFormat limits", () => {
+    const query = EntityQuery.select({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      context,
+    }).orderBy(columns.priority);
+    expect(query.limit(0xffff_ffff).build().format?.limit).toBe(0xffff_ffff);
+    expect(() => query.limit(0x1_0000_0000)).toThrow("uint32");
+  });
+
   it("rejects invalid runtime limits before wire compilation", () => {
-    expect(() =>
-      EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(1).build(),
-    ).toThrow("Entity query limit requires ordering.");
+    const unordered = EntityQuery.select({
+      schema: ProjectOverviewStateSchema,
+      columns,
+      context,
+    }).limit(1);
+    expect(() => unordered.build()).toThrow("Entity query limit requires ordering.");
+    expect(() => unordered.buildPlan()).toThrow("Entity query limit requires ordering.");
     expect(() =>
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context }).limit(0),
     ).toThrow("positive integer");
@@ -568,7 +595,7 @@ describe("EntityQuery", () => {
     ).toBe(4_294_967_295);
   });
 
-  it("rejects cyclic, over-depth, and over-wide authored predicate graphs", () => {
+  it("rejects cyclic graphs and accepts deep and wide predicates", () => {
     const leaf = eq(columns.title, "A");
     const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
     cyclic.predicates.push(cyclic);
@@ -582,27 +609,80 @@ describe("EntityQuery", () => {
     for (let depth = 0; depth < 66; depth += 1) {
       deep = { kind: "all", predicates: [deep] };
     }
-    expect(() =>
+    expect(
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
         .where(deep as never)
-        .buildPlan(),
-    ).toThrow("maximum depth 64");
+        .buildPlan().predicate,
+    ).toBeDefined();
 
     const wide = { kind: "all", predicates: new Array(10_001).fill(leaf) };
-    expect(() =>
+    expect(
       EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
         .where(wide as never)
-        .buildPlan(),
-    ).toThrow("maximum node count 10000");
+        .buildPlan().predicate,
+    ).toBeDefined();
   });
 
-  it("rejects more than 10000 distinct top-level predicates before build", () => {
+  it("accepts more than 10000 distinct top-level predicates", () => {
     const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
     for (let index = 0; index < 10_000; index += 1) {
       builder.where(eq(columns.title, `Task ${String(index)}`));
     }
 
-    expect(() => builder.where(eq(columns.title, "Overflow"))).toThrow("maximum node count 10000");
+    expect(() => builder.where(eq(columns.title, "Overflow"))).not.toThrow();
+  });
+
+  it("detaches includeAll criteria in a query description", () => {
+    const input = create(QuerySchema, {
+      target: {
+        type: TypeUrl.from(ProjectOverviewStateSchema),
+        criterion: { case: "includeAll", value: true },
+      },
+    });
+    const description = new EntityQueryDescription(ProjectOverviewStateSchema, input, {});
+    const left = description.build();
+    const right = description.build();
+    if (left.target?.criterion.case !== "includeAll") throw new Error("Expected includeAll.");
+    left.target.criterion.value = false;
+    if (input.target?.criterion.case !== "includeAll")
+      throw new Error("Expected input includeAll.");
+    input.target.criterion.value = false;
+    expect(right.target?.criterion).toEqual({ case: "includeAll", value: true });
+    expect(description.build().target?.criterion).toEqual({ case: "includeAll", value: true });
+  });
+
+  it("keeps unknown wire fields when detaching a query description", () => {
+    const unknownField = Uint8Array.of(0xa0, 0x06, 0x01);
+    const wire = fromBinary(QuerySchema, unknownField);
+    const description = new EntityQueryDescription(ProjectOverviewStateSchema, wire, {});
+    expect(toBinary(QuerySchema, description.build()).slice(-3)).toEqual(unknownField);
+  });
+
+  it("rejects cyclic wire filters supplied to the public query description", () => {
+    const cyclic = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+    });
+    cyclic.compositeFilter.push(cyclic);
+    const wire = create(QuerySchema, {
+      target: create(TargetSchema, {
+        type: TypeUrl.from(ProjectOverviewStateSchema),
+        criterion: { case: "filters", value: create(TargetFiltersSchema, { filter: [cyclic] }) },
+      }),
+    });
+    expect(() => new EntityQueryDescription(ProjectOverviewStateSchema, wire, {})).toThrow(
+      "must not contain cycles",
+    );
+  });
+
+  it("rejects a cyclic plan passed to the public query description", () => {
+    const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
+    cyclic.predicates.push(cyclic);
+    expect(
+      () =>
+        new EntityQueryDescription(ProjectOverviewStateSchema, create(QuerySchema), {
+          predicate: cyclic as never,
+        }),
+    ).toThrow("must not contain cycles");
   });
 
   it("rejects malformed authored predicate shapes before wire allocation", () => {
@@ -616,11 +696,19 @@ describe("EntityQuery", () => {
     ];
 
     for (const [predicate, expected] of malformed) {
-      expect(() =>
-        EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context })
-          .where(predicate as never)
-          .build(),
-      ).toThrow(expected);
+      const builder = EntityQuery.select({
+        schema: ProjectOverviewStateSchema,
+        columns,
+        context,
+      }).where(predicate as never);
+      expect(() => builder.build()).toThrow(expected);
+      expect(() => builder.buildPlan()).toThrow(expected);
+      const draft = EntityQuery.describe({
+        schema: ProjectOverviewStateSchema,
+        columns,
+        idField: "id",
+      }).where(predicate as never);
+      expect(() => draft.build()).toThrow(expected);
     }
   });
 
@@ -688,6 +776,11 @@ describe("EntityQuery", () => {
       selectedBuilder.orderBy(columns.title);
     };
     void compileAssertions;
+  });
+
+  it("rejects equality-only generated columns from untyped order requests", () => {
+    const builder = EntityQuery.select({ schema: ProjectOverviewStateSchema, columns, context });
+    expect(() => builder.orderBy(columns.deleted as never)).toThrow("does not support ordering");
   });
 
   it("offers no field-selection method on the authored builder", () => {

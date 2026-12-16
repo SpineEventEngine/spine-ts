@@ -14,7 +14,6 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,
@@ -62,71 +61,61 @@ it("shows scanned and live places newest first using full creation-time precisio
   ]);
 });
 
-it("traverses descending creation-time pages and detaches each precise cursor", async () => {
-  const first = Array.from({ length: QUERY_SERVICE_MAX_RESULTS }, (_, i) =>
-    place(`a-${String(i).padStart(5, "0")}`, 1, false, 100n, QUERY_SERVICE_MAX_RESULTS - i),
+it("reads more than 1000 places in one ordered response", async () => {
+  const first = Array.from({ length: 1_001 }, (_, i) =>
+    place(`a-${String(i).padStart(5, "0")}`, 1, false, 100n, 1_001 - i),
   );
   const second = [place("á-place", 1, false, 99n, 2), place("東京-place", 1, false, 99n, 1)];
-  const pages = [first, second, []];
-  const cursors: (ReturnType<typeof place>["whenCreated"] | undefined)[] = [];
-  const collection = new FieldnotesPlaceCollection(
-    "author",
-    async (cursor) => {
-      await Promise.resolve();
-      cursors.push(cursor);
-      return pages.shift() ?? [];
-    },
-    () => undefined,
-  );
-  await collection.scan();
-  expect(collection.places()).toHaveLength(QUERY_SERVICE_MAX_RESULTS + 2);
-  expect(cursors).toHaveLength(3);
-  expect(cursors[0]).toBeUndefined();
-  expect(cursors[1]).toEqual(first.at(-1)?.whenCreated);
-  expect(cursors[1]).not.toBe(first.at(-1)?.whenCreated);
-  expect(cursors[2]).toEqual(second.at(-1)?.whenCreated);
-});
-
-it("keeps a live insertion before the cursor and a terminal deletion across a full scan", async () => {
-  let next!: (value: PlaceView[]) => void;
-  const pending = new Promise<PlaceView[]>((resolve) => {
-    next = resolve;
-  });
-  let calls = 0;
+  let reads = 0;
   const collection = new FieldnotesPlaceCollection(
     "author",
     async () => {
       await Promise.resolve();
-      calls++;
-      return calls === 1 ? [place("later")] : calls === 2 ? pending : [];
+      reads++;
+      return [...first, ...second];
     },
+    () => undefined,
+  );
+  await collection.scan();
+  expect(collection.places()).toHaveLength(1_003);
+  expect(reads).toBe(1);
+});
+
+it("keeps a live insertion and a terminal deletion across a full scan", async () => {
+  let next!: (value: PlaceView[]) => void;
+  const pending = new Promise<PlaceView[]>((resolve) => {
+    next = resolve;
+  });
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => pending,
     () => undefined,
   );
   const scanning = collection.scan();
   await Promise.resolve();
   collection.receive(place("earlier", 2));
   collection.receive(place("later", 3, true));
-  next([]);
+  next([place("later")]);
   await scanning;
   expect(collection.places().map((view) => view.id?.value)).toEqual(["earlier"]);
   collection.receive(place("later", 2));
   expect(collection.places().map((view) => view.id?.value)).toEqual(["earlier"]);
 });
 
-it("preserves prior visible data when a later page fails and rejects a missing creation time", async () => {
+it("preserves prior visible data when a later read fails and rejects a missing creation time", async () => {
   let fail = false;
   const collection = new FieldnotesPlaceCollection(
     "author",
-    async (cursor) => {
+    async () => {
       await Promise.resolve();
-      if (fail && cursor !== undefined) throw new Error("page failed");
-      return cursor === undefined ? [place("initial")] : [];
+      if (fail) throw new Error("read failed");
+      return [place("initial")];
     },
     () => undefined,
   );
   await collection.scan();
   fail = true;
-  await expect(collection.scan()).rejects.toThrow("page failed");
+  await expect(collection.scan()).rejects.toThrow("read failed");
   expect(collection.places().map((view) => view.id?.value)).toEqual(["initial"]);
   const invalid = place("bad");
   invalid.whenCreated = undefined;
@@ -194,10 +183,6 @@ it("rejects malformed page boundaries before replacing a complete collection", a
     [[place("z", 1, false, 1n), place("a", 1, false, 2n)], "not newest first"],
     [[place("removed", 2, true)], "removed state"],
     [[foreign], "invalid author"],
-    [
-      Array.from({ length: QUERY_SERVICE_MAX_RESULTS + 1 }, (_, i) => place(`p-${String(i)}`)),
-      "exceeds capacity",
-    ],
   ];
   for (const [page, reason] of cases) {
     const collection = new FieldnotesPlaceCollection(
@@ -238,8 +223,7 @@ it("retains a newer live revision across an older rescan page but honors authori
   let round = 0;
   const collection = new FieldnotesPlaceCollection(
     "author",
-    (cursor) => {
-      if (cursor !== undefined) return Promise.resolve([]);
+    () => {
       round++;
       return Promise.resolve(
         round === 1 ? [place("absent", 1), place("kept", 1)] : [place("kept", 2)],
@@ -256,5 +240,129 @@ it("retains a newer live revision across an older rescan page but honors authori
   expect(collection.places()).toEqual([]);
   collection.receive(place("kept", 4));
   expect(collection.places()).toEqual([]);
+  collection.close();
+});
+
+it("keeps a newer live revision and a terminal removal across recovery", () => {
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => Promise.resolve([]),
+    () => undefined,
+  );
+  collection.receive(place("kept", 3));
+  collection.remove("removed");
+
+  collection.recover([place("kept", 2)], collection.recoveryBaseline());
+
+  expect(collection.places().map((view) => [view.id?.value, view.revision])).toEqual([["kept", 3]]);
+  collection.close();
+});
+
+it("does not reuse a completed scan overlay when a later recovery omits that place", async () => {
+  let resolve!: (views: PlaceView[]) => void;
+  const pending = new Promise<PlaceView[]>((done) => {
+    resolve = done;
+  });
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => pending,
+    () => undefined,
+  );
+  const scanning = collection.scan();
+  collection.receive(place("transient", 2));
+  resolve([]);
+  await scanning;
+  expect(collection.places()).toHaveLength(1);
+
+  collection.recover([], collection.recoveryBaseline());
+
+  expect(collection.places()).toEqual([]);
+  collection.close();
+});
+
+it("completes a pending deletion when recovery omits a previously visible place", async () => {
+  let resolve!: (views: PlaceView[]) => void;
+  const pending = new Promise<PlaceView[]>((done) => {
+    resolve = done;
+  });
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => pending,
+    () => undefined,
+  );
+  const scanning = collection.scan();
+  collection.receive(place("offline-deleted", 2));
+  const deleted = collection.waitFor("offline-deleted", 3, true);
+
+  collection.recover([], collection.recoveryBaseline());
+  resolve([place("offline-deleted", 2)]);
+  await scanning;
+
+  await expect(deleted).resolves.toBeUndefined();
+  collection.receive(place("offline-deleted", 2));
+  expect(collection.places()).toEqual([]);
+  collection.close();
+});
+
+it("keeps an omitted deletion waiter across a separate empty gap scan", async () => {
+  let reading = 0;
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => Promise.resolve(reading++ === 0 ? [place("deleted", 1)] : []),
+    () => undefined,
+  );
+  await collection.scan();
+  const deleted = collection.waitFor("deleted", 2, true);
+  const baseline = collection.recoveryBaseline();
+  await collection.scan();
+  expect(collection.places()).toEqual([]);
+
+  collection.recover([], baseline);
+
+  await expect(deleted).resolves.toBeUndefined();
+  collection.receive(place("deleted", 1));
+  expect(collection.places()).toEqual([]);
+  collection.close();
+});
+
+it("keeps a place first observed after the recovery query started", async () => {
+  let next = Promise.resolve<readonly PlaceView[]>([]);
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => next,
+    () => undefined,
+  );
+  await collection.scan();
+  const baseline = collection.recoveryBaseline();
+  next = Promise.resolve([place("newer", 1)]);
+  await collection.scan();
+  expect(collection.places().map((view) => view.id?.value)).toEqual(["newer"]);
+
+  collection.recover([], baseline);
+  expect(collection.places().map((view) => view.id?.value)).toEqual(["newer"]);
+  collection.receive(place("newer", 2));
+
+  expect(collection.places().map((view) => [view.id?.value, view.revision])).toEqual([
+    ["newer", 2],
+  ]);
+  collection.close();
+});
+
+it("leaves the visible collection unchanged after an invalid recovery response", () => {
+  const collection = new FieldnotesPlaceCollection(
+    "author",
+    () => Promise.resolve([]),
+    () => undefined,
+  );
+  collection.receive(place("current", 2));
+  const foreign = place("foreign");
+  foreign.author = create(UserIdSchema, { value: "other" });
+
+  expect(() => {
+    collection.recover([place("removed", 2), foreign], collection.recoveryBaseline());
+  }).toThrow("invalid author");
+  expect(collection.places().map((view) => view.id?.value)).toEqual(["current"]);
+  collection.receive(place("removed", 3));
+  expect(collection.places().map((view) => view.id?.value)).toEqual(["current", "removed"]);
   collection.close();
 });

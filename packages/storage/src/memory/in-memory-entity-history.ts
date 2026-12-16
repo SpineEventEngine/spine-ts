@@ -13,9 +13,10 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { eventHistoryColumns, stateHistoryColumns } from "../entity/entity-history-record-spec.js";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { Event } from "@spine-event-engine/proto";
 import { EventSchema } from "@spine-event-engine/proto";
@@ -36,17 +37,14 @@ import {
   disabledEventHistoryPort,
   disabledStateHistoryPort,
 } from "../entity/entity-history-storage.js";
-import type { EntityRecordStorage } from "../entity/entity-record.js";
 import type { RecordStorage } from "../record/record-storage.js";
-import type { RecordEntry } from "../record/record-storage.js";
-import type { RecordOrder, RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import type { StorageContext } from "../storage/storage.js";
 import { TenantBoundary } from "../internal/tenancy.js";
-import { CanonicalUtf8 } from "./canonical-utf8.js";
 import { InMemoryStorageBackend } from "./in-memory-storage-backend.js";
 import { RecordColumn } from "../record/record-column.js";
-import { StorageQueryEvaluator } from "../query/query-execution.js";
+import { StorageQueryEvaluator } from "./query-evaluator.js";
+import { EntityRecordStorage } from "../entity/entity-record.js";
 import { StorageQueryPolicy, type NormalizedQueryPlan } from "../query/query-policy.js";
 
 const storageHost = globalThis as typeof globalThis & {
@@ -334,7 +332,7 @@ const EntitySnapshots = {
  *
  * @typeParam I Entity identifier type accepted by this adapter.
  */
-export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
+export class MemoryEntityRecordStorage<I> extends EntityRecordStorage<I> {
   readonly #idKey: (id: I) => string;
 
   readonly #idClone: (id: I) => I;
@@ -360,6 +358,8 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
     readonly columns: readonly RecordColumn<EntityRecord>[];
     readonly queue?: KeyedSerialQueue;
   }) {
+    super();
+
     this.#idKey = input.idKey;
     this.#idClone = input.idClone ?? ((id) => EntitySnapshots.cloneId(id));
     this.#records = input.records ?? new Map<string, EntityRecord>();
@@ -401,12 +401,12 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
   }
 
   /**
-   * Returns matching current records; exhaustive plans may select deleted records.
+   * Returns matching current records in normalized query order.
    *
    * @param plan Supplies the normalized record-query plan.
    * @returns Resolves to ordered matching current-record entries.
    */
-  async query(
+  protected async executeQuery(
     plan: NormalizedQueryPlan<I>,
   ): Promise<
     readonly import("../query/query-execution.js").NormalizedQueryEntry<I, EntityRecord>[]
@@ -415,17 +415,7 @@ export class MemoryEntityRecordStorage<I> implements EntityRecordStorage<I> {
       comparisons: ["equal", "greaterThan", "lessThan", "greaterOrEqual", "lessOrEqual"],
       features: ["either", "nested", "order", "limit"],
     });
-    const limit = plan.exhaustive ? Number.POSITIVE_INFINITY : (plan.candidateLimit ?? 10_000);
-    const candidates: EntityRecord[] = [];
-    for (const record of this.#records.values()) {
-      if (!plan.exhaustive && record.lifecycleFlags?.deleted) continue;
-      candidates.push(record);
-      if (candidates.length > limit) break;
-    }
-    if (candidates.length > limit) {
-      throw new Error(`Storage query exceeded the candidate limit of ${String(limit)}.`);
-    }
-    const entries = candidates.map((record) => {
+    const entries = [...this.#records.values()].map((record) => {
       const copied = EntitySnapshots.copyCurrent(record);
       const id = copied.entityId === undefined ? undefined : this.#unpackId(copied.entityId);
       if (id === undefined)
@@ -468,7 +458,6 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
     this.#id = input.id;
     this.#maintenance = input.maintenance;
     HistoryLimits.requireBatchSize(input.maintenance?.batchSize);
-    HistoryLimits.requirePageSize(input.maintenance?.pageSize);
     this.#records = input.records;
     this.#queue = input.queue ?? new KeyedSerialQueue();
   }
@@ -501,7 +490,7 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
    *
    * @param entityId Supplies the entity identifier to inspect.
    * @param depth Limits the number of events returned.
-   * @param startingFromVersion Includes Events at or below this producer version.
+   * @param startingFromVersion Selects Events strictly below this producer version.
    * @returns Resolves to immutable event snapshots.
    */
   async backward(
@@ -511,75 +500,16 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
   ): Promise<readonly Event[]> {
     this.requireOpen();
     HistoryLimits.requireDepth(depth);
-    const selected: Event[] = [];
-    await HistoryPaging.scan(
-      this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "version", direction: "desc" },
-        { field: "created", direction: "desc" },
-        { field: "id", direction: "desc" },
-      ],
-      this.pageSize(),
-      (record, field) =>
-        field === "version" ? record.context?.version?.number : record.context?.timestamp,
-      (page) => this.acceptEventPage(page, selected, depth, startingFromVersion),
-    );
-    return this.orderedEvents(selected, depth);
-  }
-
-  /**
-   * Collects one page within the requested inclusive version and depth.
-   *
-   * @param page Selected provider entries.
-   * @param selected Events already collected.
-   * @param depth Maximum result size.
-   * @param startingFromVersion Inclusive producer version, when supplied.
-   * @returns Whether scanning should continue.
-   */
-  private acceptEventPage(
-    page: readonly { readonly record: Event }[],
-    selected: Event[],
-    depth: number,
-    startingFromVersion?: bigint,
-  ): boolean {
-    for (const { record } of page) {
-      const version = record.context?.version?.number;
-      if (
-        startingFromVersion === undefined ||
-        (version !== undefined && BigInt(version) <= startingFromVersion)
-      ) {
-        selected.push(record);
-        if (selected.length === depth) return false;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * Returns independent Event snapshots in deterministic newest-first order.
-   *
-   * @param selected Collected Events.
-   * @param depth Maximum result size.
-   * @returns Immutable ordered Event snapshots.
-   */
-  private orderedEvents(selected: Event[], depth: number): readonly Event[] {
-    return Object.freeze(
-      selected
-        .sort(
-          (left, right) =>
-            (right.context?.version?.number ?? 0) - (left.context?.version?.number ?? 0) ||
-            HistoryOrdering.compareTime(
-              right.context?.timestamp ?? create(TimestampSchema),
-              left.context?.timestamp ?? create(TimestampSchema),
-            ) ||
-            CanonicalUtf8.compare(right.id?.value ?? "", left.id?.value ?? ""),
-        )
-        .slice(0, depth)
-        .map((record) => Object.freeze(clone(EventSchema, record))),
-    );
+    const builder = this.#records.recordSpec
+      .queryBuilder()
+      .where(eventHistoryColumns.entityId)
+      .isEqualTo(this.#id.pack(entityId))
+      .orderBy(eventHistoryColumns.version, Ordering.descending)
+      .orderBy(eventHistoryColumns.created, Ordering.descending);
+    if (startingFromVersion !== undefined)
+      builder.where(eventHistoryColumns.version).isLessThan(Number(startingFromVersion));
+    const selected = await this.#records.query(builder.limit(depth).build());
+    return Object.freeze(selected.map((record) => Object.freeze(clone(EventSchema, record))));
   }
 
   /**
@@ -592,25 +522,12 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
     this.requireOpen();
     await this.#queue.run(ENTITY_SCOPE_MUTATION_KEY, async () => {
       await this.afterSelection();
-      await HistoryPaging.scan(
-        this.#records,
-        {},
-        [
-          { field: "created", direction: "asc" },
-          { field: "version", direction: "asc" },
-        ],
-        this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.context?.version?.number : record.context?.timestamp,
-        async (page) => {
-          const selected = page.filter((entry) => {
-            const created = entry.record.context?.timestamp;
-            return created !== undefined && HistoryOrdering.compareTime(created, olderThan) < 0;
-          });
-          await this.deleteEntries(selected);
-          return selected.length === page.length;
-        },
-      );
+      const query = this.#records.recordSpec
+        .queryBuilder()
+        .where(eventHistoryColumns.created)
+        .isLessThan(olderThan)
+        .build();
+      await this.deleteEntries(await this.#records.queryEntries(query));
     });
   }
 
@@ -708,15 +625,6 @@ export class MemoryEntityEventHistory<I> implements EntityEventHistoryPort<I> {
   }
 
   /**
-   * Reads the configured history query page size.
-   *
-   * @returns Configured or default page size.
-   */
-  private pageSize(): number {
-    return this.#maintenance?.pageSize ?? HISTORY_PAGE_SIZE;
-  }
-
-  /**
    * Deletes selected event IDs in bounded maintenance chunks.
    *
    * @param entries Event IDs selected for deletion.
@@ -769,7 +677,6 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
     this.#maintenance = input.maintenance;
     this.#queue = input.queue ?? new KeyedSerialQueue();
     HistoryLimits.requireBatchSize(input.maintenance?.batchSize);
-    HistoryLimits.requirePageSize(input.maintenance?.pageSize);
   }
 
   /**
@@ -797,7 +704,7 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
    *
    * @param entityId Supplies the entity identifier to inspect.
    * @param depth Limits the number of state records returned.
-   * @param startingFromVersion Excludes records at or after this version.
+   * @param startingFromVersion Selects states strictly below this version.
    * @returns Resolves to cloned generated Entity records.
    */
   async backward(
@@ -807,36 +714,17 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
   ): Promise<readonly EntityRecord[]> {
     this.requireOpen();
     HistoryLimits.requireDepth(depth);
-    const selected: EntityRecord[] = [];
-    await HistoryPaging.scan(
-      this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "version", direction: "desc" },
-        { field: "created", direction: "desc" },
-      ],
-      this.pageSize(),
-      (record, field) => (field === "version" ? record.version?.number : record.version?.timestamp),
-      (page) => {
-        for (const { record } of page) {
-          const version = record.version?.number;
-          if (
-            startingFromVersion === undefined ||
-            version === undefined ||
-            BigInt(version) < startingFromVersion
-          ) {
-            selected.push(record);
-            if (selected.length === depth) return false;
-          }
-        }
-        return true;
-      },
-    );
-    return Object.freeze(
-      selected.map((record) => Object.freeze(clone(EntityRecordSchema, record))),
-    );
+    const builder = this.#records.recordSpec
+      .queryBuilder()
+      .where(stateHistoryColumns.entityId)
+      .isEqualTo(this.#id.pack(entityId))
+      .orderBy(stateHistoryColumns.version, Ordering.descending)
+      .orderBy(stateHistoryColumns.created, Ordering.descending);
+    if (startingFromVersion !== undefined)
+      builder.where(stateHistoryColumns.version).isLessThan(Number(startingFromVersion));
+    const selected = await this.#records.query(builder.limit(depth).build());
+    const copies = selected.map((record) => Object.freeze(clone(EntityRecordSchema, record)));
+    return Object.freeze(copies);
   }
 
   /**
@@ -848,28 +736,19 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
    */
   async stateAt(entityId: I, time: Timestamp): Promise<S | undefined> {
     this.requireOpen();
-    let selected: EntityRecord | undefined;
-    await HistoryPaging.scan(
-      this.#records,
-      {
-        filters: [{ column: "entity_id", value: this.#id.pack(entityId) }],
-      },
-      [
-        { field: "created", direction: "desc" },
-        { field: "version", direction: "desc" },
-      ],
-      this.pageSize(),
-      (record, field) => (field === "version" ? record.version?.number : record.version?.timestamp),
-      (page) => {
-        selected = page
-          .map((entry) => entry.record)
-          .find((candidate) => {
-            const created = candidate.version?.timestamp;
-            return created !== undefined && HistoryOrdering.compareTime(created, time) <= 0;
-          });
-        return selected === undefined;
-      },
-    );
+    const query = this.#records.recordSpec
+      .queryBuilder()
+      .where(stateHistoryColumns.entityId)
+      .isEqualTo(this.#id.pack(entityId))
+      .anyOf(
+        (q) => q.where(stateHistoryColumns.created).isLessThan(time),
+        (q) => q.where(stateHistoryColumns.created).isEqualTo(time),
+      )
+      .orderBy(stateHistoryColumns.created, Ordering.descending)
+      .orderBy(stateHistoryColumns.version, Ordering.descending)
+      .limit(1)
+      .build();
+    const [selected] = await this.#records.query(query);
     return selected === undefined ? undefined : this.unpackState(selected);
   }
 
@@ -886,25 +765,15 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
       throw new Error("State-history trim count must be a non-negative safe integer.");
     }
     await this.#queue.run(ENTITY_SCOPE_MUTATION_KEY, async () => {
-      let skipped = 0;
       await this.afterSelection();
-      await HistoryPaging.scan(
-        this.#records,
-        { filters: [{ column: "entity_id", value: this.#id.pack(entityId) }] },
-        [
-          { field: "version", direction: "desc" },
-          { field: "created", direction: "desc" },
-        ],
-        this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.version?.number : record.version?.timestamp,
-        async (page) => {
-          const selected = page.slice(Math.max(keepMostRecent - skipped, 0));
-          skipped += page.length;
-          await this.deleteEntries(selected);
-          return true;
-        },
-      );
+      const query = this.#records.recordSpec
+        .queryBuilder()
+        .where(stateHistoryColumns.entityId)
+        .isEqualTo(this.#id.pack(entityId))
+        .orderBy(stateHistoryColumns.version, Ordering.descending)
+        .build();
+      const ids = await this.#records.index(query);
+      await this.deleteEntries(ids.slice(keepMostRecent).map((id) => ({ id })));
     });
   }
 
@@ -918,25 +787,12 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
     this.requireOpen();
     await this.#queue.run(ENTITY_SCOPE_MUTATION_KEY, async () => {
       await this.afterSelection();
-      await HistoryPaging.scan(
-        this.#records,
-        {},
-        [
-          { field: "created", direction: "asc" },
-          { field: "version", direction: "asc" },
-        ],
-        this.pageSize(),
-        (record, field) =>
-          field === "version" ? record.version?.number : record.version?.timestamp,
-        async (page) => {
-          const selected = page.filter((entry) => {
-            const created = entry.record.version?.timestamp;
-            return created !== undefined && HistoryOrdering.compareTime(created, olderThan) < 0;
-          });
-          await this.deleteEntries(selected);
-          return selected.length === page.length;
-        },
-      );
+      const query = this.#records.recordSpec
+        .queryBuilder()
+        .where(stateHistoryColumns.created)
+        .isLessThan(olderThan)
+        .build();
+      await this.deleteEntries(await this.#records.queryEntries(query));
     });
   }
 
@@ -1070,15 +926,6 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
   private batchSize(): number {
     return this.#maintenance?.batchSize ?? MAINTENANCE_BATCH_SIZE;
   }
-
-  /**
-   * Reads the configured history query page size.
-   *
-   * @returns Configured or default page size.
-   */
-  private pageSize(): number {
-    return this.#maintenance?.pageSize ?? HISTORY_PAGE_SIZE;
-  }
 }
 
 /**
@@ -1105,11 +952,6 @@ export interface InMemoryMaintenance {
    * Test-only override for deterministic in-memory maintenance chunking.
    */
   readonly batchSize?: number;
-
-  /**
-   * Test-only override for deterministic in-memory history query paging.
-   */
-  readonly pageSize?: number;
 }
 
 /**
@@ -1142,73 +984,6 @@ export class KeyedSerialQueue {
     }
   }
 }
-
-/**
- * Orders history records by chronology, version, and stable keys.
- */
-const HistoryOrdering = {
-  // prettier-ignore
-
-  /**
-   * Compares timestamps by seconds and nanos.
-   *
-   * @param left First timestamp to compare.
-   * @param right Second timestamp to compare.
-   * @returns Signed chronological comparison.
-   */
-  compareTime(left: Timestamp, right: Timestamp): number {
-    return Number(left.seconds - right.seconds) || left.nanos - right.nanos;
-  },
-};
-
-/**
- * Traverses finite RecordStorage windows with an exact stable keyset continuation.
- */
-const HistoryPaging = {
-  /**
-   * Reads finite record pages and visits each page using stable keyset continuation.
-   *
-   * @typeParam I Record identifier type used by the storage query.
-   * @typeParam R Generated record message type in each page.
-   * @param records Storage queried in pages.
-   * @param query Filters applied to every page.
-   * @param sort Stable field order used by the continuation.
-   * @param pageSize Maximum records requested per page.
-   * @param valueIn Reads an ordered field from a record.
-   * @param visit Processes a page and returns whether scanning should continue.
-   * @returns Completes after all pages or an early visitor stop.
-   */
-  async scan<I, R extends Message>(
-    records: RecordStorage<I, R>,
-    query: Omit<RecordQuery<I>, "after" | "limit" | "sort">,
-    sort: readonly RecordOrder[],
-    pageSize: number,
-    valueIn: (record: R, field: string) => unknown,
-    visit: (page: readonly RecordEntry<I, R>[]) => boolean | Promise<boolean>,
-  ): Promise<void> {
-    let after: RecordQuery<I>["after"];
-    do {
-      const page = await records.queryEntries({
-        ...query,
-        sort,
-        limit: pageSize,
-        ...(after === undefined ? {} : { after }),
-      });
-      const last = page.at(-1);
-      after =
-        last === undefined
-          ? undefined
-          : {
-              id: last.id,
-              values: sort.map((order) => ({
-                field: order.field,
-                value: order.field === "id" ? last.id : valueIn(last.record, order.field),
-              })),
-            };
-      if (!(await visit(page)) || page.length < pageSize) return;
-    } while (after !== undefined);
-  },
-};
 
 /**
  * Compares generated Entity records by durable binary content.
@@ -1253,21 +1028,9 @@ const HistoryLimits = {
       throw new Error("In-memory maintenance batch size must be a positive safe integer.");
     }
   },
-
-  /**
-   * Rejects an invalid optional history query page size.
-   *
-   * @param pageSize Requested records per query page.
-   */
-  requirePageSize(pageSize: number | undefined): void {
-    if (pageSize !== undefined && (!Number.isSafeInteger(pageSize) || pageSize <= 0)) {
-      throw new Error("In-memory history page size must be a positive safe integer.");
-    }
-  },
 };
 
 const MAINTENANCE_BATCH_SIZE = 128;
-const HISTORY_PAGE_SIZE = 10_000;
 
 /**
  * Orders canonical UTF-8 values and compares durable bytes.

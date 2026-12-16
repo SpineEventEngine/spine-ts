@@ -26,7 +26,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventSchema,
   ResponseSchema,
@@ -118,6 +118,14 @@ interface LifecycleMessage extends Message {
 }
 
 /**
+ * Stores a compiled Entity state comparison group.
+ */
+interface StateFilterNode {
+  kind: "all" | "either";
+  parts: (StateFilterNode | ((state: Message) => boolean))[];
+}
+
+/**
  * Groups the internal operations that observe and render canonical Stand
  * subscription definitions.
  *
@@ -192,7 +200,8 @@ export class SubscriptionObservers {
   ): EventSubscription | undefined {
     if (systemEventBus === undefined) return undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
-    const render = SubscriptionObservers.#createStateRenderer(subscription, state, targetIndex);
+    const matcher = SubscriptionObservers.#createMatcher(subscription, state, targetIndex);
+    const render = this.#createStateRenderer(subscription, state, targetIndex, matcher);
     const subscriptions = [this.#observeChange(systemEventBus, state, tenantId, render, onUpdate)];
     for (const schema of [EntityLog.EntityArchivedSchema, EntityLog.EntityDeletedSchema])
       subscriptions.push(
@@ -204,6 +213,7 @@ export class SubscriptionObservers {
           tenantId,
           onUpdate,
           targetIndex,
+          matcher,
         ),
       );
     for (const schema of [EntityLog.EntityUnarchivedSchema, EntityLog.EntityRestoredSchema])
@@ -229,7 +239,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(EntityLog.EntityStateChangedSchema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(EntityLog.EntityStateChangedSchema), {
       /**
        * Converts a matching state change into one target update.
        */
@@ -251,6 +261,7 @@ export class SubscriptionObservers {
    * @param tenantId Topic tenant.
    * @param onUpdate Receives rendered updates.
    * @param targetIndex Index of this target.
+   * @param matcher Compiled target matcher shared with state changes.
    * @returns Attached Event subscription.
    */
   static #observeRemoval(
@@ -261,8 +272,9 @@ export class SubscriptionObservers {
     tenantId: TenantId | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
     targetIndex: number,
+    matcher: StateMatcher,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
       /**
        * Emits a removal when the previous state matched this target.
        */
@@ -275,6 +287,7 @@ export class SubscriptionObservers {
           subscription,
           onUpdate,
           targetIndex,
+          matcher,
         );
       },
     });
@@ -298,7 +311,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrls.derive(schema), {
+    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
       /**
        * Renders the restored state when it matches this target.
        */
@@ -366,6 +379,15 @@ export class SubscriptionObservers {
 
   /**
    * Emits a no-longer-matching update when an archived or deleted entity’s last state matched the subscription.
+   *
+   * @param event Lifecycle Event from the System Context.
+   * @param state Entity state type under observation.
+   * @param tenantId Tenant selected by the Topic.
+   * @param schema Schema of the lifecycle Event.
+   * @param subscription Client subscription receiving this update.
+   * @param onUpdate Receives a removal for a previously matching state.
+   * @param targetIndex Position of this target in the Topic.
+   * @param matcher Compiled target matcher shared with state changes.
    */
   static #lifecycleRemoval(
     event: Event,
@@ -375,11 +397,12 @@ export class SubscriptionObservers {
     subscription: Subscription,
     onUpdate: (update: SubscriptionUpdate) => void,
     targetIndex: number,
+    matcher: StateMatcher,
   ): void {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrls.derive(state.schema) ||
+      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
       lifecycle.entity.id === undefined
     )
       return;
@@ -392,8 +415,8 @@ export class SubscriptionObservers {
         : AnyPacker.tryUnpack(lifecycle.lastState, state.schema);
     if (
       lastState === undefined ||
-      SubscriptionObservers.#createMatcher(subscription, state, targetIndex).match({
-        typeUrl: TypeUrls.derive(state.schema),
+      matcher.match({
+        typeUrl: TypeUrl.from(state.schema),
         id,
         state: lastState,
       }) === undefined
@@ -416,7 +439,7 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrls.derive(state.schema) ||
+      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
       lifecycle.entity.id === undefined ||
       lifecycle.state === undefined
     )
@@ -427,7 +450,7 @@ export class SubscriptionObservers {
     if (id === undefined || entityState === undefined) return;
     const rendered = render(
       Object.freeze({
-        typeUrl: TypeUrls.derive(state.schema),
+        typeUrl: TypeUrl.from(state.schema),
         id,
         state: entityState,
         ...(lifecycle.version === undefined
@@ -468,13 +491,19 @@ export class SubscriptionObservers {
 
   /**
    * Builds a renderer that filters state changes and encodes matching or removal updates for the client.
+   *
+   * @param subscription Client subscription receiving this update.
+   * @param state Entity state type under observation.
+   * @param targetIndex Position of this target in the Topic.
+   * @param matcher Compiled target matcher shared with lifecycle removals.
+   * @returns Renderer for a state change matching this target.
    */
   static #createStateRenderer(
     subscription: Subscription,
     state: StandObservedState,
     targetIndex: number,
+    matcher: StateMatcher,
   ): (update: StandUpdate) => SubscriptionUpdate | undefined {
-    const matcher = SubscriptionObservers.#createMatcher(subscription, state, targetIndex);
     return (update) => {
       const match = matcher.match(update);
       if (match === undefined) return undefined;
@@ -535,7 +564,7 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return undefined;
     const change =
       event.message && AnyPacker.tryUnpack(event.message, EntityLog.EntityStateChangedSchema);
-    if (change?.entity?.typeUrl !== TypeUrls.derive(state.schema) || change.newState === undefined)
+    if (change?.entity?.typeUrl !== TypeUrl.from(state.schema) || change.newState === undefined)
       return undefined;
     const newState = AnyPacker.tryUnpack(change.newState, state.schema);
     const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
@@ -549,7 +578,7 @@ export class SubscriptionObservers {
         ? undefined
         : AnyPacker.tryUnpack(change.oldState, state.schema);
     return Object.freeze({
-      typeUrl: TypeUrls.derive(state.schema),
+      typeUrl: TypeUrl.from(state.schema),
       id,
       ...(oldState === undefined ? {} : { previousState: oldState }),
       state: newState,
@@ -581,9 +610,11 @@ export class SubscriptionObservers {
     if (target?.criterion.case !== "filters") return { match: () => "state" };
     const filters = target.criterion.value;
     const idField = SubscriptionObservers.#findField(state.schema, state.idField);
-    const ids = filters.idFilter?.id.map((value) =>
-      SubscriptionObservers.#decodeId(value, idField?.message),
-    );
+    const identifiers = filters.idFilter?.id.map((value) => {
+      const id = SubscriptionObservers.#decodeId(value, idField?.message);
+      return SubscriptionObservers.#idKey(id, idField?.message);
+    });
+    const idKeys = identifiers === undefined ? undefined : new Set(identifiers);
     const predicate = SubscriptionObservers.#createPredicate(filters.filter, state.schema);
     return {
       /**
@@ -591,8 +622,8 @@ export class SubscriptionObservers {
        */
       match(update) {
         if (
-          ids !== undefined &&
-          !ids.some((id) => SubscriptionObservers.#equals(update.id, id, idField?.message))
+          idKeys !== undefined &&
+          !idKeys.has(SubscriptionObservers.#idKey(update.id, idField?.message))
         ) {
           return undefined;
         }
@@ -624,16 +655,51 @@ export class SubscriptionObservers {
     filter: CompositeFilter,
     schema: MessageSchema,
   ): (state: Message) => boolean {
-    const parts = [
-      ...filter.filter.map((value) => SubscriptionObservers.#simplePredicate(value, schema)),
-      ...filter.compositeFilter.map((value) =>
-        SubscriptionObservers.#compositePredicate(value, schema),
-      ),
+    const root: StateFilterNode = { kind: "all", parts: [] };
+    const pending: { source: CompositeFilter; result: StateFilterNode }[] = [
+      { source: filter, result: root },
     ];
-    if (filter.operator === CompositeFilter_CompositeOperator.EITHER) {
-      return (state) => parts.some((predicate) => predicate(state));
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      frame.result.kind =
+        frame.source.operator === CompositeFilter_CompositeOperator.EITHER ? "either" : "all";
+      for (const value of frame.source.filter)
+        frame.result.parts.push(SubscriptionObservers.#simplePredicate(value, schema));
+      for (const child of frame.source.compositeFilter) {
+        const result: StateFilterNode = { kind: "all", parts: [] };
+        frame.result.parts.push(result);
+        pending.push({ source: child, result });
+      }
     }
-    return (state) => parts.every((predicate) => predicate(state));
+    return (state) => SubscriptionObservers.#matchesComposite(root, state);
+  }
+
+  /**
+   * Evaluates a compiled Entity state filter in declared order.
+   *
+   * @param root Compiled filter.
+   * @param state State to test.
+   * @returns Whether the state matches.
+   */
+  static #matchesComposite(root: StateFilterNode, state: Message): boolean {
+    const frames: { node: StateFilterNode; next: number }[] = [{ node: root, next: 0 }];
+    let result = false;
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      if (
+        frame.next > 0 &&
+        ((frame.node.kind === "all" && !result) || (frame.node.kind === "either" && result))
+      ) {
+        frames.pop();
+      } else if (frame.next < frame.node.parts.length) {
+        const part = frame.node.parts[frame.next++];
+        if (part === undefined) throw new TypeError("Compiled state filter is incomplete.");
+        if (typeof part === "function") result = part(state);
+        else frames.push({ node: part, next: 0 });
+      } else {
+        result = frame.node.kind === "all";
+        frames.pop();
+      }
+    }
+    return result;
   }
 
   /**
@@ -741,6 +807,24 @@ export class SubscriptionObservers {
     (value: Any) => AnyPacker.tryUnpack(value, DoubleValueSchema)?.value,
     (value: Any) => AnyPacker.tryUnpack(value, BytesValueSchema)?.value,
   ]);
+
+  /**
+   * Builds a membership key with the same typed comparisons as Entity ID equality.
+   *
+   * @param value Decoded Entity ID.
+   * @param schema Declared message ID schema, when present.
+   * @returns A stable key for membership lookup.
+   */
+  static #idKey(value: unknown, schema?: MessageSchema): unknown {
+    if (schema !== undefined && SubscriptionObservers.#isMessage(value))
+      return `message:${Buffer.from(toBinary(schema, value)).toString("hex")}`;
+    if (SubscriptionObservers.#isAny(value))
+      return `any:${Buffer.from(toBinary(AnySchema, value)).toString("hex")}`;
+    if (value instanceof Uint8Array) return `bytes:${Buffer.from(value).toString("hex")}`;
+    if (typeof value === "string") return `string:${value}`;
+    if (typeof value === "number" && Object.is(value, -0)) return "number:-0";
+    return value;
+  }
 
   /**
    * Compares protobuf messages and Any values by wire bytes, byte arrays by contents, and other values with Object.is.

@@ -21,6 +21,7 @@ import {
 } from "../entity/entity-column.js";
 import {
   EntityQuery,
+  Ordering,
   type EntityPredicate,
   type EntityQueryDescription,
   type EntityQueryDraft,
@@ -138,24 +139,6 @@ export type GeneratedConditionBuilder<
     ...branches: SynchronousBranches<GeneratedConditionBuilder<Schema, Columns, Methods>, Branches>
   ): GeneratedConditionBuilder<Schema, Columns, Methods>;
 };
-
-/**
- * Selects generated accessor names whose columns support ordering.
- *
- * @typeParam Schema State schema queried by the builder.
- * @typeParam Columns Registered columns for that state.
- * @typeParam Methods Accessor names mapped to registered columns.
- */
-type OrderedMethod<
-  Schema extends GenMessage<Message>,
-  Columns extends EntityColumnCollection<Schema>,
-  Methods extends Readonly<Record<string, keyof Columns & string>>,
-> = {
-  [Method in keyof Methods]: "greaterThan" extends EntityColumnOperator<Columns[Methods[Method]]>
-    ? Method
-    : never;
-}[keyof Methods] &
-  string;
 
 /**
  * Typed generated query builder with declared fluent field accessors.
@@ -279,20 +262,19 @@ export class GeneratedQueryFlow<
   }
 
   /**
-   * Adds ordering by a generated accessor for an ordered column.
+   * Adds an ordering clause for a registered column.
    *
-   * @param method Generated accessor name for an ordered column.
-   * @param direction Ascending or descending direction.
+   * @typeParam Column Column declared by the generated companion.
+   * @param column Registered orderable column.
+   * @param direction Sort direction, ascending by default.
    * @returns This builder.
    */
-  orderBy(
-    method: OrderedMethod<Schema, Columns, Methods>,
-    direction: "asc" | "desc" = "asc",
+  orderBy<Column extends Columns[keyof Columns]>(
+    column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
+    direction: Ordering = Ordering.ascending,
   ): this {
     this.#requireRoot("orderBy");
-    const name = this.#input.accessors[method] as keyof Columns & string;
-    const column = this.#input.columns[name] as EntityColumn;
-    this.#draft.orderBy(column as never, direction);
+    this.#draft.orderBy<Column>(column, direction);
     return this;
   }
 

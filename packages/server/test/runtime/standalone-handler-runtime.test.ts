@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker, RejectionThrowable, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, RejectionThrowable, TypeUrl } from "@spine-event-engine/core";
 import {
   CommandSchema,
   EventContextSchema,
@@ -408,7 +408,7 @@ describe("StandaloneHandlerRuntime", () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({
       id: "failed-invocation",
-      typeUrl: TypeUrls.derive(AssignReviewTaskSchema),
+      typeUrl: TypeUrl.from(AssignReviewTaskSchema),
     });
     expect(failures[0]?.reason).toBeInstanceOf(Error);
     expect((failures[0]?.reason as Error).message).toBe("provider unavailable");
@@ -765,7 +765,7 @@ describe("StandaloneHandlerRuntime", () => {
     const registry = new EventDispatcherRegistry();
     registry.register(dispatcher);
 
-    for (const handler of registry.find(TypeUrls.derive(ReviewTaskAssignedSchema), false)) {
+    for (const handler of registry.find(TypeUrl.from(ReviewTaskAssignedSchema), false)) {
       await handler.dispatch(
         create(EventSchema, {
           id: { value: "domestic" },
@@ -773,7 +773,7 @@ describe("StandaloneHandlerRuntime", () => {
         }),
       );
     }
-    for (const handler of registry.find(TypeUrls.derive(ReviewTaskAssignedSchema), true)) {
+    for (const handler of registry.find(TypeUrl.from(ReviewTaskAssignedSchema), true)) {
       await handler.dispatch(
         create(EventSchema, {
           id: { value: "external" },

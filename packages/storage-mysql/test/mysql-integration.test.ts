@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { create, type Message, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
 import {
   StringValueSchema,
@@ -28,7 +28,7 @@ import {
   UserIdSchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -52,7 +52,6 @@ import { eventStoreRecordSpec, EventStoreGroups } from "@spine-event-engine/stor
 import {
   ColumnTypes,
   EventStore,
-  QueryCandidateLimitError,
   StorageGroup,
   type StorageContext,
 } from "@spine-event-engine/storage";
@@ -62,6 +61,8 @@ import { createPool } from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { MysqlStorageFactory } from "../src/index.js";
+import { MysqlEntityStorage } from "../src/mysql/entity-history.js";
+import { MysqlRecordStorage } from "../src/mysql/record-storage.js";
 import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 
 const preparationTrace = vi.hoisted(() => ({
@@ -155,17 +156,25 @@ live("MySQL-family record layout", () => {
     try {
       await StoragePreparations.for(factory).prepareRecord(context, spec, group, "create");
       await StoragePreparations.for(factory).prepareRecord(context, spec, group, "check");
-      await records.writeAll(
-        Array.from({ length: 300 }, (_, i) =>
-          create(StringValueSchema, { value: `${String(i % 3)}:${String(i).padStart(4, "0")}` }),
-        ),
+      const rows = Array.from({ length: 300 }, (_, i) =>
+        create(StringValueSchema, { value: `${String(i % 3)}:${String(i).padStart(4, "0")}` }),
       );
-      const equal = await records.queryEntries({
-        filters: [{ column: "lookup", value: key(create(StringValueSchema, { value: "2:0000" })) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 2,
-      });
-      expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
+      await records.writeAll(rows);
+      const lookup = spec.column("lookup");
+      const equal = await records.queryEntries(
+        spec
+          .queryBuilder()
+          .where(lookup)
+          .isEqualTo(key(create(StringValueSchema, { value: "2:0000" })))
+          .limit(2)
+          .build(),
+      );
+      const matches = new Set(
+        rows.filter((row) => row.value.startsWith("2:")).map((row) => row.value),
+      );
+      expect(equal).toHaveLength(2);
+      expect(new Set(equal.map(({ id }) => id)).size).toBe(2);
+      for (const { id } of equal) expect(matches.has(id)).toBe(true);
       const skippedFactory = await MysqlStorageFactory.newBuilder().setOptions({ url }).build();
       try {
         preparationTrace.statements.length = 0;
@@ -177,11 +186,9 @@ live("MySQL-family record layout", () => {
           const extra = create(StringValueSchema, { value: "2:9999" });
           await skipped.write(extra);
           await skipped.read(extra.value);
-          await skipped.queryEntries({
-            filters: [{ column: "lookup", value: key(extra) }],
-            sort: [{ field: "id", direction: "asc" }],
-            limit: 1,
-          });
+          await skipped.queryEntries(
+            spec.queryBuilder().where(lookup).isEqualTo(key(extra)).limit(1).build(),
+          );
           await skipped.compareAndSet(extra.value, extra, extra);
           await skipped.delete(extra.value);
         } finally {
@@ -262,42 +269,6 @@ live("MySQL-family record layout", () => {
     } finally {
       records.close();
       await pool.end();
-    }
-  });
-
-  it("evaluates complete long BLOB keys or rejects the existing candidate budget", async () => {
-    const context = {
-      name: `mysql_blob_order_${randomUUID().replaceAll("-", "")}`,
-      multitenant: false,
-    } as const;
-    const group = new StorageGroup(context.name);
-    const raw = (record: StringValue) => {
-      const bytes = new Uint8Array(4_097).fill(0x70);
-      bytes[4_096] = record.value.endsWith("high") ? 3 : record.value.endsWith("middle") ? 2 : 1;
-      return bytes;
-    };
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [new RecordColumn("raw", ColumnTypes.scalar<Uint8Array>(ScalarType.BYTES), raw)],
-    });
-    const records = factory.createRecordStorage(context, spec, group);
-    const plan = {
-      order: [{ column: "raw", direction: "asc" }] as const,
-      limit: 1,
-      candidateLimit: 2,
-    };
-    try {
-      await records.writeAll([
-        create(StringValueSchema, { value: "a-high" }),
-        create(StringValueSchema, { value: "z-low" }),
-      ]);
-      expect((await records.queryPlan(plan)).map((record) => record.value)).toEqual(["z-low"]);
-      await records.write(create(StringValueSchema, { value: "m-middle" }));
-      await expect(records.queryPlan(plan)).rejects.toBeInstanceOf(QueryCandidateLimitError);
-    } finally {
-      records.close();
     }
   });
 
@@ -557,7 +528,8 @@ live("MySQL-family record layout", () => {
       expect(stored === undefined ? undefined : toBinary(EventSchema, stored)).toEqual(
         toBinary(EventSchema, firstEvent),
       );
-      const ordered = await storage.query({ sort: [{ field: "received" }] });
+      const receivedColumn = spec.column("received");
+      const ordered = await storage.query(spec.queryBuilder().orderBy(receivedColumn).build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),
       );
@@ -565,10 +537,14 @@ live("MySQL-family record layout", () => {
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
         events.map((event) => toBinary(EventSchema, event)),
       );
-      const continued = await storage.query({
-        sort: [{ field: "received" }],
-        after: { id: "z-first", values: [{ field: "received", value: first }] },
-      });
+      const continued = await storage.query(
+        spec
+          .queryBuilder()
+          .orderBy(receivedColumn)
+          .where(receivedColumn)
+          .isGreaterThan(first)
+          .build(),
+      );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
@@ -576,7 +552,7 @@ live("MySQL-family record layout", () => {
     }
   });
 
-  it("pages optional Task assignees after NULL and into the descending NULL tail", async () => {
+  it("filters optional Task assignees with a declared boundary", async () => {
     const task = (id: string, assignee?: string) =>
       create(TaskSchema, {
         id: create(TaskIdSchema, { value: id }),
@@ -604,23 +580,21 @@ live("MySQL-family record layout", () => {
     const storage = factory.createRecordStorage(context, spec, new StorageGroup(context.name));
     try {
       await storage.writeAll([...records].reverse());
+      const assignee = spec.column("assignee");
       expect(
-        (await storage.query({ sort: [{ field: "assignee", direction: "asc" }] })).map(
+        (await storage.query(spec.queryBuilder().orderBy(assignee).build())).map(
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query({
-        sort: [{ field: "assignee", direction: "asc" }],
-        after: { values: [{ field: "assignee", value: null }], id: "a" },
-        limit: 2,
-      });
-      expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query({
-        sort: [{ field: "assignee", direction: "desc" }],
-        after: { values: [{ field: "assignee", value: "user-2" }], id: "c" },
-        limit: 2,
-      });
-      expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
+      const belowHighest = await storage.query(
+        spec
+          .queryBuilder()
+          .where(assignee)
+          .isLessThan("user-2")
+          .orderBy(assignee, Ordering.ascending)
+          .build(),
+      );
+      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
     } finally {
       storage.close();
     }
@@ -655,11 +629,15 @@ live("MySQL-family record layout", () => {
     ]);
     await otherGroup.write(create(StringValueSchema, { value: "other" }));
     await expect(
-      storage.query({
-        filters: [{ column: "value", value: "a" }],
-        sort: [{ field: "value" }],
-        limit: 1,
-      }),
+      storage.query(
+        spec
+          .queryBuilder()
+          .where(spec.column("value"))
+          .isEqualTo("a")
+          .orderBy(spec.column("value"))
+          .limit(1)
+          .build(),
+      ),
     ).resolves.toEqual([create(StringValueSchema, { value: "a" })]);
     await expect(
       storage.queryPlan({
@@ -678,7 +656,7 @@ live("MySQL-family record layout", () => {
     storage.close();
   });
 
-  it("reads an exhaustive late match and a large explicit ID set through live SQL", async () => {
+  it("reads more than 10,000 records and honors ordered limits through live SQL", async () => {
     const spec = new RecordSpec<string, StringValue>({
       recordType: StringValueSchema,
       idKind: "string",
@@ -703,17 +681,21 @@ live("MySQL-family record layout", () => {
           values.slice(offset, offset + 500).map((value) => create(StringValueSchema, { value })),
         );
       }
+      await expect(storage.queryPlan({})).resolves.toHaveLength(values.length);
+      const first = await storage.queryPlan({
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       expect(
         (
           await storage.queryPlan({
-            exhaustive: true,
             order: [{ column: "value", direction: "asc" }],
           })
         ).map((record) => record.value),
       ).toEqual(values);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "comparison",
             column: "value",
@@ -726,7 +708,6 @@ live("MySQL-family record layout", () => {
       ).resolves.toEqual([create(StringValueSchema, { value: "item-10001" })]);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: { kind: "ids", ids: values.slice(0, 1_001) },
         }),
       ).resolves.toHaveLength(1_001);
@@ -735,7 +716,7 @@ live("MySQL-family record layout", () => {
     }
   }, 120_000);
 
-  it("evaluates exhaustive text comparisons and ordering across provider collation differences", async () => {
+  it("returns the rows selected by the configured MySQL collation", async () => {
     const ids = new Map(["A", "a", "á", "a ", "B"].map((value, index) => [value, index]));
     const spec = new RecordSpec<number, StringValue>({
       recordType: StringValueSchema,
@@ -763,28 +744,36 @@ live("MySQL-family record layout", () => {
       );
       await pool.query(
         `ALTER TABLE \`${mysqlRecordTableName(spec, group)}\` MODIFY COLUMN \`value\` ` +
-          "TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
+          "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL",
       );
-      for (const value of ["a", "á", "a "]) {
-        await expect(
-          storage.queryPlan({
-            exhaustive: true,
-            predicate: { kind: "comparison", column: "value", operator: "equal", value },
+      const table = mysqlRecordTableName(spec, group);
+      for (const [operator, sqlOperator] of [
+        ["equal", "="],
+        ["greaterThan", ">"],
+      ] as const) {
+        for (const limit of [undefined, 1]) {
+          const [rows] = await pool.query<(RowDataPacket & { value: string })[]>(
+            `SELECT value FROM \`${table}\` WHERE value ${sqlOperator} ? ORDER BY value ASC` +
+              (limit === undefined ? "" : " LIMIT 1"),
+            ["A"],
+          );
+          const selected = await storage.queryPlan({
+            predicate: { kind: "comparison", column: "value", operator, value: "A" },
             order: [{ column: "value", direction: "asc" }],
-            limit: 1,
-          }),
-        ).resolves.toEqual([create(StringValueSchema, { value })]);
+            ...(limit === undefined ? {} : { limit }),
+          });
+          const actual = selected.map((item) => item.value);
+          const expected = rows.map((row) => row.value);
+          if (operator === "equal" && limit === 1) {
+            // All four spellings of A compare equal under utf8mb4_general_ci.
+            expect(actual).toHaveLength(1);
+            expect(["A", "a", "á", "a "]).toContain(actual[0]);
+          } else {
+            expect(new Set(actual)).toEqual(new Set(expected));
+            expect(actual).toHaveLength(expected.length);
+          }
+        }
       }
-      await expect(
-        storage.queryPlan({
-          exhaustive: true,
-          order: [{ column: "value", direction: "asc" }],
-          limit: 2,
-        }),
-      ).resolves.toEqual([
-        create(StringValueSchema, { value: "A" }),
-        create(StringValueSchema, { value: "B" }),
-      ]);
     } finally {
       await pool.end();
       storage.close();
@@ -801,6 +790,75 @@ live("MySQL-family record layout", () => {
       expect(rows).toBeDefined();
     } finally {
       await pool.end();
+    }
+  });
+
+  it("selects retained Task states by Entity, version, time and depth in SQL", async () => {
+    const context: StorageContext = { name: `tasks_${randomUUID()}`, multitenant: false };
+    const storage = new MysqlEntityStorage(
+      entityInput(context),
+      <Id, R extends Message>(spec: RecordSpec<Id, R>, group?: StorageGroup) => {
+        const records = factory.createRecordStorage(context, spec, group);
+        if (!(records instanceof MysqlRecordStorage)) throw new Error("Expected MySQL storage.");
+        return records as MysqlRecordStorage<Id, R>;
+      },
+    );
+    const first = `task-${randomUUID()}`;
+    const other = first.toUpperCase();
+    const history = storage.states;
+    try {
+      for (const [id, number] of [
+        [first, 1],
+        [first, 2],
+        [other, 3],
+      ] as const) {
+        const record = current(id);
+        record.version = create(VersionSchema, {
+          number,
+          timestamp: { seconds: 1n, nanos: number },
+        });
+        record.state = AnyPacker.pack(
+          TaskSchema,
+          create(TaskSchema, {
+            id: { value: id },
+            title: `state-${String(number)}`,
+            taskListId: { value: "list-1" },
+          }),
+        );
+        await history.append(record);
+      }
+      const undatedId = `undated-${randomUUID()}`;
+      const undated = current(undatedId);
+      await history.append(undated);
+      await expect(history.stateAt(undatedId, create(TimestampSchema))).resolves.toBeUndefined();
+      preparationTrace.statements.length = 0;
+      preparationTrace.active = true;
+      await expect(history.backward(first, 1, 1n)).resolves.toEqual([]);
+      await expect(history.backward(first, 1, 2n)).resolves.toMatchObject([
+        { version: { number: 1 } },
+      ]);
+      expect(preparationTrace.statements).toContainEqual(
+        expect.stringContaining(
+          "WHERE entity_id = ? AND version < ? ORDER BY version DESC, created DESC LIMIT 1",
+        ),
+      );
+      await expect(
+        history.stateAt(first, create(TimestampSchema, { seconds: 1n, nanos: 1 })),
+      ).resolves.toMatchObject({ title: "state-1" });
+      await expect(history.backward(first, 1)).resolves.toMatchObject([{ version: { number: 2 } }]);
+      await expect(
+        history.stateAt(first, create(TimestampSchema, { seconds: 2n })),
+      ).resolves.toMatchObject({ title: "state-2" });
+      await history.trim(first, 3);
+      await expect(history.backward(first, 3)).resolves.toHaveLength(2);
+      await history.trim(first, 1);
+      await expect(history.backward(first, 2)).resolves.toMatchObject([{ version: { number: 2 } }]);
+      await history.trim(first, 0);
+      await expect(history.backward(first, 2)).resolves.toEqual([]);
+      await expect(history.backward(other, 2)).resolves.toMatchObject([{ version: { number: 3 } }]);
+    } finally {
+      preparationTrace.active = false;
+      storage.close();
     }
   });
 

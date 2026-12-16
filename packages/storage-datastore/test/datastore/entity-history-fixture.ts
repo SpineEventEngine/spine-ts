@@ -359,7 +359,11 @@ export class HistoryQuery {
       const expected =
         typeof encoded === "object" && encoded !== null && "key" in encoded
           ? parseKey(String(Reflect.get(encoded, "key")))
-          : encoded;
+          : typeof encoded === "object" &&
+              encoded !== null &&
+              Reflect.get(encoded, "type") === "DatastoreInt"
+            ? BigInt(String(Reflect.get(encoded, "value")))
+            : encoded;
       const actual = column === "__key__" ? row[keySymbol] : row[String(column)];
       const comparison = compare(actual, expected);
       if (comparison !== 0)

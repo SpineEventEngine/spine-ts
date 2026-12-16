@@ -15,7 +15,7 @@
 import { DeliveryTimers } from "../client/delivery-timers.js";
 import { Time } from "@spine-event-engine/core/time";
 import { randomUUID } from "node:crypto";
-import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { create } from "@bufbuild/protobuf";
 
 import type {
@@ -39,18 +39,11 @@ import { WorkerIdSchema } from "@spine-event-engine/proto/delivery";
 
 import { DeliveryClient } from "../client/client.js";
 import {
-  DeliveryPagingError,
   DeliveryProtocolError,
   type DeliveryWorkerId,
   type RemoteShardSession,
 } from "../client/types.js";
 import { DeliveryMessageCodec, DeliveryRequestCodec, DeliveryShardCodec } from "../wire/codec.js";
-
-interface RemoteInboxPage {
-  readonly messages: readonly InboxMessage[];
-  readonly complete: boolean;
-  readonly last: InboxMessage | undefined;
-}
 
 /**
  * Adapts a delivery-server client to the server-owned inbox port.
@@ -206,7 +199,7 @@ export class RemoteInbox implements DeliveryInbox {
   }
 
   /**
-   * Reads a bounded page of messages from one shard.
+   * Collects matching messages from one shard, following server pages until the requested limit or the end.
    *
    * @param shardIndex Identifies the shard to read.
    * @param options Supplies paging, status filtering, and call bounds.
@@ -216,11 +209,11 @@ export class RemoteInbox implements DeliveryInbox {
     shardIndex: ShardIndex,
     options: InboxReadOptions & DeliveryOperationOptions = {},
   ): Promise<readonly InboxMessage[]> {
-    if (options.offset !== undefined && options.offset !== 0) throw new DeliveryPagingError();
-    const limit = options.limit ?? this.client.pageSize;
-    if (!Number.isSafeInteger(limit) || limit < 1)
+    const limit = options.limit;
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
       throw new TypeError("Delivery page size is invalid.");
-    RemoteInbox.#validateRead(shardIndex, options.after);
+    DeliveryShardCodec.encode(shardIndex);
+    if (options.sinceWhen !== undefined) DeliveryRequestCodec.timestamp(options.sinceWhen);
     if (options.signal?.aborted) throw options.signal.reason;
     const timeoutMs = DeliveryRequestCodec.timeout(options.timeoutMs);
     const deadline = timeoutMs === undefined ? Infinity : Time.monotonicTime() + timeoutMs;
@@ -236,26 +229,12 @@ export class RemoteInbox implements DeliveryInbox {
       return await this.#readCollected(
         shardIndex,
         { ...options, signal: controller.signal },
-        limit,
         deadline,
       );
     } finally {
       cancelTimer?.();
       options.signal?.removeEventListener("abort", abort);
     }
-  }
-
-  /**
-   * Validates a remote read position even when status filtering returns no rows.
-   * @param shardIndex Identifies the requested shard.
-   * @param after Holds the exclusive cursor, when present.
-   */
-  static #validateRead(shardIndex: ShardIndex, after: InboxReadOptions["after"]): void {
-    DeliveryShardCodec.encode(shardIndex);
-    if (after === undefined) return;
-    DeliveryRequestCodec.timestamp(after.whenReceived);
-    if (after.messageId.trim().length === 0 || after.version < 0n || after.version > 2_147_483_647n)
-      throw new TypeError("Delivery page cursor is invalid.");
   }
 
   /**
@@ -285,68 +264,78 @@ export class RemoteInbox implements DeliveryInbox {
     }
   }
 
-  async #readPage(
+  /**
+   * Collects matching messages through timestamp pages.
+   * @param shardIndex Selects the shard.
+   * @param options Supplies status, continuation, and cancellation settings.
+   * @param deadline Monotonic end of the read.
+   * @returns Matching messages in server order.
+   */
+  async #readCollected(
     shardIndex: ShardIndex,
-    after: InboxReadOptions["after"],
-    limit: number,
-    options: DeliveryOperationOptions & {
-      readonly signal: AbortSignal;
-      readonly timeoutMs?: number;
-    },
-  ): Promise<RemoteInboxPage> {
-    const maxPageSize = 0x7fff_ffff; // The wire page size is a signed int32.
-    let pageSize = Math.min(maxPageSize, after === undefined ? limit : limit + 1);
-    const sinceWhen = after === undefined ? undefined : RemoteValues.pageAnchor(after.whenReceived);
-    for (;;) {
+    options: InboxReadOptions & DeliveryOperationOptions & { readonly signal: AbortSignal },
+    deadline: number,
+  ): Promise<readonly InboxMessage[]> {
+    const { limit } = options;
+    let sinceWhen = RemoteInbox.#initialSinceWhen(options.sinceWhen);
+    const result: InboxMessage[] = [];
+    if (options.statuses?.length === 0) return Object.freeze(result);
+    while (limit === undefined || result.length < limit) {
+      if (options.signal.aborted) throw options.signal.reason;
+      const remaining = Math.ceil(deadline - Time.monotonicTime());
+      if (remaining <= 0) throw new Error("Delivery Inbox read timed out.");
+      const pageSize =
+        limit === undefined
+          ? this.client.pageSize
+          : Math.min(this.client.pageSize, limit - result.length);
       const page = await RemoteInbox.#awaitPage(
         this.client.readPage(shardIndex, {
           pageSize,
           signal: options.signal,
-          ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+          ...(Number.isFinite(remaining) ? { timeoutMs: remaining } : {}),
           ...(sinceWhen === undefined ? {} : { sinceWhen }),
         }),
         options.signal,
       );
-      const messages =
-        after === undefined ? page : page.filter((message) => RemoteValues.isAfter(message, after));
-      const complete = page.length < pageSize;
-      if (messages.length || complete) return { messages, complete, last: messages.at(-1) };
-      if (pageSize === maxPageSize) throw new DeliveryPagingError();
-      pageSize = Math.min(maxPageSize, pageSize * 2);
-    }
-  }
-
-  async #readCollected(
-    shardIndex: ShardIndex,
-    options: InboxReadOptions & DeliveryOperationOptions & { readonly signal: AbortSignal },
-    limit: number,
-    deadline: number,
-  ): Promise<readonly InboxMessage[]> {
-    let after = options.after;
-    const result: InboxMessage[] = [];
-    if (options.statuses?.length === 0) return Object.freeze(result);
-    while (result.length < limit) {
-      if (options.signal.aborted) throw options.signal.reason;
-      const remaining = Math.ceil(deadline - Time.monotonicTime());
-      if (remaining <= 0) throw new Error("Delivery Inbox read timed out.");
-      const page = await this.#readPage(shardIndex, after, limit, {
-        ...options,
-        ...(Number.isFinite(remaining) ? { timeoutMs: remaining } : {}),
-      });
-      for (const message of page.messages) {
+      for (const message of page) {
         if (options.statuses === undefined || options.statuses.includes(message.status))
           result.push(message);
-        if (result.length === limit) return Object.freeze(result);
       }
-      if (page.complete) return Object.freeze(result);
-      if (page.last === undefined) throw new DeliveryPagingError();
-      after = {
-        messageId: page.last.id.value,
-        whenReceived: page.last.whenReceived,
-        version: page.last.version,
-      };
+      if (page.length < pageSize || (limit !== undefined && result.length >= limit)) break;
+      sinceWhen = RemoteInbox.#continuation(page, sinceWhen);
     }
     return Object.freeze(result);
+  }
+
+  /**
+   * Returns the timestamp that starts the next RPC page. The wire protocol
+   * treats the zero timestamp as a request to restart at the beginning.
+   *
+   * @param page Full page just received.
+   * @param previous Exclusive time used by the last request.
+   * @returns The last receive time, provided that it advances the read.
+   */
+  static #continuation(page: readonly InboxMessage[], previous: Timestamp | undefined): Timestamp {
+    const next = page.at(-1)?.whenReceived;
+    if (
+      next === undefined ||
+      (next.seconds === 0n && next.nanos === 0) ||
+      (previous !== undefined &&
+        (next.seconds < previous.seconds ||
+          (next.seconds === previous.seconds && next.nanos <= previous.nanos)))
+    )
+      throw DeliveryRequestCodec.protocol();
+    return next;
+  }
+
+  /**
+   * Treats zero as the start of the inbox on the first RPC request.
+   *
+   * @param sinceWhen Caller supplied exclusive receive time.
+   * @returns The usable first-page boundary.
+   */
+  static #initialSinceWhen(sinceWhen: Timestamp | undefined): Timestamp | undefined {
+    return sinceWhen?.seconds === 0n && sinceWhen.nanos === 0 ? undefined : sinceWhen;
   }
 
   /**
@@ -538,34 +527,6 @@ const RemoteValues = Object.freeze({
    */
   freeze<T extends object>(value: T): T {
     return Object.freeze(value);
-  },
-
-  /**
-   * Reads from the nanosecond before an exact continuation time.
-   * @param value Last received timestamp.
-   * @returns Exclusive JVM query bound that includes the cursor row.
-   */
-  pageAnchor(value: Timestamp): Timestamp | undefined {
-    if (value.seconds === -62_135_596_800n && value.nanos === 0) return undefined;
-    return value.nanos === 0
-      ? create(TimestampSchema, { seconds: value.seconds - 1n, nanos: 999_999_999 })
-      : create(TimestampSchema, { seconds: value.seconds, nanos: value.nanos - 1 });
-  },
-
-  /**
-   * Checks whether a message follows the previous page in the server's delivery order.
-   *
-   * @param message Candidate from the timestamp query.
-   * @param after Last position consumed by the worker.
-   * @returns True when this candidate has not yet been visited.
-   */
-  isAfter(message: InboxMessage, after: NonNullable<InboxReadOptions["after"]>): boolean {
-    const time = message.whenReceived;
-    if (time.seconds !== after.whenReceived.seconds)
-      return time.seconds > after.whenReceived.seconds;
-    if (time.nanos !== after.whenReceived.nanos) return time.nanos > after.whenReceived.nanos;
-    if (message.version !== after.version) return message.version > after.version;
-    return Buffer.compare(Buffer.from(message.id.value), Buffer.from(after.messageId)) > 0;
   },
 
   /**

@@ -51,6 +51,18 @@ function materialized(name: string, entry: ReturnType<typeof event>) {
 }
 
 describe("Agent history provider layout", () => {
+  it("maps each registered state type to a distinct stable physical group", () => {
+    const first = AgentHistoryRecords.groupFor(scope.stateTypeUrl);
+    expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
+    expect(first.name).toBe(scope.stateTypeUrl.split("/").at(-1));
+    expect(
+      AgentHistoryRecords.groupFor("types.example.org/models/example.support.ReplyAssistant").name,
+    ).toBe("example.support.ReplyAssistant");
+    expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
+    expect(() => AgentHistoryRecords.groupFor("invalid")).toThrow("state type URL");
+    expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type URL");
+  });
+
   it("stores direct entries with complete typed identity and indexed keys", () => {
     const domain = event("event-id", at, false);
     const record = AgentHistoryRecords.capture(scope.agent("ticket"), domain);
@@ -96,6 +108,9 @@ describe("Agent history provider layout", () => {
       "identity conflict",
     );
     expect(() => AgentHistoryRecords.slot({ ...valid, agent: undefined })).toThrow();
+    expect(() => AgentHistoryRecords.requiredAgent({ ...valid, agent: undefined })).toThrow(
+      "requires identity",
+    );
     expect(() =>
       AgentHistoryRecords.requireIdentity({ ...valid, agent: undefined }, scope.agent("ticket")),
     ).toThrow();
@@ -373,6 +388,38 @@ describe("Agent history native query paging", () => {
     );
     expect(next.entries).toEqual([records[1]]);
     expect(next.hasMore).toBe(false);
+  });
+
+  it("can request the largest safe page without overflowing its lookahead", async () => {
+    const page = await AgentHistoryPages.readByKey(
+      { count: Number.MAX_SAFE_INTEGER },
+      scope.agent("ticket"),
+      (_after, limit) => {
+        expect(limit).toBe(Number.MAX_SAFE_INTEGER);
+        return Promise.resolve([]);
+      },
+    );
+    expect(page).toEqual({ entries: [], hasMore: false });
+  });
+
+  it("requests the page and one extra entry in a single read", async () => {
+    const agent = scope.agent("ticket");
+    const rows = Array.from({ length: 141 }, (_, index) =>
+      AgentHistoryRecords.capture(
+        agent,
+        event(String(index), occurredAt(BigInt(141 - index)), false),
+      ),
+    );
+    const boundaries: (string | undefined)[] = [];
+    const result = await AgentHistoryPages.readByKey({ count: 140 }, agent, (after, limit) => {
+      expect(limit).toBe(141);
+      boundaries.push(after?.recordId);
+      const start = after === undefined ? 0 : Number(after.recordId) + 1;
+      return Promise.resolve(rows.slice(start, start + limit));
+    });
+    expect(boundaries).toEqual([undefined]);
+    expect(result.entries).toEqual(rows.slice(0, 140));
+    expect(result.hasMore).toBe(true);
   });
 
   it("stops at byte limits and rejects a first entry that cannot fit", async () => {

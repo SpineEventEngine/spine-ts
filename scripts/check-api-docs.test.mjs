@@ -31,6 +31,7 @@ const expectedStorageProviderExports = [
   "AgentHistoryPages",
   "AgentHistoryRead",
   "AgentHistoryRecords",
+  "AgentHistorySql",
   "AgentHistoryStorage",
   "AgentHistoryStorageFactories",
   "AgentHistoryStorageFactory",
@@ -53,10 +54,14 @@ const expectedStorageProviderExports = [
   "EntityStorageInput",
   "EntityStoragePreparationInput",
   "ActiveAgentRecord",
+  "RecordPredicateTraversal",
+  "ResolvedRecordFilter",
+  "ResolvedRecordPredicate",
+  "ResolvedRecordOrder",
+  "ResolvedRecordQuery",
   "StoragePreparation",
   "StoragePreparationMode",
   "StoragePreparations",
-  "StorageQueryValues",
   "TenantBoundary",
   "TenantCatalog",
   "TenantCatalogCursor",
@@ -130,11 +135,16 @@ describe("storage API documentation inventory", () => {
     );
   });
 
-  it("keeps tenant contracts in the provider module only", () => {
+  it("keeps tenant and resolved query contracts in the provider module only", () => {
     const rootExports = moduleExports(resolve(repoRoot, "packages/storage/src/index.ts"));
     const providerExports = moduleExports(resolve(repoRoot, "packages/storage/src/provider.ts"));
 
     for (const name of [
+      "RecordPredicateTraversal",
+      "ResolvedRecordFilter",
+      "ResolvedRecordPredicate",
+      "ResolvedRecordOrder",
+      "ResolvedRecordQuery",
       "TenantBoundary",
       "TenantCatalog",
       "TenantCatalogCursor",

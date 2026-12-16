@@ -7,8 +7,8 @@ This reference is for coding agents configuring the Google Cloud Datastore adapt
 Import `DatastoreStorageFactory`, `DatastoreStorageFactoryBuilder`,
 `RecordLayout`, `CreateRecordStorage`, `CreateEntityStorage`,
 `PrepareDatastoreRecordStorage`, `PrepareDatastoreEntityStorage`,
-`NamespaceConverter`, `DefaultNamespaceConverter`, `DatastoreIdColumn`,
-`DatastoreColumnMapping`, and `DatastoreQueryLimitError` from
+`NamespaceConverter`, `DefaultNamespaceConverter`, `DatastoreIdColumn`, and
+`DatastoreColumnMapping` from
 `@spine-event-engine/storage-datastore`.
 Create a factory with `DatastoreStorageFactory.newBuilder().setClient(client)`.
 The adapter never closes that client.
@@ -42,10 +42,11 @@ remain behaviorally immutable for the factory lifetime. `organizeRecords(...)`
 changes a kind. `useRecordStorage(...)` replaces a record-family provider.
 `Identifiers` select the key representation, and the same configured
 stringifier maps a message-valued ID or declared column on write, direct lookup,
-filter, ordering continuation, and read. `RecordQuery<I>` statically types IDs
-only. Datastore maps filter values through its record column mapping at runtime;
-its sort-property mapping is the requested field name. Callers do not construct
-a provider string or infer shared filter/sort-name validation.
+filter, ordering, and read. Build a query with
+`spec.queryBuilder().where(column).isEqualTo(value)`. Use a declared
+`RecordColumn` for both filtering and ordering. The column determines the
+comparison type. Datastore maps that value through the same conversion used
+when writing the record.
 `useEntityStorage(...)` replaces the complete coherent Entity handle, including
 its commit capability. Custom providers receive the storage context, record or
 Entity contract, and caller-supplied client, but not the built-in converter or
@@ -74,9 +75,10 @@ for ordinary use; checks still do not create empty kinds or deploy indexes.
 Native record preparation validates local `RecordSpec.indexes` shapes limited
 to the storage ID and one declared single-valued property (optionally followed
 by the ID). It does not deploy Datastore indexes or prove cloud index readiness.
-Fixed byte columns retain exact-width stored and query validation. A supported
-equality-plus-ID page pushes equality, ascending key order, continuation, and
-requested limit to Datastore without the local scan overflow sentinel.
+Fixed byte columns retain exact-width stored and query validation.
+Ordinary record queries add no `__key__` order, even with a limit. A caller
+that continues a read defines a boundary with a declared-column comparison
+and order. Datastore requires supported inequality and order shapes.
 
 `createRecordStorage(..., undefined, { prepareOnAccess: false })` rejects when
 record resolution selects a custom creator, even if that creator has an explicit
@@ -93,8 +95,11 @@ closing the native tenant catalog.
 
 ## Physical layout
 
-Every record family uses the source Proto full name as its default kind. A
-grouped family uses `<group>_<record-simple-name>`. A layout registration can
+Ordinary record families use the source Proto full name as the default kind. An
+ordinary grouped family uses `<group>_<record-simple-name>`. Agent history uses
+a separate kind per registered Agent state type. See [Agent history kinds](#agent-history-kinds).
+
+For ordinary record families, a layout registration can
 replace only the kind. Rows contain unindexed Protobuf `bytes` and the declared
 indexed columns. Current Entity rows declare `archived`, `deleted`, and Entity
 `version` in addition to model `(column)` fields; Entity `version` is not a
@@ -132,32 +137,59 @@ default Proto JSON stringifier looks up an enclosed message through `KnownTypes`
 
 Entity current records use `EntityRecord`; enabled state history uses grouped
 `EntityStateKey`/`EntityRecord`; diagnostic history uses grouped
-`EventId`/`Event`; Event Store is a separate ungrouped Event family. Disabled
+`EventId`/`Event`; the Event Store uses a separate group for the Bounded Context and store role. Disabled
 histories allocate no record handle or Datastore row.
 
 ## Queries and commits
 
-Queries run inside the selected native namespace. Normalized plans admit only
-IDs (up to Datastore's legal key filter bound), equality, one inequality column,
+Queries run inside the selected native namespace. Normalized plans support
+IDs, equality, one inequality column,
 flat conjunction, inequality-compatible ordering, and limit. Nested or
 disjunctive predicates, oversized key sets, and illegal inequality/order shapes
 reject before provider access; they never trigger an unfiltered reconciliation
 read.
+
+### By-ID queries on Datastore
+
+When using Datastore, supply at most 30 ID values to a single
+`byId(...ids)` query. The adapter counts every supplied value, including
+repetitions. For example, with 31 task-list IDs,
+`TaskListQuery.create().byId(...ids).build()` produces a query that the
+adapter rejects before contacting Datastore, even if only one list exists.
+The application must choose an ID selection its database supports. The
+adapter does not split an oversized selection into independent queries.
+A direct adapter call rejects with a `TypeError`. A remote caller receives
+the general QueryService failure `Query read failed.`
+The limit counts values in the native key filter. A query without that
+filter can return every matching task list, including 10,000 or more.
+See [Datastore’s native `IN` operator](https://docs.cloud.google.com/datastore/docs/concepts/queries#in).
+
+### Native reads and writes
+
 `writeAll()` uses batches of at most 500 mutations and is not atomic across
 batches.
 
-Provider-legal ID predicates, declared-property comparisons, and ordering are
-pushed only when Datastore can execute the whole selected conjunction. Runtime
-descriptor/column validation happens before that decision. An omitted normalized-query
-budget uses the shared 10,000-record materialization bound, and Datastore's
-explicit normalized-query value cannot exceed 10,000. Legacy `RecordQuery`
-reads follow Datastore cursors until they have all rows needed for the result.
-An explicitly configured scan policy on a custom record storage handle can
-still reject a larger local reconciliation. There is no public Datastore cursor API.
+A range filter can run without an explicit order. If the caller orders a range query,
+the first ordering column must match the inequality column. For example, a query for
+`open_task_count > 0` can omit both ordering and limit. Datastore executes supported filters and ordering in the declared
+order, and receives the requested result limit. An ordered `limit(1)` read
+asks Datastore for one row. The native limit field is a signed 32-bit integer.
+For a larger explicit Entity limit, each request uses at most 2,147,483,647 rows
+and the next request continues from the provider cursor until the caller’s limit
+or the end of the result. Ties follow Datastore's returned order; the Entity
+query adds no implicit `__key__` sort. For an unbounded result, the adapter
+follows provider continuations and returns the selected records in provider
+order. `RecordQuery` also uses provider predicates, ordering, and explicit
+limits. A provider-illegal query fails rather than falling back to local
+filtering or sorting.
 
-This is deliberately the overlap, not MySQL parity: nested or disjunctive
-predicates and provider-illegal inequality/order shapes reject before provider
-access. Normalized plans have no offset; `RecordQuery.offset` is separate.
+For normalized Entity query plans, the adapter rejects nested or disjunctive
+predicates and unsupported inequality and order combinations before provider
+access. A typed `RecordQuery` can combine native comparisons. For example,
+after a message received 42 seconds and 7 nanoseconds after the Unix epoch,
+the Inbox requests `when_received > 42000000007` in the same shard. Datastore
+orders the matching messages by `when_received` and then by `version`, both
+ascending. The adapter uses native cursors internally to finish a read.
 
 The provider Entity commit writes state history, diagnostic Events, delivery
 Events, and current state as independent records in that order. A later failure
@@ -169,30 +201,50 @@ with the same record bytes, versions, and Event IDs; the application handler
 does not run again. Event presence alone does not prove the current record was
 written. Separate saves can interleave, including current-state writes.
 
-History reads use stable finite keyset pages. State history provides backward,
+History reads use the native Datastore cursor to continue in the requested
+order. State history provides backward,
 state-at-time, trim, and truncate behavior; event history provides backward and
-truncate behavior. Timestamp comparisons include seconds and nanoseconds.
+truncate behavior. Comparisons on native Datastore timestamp properties
+use microsecond precision. The serialized messages retain the original nanos.
 Long maintenance can commit several bounded chunks, so a later failure leaves
 earlier chunks durable and the caller retries the same idempotent operation.
 
-The provider-only Agent history handle uses the fixed `spine_agent_history`
-kind in each complete tenant namespace. Each row retains the original complete
-`AgentHistoryEntry` and full state type and Agent key. SHA-256 digests provide
-bounded physical IDs and indexed scope/conversation keys; every decoded row is
-checked against the complete requested scope and conversation. A digest
-collision fails the read. `index.yaml` declares three complete composite
-indexes for scope plus full order, scope plus category plus full order, and
-scope plus conversation digest plus full order. The order value encodes full
-Timestamp seconds/nanoseconds, category, and unsigned UTF-8 record ID. Values
-longer than Datastore's 1,500-byte indexed-string limit reject before append;
-original scope strings remain unindexed in the payload. Reads use native pages
-of at most 128 rows and sum serialized entry bytes. A fetched chunk can be
-larger than the returned byte budget.
+## Agent history kinds
 
-The same `index.yaml` declares four Inbox composite indexes for shard equality,
-optional status equality, and ascending or descending order by receive
-seconds, nanoseconds, inbox version and inbox UUID. The descending indexes include an ascending key tie
-breaker to match the adapter's provider query. If the application maps Inbox
+Each registered Agent state type uses a separate history kind in the selected tenant
+namespace. The default name is `spine_agent_history_` followed by the qualified
+Proto state name. For example, `example.support.ReplyAssistant` uses
+`spine_agent_history_example.support.ReplyAssistant`. A name above Datastore's
+1,500-byte kind limit fails before a provider operation. Reads use the current
+per-type kind and do not search the former shared Agent history kind.
+
+Each kind contains all instances of that state type. A row retains the complete
+original `AgentHistoryEntry`. SHA-256 digests supply bounded row IDs and indexed
+scope/conversation keys; decoded rows are checked against the complete
+requested Agent and conversation identity. A digest collision fails the read.
+
+Deploy three composite indexes for each registered Agent history kind before
+serving reads: (`scope_digest`, `order_key`), (`scope_digest`, `category`,
+`order_key`), and (`scope_digest`, `conversation_digest`, `order_key`). The order
+value encodes full Timestamp seconds/nanoseconds, entry kind, and unsigned
+UTF-8 record ID. An order value longer than Datastore's 1,500-byte indexed
+string limit is rejected before append. Complete Agent and conversation IDs
+remain in the payload, so their original strings are not indexed. Reads use
+native pages and sum serialized entry bytes. A fetched chunk can exceed the
+returned byte budget.
+
+The Inbox stores `when_received` as signed 64-bit nanoseconds since the Unix
+epoch. For example, 42 seconds and 7 nanoseconds become `42000000007`. Native
+Datastore timestamps would lose the final 7 nanoseconds. The serialized
+message retains its Protobuf Timestamp. The retention deadline
+`when_keep_until` and ordinary timestamp properties keep their native type.
+
+The packaged `index.yaml` declares three Inbox composite indexes. Two serve
+ascending reads by shard, with and without a status filter. They order by
+`when_received` and then by version. A page resumes strictly after the last
+receive timestamp. The newest pending message query uses the third index to
+order by `when_received` descending.
+If the application maps Inbox
 records to another kind, deploy equivalent indexes for that kind.
 
 The inbox asks Datastore for the newest pending message when an application

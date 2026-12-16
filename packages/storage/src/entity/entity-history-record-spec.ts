@@ -14,7 +14,7 @@
 
 import { create, ScalarType, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AnySchema, TimestampSchema, type Any, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { EventIdSchema, EventSchema, type Event, type EventId } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -37,7 +37,7 @@ import { StorageGroup } from "../record/storage-group.js";
  */
 export function stateHistorySpec(stateType: GenMessage<Message>): {
   readonly group: StorageGroup;
-  readonly spec: RecordSpec<EntityStateKey, EntityRecord>;
+  readonly spec: RecordSpec<EntityStateKey, EntityRecord, typeof stateHistoryColumns>;
 } {
   return {
     group: new StorageGroup(stateType.typeName),
@@ -54,19 +54,7 @@ export function stateHistorySpec(stateType: GenMessage<Message>): {
           version: record.version?.number ?? 0,
         });
       },
-      columns: [
-        new RecordColumn("entity_id", ColumnTypes.message(AnySchema), (record) => record.entityId),
-        new RecordColumn(
-          "created",
-          ColumnTypes.message(TimestampSchema),
-          (record) => record.version?.timestamp ?? create(TimestampSchema),
-        ),
-        new RecordColumn(
-          "version",
-          ColumnTypes.scalar(ScalarType.INT32),
-          (record) => record.version?.number ?? 0,
-        ),
-      ],
+      namedColumns: stateHistoryColumns,
     }),
   };
 }
@@ -78,7 +66,7 @@ export function stateHistorySpec(stateType: GenMessage<Message>): {
  */
 export function eventHistorySpec(stateType: GenMessage<Message>): {
   readonly group: StorageGroup;
-  readonly spec: RecordSpec<EventId, Event>;
+  readonly spec: RecordSpec<EventId, Event, typeof eventHistoryColumns>;
 } {
   return {
     group: new StorageGroup(stateType.typeName),
@@ -90,23 +78,61 @@ export function eventHistorySpec(stateType: GenMessage<Message>): {
         if (event.id === undefined) throw new Error("Event history requires Event.id.");
         return event.id;
       },
-      columns: [
-        new RecordColumn(
-          "entity_id",
-          ColumnTypes.message(AnySchema),
-          (event) => event.context?.producerId,
-        ),
-        new RecordColumn(
-          "created",
-          ColumnTypes.message(TimestampSchema),
-          (event) => event.context?.timestamp ?? create(TimestampSchema),
-        ),
-        new RecordColumn(
-          "version",
-          ColumnTypes.scalar(ScalarType.INT32),
-          (event) => event.context?.version?.number ?? 0,
-        ),
-      ],
+      namedColumns: eventHistoryColumns,
     }),
   };
 }
+
+/**
+ * Declared selectors for reads of retained EntityRecord messages.
+ */
+export const stateHistoryColumns: Readonly<{
+  entityId: RecordColumn<EntityRecord, Any | undefined>;
+
+  created: RecordColumn<EntityRecord, Timestamp | undefined>;
+
+  version: RecordColumn<EntityRecord, number>;
+}> = Object.freeze({
+  entityId: new RecordColumn<EntityRecord, Any | undefined>(
+    "entity_id",
+    ColumnTypes.message(AnySchema),
+    (record) => record.entityId,
+  ),
+  created: new RecordColumn<EntityRecord, Timestamp | undefined>(
+    "created",
+    ColumnTypes.message(TimestampSchema),
+    (record) => record.version?.timestamp,
+  ),
+  version: new RecordColumn<EntityRecord, number>(
+    "version",
+    ColumnTypes.scalar(ScalarType.INT32),
+    (record) => record.version?.number ?? 0,
+  ),
+});
+
+/**
+ * Declared selectors for reads of retained Event messages.
+ */
+export const eventHistoryColumns: Readonly<{
+  entityId: RecordColumn<Event, Any | undefined>;
+
+  created: RecordColumn<Event, Timestamp>;
+
+  version: RecordColumn<Event, number>;
+}> = Object.freeze({
+  entityId: new RecordColumn<Event, Any | undefined>(
+    "entity_id",
+    ColumnTypes.message(AnySchema),
+    (event) => event.context?.producerId,
+  ),
+  created: new RecordColumn<Event, Timestamp>(
+    "created",
+    ColumnTypes.message(TimestampSchema),
+    (event) => event.context?.timestamp ?? create(TimestampSchema),
+  ),
+  version: new RecordColumn<Event, number>(
+    "version",
+    ColumnTypes.scalar(ScalarType.INT32),
+    (event) => event.context?.version?.number ?? 0,
+  ),
+});

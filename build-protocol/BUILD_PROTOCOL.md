@@ -5,6 +5,27 @@ Navigation: [README](README.md) | Related: [Code Quality](CODE_QUALITY.md)
 This protocol governs future autonomous development of the TypeScript framework
 in Codex on macOS with sub-agents and worktrees available.
 
+## Repository language
+
+Use English for all text added to the repository. This includes documentation,
+code comments, TSDoc, Protobuf descriptions, examples, tests, fixtures, error
+messages, logs, task records, and review decisions. The language of a chat
+does not change this rule. Translate instructions and excerpts into English
+before recording them. Check the diff for untranslated text before committing.
+
+## Temporary files and test worktrees
+
+Each build, test, experiment and review must clean up the temporary files,
+directories and test worktrees it creates. Keep scratch data in a unique
+directory for the run. Register cleanup when allocating it and run cleanup
+on success, failure and cancellation. Close processes and remove temporary
+Git worktrees with Git before removing their parent directory.
+
+Before handing off, check for leftovers, including after an interrupted run.
+Remove only confirmed artifacts of completed work. Preserve active runs,
+user files, requested deliverables and the branch worktree. A shared filename
+prefix alone does not establish that a directory is safe to remove.
+
 ## No Migrations
 
 We do not provide migrations for anyone. This rule remains in force until the
@@ -598,6 +619,70 @@ the examples/docs affected by the task. Reviewer prompts must also state that
 historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
+
+### Significance in pull request descriptions
+
+During the critic pass, compare the branch diff with the summary and section
+headings. For each change, identify who sees it, what changes by default and
+whether it affects existing code, stored data or deployment. Lead with the
+changes that matter most to framework users. A reader scanning the summary
+and headings should be able to tell which parts of an application are affected.
+
+Flag any change whose placement understates its scope, even if the description
+is accurate. For example, a change to the default `Time` provider
+affects every caller that uses the system clock. Explain it in the summary and
+a section on time. Use the Inbox section to explain how paging uses timestamps.
+Call out the opposite problem too when a local detail reads like a framework
+guarantee. Give the author a specific correction and check the revised text.
+
+## Framework behavior and example applications
+
+When an example appears to need a workaround, trace the real application call
+and identify which behavior the framework promises and controls. Show the
+input, the expected result, and the observed failure. A test that manufactures
+the condition demonstrates a possible input; it does not by itself establish
+an application defect or a framework obligation.
+
+If the framework breaks its contract, correct the framework and exercise the
+example through the normal API. Add an example-level workaround only when it
+is absolutely necessary. Explain the demonstrated need and why a framework
+correction cannot address it. If the example already meets the requirement,
+omit the workaround. For example, an extra query after every full page needs
+evidence that the supported pagination path loses records.
+
+## Human-facing review documents
+
+Write each issue as a numbered section with subsections. Every section and
+subsection, including each rejected alternative, must make sense on its own.
+Start with the problem that prompted the review and the specific question or
+concern being answered. For example, a reader choosing a column for
+`orderBy()` needs to know whether Buf already exposes the field and whether
+Spine already generates a registered query column. Explain what each generator
+produces before proposing a new export. Give a concrete input and show what
+the reader observes today and what the decision means for that same input.
+For an ordered query with `limit(1)`, show the stored values, the query sent to
+storage, and the row the caller receives.
+
+Use the real Proto declarations, code, queries, and storage layout where they
+explain the behavior. Distinguish excerpts from proposed code and test
+fixtures from application use. Cite the source and put enough of the example
+in the text that the reader can follow it without opening the link. Include a
+diagram when the sequence of calls or data transformations needs one.
+
+Attribute every decision, including every rejection, to the person or agent
+who made it. For a human decision, identify the review, date or commit when
+known, the concrete question, and the instruction that settled it. For an
+agent recommendation, identify the agent and its role, the alternatives it
+compared, the evidence it used, and whether the human has approved it. For
+example, approval to remove an Entity query limit does not establish approval
+of a proposed SQL index. When the evidence establishes only existing behavior,
+cite the implementation or test and record that the original decision maker
+is unknown. A Git author line alone does not establish human approval.
+
+Identify decisions the human has settled, changes already implemented, and
+proposals awaiting implementation. Before sending a revision, recheck every
+comment, section, and subsection for context, technical accuracy, examples,
+and disposition. End with a **Questions** section even when no questions remain.
 
 ## Human Questions
 

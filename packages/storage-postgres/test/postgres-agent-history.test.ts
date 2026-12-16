@@ -15,14 +15,17 @@
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { create, toBinary } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 import {
   AgentHistoryConformance,
+  AgentHistorySql,
   AgentHistoryStorageFactories,
+  type AgentHistoryStorageInput,
+  StoragePreparations,
 } from "@spine-event-engine/storage/provider";
-import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 
 import {
   conversation,
@@ -34,7 +37,9 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresStorageFactory } from "../src/index.js";
-import { AgentHistoryHash } from "../src/postgres/agent-history.js";
+import * as States from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+
+import { checkLargeReply } from "../../storage/test/entity/agent-live-fixtures.js";
 
 const url = process.env.SPINE_TS_POSTGRESQL_URL;
 const tenantAUrl = process.env.SPINE_TS_POSTGRESQL_TENANT_A_URL;
@@ -46,6 +51,16 @@ function required(value: string | undefined): string {
 }
 
 describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
+  it("round-trips an Entity state and Agent history entry larger than one MiB", async () => {
+    if (url === undefined) throw new Error("Relational provider URL is required.");
+    const factory = await PostgresStorageFactory.newBuilder().setOptions({ url }).build();
+    try {
+      await checkLargeReply(factory, `large-${randomUUID()}`);
+    } finally {
+      await factory.close();
+    }
+  });
+
   it("reopens exact prepared requests and preserves their complete envelopes", async () => {
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
@@ -147,7 +162,11 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
       try {
         const run = randomUUID();
         await AgentHistoryConformance.check({
-          scope: { ...scope, agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`) },
+          scope: {
+            ...scope,
+            idText: (id) => scope.idText(id.length === 0 ? "" : `${run}:${id}`),
+            agent: (id) => scope.agent(id.length === 0 ? "" : `${run}:${id}`),
+          },
           open: (input) =>
             AgentHistoryStorageFactories.create(
               input.context.multitenant ? tenants : factory,
@@ -174,10 +193,15 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
-    const input = { ...scope, agent: (id: string) => scope.agent(`${run}:${id}`) };
+    const input: AgentHistoryStorageInput<string> = {
+      ...scope,
+      idText: (id) => `${run}/ticket/${id}`,
+      unpackId: (packed) =>
+        AnyPacker.tryUnpack(packed, States.SupportReplyAgentIdSchema)?.ticketNumber,
+    };
     const entry = event("reopen-pg", occurredAt(1_789_000_001n, 123_456_789), false);
     const first = AgentHistoryStorageFactories.create(factory, input);
     await first.append("ticket-pg", entry);
@@ -185,7 +209,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await factory.close();
     const reopened = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(AgentHistoryEntrySchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       const history = AgentHistoryStorageFactories.create(reopened, input);
@@ -195,28 +219,41 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
         count: 1,
         maxBytes: 10000,
       });
-      expect(page.entries).toEqual([
-        create(AgentHistoryEntrySchema, { ...entry, agent: input.agent("ticket-pg") }),
+      const expectedEntry = create(AgentHistoryEntrySchema, {
+        ...entry,
+        agent: input.agent("ticket-pg"),
+      });
+      expect(page.entries).toEqual([expectedEntry]);
+      const expectedId = Buffer.from(
+        AgentHistorySql.entryKey(input.idText("ticket-pg"), "domain", "reopen-pg"),
+      );
+      const stored = await pool.query(`SELECT "ID", bytes FROM "${schema}"."${table}"`);
+      expect(stored.rows).toEqual([
+        {
+          ID: expectedId,
+          bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, expectedEntry)),
+        },
       ]);
       const indexes = await pool.query<{ indexname: string; indexdef: string }>(
         "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname=$1 AND tablename=$2 " +
-          "AND indexname IN ('agent_history_full','agent_history_category'," +
-          "'agent_history_conversation')",
+          "AND indexname LIKE 'ah_%'",
         [schema, table],
       );
       const definitions = Object.fromEntries(
         indexes.rows.map((row) => [row.indexname, row.indexdef]),
       );
-      expect(Object.keys(definitions).sort()).toEqual(
-        ["agent_history_full", "agent_history_category", "agent_history_conversation"].sort(),
-      );
-      expect(definitions.agent_history_full).toContain('(scope_digest, order_key COLLATE "C")');
-      expect(definitions.agent_history_category).toContain(
-        '(scope_digest, category, order_key COLLATE "C")',
-      );
-      expect(definitions.agent_history_conversation).toContain(
-        '(scope_digest, conversation_digest, order_key COLLATE "C")',
-      );
+      const names = Object.keys(definitions);
+      expect(names).toHaveLength(3);
+      expect(names.some((name) => name.endsWith("_full"))).toBe(true);
+      expect(names.some((name) => name.endsWith("_category"))).toBe(true);
+      expect(names.some((name) => name.endsWith("_conversation"))).toBe(true);
+      expect(
+        Object.values(definitions).every((definition) => definition.includes("md5(agent_id)")),
+      ).toBe(true);
+      await pool.query(`UPDATE "${schema}"."${table}" SET when_nanos = 0 WHERE "ID" = $1`, [
+        expectedId,
+      ]);
+      await expect(history.append("ticket-pg", entry)).rejects.toThrow();
       history.close();
     } finally {
       await reopened.close();
@@ -225,83 +262,32 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     }
   }, 120_000);
 
-  it("rejects a pre-existing same-name index with incomplete order columns", async () => {
+  it("rejects an incomplete per-type index during a read-only schema check", async () => {
     const schema = `agent_bad_${randomUUID().replaceAll("-", "")}`;
-    const pool = new Pool({ connectionString: url });
+    const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
+    const pool = new Pool({ connectionString: required(url) });
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
+      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
-      const records = factory.createRecordStorage(
-        scope.context,
-        AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.group,
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      const indexes = await pool.query<{ indexname: string }>(
+        "SELECT indexname FROM pg_indexes WHERE schemaname=$1 AND tablename=$2 AND indexname LIKE '%_full'",
+        [schema, table],
       );
-      await records.read("absent");
-      records.close();
-      const tables = await pool.query<{ tablename: string }>(
-        "SELECT tablename FROM pg_tables WHERE schemaname=$1",
-        [schema],
-      );
-      const table = tables.rows[0]?.tablename;
-      if (table === undefined) throw new Error("Expected Agent history table.");
-      await pool.query(
-        `CREATE INDEX "agent_history_full" ON "${schema}"."${table}" ("scope_digest")`,
-      );
-      const history = AgentHistoryStorageFactories.create(factory, scope);
+      const name = indexes.rows[0]?.indexname;
+      if (name === undefined) throw new Error("Expected full history index.");
+      await pool.query(`DROP INDEX "${schema}"."${name}"`);
+      await pool.query(`CREATE INDEX "${name}" ON "${schema}"."${table}" (md5(agent_id))`);
       await expect(
-        history.read({ entityId: "ticket", view: { kind: "full" }, count: 1, maxBytes: 1000 }),
-      ).rejects.toThrow("PostgreSQL record operation failed");
-      history.close();
+        StoragePreparations.for(factory).prepareAgentHistory(scope, "check"),
+      ).rejects.toThrow(/index is incompatible/i);
     } finally {
       await factory.close();
       await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
       await pool.end();
     }
   }, 120_000);
-
-  it.each(["indisvalid", "indisready"])(
-    "rejects a complete index whose %s catalog state is false",
-    async (flag) => {
-      const schema = `agent_bad_${randomUUID().replaceAll("-", "")}`;
-      const pool = new Pool({ connectionString: required(url) });
-      await pool.query(`CREATE SCHEMA "${schema}"`);
-      const factory = await PostgresStorageFactory.newBuilder()
-        .setOptions({ url: required(url), schema })
-        .build();
-      try {
-        const records = factory.createRecordStorage(
-          scope.context,
-          AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-          AgentHistoryRecords.group,
-        );
-        await records.read("absent");
-        records.close();
-        const tables = await pool.query<{ tablename: string }>(
-          "SELECT tablename FROM pg_tables WHERE schemaname=$1",
-          [schema],
-        );
-        const table = tables.rows[0]?.tablename;
-        if (table === undefined) throw new Error("Expected Agent history table.");
-        await pool.query(
-          `CREATE INDEX "agent_history_full" ON "${schema}"."${table}" ` +
-            '("scope_digest", "order_key" COLLATE "C")',
-        );
-        await pool.query(`UPDATE pg_index SET ${flag}=false WHERE indexrelid=$1::regclass`, [
-          `${schema}.agent_history_full`,
-        ]);
-        const history = AgentHistoryStorageFactories.create(factory, scope);
-        await expect(
-          history.read({ entityId: "ticket", view: { kind: "full" }, count: 1, maxBytes: 1000 }),
-        ).rejects.toThrow("PostgreSQL record operation failed");
-        history.close();
-      } finally {
-        await factory.close();
-        await pool.query(`DROP SCHEMA "${schema}" CASCADE`);
-        await pool.end();
-      }
-    },
-    120_000,
-  );
 });

@@ -24,7 +24,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandIdSchema,
@@ -124,7 +124,7 @@ describe("Event origin filters", () => {
         payloadCriterion(
           ["name"],
           create(AnySchema, {
-            typeUrl: TypeUrls.derive(StringValueSchema),
+            typeUrl: TypeUrl.from(StringValueSchema),
             value: Uint8Array.of(0xff),
           }),
         ),
@@ -300,7 +300,15 @@ describe("Event origin filters", () => {
   it("matches Event IDs and payload fields together", () => {
     const filters = create(TargetFiltersSchema, {
       idFilter: {
-        id: [AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-1" }))],
+        id: [
+          ...Array.from({ length: 1_000 }, (_, index) =>
+            AnyPacker.pack(
+              EventIdSchema,
+              create(EventIdSchema, { value: `other-${String(index)}` }),
+            ),
+          ),
+          AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-1" })),
+        ],
       },
       filter: [
         create(CompositeFilterSchema, {
@@ -407,7 +415,7 @@ describe("Event origin filters", () => {
     const expected = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-1" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -480,10 +488,10 @@ describe("Event origin filters", () => {
     const origin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-2" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
     });
-    const filterFor = (value: Uint8Array, typeUrl = TypeUrls.derive(OriginSchema)) =>
+    const filterFor = (value: Uint8Array, typeUrl = TypeUrl.from(OriginSchema)) =>
       create(TargetFiltersSchema, {
         filter: [
           create(CompositeFilterSchema, {
@@ -504,7 +512,7 @@ describe("Event origin filters", () => {
       "malformed Origin bytes",
     );
     expect(() =>
-      EventOriginFilters.compile(filterFor(bytes, TypeUrls.derive(CreateProjectSchema))),
+      EventOriginFilters.compile(filterFor(bytes, TypeUrl.from(CreateProjectSchema))),
     ).toThrow("must pack spine.core.Origin");
     expect(() => EventOriginFilters.compile(filterFor(withUnknown))).toThrow(
       "unsupported unknown fields",
@@ -531,7 +539,7 @@ describe("Event origin filters", () => {
     const prior = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "grand-command" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -550,7 +558,7 @@ describe("Event origin filters", () => {
       grandOrigin: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "other-grand" })),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: prior.actorContext,
       }),
@@ -618,7 +626,7 @@ describe("Event origin filters", () => {
           ],
         }),
       ),
-    ).toThrow("empty or exceeds subscription limits");
+    ).toThrow("Event filter tree is empty.");
     expect(() =>
       EventOriginFilters.compile(
         create(TargetFiltersSchema, {
@@ -642,7 +650,7 @@ describe("Event origin filters", () => {
       });
     expect(() =>
       EventOriginFilters.compile(create(TargetFiltersSchema, { filter: [overdeep] })),
-    ).toThrow("exceeds subscription limits");
+    ).not.toThrow();
     expect(() =>
       EventOriginFilters.compile(
         create(TargetFiltersSchema, {
@@ -654,7 +662,56 @@ describe("Event origin filters", () => {
           ],
         }),
       ),
-    ).toThrow("require supported EQUAL criteria");
+    ).not.toThrow();
+  });
+
+  it("evaluates a deeply nested Event payload filter without using the call stack", () => {
+    const expected = AnyPacker.pack(
+      StringValueSchema,
+      create(StringValueSchema, { value: "Matched" }),
+    );
+    let nested = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+      filter: [
+        create(FilterSchema, {
+          fieldPath: { fieldName: ["name"] },
+          operator: Filter_Operator.EQUAL,
+          value: expected,
+        }),
+      ],
+    });
+    for (let depth = 0; depth < 12_000; depth += 1)
+      nested = create(CompositeFilterSchema, {
+        operator: CompositeFilter_CompositeOperator.ALL,
+        compositeFilter: [nested],
+      });
+
+    const matches = EventOriginFilters.compile(
+      create(TargetFiltersSchema, { filter: [nested] }),
+      ProjectCreatedSchema,
+    );
+    const event = (name: string) =>
+      create(EventSchema, {
+        message: AnyPacker.pack(
+          ProjectCreatedSchema,
+          create(ProjectCreatedSchema, {
+            id: "project",
+            name,
+          }),
+        ),
+      });
+    expect(matches(event("Matched"))).toBe(true);
+    expect(matches(event("Other"))).toBe(false);
+  });
+
+  it("rejects a cyclic Event filter tree", () => {
+    const cyclic = create(CompositeFilterSchema, {
+      operator: CompositeFilter_CompositeOperator.ALL,
+    });
+    cyclic.compositeFilter.push(cyclic);
+    expect(() =>
+      EventOriginFilters.compile(create(TargetFiltersSchema, { filter: [cyclic] })),
+    ).toThrow("must not contain cycles");
   });
 });
 

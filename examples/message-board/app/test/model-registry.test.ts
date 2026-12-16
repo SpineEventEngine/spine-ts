@@ -20,7 +20,7 @@ import {
   type Subscription,
   type SubscriptionDelivery,
 } from "@spine-event-engine/client-node";
-import { KnownTypes, TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { KnownTypes, TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import {
   BoardMessageSchema,
   BoardMessageViewSchema,
@@ -236,7 +236,10 @@ describe("MessageBoard Projection backend", () => {
       await expect(
         composed.announcements
           .stand()
-          .readVersioned(AnnouncementBoardViewSchema, create(BoardIdSchema, { value: "general" })),
+          .queryVersioned(AnnouncementBoardViewSchema, {
+            ids: [create(BoardIdSchema, { value: "general" })],
+          })
+          .then((rows) => rows[0]),
       ).resolves.toBeUndefined();
     } finally {
       await closeResources([
@@ -273,7 +276,10 @@ describe("MessageBoard Projection backend", () => {
       await expect(
         context
           .stand()
-          .readVersioned(BoardMessageSchema, create(MessageIdSchema, { value: "duplicate" })),
+          .queryVersioned(BoardMessageSchema, {
+            ids: [create(MessageIdSchema, { value: "duplicate" })],
+          })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { board: { value: "general" }, text: "first" },
         version: { number: 1 },
@@ -297,14 +303,17 @@ describe("MessageBoard Projection backend", () => {
       );
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrls.derive(MessageAlreadyPostedSchema),
+          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
         ),
       ).toHaveLength(1);
       await expectNoView(rejectedUpdate);
       await expect(
         context
           .stand()
-          .readVersioned(BoardMessageSchema, create(MessageIdSchema, { value: "duplicate" })),
+          .queryVersioned(BoardMessageSchema, {
+            ids: [create(MessageIdSchema, { value: "duplicate" })],
+          })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ state: { board: { value: "general" }, text: "first" } });
     } finally {
       await closeResources([
@@ -351,7 +360,7 @@ describe("MessageBoard Projection backend", () => {
       expect(["first", "second"]).toContain(winner?.text);
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrls.derive(MessageAlreadyPostedSchema),
+          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
         ),
       ).toHaveLength(1);
       await expect(nextView(firstUpdate)).resolves.toMatchObject({ id: { value: "raced" } });
@@ -359,7 +368,10 @@ describe("MessageBoard Projection backend", () => {
       await expect(
         context
           .stand()
-          .readVersioned(BoardMessageSchema, create(MessageIdSchema, { value: "raced" })),
+          .queryVersioned(BoardMessageSchema, {
+            ids: [create(MessageIdSchema, { value: "raced" })],
+          })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { board: { value: "general" }, text: winner?.text },
         version: { number: 1 },
@@ -424,7 +436,10 @@ describe("MessageBoard Projection backend", () => {
       await expect(
         context
           .stand()
-          .readVersioned(BoardMessageSchema, create(MessageIdSchema, { value: "valid-message" })),
+          .queryVersioned(BoardMessageSchema, {
+            ids: [create(MessageIdSchema, { value: "valid-message" })],
+          })
+          .then((rows) => rows[0]),
       ).resolves.toBeUndefined();
     } finally {
       handler.mockRestore();
@@ -467,7 +482,7 @@ function createBoardQuery(board: string): Query {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `messages-${board}` }),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(BoardMessageViewSchema),
+      type: TypeUrl.from(BoardMessageViewSchema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -570,11 +585,17 @@ async function waitForStoredEvents(
 async function waitForAnnouncement(context: BoundedContext, id: BoardId) {
   const deadline = Time.currentTimeMillis() + 1_000;
   while (Time.currentTimeMillis() < deadline) {
-    const record = await context.stand().readVersioned(AnnouncementBoardViewSchema, id);
+    const record = await context
+      .stand()
+      .queryVersioned(AnnouncementBoardViewSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     if (record !== undefined) return record;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return context.stand().readVersioned(AnnouncementBoardViewSchema, id);
+  return context
+    .stand()
+    .queryVersioned(AnnouncementBoardViewSchema, { ids: [id] })
+    .then((rows) => rows[0]);
 }
 
 async function closeResources(operations: readonly (() => unknown)[]): Promise<void> {

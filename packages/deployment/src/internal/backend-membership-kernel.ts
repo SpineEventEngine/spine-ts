@@ -161,6 +161,11 @@ export interface BackendMembershipKernelOptions<Member, Request, Child, Update> 
    * Rejects child subscription envelopes above this size when supplied.
    */
   readonly maxChildBytes?: number;
+
+  /**
+   * Limits time spent waiting for native child cleanup when supplied.
+   */
+  readonly childCleanupTimeoutMs?: number;
 }
 
 /**
@@ -224,8 +229,9 @@ interface ActivationLifetime {
  * @typeParam Update The native child update.
  */
 interface DefinitionState<Child, Update> {
+  readonly key: string;
   readonly definition: Uint8Array;
-  readonly maxChildBytes: number;
+  readonly maxChildBytes: number | undefined;
   readonly children: Map<string, ChildState<Child>>;
   readonly starts: Set<AbortController>;
   active: boolean;
@@ -252,7 +258,7 @@ interface Current<Member, Request, Child, Update> {
 }
 
 /**
- * Retains a child cleanup attempt for bounded retry.
+ * Tracks one backend cancellation until its success is confirmed.
  *
  * @typeParam Request The forwarded unary request.
  * @typeParam Child The native child subscription handle.
@@ -261,9 +267,9 @@ interface Current<Member, Request, Child, Update> {
 interface FailedChildCleanup<Request, Child, Update> {
   readonly client: BackendMemberClient<Request, Child, Update>;
   readonly child: Child;
+  readonly key: string;
   running: Promise<void> | undefined;
 }
-const childCleanupTimeoutMs = 1_000;
 
 /**
  * Manages ephemeral backend membership and its native subscription children.
@@ -277,9 +283,9 @@ const childCleanupTimeoutMs = 1_000;
 export class BackendMembershipKernel<Member, Request, Child, Update> {
   readonly #options: BackendMembershipKernelOptions<Member, Request, Child, Update>;
 
-  readonly #limit: number;
+  readonly #limit: number | undefined;
 
-  readonly #maxChildBytes: number;
+  readonly #maxChildBytes: number | undefined;
 
   #members = new Map<string, Current<Member, Request, Child, Update>>();
 
@@ -319,7 +325,7 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
   #closing: Promise<void> | undefined;
 
   /**
-   * Creates a kernel with bounded member and child creation.
+   * Creates a kernel with optional limits on member and child creation.
    *
    * @param options Configures member creation and child subscription handling.
    */
@@ -334,9 +340,14 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       (!Number.isSafeInteger(options.maxChildBytes) || options.maxChildBytes < 1)
     )
       throw new RangeError("maxChildBytes must be a positive safe integer.");
+    if (
+      options.childCleanupTimeoutMs !== undefined &&
+      (!Number.isSafeInteger(options.childCleanupTimeoutMs) || options.childCleanupTimeoutMs < 1)
+    )
+      throw new RangeError("childCleanupTimeoutMs must be a positive safe integer.");
     this.#options = options;
-    this.#limit = options.maxConcurrentStarts ?? 8;
-    this.#maxChildBytes = options.maxChildBytes ?? 1_048_576;
+    this.#limit = options.maxConcurrentStarts;
+    this.#maxChildBytes = options.maxChildBytes;
   }
 
   /**
@@ -360,9 +371,9 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
   async subscribe(
     definition: Uint8Array,
     signal: AbortSignal,
-    maxChildBytes: number = this.#maxChildBytes,
+    maxChildBytes: number | undefined = this.#maxChildBytes,
   ): Promise<void> {
-    if (!Number.isSafeInteger(maxChildBytes) || maxChildBytes < 1)
+    if (maxChildBytes !== undefined && (!Number.isSafeInteger(maxChildBytes) || maxChildBytes < 1))
       throw new RangeError("maxChildBytes must be a positive safe integer.");
     const key = this.#options.definitionKey(definition);
     if (key === undefined || key.length === 0) throw new Error("subscription ID is required");
@@ -393,9 +404,9 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
    */
   async rehydrate(
     definition: Uint8Array,
-    maxChildBytes: number = this.#maxChildBytes,
+    maxChildBytes: number | undefined = this.#maxChildBytes,
   ): Promise<void> {
-    if (!Number.isSafeInteger(maxChildBytes) || maxChildBytes < 1)
+    if (maxChildBytes !== undefined && (!Number.isSafeInteger(maxChildBytes) || maxChildBytes < 1))
       throw new RangeError("maxChildBytes must be a positive safe integer.");
     if (this.#closed) throw new Error("backend membership kernel is closed.");
     const key = this.#options.definitionKey(definition);
@@ -417,11 +428,12 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
   #retainDefinition(
     key: string,
     definition: Uint8Array,
-    maxChildBytes: number,
+    maxChildBytes: number | undefined,
   ): DefinitionState<Child, Update> {
     let state = this.#definitions.get(key);
     if (state === undefined) {
       state = {
+        key,
         definition: definition.slice(),
         maxChildBytes,
         children: new Map(),
@@ -445,7 +457,7 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
    * @param updates Receives relayed child updates.
    * @param signal Cancels update relay.
    * @returns Normal completion after cancellation; rejects with a current child failure, possibly
-   * wrapped with a bounded cleanup failure.
+   * wrapped with a cleanup failure.
    */
   async activate(
     definition: Uint8Array,
@@ -671,9 +683,8 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     const key = this.#options.definitionKey(definition);
     if (key === undefined) return;
     if (this.#definitions.has(key)) await this.#removeDefinition(key, signal);
-    if (this.#failedChildCleanup.size === 0) return;
-    await this.#retryChildCleanup();
-    if (this.#failedChildCleanup.size > 0)
+    await this.#retryChildCleanup(key, signal);
+    if ([...this.#failedChildCleanup].some((pending) => pending.key === key))
       throw new Error("backend child cleanup remains incomplete.");
   }
 
@@ -723,6 +734,13 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     });
   }
 
+  /**
+   * Queues the latest membership snapshot for reconciliation.
+   *
+   * @param members Discovered backends.
+   * @param abortStarts Whether to interrupt starts using a superseded snapshot.
+   * @returns Completion of the current reconciliation loop.
+   */
   #schedule(members: readonly Member[], abortStarts: boolean): Promise<void> {
     this.#nodes = [...members];
     this.#pending = { members: this.#nodes, generation: ++this.#generation };
@@ -741,6 +759,11 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     return this.#completion;
   }
 
+  /**
+   * Processes membership changes until no newer snapshot is waiting.
+   *
+   * @returns Completion after pending readiness checks resume.
+   */
   async #run(): Promise<void> {
     let finalFailure: unknown;
     while (this.#pending !== undefined && !this.#closed) {
@@ -789,14 +812,51 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     }
   }
 
+  /**
+   * Updates clients and subscriptions before publishing a new routing snapshot.
+   *
+   * @param members Backends in the desired snapshot.
+   * @param generation Sequence number used to detect a superseded snapshot.
+   * @returns Completion of this reconciliation attempt.
+   */
   async #replace(members: readonly Member[], generation: number): Promise<void> {
-    if (generation !== this.#generation || this.#closed) return;
+    if (generation !== this.#generation || this.#isClosed()) return;
     await this.#retryDisposals();
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (generation !== this.#generation || this.#closed) return;
-    if (this.#failedChildCleanup.size > 0) await this.#retryChildCleanup();
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (generation !== this.#generation || this.#closed) return;
+    if (generation !== this.#generation || this.#isClosed()) return;
+    if (this.#failedChildCleanup.size > 0)
+      await this.#retryChildCleanup(undefined, undefined, true);
+    if (generation !== this.#generation || this.#isClosed()) return;
+    const wanted = this.#desiredMembers(members);
+    for (const [key, current] of this.#members) {
+      const expected = wanted.get(key);
+      if (expected !== undefined && this.#options.sameMember(current.member, expected)) continue;
+      this.#members.delete(key);
+      if (this.#definitions.size > 0) await this.#removeMemberChildren(key, current.client);
+      await this.#dispose(current.client);
+      if (generation !== this.#generation || this.#isClosed()) return;
+    }
+    const added = [...wanted.entries()].filter(([key]) => !this.#members.has(key));
+    if (added.length > 0)
+      await this.#runStarts(
+        added.map(
+          ([key, member]) =>
+            () =>
+              this.#start(key, member, generation),
+        ),
+      );
+    if (generation !== this.#generation) return;
+    await this.#syncDefinitions(generation);
+    if (generation !== this.#generation || this.#isClosed()) return;
+    this.#publishMembers(wanted);
+  }
+
+  /**
+   * Checks that each member ID identifies a single endpoint in the new snapshot.
+   *
+   * @param members Discovered members.
+   * @returns Members indexed by ID.
+   */
+  #desiredMembers(members: readonly Member[]): Map<string, Member> {
     const wanted = new Map<string, Member>();
     for (const member of members) {
       const key = this.#options.memberKey(member);
@@ -805,30 +865,15 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
         throw new Error("Application node IDs must not identify conflicting endpoints.");
       wanted.set(key, member);
     }
-    for (const [key, current] of this.#members)
-      if (
-        !this.#options.sameMember(current.member, wanted.get(key) ?? current.member) ||
-        !wanted.has(key)
-      ) {
-        this.#members.delete(key);
-        if (this.#definitions.size > 0) await this.#removeMemberChildren(key, current.client);
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (generation !== this.#generation || this.#closed) return;
-        await this.#dispose(current.client);
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        if (generation !== this.#generation || this.#closed) return;
-      }
-    const added = [...wanted.entries()].filter(([key]) => !this.#members.has(key));
-    for (let index = 0; index < added.length; index += this.#limit)
-      await Promise.allSettled(
-        added
-          .slice(index, index + this.#limit)
-          .map(([key, member]) => this.#start(key, member, generation)),
-      );
-    if (generation !== this.#generation) return;
-    for (const state of this.#definitions.values()) await this.#syncDefinition(state, generation);
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (generation !== this.#generation || this.#closed) return;
+    return wanted;
+  }
+
+  /**
+   * Enables routing once all retained subscriptions have synchronized.
+   *
+   * @param wanted Members in the latest snapshot.
+   */
+  #publishMembers(wanted: Map<string, Member>): void {
     if ([...this.#definitions.values()].every((state) => state.failure === undefined))
       for (const key of wanted.keys()) {
         const current = this.#members.get(key);
@@ -837,7 +882,41 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     this.#next = 0;
   }
 
+  /**
+   * Starts the next operation whenever a slot becomes available.
+   *
+   * @param starts Client or child creation operations for one membership update.
+   * @returns Outcomes in the same order as the operations.
+   */
+  #runStarts(starts: readonly (() => Promise<void>)[]): Promise<PromiseSettledResult<void>[]> {
+    if (this.#limit === undefined) return Promise.allSettled(starts.map((start) => start()));
+    const results: PromiseSettledResult<void>[] = [];
+    let next = 0;
+    return Promise.all(
+      Array.from({ length: Math.min(this.#limit, starts.length) }, async () => {
+        while (next < starts.length) {
+          const index = next++;
+          const start = starts[index];
+          if (start === undefined) break;
+          results[index] = await start().then(
+            () => ({ status: "fulfilled", value: undefined }) as const,
+            (reason: unknown) => ({ status: "rejected", reason }) as const,
+          );
+        }
+      }),
+    ).then(() => results);
+  }
+
+  /**
+   * Creates a backend client and closes it if discovery has since changed.
+   *
+   * @param key Backend identifier.
+   * @param member Backend connection details.
+   * @param generation Snapshot that requested the client.
+   * @returns Completion after registration or disposal.
+   */
   async #start(key: string, member: Member, generation: number): Promise<void> {
+    if (this.#isClosed() || generation !== this.#generation) return;
     const controller = new AbortController();
     this.#creating.add(controller);
     let client: BackendMemberClient<Request, Child, Update>;
@@ -851,8 +930,43 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       this.#members.set(key, { member, client, incarnation: ++this.#incarnation, eligible: false });
   }
 
-  async #syncDefinition(state: DefinitionState<Child, Update>, generation: number): Promise<void> {
-    if (state.lifetime?.failure !== undefined) return;
+  /**
+   * Starts missing children across all retained definitions using one concurrency budget.
+   *
+   * @param generation Snapshot that selected the backends.
+   * @returns Completion after child starts and activation are reconciled.
+   */
+  async #syncDefinitions(generation: number): Promise<void> {
+    const starts: { state: DefinitionState<Child, Update>; start: () => Promise<void> }[] = [];
+    for (const state of this.#definitions.values())
+      for (const start of this.#prepareDefinition(state, generation)) starts.push({ state, start });
+    // Already installed children can activate immediately when no starts are pending.
+    const results =
+      starts.length === 0 ? [] : await this.#runStarts(starts.map(({ start }) => start));
+    results.forEach((result, index) => {
+      const state = starts[index]?.state;
+      if (result.status === "rejected" && state !== undefined && state.failure === undefined)
+        state.failure =
+          result.reason instanceof Error
+            ? result.reason
+            : new Error("native subscription creation failed");
+    });
+    if (generation !== this.#generation || this.#closed) return;
+    for (const state of this.#definitions.values()) this.#activateDefinition(state);
+  }
+
+  /**
+   * Removes departed children and lists missing child starts for one definition.
+   *
+   * @param state Logical subscription being reconciled.
+   * @param generation Snapshot that selected the backends.
+   * @returns Starts still needed by this definition.
+   */
+  #prepareDefinition(
+    state: DefinitionState<Child, Update>,
+    generation: number,
+  ): (() => Promise<void>)[] {
+    if (state.lifetime?.failure !== undefined) return [];
     state.failure = undefined;
     for (const [key, child] of state.children)
       if (!this.#members.has(key)) {
@@ -862,23 +976,24 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
         if (state.readiness !== undefined) this.#emitReady(state, state.readiness);
         child.controller.abort();
         child.activationController?.abort();
-        // spine-log-boundary: deployment.membership_child_completion
-        await this.#awaitActivationCompletion(child);
-        if (generation !== this.#generation || this.#closed) return;
+        // The detached stream can finish after delivery has stopped.
+        if (generation !== this.#generation || this.#closed) return [];
       }
-    const missing = [...this.#members.entries()].filter(([key]) => !state.children.has(key));
-    for (let index = 0; index < missing.length; index += this.#limit)
-      for (const result of await Promise.allSettled(
-        missing
-          .slice(index, index + this.#limit)
-          .map(([key, current]) => this.#startChild(state, key, current, generation)),
-      ))
-        if (result.status === "rejected" && state.failure === undefined)
-          state.failure =
-            result.reason instanceof Error
-              ? result.reason
-              : new Error("native subscription creation failed");
-    if (generation !== this.#generation || this.#closed) return;
+    return [...this.#members.entries()]
+      .filter(([key]) => !state.children.has(key))
+      .map(
+        ([key, current]) =>
+          () =>
+            this.#startChild(state, key, current, generation),
+      );
+  }
+
+  /**
+   * Activates installed children after the shared start queue settles.
+   *
+   * @param state Retained logical definition.
+   */
+  #activateDefinition(state: DefinitionState<Child, Update>): void {
     if (state.active && state.updates !== undefined)
       for (const [key, child] of state.children) {
         const current = this.#members.get(key);
@@ -886,13 +1001,27 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       }
   }
 
+  /**
+   * Creates a child subscription and cancels it if its parent or backend has changed.
+   *
+   * @param state Logical subscription requesting the child.
+   * @param key Backend identifier.
+   * @param current Backend client and membership data.
+   * @param generation Snapshot that requested this start.
+   * @returns Completion after registration or cleanup.
+   */
   async #startChild(
     state: DefinitionState<Child, Update>,
     key: string,
     current: Current<Member, Request, Child, Update>,
     generation: number,
   ): Promise<void> {
-    if (this.#closed || generation !== this.#generation || state.lifetime?.failure !== undefined)
+    if (
+      this.#closed ||
+      generation !== this.#generation ||
+      this.#definitions.get(state.key) !== state ||
+      state.lifetime?.failure !== undefined
+    )
       return;
     const controller = new AbortController();
     state.starts.add(controller);
@@ -929,19 +1058,19 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     controller: AbortController,
     child: Child,
   ): Promise<void> {
-    if (this.#options.childSize(child) > state.maxChildBytes) {
-      await this.#compensateChild(current.client, child, controller.signal);
+    if (state.maxChildBytes !== undefined && this.#options.childSize(child) > state.maxChildBytes) {
+      await this.#compensateChild(current.client, child, new AbortController().signal, state.key);
       throw new Error("backend-envelope-too-large");
     }
     if (
       generation !== this.#generation ||
       this.#members.get(key)?.incarnation !== current.incarnation ||
       controller.signal.aborted ||
-      this.#definitions.get(this.#options.definitionKey(state.definition) ?? "") !== state ||
+      this.#definitions.get(state.key) !== state ||
       state.lifetime?.failure !== undefined ||
       this.#isClosed()
     ) {
-      await this.#compensateChild(current.client, child, controller.signal);
+      await this.#compensateChild(current.client, child, new AbortController().signal, state.key);
       return;
     }
     const stored = {
@@ -956,6 +1085,14 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       this.#activateChild(state, key, stored, current.client);
   }
 
+  /**
+   * Starts delivery from a child while its logical subscription remains active.
+   *
+   * @param state Logical subscription receiving updates.
+   * @param key Backend identifier.
+   * @param child Registered child subscription.
+   * @param client Backend that supplies the stream.
+   */
   #activateChild(
     state: DefinitionState<Child, Update>,
     key: string,
@@ -1086,7 +1223,7 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       return;
     state.children.delete(key);
     readiness?.seen.delete(key);
-    void this.#disposeEndedChild(client, child.child);
+    void this.#disposeEndedChild(client, child.child, state.key);
   }
 
   /**
@@ -1094,12 +1231,14 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
    *
    * @param client The member client that created the child.
    * @param child The ended child subscription.
+   * @param key The logical subscription identifier.
    */
   async #disposeEndedChild(
     client: BackendMemberClient<Request, Child, Update>,
     child: Child,
+    key: string,
   ): Promise<void> {
-    const running = this.#compensateChild(client, child, new AbortController().signal);
+    const running = this.#compensateChild(client, child, new AbortController().signal, key);
     const cleanups = this.#childCleanup.get(client) ?? new Set<Promise<void>>();
     const tracked = running.then(() => undefined);
     cleanups.add(tracked);
@@ -1222,21 +1361,36 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     readiness.gate.reject(readiness.failure);
   }
 
+  /**
+   * Stops delivery and requests cancellation of every child of one subscription.
+   *
+   * @param key Logical subscription identifier.
+   * @param signal Caller cancellation for the cleanup wait.
+   * @returns Completion once the child cancellations succeed.
+   */
   async #removeDefinition(key: string, signal: AbortSignal): Promise<void> {
     const state = this.#definitions.get(key);
     if (state === undefined) return;
     this.#definitions.delete(key);
-    state.activationController?.abort();
+    if (state.activationController !== undefined)
+      this.#abortActivation(state, state.readiness, state.activationController);
     for (const start of state.starts) start.abort();
     for (const child of state.children.values()) child.activationController?.abort();
     await Promise.all(
       [...state.children.entries()].map(async ([memberKey, child]) => {
         state.children.delete(memberKey);
-        await this.#cleanupChild(child, this.#members.get(memberKey)?.client, signal);
+        await this.#cleanupChild(child, this.#members.get(memberKey)?.client, signal, key);
       }),
     );
   }
 
+  /**
+   * Removes a departing backend from each subscription and retains failed cancellations.
+   *
+   * @param key Backend identifier.
+   * @param client Client for the departing backend.
+   * @returns Completion after the cancellation attempts.
+   */
   async #removeMemberChildren(
     key: string,
     client: BackendMemberClient<Request, Child, Update>,
@@ -1249,7 +1403,7 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
       state.readiness?.seen.delete(key);
       if (state.readiness !== undefined) this.#emitReady(state, state.readiness);
       try {
-        await this.#cleanupChild(child, client);
+        await this.#cleanupChild(child, client, new AbortController().signal, state.key);
       } catch (error) {
         // spine-log-boundary: deployment.membership_child_cleanup_retained
         void error;
@@ -1257,24 +1411,27 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     }
   }
 
+  /**
+   * Stops a child stream and tracks cancellation while its backend client remains open.
+   *
+   * @param child Child to detach.
+   * @param client Backend client, if still available.
+   * @param signal Caller cancellation for the cleanup wait.
+   * @param key Logical subscription identifier.
+   * @returns Completion after successful cleanup or detachment without a client.
+   */
   async #cleanupChild(
     child: ChildState<Child>,
     client: BackendMemberClient<Request, Child, Update> | undefined,
-    signal: AbortSignal = new AbortController().signal,
+    signal: AbortSignal,
+    key: string,
   ): Promise<void> {
     child.controller.abort();
     child.activationController?.abort();
-    const cleanup = async (): Promise<void> => {
-      if (client !== undefined && !(await this.#compensateChild(client, child.child, signal)))
-        throw new Error("backend child cleanup remains incomplete.");
-      // spine-log-boundary: deployment.membership_child_cleanup
-      await this.#awaitActivationCompletion(child);
-    };
-    if (client === undefined) {
-      await cleanup();
-      return;
-    }
-    const running = cleanup();
+    if (client === undefined) return;
+    const running = this.#compensateChild(client, child.child, signal, key).then((disposed) => {
+      if (!disposed) throw new Error("backend child cleanup remains incomplete.");
+    });
     const cleanups = this.#childCleanup.get(client) ?? new Set<Promise<void>>();
     cleanups.add(running);
     this.#childCleanup.set(client, cleanups);
@@ -1286,37 +1443,80 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     }
   }
 
+  /**
+   * Registers a child for cleanup before attempting to cancel it.
+   *
+   * @param client Backend that created the child.
+   * @param child Native subscription handle.
+   * @param signal Caller cancellation for this attempt.
+   * @param key Logical subscription identifier.
+   * @returns Whether the backend confirmed cancellation.
+   */
   async #compensateChild(
     client: BackendMemberClient<Request, Child, Update>,
     child: Child,
     signal: AbortSignal,
+    key: string,
   ): Promise<boolean> {
-    const pending = this.#retainFailedChildCleanup(client, child);
-    if (!(await this.#disposeChild(pending, signal))) return false;
-    this.#failedChildCleanup.delete(pending);
-    return true;
+    const pending = this.#retainFailedChildCleanup(client, child, key);
+    return this.#disposeChild(pending, signal);
   }
 
-  async #awaitActivationCompletion(child: ChildState<Child>): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, childCleanupTimeoutMs);
-      timer.unref();
-    });
-    try {
-      await Promise.race([child.activation, timeout]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
+  /**
+   * Retries outstanding cancellations for one subscription or for all during reconciliation.
+   *
+   * @param key Logical subscription identifier, omitted for a global pass.
+   * @param signal Optional cancellation of this pass.
+   * @param skipRunning Leaves an already running cleanup to settle independently.
+   * @returns Completion after the selected attempts settle or the caller cancels.
+   */
+  async #retryChildCleanup(key?: string, signal?: AbortSignal, skipRunning = false): Promise<void> {
+    for (const pending of [...this.#failedChildCleanup]) {
+      if (key !== undefined && pending.key !== key) continue;
+      if (skipRunning && pending.running !== undefined) continue;
+      if (signal?.aborted) return;
+      await this.#disposeChild(pending, signal ?? new AbortController().signal);
     }
   }
 
-  async #retryChildCleanup(): Promise<void> {
-    for (const pending of [...this.#failedChildCleanup])
-      if (await this.#disposeChild(pending, new AbortController().signal))
-        this.#failedChildCleanup.delete(pending);
-      else continue;
+  /**
+   * Stops waiting on caller cancellation or an explicit application timeout.
+   *
+   * @param running Shared disposal attempt.
+   * @param signal Cancellation of this wait.
+   */
+  async #waitForDisposal(running: Promise<void>, signal: AbortSignal): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
+    const stopped = new Promise<never>((_resolve, reject) => {
+      const timeoutMs = this.#options.childCleanupTimeoutMs;
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          reject(new Error("backend child cleanup timed out"));
+        }, timeoutMs);
+        timer.unref();
+      }
+      abort = () => {
+        reject(new Error("backend child cleanup cancelled"));
+      };
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) abort();
+    });
+    try {
+      await Promise.race([running, stopped]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (abort !== undefined) signal.removeEventListener("abort", abort);
+    }
   }
 
+  /**
+   * Attempts cancellation and preserves unconfirmed work for a later retry.
+   *
+   * @param pending Outstanding cancellation.
+   * @param signal Cancellation of the current wait.
+   * @returns Whether cancellation was confirmed in time.
+   */
   async #disposeChild(
     pending: FailedChildCleanup<Request, Child, Update>,
     signal: AbortSignal,
@@ -1339,52 +1539,66 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
   }
 
   /**
-   * Races one shared child disposal against its existing bounded wait.
+   * Joins an existing cancellation or starts one and records late success.
    *
-   * @param pending The retained child disposal attempt.
-   * @param controller Cancels the entered disposal when its wait fails.
-   * @returns Completion when the child disposal settles within its limit.
+   * @param pending Outstanding cancellation.
+   * @param controller Cancellation handle for this attempt.
+   * @returns Completion when the backend confirms disposal.
    */
   async #awaitChildDisposal(
     pending: FailedChildCleanup<Request, Child, Update>,
     controller: AbortController,
   ): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error("backend child cleanup timed out"));
-      }, childCleanupTimeoutMs);
-      timer.unref();
-    });
-    try {
-      const running = pending.running ?? pending.client.dispose(pending.child, controller.signal);
-      if (pending.running === undefined) {
-        pending.running = running;
-        const settled = () => {
-          if (pending.running === running) pending.running = undefined;
-        };
-        // spine-log-boundary: deployment.membership_child_cleanup_retry
-        void running.then(settled, settled);
-      }
-      await Promise.race([running, timeout]);
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
+    if (!this.#failedChildCleanup.has(pending)) return;
+    if (controller.signal.aborted) throw new Error("backend child cleanup cancelled");
+    let running = pending.running;
+    if (running === undefined) {
+      running = Promise.resolve().then(() =>
+        pending.client.dispose(pending.child, controller.signal),
+      );
+      pending.running = running;
+      const attempt = running;
+      void attempt.then(
+        () => {
+          this.#failedChildCleanup.delete(pending);
+          if (pending.running === attempt) pending.running = undefined;
+        },
+        () => {
+          if (pending.running === attempt) pending.running = undefined;
+        },
+      );
     }
+    await this.#waitForDisposal(running, controller.signal);
   }
 
+  /**
+   * Finds or creates a pending cancellation for the same subscription, client and child.
+   *
+   * @param client Backend that created the child.
+   * @param child Native subscription handle.
+   * @param key Logical subscription identifier.
+   * @returns The pending cancellation shared by concurrent attempts.
+   */
   #retainFailedChildCleanup(
     client: BackendMemberClient<Request, Child, Update>,
     child: Child,
+    key: string,
   ): FailedChildCleanup<Request, Child, Update> {
     const existing = [...this.#failedChildCleanup].find(
-      (pending) => pending.client === client && pending.child === child,
+      (pending) => pending.key === key && pending.client === client && pending.child === child,
     );
     if (existing !== undefined) return existing;
-    const pending = { client, child, running: undefined };
+    const pending = { client, child, key, running: undefined };
     this.#failedChildCleanup.add(pending);
     return pending;
   }
 
+  /**
+   * Closes a client after pending child cleanup and tracks any failed close.
+   *
+   * @param client Client to close.
+   * @returns Completion of this close attempt.
+   */
   async #dispose(client: BackendMemberClient<Request, Child, Update>): Promise<void> {
     try {
       const pending = this.#childCleanup.get(client);
@@ -1396,14 +1610,29 @@ export class BackendMembershipKernel<Member, Request, Child, Update> {
     }
   }
 
+  /**
+   * Retries closing backend clients whose previous close failed.
+   *
+   * @returns Completion of the retry pass.
+   */
   async #retryDisposals(): Promise<void> {
     for (const client of this.#failedDisposals) await this.#dispose(client);
   }
 
+  /**
+   * Checks for shutdown after an asynchronous membership change.
+   *
+   * @returns Whether shutdown has started.
+   */
   #isClosed(): boolean {
     return this.#closed;
   }
 
+  /**
+   * Stops new starts, cancels retained subscriptions and closes backend clients.
+   *
+   * @returns Completion after cleanup, rejecting if any cancellation or close remains unresolved.
+   */
   async #closeOnce(): Promise<void> {
     this.#closed = true;
     for (const controller of this.#creating) controller.abort();

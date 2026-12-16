@@ -17,7 +17,8 @@ import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { ActorContext, TenantId } from "@spine-event-engine/proto";
 import type { AppQuery, Query, Subscription, Topic } from "@spine-event-engine/proto/client";
 import type { TrustedReaderContext } from "@spine-event-engine/core/spi/trusted-reader";
-import type { NormalizedQueryPlan, RecordQuery } from "@spine-event-engine/storage";
+import type { ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
+import type { NormalizedQueryPlan } from "@spine-event-engine/storage";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { HistoryRead } from "@spine-event-engine/ai";
 import type { AgentHistoryView } from "@spine-event-engine/storage/provider";
@@ -85,27 +86,6 @@ export type ReadSideOperation =
     }>
   | Readonly<{
       /**
-       * Direct Stand read with its actual requested state and identifier.
-       */
-      kind: "direct";
-
-      /**
-       * Requested state schema URL and typed Entity ID.
-       */
-      read: Readonly<{
-        /**
-         * Requested state schema URL.
-         */
-        typeUrl: string;
-
-        /**
-         * Typed Entity ID supplied to Stand.
-         */
-        id: unknown;
-      }>;
-    }>
-  | Readonly<{
-      /**
        * Direct in-process Stand subscription delivery.
        */
       kind: "direct";
@@ -129,7 +109,7 @@ export type ReadSideOperation =
       /**
        * Detached caller-supplied record query.
        */
-      query: Readonly<RecordQuery<unknown>>;
+      query: Readonly<ResolvedRecordQuery<unknown>>;
     }>
   | Readonly<{
       /**

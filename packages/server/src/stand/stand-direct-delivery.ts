@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { SubscriptionBacklog } from "./subscription-backlog.js";
 import type { MessageShape } from "@bufbuild/protobuf";
 import type { MessageSchema } from "@spine-event-engine/core";
 import type { TenantId, Version } from "@spine-event-engine/proto";
@@ -158,7 +159,7 @@ export class StandSubscriptionCapacityError extends Error {
  * @typeParam Schema The registered state schema.
  */
 export class StandDirectDelivery<Schema extends MessageSchema> {
-  readonly #pending: StandSourceUpdate<Schema>[] = [];
+  readonly #pending = new SubscriptionBacklog<StandSourceUpdate<Schema>>();
 
   readonly #abort = new AbortController();
 
@@ -173,7 +174,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
    * @param observer Local observer receiving visible values or one terminal fault.
    * @param filters Producing Bounded Context read policies, if installed.
    * @param facts Detached actor, tenant, and verified reader facts.
-   * @param queueCapacity Maximum waiting updates beyond the active update.
+   * @param queueCapacity Maximum waiting updates beyond the active update, when configured.
    * @param onClose Removes this observer from its Stand registration.
    * @param externalSignal Caller cancellation signal, if provided.
    */
@@ -182,7 +183,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
     readonly observer: StandObserver<Schema>,
     readonly filters: ReadSideFilterEngine | undefined,
     readonly facts: ReadSideContext,
-    readonly queueCapacity: number,
+    readonly queueCapacity: number | undefined,
     readonly onClose: () => void,
     readonly externalSignal: AbortSignal | undefined,
   ) {
@@ -211,7 +212,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
       void this.#run(update);
       return;
     }
-    if (this.#pending.length >= this.queueCapacity) {
+    if (this.queueCapacity !== undefined && this.#pending.length >= this.queueCapacity) {
       this.#fail(new StandSubscriptionCapacityError(this.queueCapacity));
       return;
     }
@@ -224,7 +225,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
   readonly close = (): void => {
     if (this.#closed) return;
     this.#closed = true;
-    this.#pending.length = 0;
+    this.#pending.clear();
     this.#abort.abort();
     this.externalSignal?.removeEventListener("abort", this.close);
     this.onClose();

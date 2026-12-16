@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { validateEntityStateTransition } from "@spine-event-engine/server";
 import { readFileSync } from "node:fs";
 
@@ -90,7 +90,7 @@ describe("To-Do interface-routing contract", () => {
     expect(result.valid).toBe(true);
   });
 
-  it("preserves legacy task title tags while assigning list identity new tags", () => {
+  it("uses sequential tags for TaskList and task messages", () => {
     const fields = (schema: {
       readonly fields: readonly { readonly localName: string; readonly number: number }[];
     }) => Object.fromEntries(schema.fields.map((field) => [field.localName, field.number]));
@@ -98,13 +98,10 @@ describe("To-Do interface-routing contract", () => {
     expect(fields(CreateTaskSchema)).toMatchObject({ id: 1, title: 2, taskListId: 3 });
     expect(fields(TaskCreatedSchema)).toMatchObject({ id: 1, title: 2, taskListId: 3 });
     expect(fields(TaskRenamedSchema)).toMatchObject({ id: 1, title: 2, taskListId: 3 });
-    expect(fields(TaskListSchema)).toMatchObject({ id: 4, tasks: 2, openTaskCount: 3 });
+    expect(fields(TaskListSchema)).toMatchObject({ id: 1, tasks: 2, openTaskCount: 3 });
   });
 
-  it("does not decode a legacy TaskList field-one ID into the typed ID", () => {
-    const legacyFieldOne = new Uint8Array([0x0a, 0x03, 0x6f, 0x6c, 0x64]);
-
-    expect(fromBinary(TaskListSchema, legacyFieldOne).id).toBeUndefined();
+  it("encodes the typed TaskList ID at field one", () => {
     expect(
       toBinary(
         TaskListSchema,
@@ -112,6 +109,6 @@ describe("To-Do interface-routing contract", () => {
           id: create(TaskListIdSchema, { value: "new" }),
         }),
       )[0],
-    ).toBe(0x22);
+    ).toBe(0x0a);
   });
 });

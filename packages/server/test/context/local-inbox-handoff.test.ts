@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { TaskIdSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 import { TaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
@@ -275,7 +275,7 @@ describe("DeliveryReadiness", () => {
       id: { value: "new-row", shard },
       inboxId: {
         targetId: AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "task-1" })),
-        targetTypeUrl: TypeUrls.derive(TaskSchema),
+        targetTypeUrl: TypeUrl.from(TaskSchema),
       },
       signalId: "event-1",
       label: "REACT_UPON_EVENT",
@@ -319,7 +319,7 @@ describe("DeliveryReadiness", () => {
       id: { value: "new-row", shard },
       inboxId: {
         targetId: AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "task-1" })),
-        targetTypeUrl: TypeUrls.derive(TaskSchema),
+        targetTypeUrl: TypeUrl.from(TaskSchema),
       },
       signalId: "event-1",
       label: "REACT_UPON_EVENT",

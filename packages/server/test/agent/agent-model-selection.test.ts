@@ -17,7 +17,7 @@ import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import { backendDefinition, selectDeployment } from "@spine-event-engine/ai/spi/runtime";
-import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -280,8 +280,8 @@ describe("Agent model authorization scope", () => {
       "generation",
       command.message,
     );
-    expect(scope.source.typeUrl).toBe(TypeUrls.derive(DraftSupportReplySchema));
-    expect(scope.agent.typeUrl).toBe(TypeUrls.derive(SupportReplyAgentStateSchema));
+    expect(scope.source.typeUrl).toBe(TypeUrl.from(DraftSupportReplySchema));
+    expect(scope.agent.typeUrl).toBe(TypeUrl.from(SupportReplyAgentStateSchema));
     expect(selected.model).toEqual(preferred);
     expect(selected.connection).toBeUndefined();
     const connection = await connectSelected(
@@ -819,14 +819,14 @@ describe("Agent model authorization scope", () => {
     });
     const scope = (signal: Parameters<typeof AgentModelSelection.scopeLive>[0]) =>
       AgentModelSelection.scopeLive(signal, ProjectStateSchema, new SignalMetadata());
-    expect(scope(accepted("command")).source.typeUrl).toBe(TypeUrls.derive(AssignReviewTaskSchema));
-    expect(scope(accepted("event")).source.typeUrl).toBe(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(scope(accepted("command")).source.typeUrl).toBe(TypeUrl.from(AssignReviewTaskSchema));
+    expect(scope(accepted("event")).source.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
     const rejection = accepted("event");
     if (rejection.source.case !== "event") throw new Error("Expected Event signal.");
     rejection.source.value.context = create(EventContextSchema, {
       rejection: create(RejectionEventContextSchema, { command }),
     });
-    expect(scope(rejection).source.typeUrl).toBe(TypeUrls.derive(ReviewTaskAssignedSchema));
+    expect(scope(rejection).source.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
     const incomplete = accepted("command");
     if (incomplete.source.case !== "command") throw new Error("Expected Command signal.");
     incomplete.source.value.message = undefined;

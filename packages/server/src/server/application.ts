@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { MessageAccess } from "../entity/entity-metadata.js";
 import type { TenantId } from "@spine-event-engine/proto";
 import { StorageGroup, type StorageFactory } from "@spine-event-engine/storage";
@@ -708,7 +708,7 @@ export class ApplicationBuilder {
     for (const receiver of this.#partial) {
       const remoteTypes = new Set(boundedContextAccess.externalStateTypes(receiver));
       for (const schema of boundedContextAccess.declaredStateSchemas(receiver)) {
-        const stateType = TypeUrls.derive(schema);
+        const stateType = TypeUrl.from(schema);
         const source = targets.find(stateType);
         if (source?.context === receiver) continue;
         if (source?.repository.metadata.internal || MessageAccess.isInternal(schema))

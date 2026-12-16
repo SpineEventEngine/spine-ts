@@ -487,19 +487,29 @@ writes use separate short operations after the handler succeeds; a rejected
 handler leaves no partial persisted state or produced signals, but cannot undo
 external side effects. Process Managers may use their protected read-only query
 surface for eventually consistent Entity state during a handler. Agents expose
-the generated `select(query).read()` form under the same handler scope and
-limits. Aggregates must not use these reads for invariants.
+the generated `select(query).read()` form under the same handler scope. Aggregates must not use these reads for invariants.
 
-`select(schema, columns)` supports `byId`, typed `where`, `orderBy`,
-`limit`, `read`, `findById`, and `all`. A Process Manager query returns at most
-1,000 states and accepts at most 1,000 explicit IDs at execution. A generated
-`StateQuery.create()...build()` value also works with `this.select(query).read()`; its read
-binds the current handler actor and tenant. `all()` is a convenience and can be costly on a large read model;
-prefer an ID-targeted or ordered bounded query.
+A generated `StateQuery.create()...build()` value works with
+`this.select(query).read()` in Process Managers and Agents. The generated
+builder provides typed ID, column, order, and limit operations. A query reads
+all matches unless it sets a result limit. A positive limit requires at least
+one ordering column. An ordinary collection query selects active Entities
+before storage applies the limit. Explicit IDs or an explicit archived or
+deleted predicate suppress both lifecycle defaults. A read-side policy may
+remove or redact selected states without replenishing a limited result.
 
-Use `EntityQuery.all(...)` to require every predicate and `EntityQuery.either(...)`
-to accept any branch. Query execution inherits the active handler's actor and
-effective tenant; the protected read-only facade has no tenant override.
+The read uses the active handler's actor and effective tenant. The protected
+facade has no tenant override. `read()` returns an array; an ID query returns
+an empty array when no state is visible. `Stand.queryVersioned(schema,
+{ ids: [id] })` returns state and Version together when a direct in-process
+caller needs both.
+
+For example, `SkuCatalogQuery.create().byId(event.skuId).build()` can select
+an archived or deleted SKU. The same selection through QueryService or
+`stand.queryVersioned(SkuCatalogSchema, { ids: [event.skuId] })` also
+suppresses the active-only default. The state and Version do not tell the
+caller which lifecycle flags were set. Use an explicit lifecycle condition
+when the query requires active states, or a read policy to restrict visibility.
 
 `RepositoryReadQueries<EntityType>` describes the receiving repository's typed
 `findIds`, `findStates`, and `find` reads. A read returns all matches unless the
@@ -532,8 +542,7 @@ omitting the wire tenant field does not create tenant-free execution. Named
 tenants can query their corresponding multitenant partition, not a single-tenant
 destination. `SINGLE_TENANT` can query a single-tenant destination or its same
 partition in a multitenant destination. The query never replaces the tenant to
-suit the target. A valid query with no matching record keeps its ordinary empty
-result (`undefined` from `findById()`). Reads remain eventually consistent.
+suit the target. A valid query with no matching record returns an empty array. Reads remain eventually consistent.
 
 Routes are available before ordinary Inbox work resumes. Saved model calls are
 not replayed after interruption. An original input still marked `TO_DELIVER` may
@@ -542,45 +551,15 @@ Server shutdown drains admitted handlers across contexts before closing any
 target read-side; failed startup validation participates in context and
 resource cleanup.
 
-```ts
-import type { Message } from "@bufbuild/protobuf";
-import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { EntityQuery, type EntityColumn } from "@spine-event-engine/core";
-import { ProcessManager } from "@spine-event-engine/server";
+### Process Manager reads by Projection ID
 
-type RequestView = Message<"RequestView"> & {
-  id: string;
-  status: string;
-  createdAt: number;
-};
+The [Orders handler](README.md) creates a generated `SkuCatalogQuery` for the
+SKU named by an Event, then calls `this.select(query).read()`. The first state,
+if present, supplies the catalog name. The handler's actor and tenant are
+applied when the read runs. The Projection can be in another Bounded Context
+registered with the same Server.
 
-declare const RequestViewSchema: GenMessage<RequestView>;
-declare const RequestViewColumns: {
-  readonly status: EntityColumn<typeof RequestViewSchema, "status", string, "equal">;
-  readonly createdAt: EntityColumn<
-    typeof RequestViewSchema,
-    "createdAt",
-    number,
-    "equal" | "greaterThan"
-  >;
-};
-
-abstract class RequestCoordinator extends ProcessManager<string, typeof RequestViewSchema> {
-  protected async pendingRequests(requestId: string): Promise<void> {
-    const matching = await this.select(RequestViewSchema, RequestViewColumns)
-      .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, "asc")
-      .limit(10)
-      .read();
-    const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);
-    const everyVisible = await this.select(RequestViewSchema, RequestViewColumns).all();
-    void [matching, one, everyVisible];
-  }
-}
-```
-
-`all()` remains capped at 1,000 states but may still be costly; use `findById()`
-or an ordered bounded `read()` where possible.
+### Command handlers in Process Managers and Agents
 
 A command-input `@Command` method is a command substitution receptor: it is
 the one effective receptor for that Command type (instead of an `@Assign`),
@@ -845,8 +824,8 @@ Gateway-only. The Coordinator fans each logical definition to ready children,
 merges updates, propagates cancellation, and carries no subscription payload on
 parent/child IPC. A late or replacement child synchronizes retained definitions
 before it is eligible for normal requests. Set the Coordinator waiting capacity
-through `ManagedServerApplicationOptions.subscriptionQueueCapacity`; its default
-remains 100. Configure each child Application’s capacity separately through its
+through `ManagedServerApplicationOptions.subscriptionQueueCapacity`. The queue
+has no default limit. Configure each child Application’s capacity separately through its
 environment builder. Its activation
 ACK is separate from the update queue, which reserves one active DATA update
 plus the configured waiting count for each logical subscriber. Overflow closes
@@ -861,12 +840,13 @@ managed mode does not infer or certify configuration provenance.
 
 Create records begin `pending` and expire after 30 seconds unless activated.
 Active records have no framework TTL. Cancellation physically deletes the
-definition; no tombstone remains. A stored definition is at most 1 MiB
-(1,048,576 bytes). Its physical provider columns are `status` and
-`when_activation_expires`. `cleanup()` asks the provider for 26 pending rows
-ordered by `when_activation_expires` then ID, validates that finite result,
-deletes at most 25 expired definitions, and reports `more` only when its
-observed 26th row is expired. Cleanup can run idempotently on every node.
+definition. The storage provider determines how large a serialized
+`SubscriptionRecord` can be. At the start of `cleanup()`, Stand captures
+the time once. Storage selects records with `status` pending and
+`when_activation_expires` at or before that time. For example, if 60
+definitions have expired, all 60 are eligible in that pass. Each deletion
+compares the stored record with the one read, so a concurrent change survives.
+Both built-in registries return `more: false`.
 
 Context close drains and closes Stand before its registry, then closes tenant,
 repository, and storage resources; it attempts every close and reports
@@ -902,8 +882,11 @@ the client must create a new subscription.
 
 Entries and nested subscriptions returned by create, activate, get, and
 snapshot are clone-safe views. Protobuf byte arrays remain mutable runtime
-views but are cloned so they never alias caller storage. Snapshots are ordered
-by identifier. A durable provider must implement atomic compare-and-set for
+views but are cloned so they never alias caller storage. A snapshot includes every
+registered subscription. Use the subscription ID to find an entry because
+the registry does not guarantee a particular order.
+
+A durable provider must implement atomic compare-and-set for
 `SubscriptionRecord`; construction rejects a provider that cannot. MySQL table
 configuration and Datastore custom record storage registered for
 `SubscriptionRecord` are used by the registry. The registry uses one
@@ -1173,7 +1156,8 @@ thereby an external dispatch route.
 `new SpineServices({ application }).register(router)` registers the JVM-compatible
 CommandService, QueryService, and SubscriptionService contracts. `Server`
 opens the local Node HTTP/2 listener; default host is `127.0.0.1`. Set
-`readMaxBytes` and `writeMaxBytes` only to integers 1–4294967295; defaults are 4194304. `RunningServer.close()` stops intake, closes sessions, waits for active
+`readMaxBytes` and `writeMaxBytes` to positive integers up to the Connect
+message length maximum of 4,294,967,295 bytes. Omission uses that maximum. `RunningServer.close()` stops intake, closes sessions, waits for active
 endpoint work to finish and closes endpoint resources. It leaves shared Bounded
 Contexts, Delivery, monitoring, and reads available to sibling endpoints. With
 caller-managed start(), close every endpoint before Application.close(). The final
@@ -1188,10 +1172,12 @@ retains failed listener cleanup for retry even if the Server builder is discarde
 storage remains available until that cleanup succeeds.
 
 Native QueryService accepts `BytesValue` equality and range operands for annotated scalar `bytes`
-columns and permits ascending or descending byte ordering. The shared evaluator uses unsigned
-lexicographic comparison, including shorter equal prefixes first. This TypeScript query capability
-does not assert JVM JDBC byte-range compatibility. `QUERY_SERVICE_MAX_RESULTS` from core is the
-current capacity of 1,000 returned and evaluated records for one native read, not a collection-size limit.
+columns and permits ascending or descending byte ordering. In-memory storage uses unsigned
+lexicographic comparison, including shorter equal prefixes first. Durable storage executes the
+ordering in the database. This TypeScript query capability
+does not assert JVM JDBC byte-range compatibility. Client and App Query handler Entity reads
+evaluate every match unless the query supplies a limit. Read-side filters can remove
+states from the selected results.
 
 `ServerOptions.appQueries` selects concrete generated `AppQueryHandler<Q, R>`
 instances by exact constructor metadata before listening. Duplicate Q routes
@@ -1243,15 +1229,16 @@ with a sanitized technical status.
 
 The operation describes the call that produced the value. `query` includes the
 actual Query and, during an App Query child read, the enclosing AppQuery. `app-query`
-identifies the final application result. `direct` identifies either a typed
-Stand state read by type URL and Entity ID, a caller-supplied RecordQuery, or a
-normalized query plan. `history` distinguishes an Entity state-at timestamp,
-Entity state/Event history depth, and an Agent view with its page request and
+identifies the final application result. `history` distinguishes a state at a timestamp,
+a state or Event history depth, and an Agent view with its page request and
 optional cursor. Direct callers supply actor metadata, verified reader facts,
-and cancellation separately; they cannot override the operation.
-Direct subscription delivery uses `kind: "direct"` with
-`operation.subscription.typeUrl`, distinct from a one-off Stand read's
-`operation.read`.
+and cancellation separately.
+
+For `kind: "direct"`, check which operation the Stand supplied. For example,
+`stand.queryVersioned(schema, { ids: [id] })` exposes the explicit selection
+through `operation.query.ids`. Column comparisons in `operation.query` carry
+column names and encoded values. A normalized query supplies `operation.plan`.
+Subscription updates supply `operation.subscription.typeUrl`.
 
 This filter uses the generated Project state and can be installed on the Bounded
 Context builder that contains its Repository:
@@ -1393,19 +1380,26 @@ export const scopedOnCreate =
 `Stand` registers entity state for point/list reads, updates current state, and
 offers in-process subscriptions. The local read-side reset helper
 `catchUpReadSide(options?)` clears every registered Projection state and dispatches
-the whole stored event history through matching Projection subscribers; it does
-not append events. Single-tenant contexts reject a tenant option; multitenant
+the whole stored Event history through matching Projection subscribers.
+It reads Events in ascending order of the Event Store's `created` column.
+Two Events with the same timestamp may reach subscribers in either order.
+The helper does not append Events. Single-tenant contexts reject a tenant option; multitenant
 contexts require one. It cannot target a Projection repository, entity IDs, or
 a starting time, and has no durable operation identity, progress, Inbox
 catch-up delivery, restart, resumption, or historical/live coordination. It is
 not JVM-equivalent Projection catch-up.
 
-Event Topics accept `include_all` or equality filters on the complete
-`context.past_message` Origin. The filter value must be a valid packed
-`spine.core.Origin`; other Event field paths, operators, ID filters, empty
-filter trees, and malformed values are rejected. Existing composite-filter
-limits apply. This is the immediate previous signal, not any ancestor in a
-causal chain. Tenant isolation remains independent of the filter.
+Event Topics accept `include_all`, Event ID selections and equality filters
+on supported payload fields or the complete `context.past_message` Origin.
+The Origin comparison requires a valid packed `spine.core.Origin` and
+matches the immediate previous signal. Tenant isolation applies independently.
+
+For Entity and Event subscriptions, an `ALL` group requires every condition
+to match. An `EITHER` group needs one match. A group with 17 alternatives
+therefore delivers an update matching only its last condition. The framework
+does not cap condition counts or logical nesting. It rejects cyclic groups,
+unsupported operators and invalid values. A remote Topic must also
+be encodable and decodable by the transport's Protobuf implementation.
 
 Origin filters use Protobuf value equality for the entire supported message,
 including actor context and grand-origin. Packed `Any` payloads retain their
@@ -1420,8 +1414,8 @@ authoritative queries from current state and Entity subscriptions observe
 committed `EntityStateChanged` messages on the paired System Context EventBus,
 so a direct Stand write alone does not produce a subscription update. Consumer
 callback failures are isolated from post-commit observation and other
-consumers. Native subscription updates enter the existing bounded delivery
-queue before asynchronous read policies run; a full queue closes that stream.
+consumers. Native subscription updates enter the delivery queue before asynchronous
+read policies run. When a configured queue overflows, only that stream closes.
 For a surviving Event, policy replaces only its domain payload and retains the original envelope.
 Direct `Stand.subscribe(schema, { next, error }, options)` applies only its
 producing Bounded Context's read policies, independently for each local
@@ -1433,8 +1427,8 @@ callback, or capacity fault. There is no raw callback overload. Options accept
 trusted `reader` facts, `actorContext` metadata, tenant, and cancellation;
 `ServerEnvironmentSettings.subscriptionQueueCapacity` sets the waiting count
 for direct and server-served subscriptions. Configure it before constructing
-the Stand or Bounded Context. It defaults to 100 waiting updates in addition to
-one active update; zero allows the active update with no waiting updates. Filter calls
+the Stand or Bounded Context. By default, the number of waiting updates is unlimited.
+Zero allows the active update with no waiting updates. Filter calls
 and `next` completion are sequential per subscriber. Overflow closes only that
 subscriber, clears waiting updates, invalidates the active result, and reports
 `StandSubscriptionCapacityError`; committed writes and other subscribers
@@ -1539,12 +1533,19 @@ and the native listener. It has no `browser` option and the root package does
 not load `@spine-event-engine/auth`. The explicit browser entry point handles browser hosting:
 `@spine-event-engine/server/browser` entry point; see the [browser/auth guide](https://github.com/SpineEventEngine/spine-ts/blob/master/docs/BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md).
 
-Browser unary gateway admission has a fixed 1 MiB (1,048,576-byte) request
-limit. A larger unary gateway request is rejected with `ResourceExhausted`.
-This is an additional boundary: `readMaxBytes` still limits the Connect or
-gRPC-Web transport message accepted by the public listener, so the effective
-inbound limit is the stricter applicable limit. `writeMaxBytes` limits public
-transport responses independently.
+The browser listener applies `readMaxBytes` to incoming RPC messages and
+`writeMaxBytes` to responses when supplied. For example, a 2 MiB query can
+pass through a listener configured for 16 MiB. The unary Gateway adds no
+second default request limit. Backend listeners, proxies and storage providers
+can impose their own constraints.
+
+For a Gateway or managed server, `maxConcurrentStarts` limits simultaneous
+client starts and child subscription starts when supplied. Each completed
+start frees a slot immediately. Without it all necessary starts can proceed.
+`childCleanupTimeoutMs` sets the wait for a backend cancellation. By default
+the coordinator waits for confirmation or caller cancellation. It stops
+forwarding updates immediately. A failure cancelling one subscription cannot
+fail cancellation of a different subscription.
 
 ### Native reader admission
 
@@ -1747,9 +1748,11 @@ or record mutation. Changed authority facts do not change the principal ID.
 An explicit anonymous binding remains distinct from missing legacy identity;
 records with missing identity cannot be claimed by a caller. Create assigns
 the public ID directly; no quota, reservation, fingerprint, or lease is
-persisted. Cleanup remains bounded and restart-safe at the record level. It
-cleans the backend definition before deleting its record. It is not a cleaner
-lock between Gateway processes: this store supports one Gateway process. Active streams do not resume,
+persisted. Recovery reads every record. It restores live subscriptions without
+waiting for expired ones to finish cleanup. The Gateway cancels each expired
+backend definition before deleting its exact stored record. Failed cleanup
+leaves the record in place and schedules a retry after ten seconds. No client
+request is needed. This store supports one Gateway process. Active streams do not resume,
 updates are not replayed, and the registry provides neither exactly-once
 delivery, global update ordering, nor cluster-complete notification delivery.
 
@@ -1845,7 +1848,7 @@ six shards. Place this strategy in the Orders source directory:
 
 ```ts
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import {
   ShardIndex,
   UniformAcrossAllShards,
@@ -1870,8 +1873,8 @@ class OrdersDeliveryStrategy implements DeliveryStrategy {
   readonly #views = UniformAcrossAllShards.forNumber(2);
 
   readonly #viewTypes = new Set([
-    TypeUrls.derive(OrderSummarySchema),
-    TypeUrls.derive(SalesSummarySchema),
+    TypeUrl.from(OrderSummarySchema),
+    TypeUrl.from(SalesSummarySchema),
   ]);
 
   /**
@@ -1953,11 +1956,23 @@ trying another update. Omitting the option sets no deadline.
 
 The delivery-client `DeliveryBuilder.remote({ endpoint, notifications? })` produces an environment-installable remote facility. `DeliveryBuilder.local({ storageFactory, shardObserver })` configures shared application storage and a custom observer. An application-managed multi-process deployment must share its inbox, session registry, and Entity storage across replicas. The framework starts no remote work stream in custom mode.
 
-Each Inbox read is bounded to one page. That bound does not limit the total
-pending work: an active drain continues from the last message read until that scan
-ends. It restarts from the beginning only if the completed scan delivered
+The worker requests one page at a time. Each following page starts strictly
+after the last receive timestamp, including nanoseconds. The Inbox converts
+both the stored receipt time and the query boundary to signed 64-bit epoch
+nanoseconds. Receipt times outside this range (roughly 1677–2262) cannot
+be represented. The message itself retains its Protobuf Timestamp. A local Inbox read
+without a limit returns every matching row. The worker scans until the page
+source runs out. It restarts from the beginning only if the completed scan delivered
 messages, allowing it to find work added during delivery. It finishes after a
 scan delivers nothing; it does not restart after each productive page.
+The timestamp is the entire continuation. Version sorts messages within the
+read. If a page ends between two messages with exactly the same receive time,
+the next page excludes both. With a one-row page, a retained completion at
+time T can keep another message at T out of subsequent scans. A later message
+can then run first. A drained scan means the worker exhausted its timestamp
+pages. It does not prove that the shard contains no pending messages.
+The JVM `FindManyInShard` request has no version or message-ID continuation.
+
 Delivery compares a pending message with retained completions in the current page
 and with identities acknowledged locally during the five-second retention
 window. The local cache drops identities as they age out. A busy shard still
@@ -2057,8 +2072,10 @@ Projection handlers cannot use `@Assign`; explicit metadata rejects that unsuppo
 handler shape. Framework-created child Commands and Events receive fresh IDs. Existing
 Command or Event envelopes retain their IDs through transport and storage, including
 when returned or passed as envelopes. Aggregate domain Events use the loaded pre-dispatch
-version, while persisted Aggregate state advances to the next version. History caching accepts descending retained
-versions with gaps, while continuing to reject equal or newer continuations.
+version, while persisted Aggregate state advances to the next version. A history read with `startingFromVersion = 5n` selects versions below 5. For
+example, after caching states 7 and 5, a request for a third state continues
+below 5 and can return version 3. The cache prepends a committed batch only
+after storage succeeds. It keeps Events for the same version together.
 
 ### Duplicate dispatch at an Aggregate
 

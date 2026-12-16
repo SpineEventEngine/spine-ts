@@ -26,6 +26,53 @@ const completeCapabilities = Object.freeze<StorageQueryCapabilities>({
 });
 
 describe("StorageQueryPolicy", () => {
+  it("flattens adjacent conjunctions while keeping disjunction branches intact", () => {
+    const predicate = {
+      kind: "all",
+      predicates: [
+        { kind: "ids", ids: ["A", "B", "C"] },
+        {
+          kind: "all",
+          predicates: [
+            {
+              kind: "comparison",
+              column: "deleted",
+              operator: "equal",
+              value: true,
+            },
+            {
+              kind: "either",
+              predicates: [
+                {
+                  kind: "comparison",
+                  column: "name",
+                  operator: "equal",
+                  value: "A",
+                },
+                {
+                  kind: "comparison",
+                  column: "name",
+                  operator: "equal",
+                  value: "B",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    } as const;
+
+    const { flattenConjunctions } = StorageQueryPolicy;
+    expect(flattenConjunctions(predicate)).toEqual({
+      kind: "all",
+      predicates: [
+        predicate.predicates[0],
+        predicate.predicates[1].predicates[0],
+        predicate.predicates[1].predicates[1],
+      ],
+    });
+  });
+
   it("accepts one normalized nested plan before provider execution", () => {
     const plan: NormalizedQueryPlan<string> = {
       predicate: {
@@ -149,29 +196,11 @@ describe("StorageQueryPolicy", () => {
       StorageQueryPolicy.validate({ order: [] }, completeCapabilities);
     }).toThrow(/query order must not be empty/);
     expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 0 }, completeCapabilities);
-    }).toThrow(/candidate limit must be a positive safe integer/);
+      StorageQueryPolicy.validate({ candidateLimit: 1 } as never, completeCapabilities);
+    }).toThrow(/query plan property must be recognized/);
     expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 10_001 }, completeCapabilities);
-    }).toThrow(/candidate limit must not exceed 10,000/);
-    expect(() => {
-      StorageQueryPolicy.validate(
-        { candidateLimit: Number.MAX_SAFE_INTEGER },
-        completeCapabilities,
-      );
-    }).toThrow(/candidate limit must not exceed 10,000/);
-    expect(() => {
-      StorageQueryPolicy.validate({ candidateLimit: 10_000 }, completeCapabilities);
-    }).not.toThrow();
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: false } as never, completeCapabilities);
-    }).toThrow(/exhaustive policy must be true/);
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: true, candidateLimit: 5 }, completeCapabilities);
-    }).toThrow(/cannot set a candidate limit/);
-    expect(() => {
-      StorageQueryPolicy.validate({ exhaustive: true }, completeCapabilities);
-    }).not.toThrow();
+      StorageQueryPolicy.validate({ exhaustive: true } as never, completeCapabilities);
+    }).toThrow(/query plan property must be recognized/);
   });
 
   it("detects nested groups separately from the top-level group", () => {
@@ -198,7 +227,7 @@ describe("StorageQueryPolicy", () => {
     }).toThrow(/provider does not support nested predicates/);
   });
 
-  it("rejects cycles and bounded traversal overflow without recursion", () => {
+  it("rejects cycles and accepts deep and wide predicates without recursion", () => {
     const cyclic: { kind: "all"; predicates: unknown[] } = { kind: "all", predicates: [] };
     cyclic.predicates.push(cyclic);
     expect(() => {
@@ -217,7 +246,7 @@ describe("StorageQueryPolicy", () => {
         { predicate: tooDeep } as NormalizedQueryPlan<string>,
         completeCapabilities,
       );
-    }).toThrow(/predicate exceeds maximum depth 64/);
+    }).not.toThrow();
 
     const tooWide = {
       kind: "all",
@@ -228,7 +257,24 @@ describe("StorageQueryPolicy", () => {
         { predicate: tooWide } as NormalizedQueryPlan<string>,
         completeCapabilities,
       );
-    }).toThrow(/predicate exceeds maximum node count 10000/);
+    }).not.toThrow();
+  });
+
+  it("accepts a shared comparison in both EITHER branches", () => {
+    const comparison = {
+      kind: "comparison" as const,
+      column: "name",
+      operator: "equal" as const,
+      value: "Open",
+    };
+    expect(() => {
+      StorageQueryPolicy.validate(
+        {
+          predicate: { kind: "either", predicates: [comparison, comparison] },
+        },
+        completeCapabilities,
+      );
+    }).not.toThrow();
   });
 
   it("validates every normalized runtime shape before capability admission", () => {
@@ -293,26 +339,6 @@ describe("StorageQueryPolicy", () => {
         { comparisons: [], features: [] },
       );
     }).toThrow(/ID predicate must not be empty/);
-  });
-
-  it("rejects an over-budget group before reading or enqueueing its children", () => {
-    const children = Array<NormalizedQueryPlan<string>["predicate"]>(10_000);
-    let childReads = 0;
-    Object.defineProperty(children, 0, {
-      configurable: true,
-      get() {
-        childReads += 1;
-        return { kind: "ids", ids: ["task-1"] };
-      },
-    });
-
-    expect(() => {
-      StorageQueryPolicy.validate(
-        { predicate: { kind: "all", predicates: children as never } },
-        completeCapabilities,
-      );
-    }).toThrow(/predicate exceeds maximum node count 10000/);
-    expect(childReads).toBe(0);
   });
 
   it("validates capability containers and discriminants", () => {

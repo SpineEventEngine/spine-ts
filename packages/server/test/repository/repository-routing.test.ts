@@ -29,7 +29,8 @@ import {
   timestampFromDate,
 } from "@bufbuild/protobuf/wkt";
 import {
-  TypeUrls,
+  Ordering,
+  TypeUrl,
   AnyPacker,
   Identifiers,
   MessageInterfaces,
@@ -183,6 +184,7 @@ import {
   ProjectOverviewStateQuery,
   ProjectQueueStateQuery,
   ProjectStateQuery,
+  ProjectStateQueryColumns,
   RegisteredProjectStateQuery,
 } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import {
@@ -1208,7 +1210,7 @@ class EnvelopeManagedAggregate extends Aggregate<string, typeof ProjectStateSche
     }
     if (EnvelopeManagedAggregate.payloadMode === "malformed") {
       envelope.message = create(AnySchema, {
-        typeUrl: TypeUrls.derive(ProjectCreatedSchema),
+        typeUrl: TypeUrl.from(ProjectCreatedSchema),
         value: new Uint8Array([0xff]),
       });
     }
@@ -2741,7 +2743,12 @@ describe("repository signal routing", () => {
       });
       expect(await reads.findIds(compound)).toEqual(["active"]);
       expect(
-        await reads.findIds(ProjectStateQuery.create().orderBy("name", "asc").limit(1).build()),
+        await reads.findIds(
+          ProjectStateQuery.create()
+            .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
+            .limit(1)
+            .build(),
+        ),
       ).toEqual(["active"]);
       const states = await reads.findStates(all);
       expect(states).toMatchObject([{ id: "active", name: "Ready" }]);
@@ -2758,7 +2765,10 @@ describe("repository signal routing", () => {
       expect(entities[0]?.lifecycle).toEqual({ archived: true, deleted: true });
       expect(InjectedProjectAggregate.calls).toBe(callsBefore);
       await expect(
-        context.stand().readVersioned(ProjectStateSchema, "active"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["active"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         version: { number: 7 },
         state: { name: "Ready" },
@@ -2827,15 +2837,18 @@ describe("repository signal routing", () => {
     ) as { current: { write(record: EntityRecord): Promise<void> }; close(): void };
     try {
       await Promise.all(
-        Array.from({ length: 10_002 }, (_, index) => {
+        Array.from({ length: 10_004 }, (_, index) => {
           const id = `item-${String(index).padStart(5, "0")}`;
           return storage.current.write(
             EntityRecords.pack(
               ProjectStateSchema,
               id,
-              create(ProjectStateSchema, { id, name: index === 10_001 ? "late" : "ordinary" }),
+              create(ProjectStateSchema, {
+                id,
+                name: index < 2 || index === 10_001 ? "late" : "ordinary",
+              }),
               1n,
-              { archived: false, deleted: false },
+              { archived: index === 0, deleted: index === 1 },
             ),
           );
         }),
@@ -2845,7 +2858,7 @@ describe("repository signal routing", () => {
       const late = ProjectStateQuery.create()
         .name()
         .is("late")
-        .orderBy("name", "asc")
+        .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
         .limit(1)
         .build();
       expect(late.buildPlan()).toMatchObject({
@@ -2876,22 +2889,12 @@ describe("repository signal routing", () => {
         predicates: [
           { column: "name", value: "late" },
           { column: "name", value: "late" },
-          { column: "archived", value: false },
-          { column: "deleted", value: false },
         ],
       });
       expect(factory.plans.at(-2)).toMatchObject({
-        exhaustive: true,
         order: [{ column: "name", direction: "asc" }],
         limit: 1,
-        predicate: {
-          kind: "all",
-          predicates: [
-            { kind: "comparison", column: "name", operator: "equal", value: "late" },
-            { kind: "comparison", column: "archived", operator: "equal", value: false },
-            { kind: "comparison", column: "deleted", operator: "equal", value: false },
-          ],
-        },
+        predicate: { kind: "comparison", column: "name", operator: "equal", value: "late" },
       });
       reads.close();
     } finally {
@@ -2994,8 +2997,6 @@ describe("repository signal routing", () => {
         predicates: [
           { column: "name", value: "Private" },
           { column: "priority", value: 4 },
-          { column: "archived", value: false },
-          { column: "deleted", value: false },
         ],
       });
       reads.close();
@@ -3267,7 +3268,10 @@ describe("repository signal routing", () => {
     expect(operations[0]).toMatchObject({
       history: { source: "entity-states", entityId: "history-entity", depth: 1 },
     });
-    await context.stand().read(ProjectStateSchema, "history-entity");
+    await context
+      .stand()
+      .queryVersioned(ProjectStateSchema, { ids: ["history-entity"] })
+      .then((rows) => rows[0]?.state);
     expect(operations[2]).toMatchObject({ kind: "direct" });
     expect(producers).toEqual([context, context, context]);
     const raw = new CurrentRecordTestStorage({
@@ -3450,7 +3454,8 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     const entity = ExecutingProjectAggregate.latest;
     if (entity === undefined) throw new Error("Expected a restored Aggregate.");
-    const admitted = entity.readStateHistory(1);
+    await expect(entity.readStateHistory(1)).resolves.toHaveLength(1);
+    const admitted = entity.readStateHistory(2);
     await factory.entered;
     const closing = repositoryAccess.clearRuntime(repository);
     expect(factory.readCloses).toBe(0);
@@ -3512,7 +3517,7 @@ describe("repository signal routing", () => {
       const read = () =>
         kind === "stateAt"
           ? entity.readStateAt(create(TimestampSchema, { seconds: 4_000_000_000n }))
-          : entity.readEventHistory(1);
+          : entity.readEventHistory(2);
       const admitted = read();
       await factory.entered;
       const closing = repositoryAccess.clearRuntime(repository);
@@ -3578,6 +3583,34 @@ describe("repository signal routing", () => {
       }
     }
   });
+
+  it("reloads state history after maintenance on the same loaded Aggregate", async () => {
+    const setup = createTestSetup(true);
+    const repository = createExecutingRepository();
+    repository.setStateHistoryEnabled(true);
+    await configureStorage(setup, new InMemoryStorageFactory());
+    const context = await buildContext(
+      BoundedContext.singleTenant("TrimmedHistory").add(repository),
+      setup,
+    );
+    try {
+      await context.commandBus().post(createAggregateCommand("trimmed-first", "trimmed-entity"));
+      await context.commandBus().post(createAggregateCommand("trimmed-second", "trimmed-entity"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      const entity = ExecutingProjectAggregate.latest;
+      if (entity === undefined) throw new Error("Expected a loaded Aggregate.");
+      expect((await entity.readStateHistory(10)).length).toBeGreaterThan(1);
+      await entity.maintainState("trim");
+      expect(await entity.readStateHistory(10)).toHaveLength(1);
+      await entity.maintainState("truncate");
+      expect(await entity.readStateHistory(10)).toHaveLength(0);
+      expect((await entity.readEventHistory(10)).length).toBeGreaterThan(0);
+      await entity.maintainEvents();
+      expect(await entity.readEventHistory(10)).toHaveLength(0);
+    } finally {
+      await context.close();
+    }
+  });
   it("keeps constructor services separate for the same Entity class in two contexts", async () => {
     const setup = createTestSetup(true);
     const handlers = HandlerMetadataValues.defineArity(
@@ -3610,7 +3643,12 @@ describe("repository signal routing", () => {
     try {
       await first.commandBus().post(createAggregateCommand("first-client", "first-id"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(first.stand().read(ProjectStateSchema, "first-id")).resolves.toMatchObject({
+      await expect(
+        first
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["first-id"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "Task first",
       });
     } finally {
@@ -3632,7 +3670,12 @@ describe("repository signal routing", () => {
     try {
       await second.commandBus().post(createAggregateCommand("second-client", "second-id"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(second.stand().read(ProjectStateSchema, "second-id")).resolves.toMatchObject({
+      await expect(
+        second
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["second-id"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "Task second",
       });
     } finally {
@@ -3681,7 +3724,10 @@ describe("repository signal routing", () => {
         { version: 0, deleted: false, name: "" },
       ]);
       await expect(
-        context.stand().readVersioned(ProjectOverviewStateSchema, "rebuild-id"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["rebuild-id"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ state: { name: "After rebuilt" }, version: { number: 1 } });
     } finally {
       await context.close();
@@ -3718,7 +3764,10 @@ describe("repository signal routing", () => {
       ).rejects.toThrow();
       expect(unrelatedCalls).toBe(0);
       await expect(
-        context.stand().read(ProjectStateSchema, "unrelated-id"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["unrelated-id"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
@@ -3748,7 +3797,12 @@ describe("repository signal routing", () => {
         serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
       ).rejects.toThrow();
       expect(InjectedProjectAggregate.calls).toBe(beforeCalls);
-      await expect(context.stand().read(ProjectStateSchema, "promise-id")).resolves.toBeUndefined();
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["promise-id"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toBeUndefined();
     } finally {
       await context.close();
     }
@@ -3813,7 +3867,10 @@ describe("repository signal routing", () => {
 
     try {
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "injected-projection"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["injected-projection"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(seen).toEqual([]);
       await context
@@ -3825,7 +3882,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(seen).toEqual([0, 1]);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "injected-projection"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["injected-projection"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task projected" });
     } finally {
       await context.close();
@@ -3870,7 +3930,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(seen).toEqual([0, 1]);
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "injected-manager"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["injected-manager"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task managed" });
     } finally {
       await context.close();
@@ -3912,7 +3975,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(InjectedProjectAggregate.calls).toBe(beforeCalls + 1);
       await expect(
-        context.stand().read(ProjectStateSchema, "project-injected"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["project-injected"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "project-injected",
         name: "First through service",
@@ -3923,7 +3989,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(seen).toEqual([0, 1]);
       await expect(
-        context.stand().read(ProjectStateSchema, "project-injected"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["project-injected"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "project-injected",
         name: "Second through service",
@@ -3979,7 +4048,10 @@ describe("repository signal routing", () => {
       expect(versions).toEqual([0, 1]);
       expect(InjectedProjectAggregate.retainedNames).toEqual([[], ["First retained"]]);
       await expect(
-        context.stand().read(ProjectStateSchema, "history-injected"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["history-injected"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Second retained",
       });
@@ -4225,7 +4297,12 @@ describe("repository signal routing", () => {
       expect(notifications).toBe(1);
       expect(subscriberErrors).toHaveLength(1);
       expect(subscriberErrors[0]?.message).toBe("process-manager command subscriber failed");
-      await expect(context.stand().read(ProjectQueueStateSchema, "pm-subscriber")).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-subscriber"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectQueueStateSchema, {
           id: "pm-subscriber",
           queue: "Follow-up assigned",
@@ -4573,7 +4650,7 @@ describe("repository signal routing", () => {
     expect(storedEvents).toHaveLength(eventsBeforeRejection.length + 1);
     expect(rejectionEvents).toHaveLength(1);
     expect(event?.id?.value).toMatch(/.+/);
-    expect(event?.message?.typeUrl).toBe(TypeUrls.derive(TaskAlreadyDoneSchema));
+    expect(event?.message?.typeUrl).toBe(TypeUrl.from(TaskAlreadyDoneSchema));
     expect(
       event?.message === undefined
         ? undefined
@@ -4590,7 +4667,7 @@ describe("repository signal routing", () => {
             CommandIdSchema,
             create(CommandIdSchema, { uuid: "command-rejected" }),
           ),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: create(ActorContextSchema, {
           actor: create(UserIdSchema, { value: "user-1" }),
@@ -4813,7 +4890,10 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     expect(GeneratedTwoArgAggregate.observedStateNames).toEqual(["", "First (generated)"]);
     await expect(
-      context.stand().readVersioned(ProjectStateSchema, "duplicate"),
+      context
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: ["duplicate"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: { name: "First (generated)" },
       version: { number: 1 },
@@ -4826,7 +4906,7 @@ describe("repository signal routing", () => {
     expect(normalEvents).toHaveLength(1);
     expect(normalEvents[0]?.id?.value).toMatch(/.+/);
     expect(rejectionEvents).toHaveLength(1);
-    expect(rejectionEvents[0]?.message?.typeUrl).toBe(TypeUrls.derive(TaskAlreadyDoneSchema));
+    expect(rejectionEvents[0]?.message?.typeUrl).toBe(TypeUrl.from(TaskAlreadyDoneSchema));
   });
 
   it("rehydrates archived and deleted lifecycle flags for generated Aggregate handlers", async () => {
@@ -5002,7 +5082,10 @@ describe("repository signal routing", () => {
       await context.eventBus().post(external);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectStateSchema, "local-only-aggregate"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["local-only-aggregate"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
       await context
@@ -5010,7 +5093,10 @@ describe("repository signal routing", () => {
         .post(createProjectCreated("local-aggregate", "local-only-aggregate"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectStateSchema, "local-only-aggregate"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["local-only-aggregate"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "1",
       });
@@ -5066,21 +5152,33 @@ describe("repository signal routing", () => {
       await context.eventBus().post(external);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "local-only-entities"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["local-only-entities"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "local-only-entities"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-entities"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
       await context.eventBus().post(createProjectCreated("local-entities", "local-only-entities"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "local-only-entities"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["local-only-entities"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         queue: "Task",
       });
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "local-only-entities"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-entities"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task",
       });
@@ -5161,7 +5259,7 @@ describe("repository signal routing", () => {
       value: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "past-command" })),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: create(ActorContextSchema, {
           tenantId: createTenantId("tenant-b"),
@@ -5211,7 +5309,7 @@ describe("repository signal routing", () => {
           label: "REACT_UPON_EVENT",
           inboxId: {
             targetId: Identifiers.pack("string", "reactor-target"),
-            targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+            targetTypeUrl: TypeUrl.from(ProjectStateSchema),
           },
         }),
       );
@@ -5219,7 +5317,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(ProjectRegistrationReactorAggregate.argumentCounts).toEqual([2]);
       await expect(
-        context.stand().read(ProjectStateSchema, "reactor-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["reactor-target"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task (reacted)",
       });
@@ -5247,14 +5348,17 @@ describe("repository signal routing", () => {
       createProjectCreated("stored-aggregate-event", "stored-aggregate-target"),
       new Date("2026-08-11T04:57:00.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
     const route = vi.spyOn(repository, "routeEvent").mockRejectedValue(new Error("rerouted"));
     try {
       await expect(requireEntityInboxTarget(repository).deliver(row)).resolves.toBeUndefined();
       expect(route).not.toHaveBeenCalled();
       await expect(
-        context.stand().read(ProjectStateSchema, "stored-aggregate-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["stored-aggregate-target"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task (reacted)" });
     } finally {
       route.mockRestore();
@@ -5286,7 +5390,7 @@ describe("repository signal routing", () => {
       }),
       new Date("2026-08-11T04:58:00.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
     const target = requireEntityInboxTarget(repository);
     try {
@@ -5320,13 +5424,16 @@ describe("repository signal routing", () => {
       createProjectCreated("failed-aggregate-event", "failed-aggregate-target"),
       new Date("2026-08-11T04:59:00.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
     const target = requireEntityInboxTarget(repository);
     try {
       await expect(target.deliver(row)).rejects.toBe(failure);
       await expect(
-        context.stand().read(ProjectStateSchema, "failed-aggregate-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["failed-aggregate-target"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(delivery.inbox.readMessage(row.id)).resolves.toMatchObject({
         status: "TO_DELIVER",
@@ -5334,7 +5441,10 @@ describe("repository signal routing", () => {
       ProjectRegistrationReactorAggregate.failure = undefined;
       await expect(target.deliver(row)).resolves.toBeUndefined();
       await expect(
-        context.stand().readVersioned(ProjectStateSchema, "failed-aggregate-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["failed-aggregate-target"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 } });
     } finally {
       ProjectRegistrationReactorAggregate.reset();
@@ -5360,7 +5470,7 @@ describe("repository signal routing", () => {
       new Date("2026-08-11T05:00:00.000Z"),
       1n,
       {
-        targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectStateSchema),
       },
     );
     const target = requireEntityInboxTarget(repository);
@@ -5373,7 +5483,10 @@ describe("repository signal routing", () => {
     try {
       await expect(target.deliver(row)).resolves.toBeUndefined();
       await expect(
-        context.stand().read(ProjectStateSchema, "task-count-retry"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["task-count-retry"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "1" });
       await expect(storage.readCurrent("task-count-retry")).resolves.toMatchObject({
         version: 1n,
@@ -5459,7 +5572,7 @@ describe("repository signal routing", () => {
         EventDispatchedToReactorSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectStateSchema) },
         payload: event,
         entityType: {
           impl: { case: "javaClassName", value: "ProjectRegistrationReactorAggregate" },
@@ -5468,10 +5581,10 @@ describe("repository signal routing", () => {
       });
       expect(diagnostics[0]?.context?.origin).toMatchObject({
         case: "pastMessage",
-        value: { message: { typeUrl: TypeUrls.derive(ProjectCreatedSchema) } },
+        value: { message: { typeUrl: TypeUrl.from(ProjectCreatedSchema) } },
       });
       expect(context.eventBus().acceptedEventTypes()).not.toContain(
-        TypeUrls.derive(EventDispatchedToReactorSchema),
+        TypeUrl.from(EventDispatchedToReactorSchema),
       );
     } finally {
       await context.close();
@@ -5540,7 +5653,7 @@ describe("repository signal routing", () => {
       }),
       new Date("2026-08-11T05:01:00.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
     try {
       await expect(requireEntityInboxTarget(repository).deliver(row)).rejects.toThrow(
@@ -5769,7 +5882,7 @@ describe("repository signal routing", () => {
     const sourceGrandOrigin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "past-command" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: sourceActorContext,
     });
@@ -5785,7 +5898,7 @@ describe("repository signal routing", () => {
             EventIdSchema,
             create(EventIdSchema, { value: "event-command-origin" }),
           ),
-          typeUrl: TypeUrls.derive(ProjectCreatedSchema),
+          typeUrl: TypeUrl.from(ProjectCreatedSchema),
         }),
         actorContext: sourceActorContext,
         grandOrigin: sourceGrandOrigin,
@@ -5908,7 +6021,12 @@ describe("repository signal routing", () => {
       /must return at least one event/,
     );
     await expect(eventStore.read()).resolves.toEqual([]);
-    await expect(context.stand().read(ProjectStateSchema, "task-empty")).resolves.toBeUndefined();
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: ["task-empty"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toBeUndefined();
   });
 
   it("monitors empty Process Manager assignment before state and event commit", async () => {
@@ -6001,7 +6119,10 @@ describe("repository signal routing", () => {
     );
     await expect(eventStore.read()).resolves.toEqual([]);
     await expect(
-      context.stand().read(ProjectStateSchema, "task-envelope"),
+      context
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: ["task-envelope"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -6025,7 +6146,10 @@ describe("repository signal routing", () => {
         /undeclared message/,
       );
       await expect(
-        context.stand().read(ProjectStateSchema, "task-wrong-envelope"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["task-wrong-envelope"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(eventStore.read()).resolves.toEqual([]);
     } finally {
@@ -6054,7 +6178,10 @@ describe("repository signal routing", () => {
         /./,
       );
       await expect(
-        context.stand().read(ProjectStateSchema, "task-bad-envelope"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["task-bad-envelope"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(eventStore.read()).resolves.toEqual([]);
     } finally {
@@ -6437,7 +6564,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(counts).toContain(1);
       await expect(
-        context.stand().read(ProjectSubmissionStateSchema, "invalid-output"),
+        context
+          .stand()
+          .queryVersioned(ProjectSubmissionStateSchema, { ids: ["invalid-output"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       monitor.mockRestore();
@@ -6515,14 +6645,24 @@ describe("repository signal routing", () => {
         context.commandBus().post(createAggregateCommand("invalid-state-first", "same-shard")),
       ).resolves.toBeUndefined();
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(context.stand().read(ProjectStateSchema, "same-shard")).resolves.toBeUndefined();
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["same-shard"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toBeUndefined();
       await expect(
         context
           .commandBus()
           .post(createAggregateCommand("valid-state-next", "same-shard", "Valid follow-up")),
       ).resolves.toBeUndefined();
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(context.stand().read(ProjectStateSchema, "same-shard")).resolves.toMatchObject({
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["same-shard"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "Valid follow-up",
       });
       expect(failures).toHaveLength(1);
@@ -6563,7 +6703,12 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(failures).toHaveLength(1);
       expect(TransitionViolatingAggregate.calls).toBe(2);
-      await expect(context.stand().read(ProjectStateSchema, "repeat-id")).resolves.toMatchObject({
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["repeat-id"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "Repeat",
       });
     } finally {
@@ -6706,7 +6851,7 @@ describe("repository signal routing", () => {
       createAggregateCommand("command-overflow", "task-overflow"),
       new Date("2026-08-11T05:02:00.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
     try {
       await expect(requireEntityInboxTarget(repository).deliver(row)).rejects.toThrow();
@@ -6784,14 +6929,14 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "aggregate-target"),
-          targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectStateSchema),
         },
       );
 
       await requireEntityInboxTarget(repository).deliver(received);
 
       expect(events).toHaveLength(1);
-      expect(events[0]?.message?.typeUrl).toBe(TypeUrls.derive(ProjectCreatedSchema));
+      expect(events[0]?.message?.typeUrl).toBe(TypeUrl.from(ProjectCreatedSchema));
     } finally {
       await context.close();
     }
@@ -6830,14 +6975,14 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "rejected-target"),
-          targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectStateSchema),
         },
       );
 
       await requireEntityInboxTarget(repository).deliver(received);
 
       expect(events).toHaveLength(1);
-      expect(events[0]?.message?.typeUrl).toBe(TypeUrls.derive(TaskAlreadyDoneSchema));
+      expect(events[0]?.message?.typeUrl).toBe(TypeUrl.from(TaskAlreadyDoneSchema));
     } finally {
       ManagedProjectAggregate.reset();
       await context.close();
@@ -6867,7 +7012,7 @@ describe("repository signal routing", () => {
     const grandOrigin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "grandparent" })),
-        typeUrl: TypeUrls.derive(CreateProjectSubmissionSchema),
+        typeUrl: TypeUrl.from(CreateProjectSubmissionSchema),
       }),
       actorContext,
     });
@@ -6887,7 +7032,14 @@ describe("repository signal routing", () => {
     await waitForCondition(() => produced.length === 1);
 
     expect(
-      await context.stand().read(ProjectQueueStateSchema, "transform-target", { tenantId: tenant }),
+      await context
+        .stand()
+        .queryVersioned(
+          ProjectQueueStateSchema,
+          { ids: ["transform-target"] },
+          { tenantId: tenant },
+        )
+        .then((rows) => rows[0]?.state),
     ).toEqual(
       create(ProjectQueueStateSchema, {
         id: "transform-target",
@@ -6895,9 +7047,16 @@ describe("repository signal routing", () => {
       }),
     );
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "transform-target", {
-        tenantId: createTenantId("tenant-other"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectQueueStateSchema,
+          { ids: ["transform-target"] },
+          {
+            tenantId: createTenantId("tenant-other"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     const producedCommand = produced.at(0);
     if (producedCommand === undefined) throw new Error("Expected a produced command.");
@@ -6910,7 +7069,7 @@ describe("repository signal routing", () => {
               CommandIdSchema,
               create(CommandIdSchema, { uuid: "transform-source" }),
             ),
-            typeUrl: TypeUrls.derive(CreateProjectSubmissionSchema),
+            typeUrl: TypeUrl.from(CreateProjectSubmissionSchema),
           }),
           actorContext,
           grandOrigin,
@@ -6969,9 +7128,12 @@ describe("repository signal routing", () => {
       await requireEntityInboxTarget(repository).deliver(received);
 
       expect(published).toHaveLength(1);
-      expect(await context.stand().read(ProjectQueueStateSchema, "transform-target")).toMatchObject(
-        { queue: "Handoff:user-1" },
-      );
+      expect(
+        await context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["transform-target"] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({ queue: "Handoff:user-1" });
     } finally {
       await context.close();
     }
@@ -7055,12 +7217,20 @@ describe("repository signal routing", () => {
       expect(SameShardChainProcessManager.assignments).toBe(1);
       expect(SameShardChainAggregate.assignments).toBe(1);
       expect(SameShardChainProcessManager.reactions).toBe(1);
-      await expect(context.stand().read(ProjectQueueStateSchema, "chain-target")).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["chain-target"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectQueueStateSchema, { id: "chain-target", queue: "X observed" }),
       );
-      await expect(context.stand().read(ProjectStateSchema, "chain-target")).resolves.toEqual(
-        create(ProjectStateSchema, { id: "chain-target", name: "B" }),
-      );
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["chain-target"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(create(ProjectStateSchema, { id: "chain-target", name: "B" }));
       const rows = await delivery.inbox.read(shard, {
         statuses: ["DELIVERED"],
         limit: 100,
@@ -7104,7 +7274,10 @@ describe("repository signal routing", () => {
         /undeclared.*CreateProject|cannot pack.*CreateProject/i,
       );
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "transform-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["transform-target"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
@@ -7159,7 +7332,7 @@ describe("repository signal routing", () => {
         message: "Produced signal handling failed.",
         facts: {
           contextName: "Command substitution siblings",
-          commandType: TypeUrls.derive(CreateFollowUpProjectSchema),
+          commandType: TypeUrl.from(CreateFollowUpProjectSchema),
           errorName: "Error",
           operation: "signal_publisher.handle",
           reasonCode: "handled_failure",
@@ -7799,7 +7972,12 @@ describe("repository signal routing", () => {
       expect(Identifiers.unpack("string", recorded.inboxId.targetId)).toBe("original");
       await expect(requireEntityInboxTarget(repository).deliver(recorded)).resolves.toBeUndefined();
       expect(routeCalls).toBe(1);
-      expect(await context.stand().read(ProjectQueueStateSchema, "later")).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["later"] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         queue: "After",
       });
     } finally {
@@ -8002,10 +8180,20 @@ describe("repository signal routing", () => {
 
       expect(routeCalls).toBe(2);
       expect(ProjectMilestoneProcessManager.ids).toEqual([idA, idB, idA, idB]);
-      await expect(context.stand().read(ProjectMilestoneWorkflowStateSchema, idA)).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idA] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectMilestoneWorkflowStateSchema, { id: idA, queue: "A delivered" }),
       );
-      await expect(context.stand().read(ProjectMilestoneWorkflowStateSchema, idB)).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idB] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectMilestoneWorkflowStateSchema, { id: idB, queue: "B delivered" }),
       );
     } finally {
@@ -8020,10 +8208,16 @@ describe("repository signal routing", () => {
     );
     try {
       await expect(
-        rehydrated.stand().read(ProjectMilestoneWorkflowStateSchema, idA),
+        rehydrated
+          .stand()
+          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idA] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: idA, queue: "A delivered" });
       await expect(
-        rehydrated.stand().read(ProjectMilestoneWorkflowStateSchema, idB),
+        rehydrated
+          .stand()
+          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idB] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: idB, queue: "B delivered" });
     } finally {
       await rehydrated.close();
@@ -8100,7 +8294,7 @@ describe("repository signal routing", () => {
         1n,
         {
           packedTargetId: Identifiers.pack(UserIdSchema, create(UserIdSchema, { value: "wrong" })),
-          targetTypeUrl: TypeUrls.derive(ProjectMilestoneWorkflowStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectMilestoneWorkflowStateSchema),
         },
       );
       const malformed = await storeEntityInboxEvent(
@@ -8111,10 +8305,10 @@ describe("repository signal routing", () => {
         {
           signalId: "event-composite-inbox-malformed",
           packedTargetId: create(AnySchema, {
-            typeUrl: TypeUrls.derive(ProjectMilestoneIdSchema),
+            typeUrl: TypeUrl.from(ProjectMilestoneIdSchema),
             value: new Uint8Array([0xff]),
           }),
-          targetTypeUrl: TypeUrls.derive(ProjectMilestoneWorkflowStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectMilestoneWorkflowStateSchema),
         },
       );
       const target = requireEntityInboxTarget(repository);
@@ -8308,13 +8502,19 @@ describe("repository signal routing", () => {
       expect(routeCalls).toBe(1);
       expect(GuardedAggregate.calls).toBe(2);
       await expect(
-        context.stand().readVersioned(ProjectStateSchema, "aggregate-one"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-one"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 }, state: { name: "Task (guarded)" } });
       await context
         .eventBus()
         .post(createProjectCreated("event-aggregate-no-op", "ignored", { name: "no-op" }));
       await expect(
-        context.stand().readVersioned(ProjectStateSchema, "aggregate-one"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-one"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 }, state: { name: "Task (guarded)" } });
     } finally {
       await context.close();
@@ -8581,7 +8781,7 @@ describe("repository signal routing", () => {
           id: create(EventIdSchema, { value: "event-malformed-message-producer" }),
           context: create(EventContextSchema, {
             producerId: create(AnySchema, {
-              typeUrl: TypeUrls.derive(TaskIdSchema),
+              typeUrl: TypeUrl.from(TaskIdSchema),
               value: new Uint8Array([255]),
             }),
           }),
@@ -8715,7 +8915,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     expect(RoutingProcessManager.commandCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-task")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-task"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-task",
         queue: "ProcessManager assigned",
@@ -8772,7 +8977,7 @@ describe("repository signal routing", () => {
       expect(
         AnyPacker.tryUnpack(diagnostics[0]?.message as never, CommandDispatchedToHandlerSchema),
       ).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
         payload: command,
       });
     } finally {
@@ -8808,17 +9013,17 @@ describe("repository signal routing", () => {
         CommandDispatchedToHandlerSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectStateSchema) },
         payload: command,
         entityType: { impl: { case: "javaClassName", value: "ExecutingProjectAggregate" } },
         whenDispatched: diagnostics[0]?.context?.timestamp,
       });
       expect(diagnostics[0]?.context?.origin).toMatchObject({
         case: "pastMessage",
-        value: { message: { typeUrl: TypeUrls.derive(CreateProjectSchema) } },
+        value: { message: { typeUrl: TypeUrl.from(CreateProjectSchema) } },
       });
       expect(context.eventBus().acceptedEventTypes()).not.toContain(
-        TypeUrls.derive(CommandDispatchedToHandlerSchema),
+        TypeUrl.from(CommandDispatchedToHandlerSchema),
       );
     } finally {
       await context.close();
@@ -8946,7 +9151,7 @@ describe("repository signal routing", () => {
           CommandDispatchedToHandlerSchema,
         ),
       ).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
         entityType: { impl: { case: "javaClassName", value: "RoutingProcessManager" } },
       });
     } finally {
@@ -8978,7 +9183,12 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
       expect(ExecutingProjectAggregate.assigneeCalls).toBe(1);
-      await expect(context.stand().read(ProjectStateSchema, "failure-id")).resolves.toMatchObject({
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["failure-id"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
         name: "Task (applied)",
       });
       expect(diagnostics).toHaveLength(1);
@@ -9025,12 +9235,17 @@ describe("repository signal routing", () => {
         status: "DELIVERED",
         inboxId: {
           targetId: Identifiers.pack("string", "pm-inbox"),
-          targetTypeUrl: TypeUrls.derive(ProjectQueueStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectQueueStateSchema),
         },
       },
     ]);
     expect(RoutingProcessManager.commandCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-inbox")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-inbox"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-inbox",
         queue: "ProcessManager assigned",
@@ -9072,7 +9287,12 @@ describe("repository signal routing", () => {
       context.commandBus().post(createAggregateCommand("command-pm-missing-id", "")),
     ).rejects.toBeInstanceOf(CommandValidationError);
     expect(RoutingProcessManager.commandCalls).toBe(0);
-    await expect(context.stand().read(ProjectQueueStateSchema, "")).resolves.toBeUndefined();
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: [""] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toBeUndefined();
   });
 
   it("rejects idless process-manager commands before route, handler, or Stand write", async () => {
@@ -9088,7 +9308,10 @@ describe("repository signal routing", () => {
     ).rejects.toBeInstanceOf(CommandValidationError);
     expect(RoutingProcessManager.commandCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-idless"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-idless"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -9105,7 +9328,10 @@ describe("repository signal routing", () => {
     ).rejects.toThrow(/command\.id/i);
     expect(RoutingProcessManager.commandCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-blank-id"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-blank-id"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -9125,7 +9351,12 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .read(ProjectQueueStateSchema, "pm-tenant", { tenantId: createTenantId("tenant-a") }),
+        .queryVersioned(
+          ProjectQueueStateSchema,
+          { ids: ["pm-tenant"] },
+          { tenantId: createTenantId("tenant-a") },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-tenant",
@@ -9135,7 +9366,12 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .read(ProjectQueueStateSchema, "pm-tenant", { tenantId: createTenantId("tenant-b") }),
+        .queryVersioned(
+          ProjectQueueStateSchema,
+          { ids: ["pm-tenant"] },
+          { tenantId: createTenantId("tenant-b") },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -9243,7 +9479,12 @@ describe("repository signal routing", () => {
     ).resolves.toBeUndefined();
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-page-target")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-page-target"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-page-target",
         queue: "Page target assigned",
@@ -9401,9 +9642,13 @@ describe("repository signal routing", () => {
       const target = requireEntityInboxTarget(repository);
       const command = createCreateProject("command-message-count", "message-count", "Counted");
       await context.commandBus().post(command);
+      await boundedContextAccess.drainDeliveryHandoffs(context);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(TaskSchema, create(TaskIdSchema, { value: "message-count" })),
+        context
+          .stand()
+          .queryVersioned(TaskSchema, { ids: [create(TaskIdSchema, { value: "message-count" })] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeDefined();
       expect(routeCalls).toBe(1);
       const deliveryCommand = createCreateProject(
@@ -9421,7 +9666,7 @@ describe("repository signal routing", () => {
             TaskIdSchema,
             create(TaskIdSchema, { value: "message-count" }),
           ),
-          targetTypeUrl: TypeUrls.derive(TaskSchema),
+          targetTypeUrl: TypeUrl.from(TaskSchema),
         },
       );
 
@@ -9469,6 +9714,7 @@ describe("repository signal routing", () => {
     });
     try {
       await context.commandBus().post(command);
+      await boundedContextAccess.drainDeliveryHandoffs(context);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
@@ -9477,16 +9723,19 @@ describe("repository signal routing", () => {
       if (stored === undefined)
         throw new Error("Expected a delivered composite Command inbox row.");
 
-      expect(stored.inboxId.targetTypeUrl).toBe(
-        TypeUrls.derive(ProjectMilestoneWorkflowStateSchema),
-      );
+      expect(stored.inboxId.targetTypeUrl).toBe(TypeUrl.from(ProjectMilestoneWorkflowStateSchema));
       expect(stored.inboxId.targetId).toEqual(Identifiers.pack(ProjectMilestoneIdSchema, id));
       expect(routeCalls).toBe(1);
 
       await expect(requireEntityInboxTarget(repository).deliver(stored)).resolves.toBeUndefined();
 
       expect(routeCalls).toBe(1);
-      await expect(context.stand().read(ProjectMilestoneWorkflowStateSchema, id)).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectMilestoneWorkflowStateSchema, { id, queue: "Composite command" }),
       );
     } finally {
@@ -9516,7 +9765,7 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "target"),
-          targetTypeUrl: TypeUrls.derive(ProjectStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectStateSchema),
         },
       );
 
@@ -9550,7 +9799,10 @@ describe("repository signal routing", () => {
       );
       expect(BlankStateIdAggregate.calls).toBeGreaterThan(0);
       await expect(
-        aggregate.stand().read(ProjectStateSchema, "aggregate-id"),
+        aggregate
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-id"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await aggregate.close();
@@ -9568,7 +9820,10 @@ describe("repository signal routing", () => {
       );
       expect(BlankStateIdProcessManager.calls).toBeGreaterThan(0);
       await expect(
-        processManager.stand().read(ProjectQueueStateSchema, "pm-id"),
+        processManager
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-id"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await processManager.close();
@@ -9588,7 +9843,10 @@ describe("repository signal routing", () => {
       );
       expect(BlankStateIdProjection.calls).toBeGreaterThan(0);
       await expect(
-        projection.stand().read(ProjectOverviewStateSchema, "projection-id"),
+        projection
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["projection-id"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await projection.close();
@@ -9622,7 +9880,7 @@ describe("repository signal routing", () => {
       1n,
       {
         targetId: Identifiers.pack("int32", 42),
-        targetTypeUrl: TypeUrls.derive(NumberedProjectStateSchema),
+        targetTypeUrl: TypeUrl.from(NumberedProjectStateSchema),
       },
     );
 
@@ -9654,7 +9912,7 @@ describe("repository signal routing", () => {
       1n,
       {
         targetId: Identifiers.pack("int64", 42n),
-        targetTypeUrl: TypeUrls.derive(ProjectWorkflowStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectWorkflowStateSchema),
       },
     );
 
@@ -9745,7 +10003,7 @@ describe("repository signal routing", () => {
         },
         inboxId: {
           targetId: Identifiers.pack("string", "pm-unbound"),
-          targetTypeUrl: TypeUrls.derive(ProjectQueueStateSchema),
+          targetTypeUrl: TypeUrl.from(ProjectQueueStateSchema),
         },
         signalId: "command-pm-unbound",
         label: "HANDLE_COMMAND",
@@ -9899,7 +10157,7 @@ describe("repository signal routing", () => {
       new Date("2026-07-08T09:03:00.000Z"),
       1n,
       {
-        targetTypeUrl: TypeUrls.derive(ProjectQueueStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectQueueStateSchema),
       },
     );
 
@@ -9931,7 +10189,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.commandCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-idless-delivery"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-idless-delivery"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -9959,7 +10220,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.commandCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-blank-delivery"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-blank-delivery"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -9989,7 +10253,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     expect(RoutingProcessManager.commandCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-dispatch")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-dispatch"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-dispatch",
         queue: "Task assigned",
@@ -10010,7 +10279,7 @@ describe("repository signal routing", () => {
             CommandIdSchema,
             create(CommandIdSchema, { uuid: "command-pm-dispatch" }),
           ),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: create(ActorContextSchema, {
           actor: create(UserIdSchema, { value: "user-1" }),
@@ -10028,7 +10297,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     RoutingProcessManager.reset();
     const factory = new FailingProcessManagerProducedEventFactory(
-      TypeUrls.derive(ProjectCreatedSchema),
+      TypeUrl.from(ProjectCreatedSchema),
     );
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -10047,7 +10316,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.commandCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-fault"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-fault"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(await eventStore.read()).toEqual([]);
   });
@@ -10103,7 +10375,8 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     const stateBeforeRejection = await context
       .stand()
-      .readVersioned(ProjectQueueStateSchema, "pm-rejected");
+      .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-rejected"] })
+      .then((rows) => rows[0]);
     const eventsBeforeRejection = await eventStore.read();
 
     expect(stateBeforeRejection).toMatchObject({
@@ -10129,7 +10402,10 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     await expect(
-      context.stand().readVersioned(ProjectQueueStateSchema, "pm-rejected"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-rejected"] })
+        .then((rows) => rows[0]),
     ).resolves.toEqual(stateBeforeRejection);
     const storedEvents = await waitForStoredEvents(eventStore, 2);
     const rejectionEvents = storedEvents.filter((event) => event.context?.rejection !== undefined);
@@ -10180,7 +10456,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "pm-technical"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-technical"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(eventStore.read()).resolves.toEqual([]);
       await expect(
@@ -10212,7 +10491,7 @@ describe("repository signal routing", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "pm-older"),
-        targetTypeUrl: TypeUrls.derive(ProjectQueueStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectQueueStateSchema),
       },
       signalId: "event-older",
       signal: AnyPacker.pack(EventSchema, createProjectCreated("event-older", "pm-older")),
@@ -10231,7 +10510,12 @@ describe("repository signal routing", () => {
 
     expect(InboxCheckingProcessManager.eventCalls).toBe(2);
     expect(InboxCheckingProcessManager.sawPendingRow).toBe(true);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-inbox-first")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-inbox-first"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-inbox-first",
         queue: "Task checked",
@@ -10278,7 +10562,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     expect(BlockingProcessManager.startedCalls).toBe(1);
     expect(BlockingProcessManager.completedCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-duplicate")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-duplicate"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-duplicate",
         queue: "Task blocked",
@@ -10336,7 +10625,7 @@ describe("repository signal routing", () => {
         message.status === "DELIVERED" &&
         Identifiers.unpack("string", message.inboxId.targetId) === "pm-fail",
     );
-    expect(failed?.inboxId.targetTypeUrl).toBe(TypeUrls.derive(ProjectQueueStateSchema));
+    expect(failed?.inboxId.targetTypeUrl).toBe(TypeUrl.from(ProjectQueueStateSchema));
     expect(
       delivered.some(
         (message) => Identifiers.unpack("string", message.inboxId.targetId) === "pm-later",
@@ -10350,7 +10639,7 @@ describe("repository signal routing", () => {
         message.status === "DELIVERED" &&
         Identifiers.unpack("string", message.inboxId.targetId) === "pm-later",
     );
-    expect(later?.inboxId.targetTypeUrl).toBe(TypeUrls.derive(ProjectQueueStateSchema));
+    expect(later?.inboxId.targetTypeUrl).toBe(TypeUrl.from(ProjectQueueStateSchema));
   });
 
   it("records the first Process Manager recipient batch before a later handoff fails", async () => {
@@ -10636,7 +10925,7 @@ describe("repository signal routing", () => {
       createProjectCreated("event-direct-duplicate", "aggregate-source"),
       new Date("2026-07-08T09:05:30.000Z"),
       1n,
-      { targetId: "aggregate-direct", targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetId: "aggregate-direct", targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
 
     await target.deliver(stored);
@@ -10690,7 +10979,7 @@ describe("repository signal routing", () => {
       createContextlessGeneratedCreateProject("command-direct-duplicate", "command-target"),
       new Date("2026-07-08T09:05:30.000Z"),
       1n,
-      { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+      { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
     );
 
     await target.deliver(stored);
@@ -10738,7 +11027,7 @@ describe("repository signal routing", () => {
           createContextlessGeneratedCreateProject(id, "guard-batch-target"),
           new Date(1_783_500_000_000 + index),
           BigInt(index + 1),
-          { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+          { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
         );
       }
       expect(
@@ -10780,7 +11069,7 @@ describe("repository signal routing", () => {
           createProjectCreated(`history-${name}`, "history-target", { name }),
           new Date(1_783_500_000_000 + index),
           BigInt(index + 1),
-          { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+          { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
         );
         await target.deliver(stored);
       }
@@ -10796,7 +11085,7 @@ describe("repository signal routing", () => {
         createProjectCreated("history-inspect", "history-target", { name: "inspect" }),
         new Date(1_783_500_000_003),
         3n,
-        { targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+        { targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
       );
       await target.deliver(inspection);
       expect(HistoryReadingGuardedAggregate.historyLengths).toEqual([1, 3]);
@@ -10828,7 +11117,7 @@ describe("repository signal routing", () => {
         createProjectCreated("orphan-source", "orphan-state-target"),
         new Date("2026-07-08T09:05:30.000Z"),
         1n,
-        { targetId: "orphan-state-target", targetTypeUrl: TypeUrls.derive(ProjectStateSchema) },
+        { targetId: "orphan-state-target", targetTypeUrl: TypeUrl.from(ProjectStateSchema) },
       );
       await expect(target.deliver(stored)).rejects.toThrow("forced state commit failure");
       expect(factory.orphanedEvents).toBe(1);
@@ -11438,9 +11727,16 @@ describe("repository signal routing", () => {
     );
     try {
       const beforeCalls = RoutingProcessManager.eventCalls;
-      const beforeState = await context.stand().read(ProjectQueueStateSchema, "pm-event-delivery", {
-        tenantId: tenantA,
-      });
+      const beforeState = await context
+        .stand()
+        .queryVersioned(
+          ProjectQueueStateSchema,
+          { ids: ["pm-event-delivery"] },
+          {
+            tenantId: tenantA,
+          },
+        )
+        .then((rows) => rows[0]?.state);
       expect(beforeState).toBeUndefined();
       await expect(target.deliver(missingDelivery)).rejects.toThrow(/requires tenantId/);
       await expect(target.deliver(missingStored, tenantA)).rejects.toThrow(
@@ -11451,16 +11747,30 @@ describe("repository signal routing", () => {
       );
       expect(RoutingProcessManager.eventCalls).toBe(beforeCalls);
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "pm-event-delivery", {
-          tenantId: tenantA,
-        }),
+        context
+          .stand()
+          .queryVersioned(
+            ProjectQueueStateSchema,
+            { ids: ["pm-event-delivery"] },
+            {
+              tenantId: tenantA,
+            },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toEqual(beforeState);
       await target.deliver(missingDelivery, tenantA);
       expect(RoutingProcessManager.eventCalls).toBe(beforeCalls + 1);
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "pm-event-delivery", {
-          tenantId: tenantA,
-        }),
+        context
+          .stand()
+          .queryVersioned(
+            ProjectQueueStateSchema,
+            { ids: ["pm-event-delivery"] },
+            {
+              tenantId: tenantA,
+            },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task reacted" });
     } finally {
       await context.close();
@@ -11505,7 +11815,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     expect(RoutingProcessManager.eventCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-event-react")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-react"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-event-react",
         queue: "Task reacted",
@@ -11549,7 +11864,7 @@ describe("repository signal routing", () => {
       expect(
         AnyPacker.tryUnpack(diagnostics[0]?.message as never, EventDispatchedToReactorSchema),
       ).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
         payload: event,
       });
     } finally {
@@ -11595,14 +11910,14 @@ describe("repository signal routing", () => {
       expect(diagnosticTenants(diagnostics).every((tenantId) => tenantId === "a")).toBe(true);
       const reactor = diagnostics.find(
         (diagnostic) =>
-          diagnostic.message?.typeUrl === TypeUrls.derive(EventDispatchedToReactorSchema) &&
+          diagnostic.message?.typeUrl === TypeUrl.from(EventDispatchedToReactorSchema) &&
           AnyPacker.tryUnpack(diagnostic.message, EventDispatchedToReactorSchema)?.payload?.id
             ?.value === event.id?.value,
       );
       expect(
         AnyPacker.tryUnpack(reactor?.message as never, EventDispatchedToReactorSchema),
       ).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
         payload: event,
         entityType: { impl: { case: "javaClassName", value: "RoutingProcessManager" } },
         whenDispatched: reactor?.context?.timestamp,
@@ -11610,7 +11925,12 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .read(ProjectQueueStateSchema, "pm-diagnostic", { tenantId: createTenantId("a") }),
+          .queryVersioned(
+            ProjectQueueStateSchema,
+            { ids: ["pm-diagnostic"] },
+            { tenantId: createTenantId("a") },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         queue: "Task reacted",
       });
@@ -11714,7 +12034,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     RoutingProcessManager.reset();
     const factory = new FailingProcessManagerProducedEventFactory(
-      TypeUrls.derive(CommandDispatchedToHandlerSchema),
+      TypeUrl.from(CommandDispatchedToHandlerSchema),
       EventStoreGroups.forContext("Tasks_System", "system").name,
       1,
     );
@@ -11748,7 +12068,7 @@ describe("repository signal routing", () => {
       expect(received).toHaveLength(0);
       expect(
         (await stored.read()).filter(
-          (event) => event.message?.typeUrl === TypeUrls.derive(CommandDispatchedToHandlerSchema),
+          (event) => event.message?.typeUrl === TypeUrl.from(CommandDispatchedToHandlerSchema),
         ),
       ).toHaveLength(0);
       expect(RoutingProcessManager.commandCalls).toBe(1);
@@ -11808,7 +12128,10 @@ describe("repository signal routing", () => {
 
       expect(RoutingProcessManager.eventCalls).toBe(1);
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "pm-reactor-failure"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-reactor-failure"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         queue: "Task reacted",
       });
@@ -11855,7 +12178,12 @@ describe("repository signal routing", () => {
       expect(notifications).toBe(1);
       expect(subscriberErrors).toHaveLength(1);
       expect(subscriberErrors[0]?.message).toBe("process-manager event subscriber failed");
-      await expect(context.stand().read(ProjectQueueStateSchema, "pm-subscriber")).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-subscriber"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectQueueStateSchema, {
           id: "pm-subscriber",
           queue: "Follow-up reacted",
@@ -11889,7 +12217,7 @@ describe("repository signal routing", () => {
     const sourceGrandOrigin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "past-command" })),
-        typeUrl: TypeUrls.derive(CreateProjectSchema),
+        typeUrl: TypeUrl.from(CreateProjectSchema),
       }),
       actorContext: sourceActorContext,
     });
@@ -11910,7 +12238,7 @@ describe("repository signal routing", () => {
       create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "event-pm-command" })),
-          typeUrl: TypeUrls.derive(ProjectCreatedSchema),
+          typeUrl: TypeUrl.from(ProjectCreatedSchema),
         }),
         actorContext: sourceActorContext,
         grandOrigin: sourceGrandOrigin,
@@ -12017,11 +12345,19 @@ describe("repository signal routing", () => {
         limit: 100,
       });
       expect(rows.some((row) => row.signalId === "supervised-pm-event")).toBe(true);
-      await expect(context.stand().read(ProjectQueueStateSchema, "supervised-pm")).resolves.toEqual(
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["supervised-pm"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(
         create(ProjectQueueStateSchema, { id: "supervised-pm", queue: "Task commanded" }),
       );
       await expect(
-        context.stand().read(ProjectStateSchema, "supervised-pm"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["supervised-pm"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       const closing = context.close();
       release.resolve(undefined);
@@ -12068,7 +12404,10 @@ describe("repository signal routing", () => {
     expect(RoutingProcessManager.eventCalls).toBe(0);
     expect(RoutingProcessManager.commandReactionCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-event-command-missing-id"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-command-missing-id"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(commands).toEqual([]);
   });
@@ -12099,7 +12438,12 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.eventCalls).toBe(0);
     expect(RoutingProcessManager.commandReactionCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-first-field")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-first-field"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-first-field",
         queue: "Task commanded",
@@ -12151,7 +12495,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.eventCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-event-produce"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-produce"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-event-produce",
@@ -12171,7 +12518,7 @@ describe("repository signal routing", () => {
       message: "Produced signal handling failed.",
       facts: {
         contextName: "Tasks",
-        eventType: TypeUrls.derive(ProjectRegisteredSchema),
+        eventType: TypeUrl.from(ProjectRegisteredSchema),
         errorName: "Error",
         operation: "signal_publisher.handle",
         reasonCode: "handled_failure",
@@ -12185,7 +12532,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     RoutingProcessManager.reset();
     const factory = new FailingProcessManagerProducedEventFactory(
-      TypeUrls.derive(ProjectRegisteredSchema),
+      TypeUrl.from(ProjectRegisteredSchema),
     );
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -12208,7 +12555,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.eventCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-event-fault"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-fault"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(await eventStore.read()).toEqual([source]);
   });
@@ -12242,7 +12592,10 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.eventCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-event-produce-blank-id"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-produce-blank-id"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(dispatchedEventIds).toEqual([]);
   });
@@ -12282,7 +12635,12 @@ describe("repository signal routing", () => {
 
     expect(RoutingProcessManager.eventCalls).toBe(1);
     expect(RoutingProcessManager.commandReactionCalls).toBe(1);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-event-mixed")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-mixed"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectQueueStateSchema, {
         id: "pm-event-mixed",
         queue: "Task commanded",
@@ -12335,7 +12693,10 @@ describe("repository signal routing", () => {
       );
       expect(RoutingProcessManager.commandReactionCalls).toBe(1);
       await expect(
-        context.stand().read(ProjectQueueStateSchema, "pm-malformed-command"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-malformed-command"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(eventStore.read()).resolves.toEqual([]);
       expect(emitted).toEqual([]);
@@ -12366,7 +12727,10 @@ describe("repository signal routing", () => {
       throw new Error("Expected subscriber Projection instance.");
     expect(entityHistoryAccess.currentActor(ExecutingTaskProjection.lastEntity)).toBeUndefined();
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-projected"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-projected"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: {
         id: "task-projected",
@@ -12543,17 +12907,17 @@ describe("repository signal routing", () => {
         EventDispatchedToSubscriberSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
+        receiver: { typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
         payload: event,
         entityType: { impl: { case: "javaClassName", value: "ExecutingTaskProjection" } },
         whenDispatched: diagnostics[0]?.context?.timestamp,
       });
       expect(diagnostics[0]?.context?.origin).toMatchObject({
         case: "pastMessage",
-        value: { message: { typeUrl: TypeUrls.derive(ProjectCreatedSchema) } },
+        value: { message: { typeUrl: TypeUrl.from(ProjectCreatedSchema) } },
       });
       expect(context.eventBus().acceptedEventTypes()).not.toContain(
-        TypeUrls.derive(EventDispatchedToSubscriberSchema),
+        TypeUrl.from(EventDispatchedToSubscriberSchema),
       );
     } finally {
       await context.close();
@@ -12738,7 +13102,10 @@ describe("repository signal routing", () => {
 
       expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "subscriber-failure"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["subscriber-failure"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task (projected)",
       });
@@ -12787,7 +13154,10 @@ describe("repository signal routing", () => {
       expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
       expect(monitor).not.toHaveBeenCalled();
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "projection-fails"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["projection-fails"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(changes).toEqual([]);
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
@@ -12836,7 +13206,10 @@ describe("repository signal routing", () => {
       "forced Entity commit failure",
     );
     await expect(
-      context.stand().read(ProjectStateSchema, "aggregate-fails"),
+      context
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: ["aggregate-fails"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(changes).toEqual([]);
   });
@@ -12874,7 +13247,10 @@ describe("repository signal routing", () => {
       "forced Entity commit failure",
     );
     await expect(
-      context.stand().read(ProjectQueueStateSchema, "pm-fails"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-fails"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(dispatched).toEqual([]);
   });
@@ -12900,11 +13276,11 @@ describe("repository signal routing", () => {
 
       await waitForCondition(() => changes.length >= 1);
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityStateChangedSchema),
+        TypeUrl.from(EntityStateChangedSchema),
       ]);
       expect(changes).toHaveLength(1);
       expect(changes[0]).toMatchObject({
-        message: { typeUrl: TypeUrls.derive(EntityStateChangedSchema) },
+        message: { typeUrl: TypeUrl.from(EntityStateChangedSchema) },
         context: { origin: { case: "pastMessage" } },
       });
       const event = changes[0];
@@ -12913,9 +13289,9 @@ describe("repository signal routing", () => {
       }
       const change = AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
       expect(change).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
-        signalId: [{ typeUrl: TypeUrls.derive(CreateProjectSchema) }],
-        newState: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
+        entity: { typeUrl: TypeUrl.from(ProjectStateSchema) },
+        signalId: [{ typeUrl: TypeUrl.from(CreateProjectSchema) }],
+        newState: { typeUrl: TypeUrl.from(ProjectStateSchema) },
         newVersion: { number: 1 },
       });
       if (change?.newState === undefined) {
@@ -12926,7 +13302,7 @@ describe("repository signal routing", () => {
         name: "Task (applied)",
       });
       expect(context.eventBus().acceptedEventTypes()).not.toContain(
-        TypeUrls.derive(EntityStateChangedSchema),
+        TypeUrl.from(EntityStateChangedSchema),
       );
     } finally {
       await context.close();
@@ -12954,11 +13330,11 @@ describe("repository signal routing", () => {
       await waitForCondition(() => changes.length === 2);
 
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityCreatedSchema),
-        TypeUrls.derive(EntityStateChangedSchema),
+        TypeUrl.from(EntityCreatedSchema),
+        TypeUrl.from(EntityStateChangedSchema),
       ]);
       expect(AnyPacker.tryUnpack(changes[0]?.message as never, EntityCreatedSchema)).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
+        entity: { typeUrl: TypeUrl.from(ProjectStateSchema) },
         kind: 1,
       });
     } finally {
@@ -12993,8 +13369,8 @@ describe("repository signal routing", () => {
       await context.commandBus().post(createAggregateCommand("clock-created", "clock-id"));
       await waitForCondition(() => changes.length === 2);
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityCreatedSchema),
-        TypeUrls.derive(EntityStateChangedSchema),
+        TypeUrl.from(EntityCreatedSchema),
+        TypeUrl.from(EntityStateChangedSchema),
       ]);
       const stateChanged = AnyPacker.tryUnpack(changes[1]?.message, EntityStateChangedSchema);
       expect(stateChanged?.when).toEqual(changes[1]?.context?.timestamp);
@@ -13004,7 +13380,7 @@ describe("repository signal routing", () => {
         .post(createAggregateCommand("clock-archive", "clock-id", "archive-lifecycle"));
       await waitForCondition(() => changes.length >= 1);
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityArchivedSchema),
+        TypeUrl.from(EntityArchivedSchema),
       ]);
       const archived = AnyPacker.tryUnpack(changes[0]?.message, EntityArchivedSchema);
       expect(archived?.when).toEqual(changes[0]?.context?.timestamp);
@@ -13055,10 +13431,10 @@ describe("repository signal routing", () => {
       }
       expect(changes).toHaveLength(4);
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityArchivedSchema),
-        TypeUrls.derive(EntityUnarchivedSchema),
-        TypeUrls.derive(EntityDeletedSchema),
-        TypeUrls.derive(EntityRestoredSchema),
+        TypeUrl.from(EntityArchivedSchema),
+        TypeUrl.from(EntityUnarchivedSchema),
+        TypeUrl.from(EntityDeletedSchema),
+        TypeUrl.from(EntityRestoredSchema),
       ]);
       for (const [index, schema] of [
         EntityArchivedSchema,
@@ -13068,8 +13444,8 @@ describe("repository signal routing", () => {
       ].entries()) {
         const lifecycle = AnyPacker.tryUnpack(changes[index]?.message, schema);
         expect(lifecycle).toMatchObject({
-          entity: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
-          signalId: [{ typeUrl: TypeUrls.derive(CreateProjectSchema) }],
+          entity: { typeUrl: TypeUrl.from(ProjectStateSchema) },
+          signalId: [{ typeUrl: TypeUrl.from(CreateProjectSchema) }],
         });
         expect(lifecycle?.version?.number).toBeGreaterThan(0);
       }
@@ -13125,10 +13501,10 @@ describe("repository signal routing", () => {
       }
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(changes.map((event) => event.message?.typeUrl)).toEqual([
-        TypeUrls.derive(EntityArchivedSchema),
-        TypeUrls.derive(EntityUnarchivedSchema),
-        TypeUrls.derive(EntityDeletedSchema),
-        TypeUrls.derive(EntityRestoredSchema),
+        TypeUrl.from(EntityArchivedSchema),
+        TypeUrl.from(EntityUnarchivedSchema),
+        TypeUrl.from(EntityDeletedSchema),
+        TypeUrl.from(EntityRestoredSchema),
       ]);
       await expect(
         standAccess.readCurrent(
@@ -13181,7 +13557,7 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(RoutingProcessManager.commandCalls).toBe(2);
       await waitForCondition(() => changes.length === 1);
-      expect(changes[0]?.message?.typeUrl).toBe(TypeUrls.derive(EntityArchivedSchema));
+      expect(changes[0]?.message?.typeUrl).toBe(TypeUrl.from(EntityArchivedSchema));
     } finally {
       await context.close();
     }
@@ -13231,7 +13607,7 @@ describe("repository signal routing", () => {
         standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
       ).resolves.toMatchObject({ archived: false });
       await waitForCondition(() => changes.length === 1);
-      expect(changes[0]?.message?.typeUrl).toBe(TypeUrls.derive(EntityUnarchivedSchema));
+      expect(changes[0]?.message?.typeUrl).toBe(TypeUrl.from(EntityUnarchivedSchema));
       changes.splice(0);
       await context
         .commandBus()
@@ -13241,7 +13617,7 @@ describe("repository signal routing", () => {
         standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
       ).resolves.toMatchObject({ deleted: true });
       await waitForCondition(() => changes.length === 1);
-      expect(changes[0]?.message?.typeUrl).toBe(TypeUrls.derive(EntityDeletedSchema));
+      expect(changes[0]?.message?.typeUrl).toBe(TypeUrl.from(EntityDeletedSchema));
       changes.splice(0);
       await context
         .commandBus()
@@ -13251,7 +13627,7 @@ describe("repository signal routing", () => {
         standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
       ).resolves.toMatchObject({ deleted: false, state: { queue: "Task assigned" } });
       await waitForCondition(() => changes.length === 1);
-      expect(changes[0]?.message?.typeUrl).toBe(TypeUrls.derive(EntityRestoredSchema));
+      expect(changes[0]?.message?.typeUrl).toBe(TypeUrl.from(EntityRestoredSchema));
     } finally {
       await context.close();
     }
@@ -13282,7 +13658,10 @@ describe("repository signal routing", () => {
 
       expect(changes).toHaveLength(2);
       await expect(
-        context.stand().readVersioned(ProjectStateSchema, "state-change"),
+        context
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: ["state-change"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ state: { name: "Second (applied)" }, version: { number: 2 } });
       expect(readStateChange(changes[0])?.oldState).toBeUndefined();
       const oldState = readStateChange(changes[1])?.oldState;
@@ -13319,8 +13698,8 @@ describe("repository signal routing", () => {
       await aggregate.eventBus().post(createProjectCreated("reactor-source", "reactor-id"));
       await waitForCondition(() => aggregateChanges.length === 1);
       expect(readStateChange(aggregateChanges[0])).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectStateSchema) },
-        signalId: [{ typeUrl: TypeUrls.derive(ProjectCreatedSchema) }],
+        entity: { typeUrl: TypeUrl.from(ProjectStateSchema) },
+        signalId: [{ typeUrl: TypeUrl.from(ProjectCreatedSchema) }],
         newVersion: { number: 1 },
       });
       expect(aggregateChanges[0]?.context?.origin.case).toBe("pastMessage");
@@ -13345,8 +13724,8 @@ describe("repository signal routing", () => {
       await projection.eventBus().post(createProjectCreated("projection-source", "projection-id"));
       await waitForCondition(() => projectionChanges.length === 1);
       expect(readStateChange(projectionChanges[0])).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
-        signalId: [{ typeUrl: TypeUrls.derive(ProjectCreatedSchema) }],
+        entity: { typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
+        signalId: [{ typeUrl: TypeUrl.from(ProjectCreatedSchema) }],
         newVersion: { number: 1 },
       });
     } finally {
@@ -13370,8 +13749,8 @@ describe("repository signal routing", () => {
       await processManager.commandBus().post(createAggregateCommand("pm-command", "pm-command-id"));
       await waitForCondition(() => pmChanges.length === 1);
       expect(readStateChange(pmChanges[0])).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
-        signalId: [{ typeUrl: TypeUrls.derive(CreateProjectSchema) }],
+        entity: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
+        signalId: [{ typeUrl: TypeUrl.from(CreateProjectSchema) }],
       });
     } finally {
       await processManager.close();
@@ -13394,8 +13773,8 @@ describe("repository signal routing", () => {
       await eventProcessManager.eventBus().post(createProjectCreated("pm-event", "pm-event-id"));
       await waitForCondition(() => pmEventChanges.length === 1);
       expect(readStateChange(pmEventChanges[0])).toMatchObject({
-        entity: { typeUrl: TypeUrls.derive(ProjectQueueStateSchema) },
-        signalId: [{ typeUrl: TypeUrls.derive(ProjectCreatedSchema) }],
+        entity: { typeUrl: TypeUrl.from(ProjectQueueStateSchema) },
+        signalId: [{ typeUrl: TypeUrl.from(ProjectCreatedSchema) }],
       });
     } finally {
       await eventProcessManager.close();
@@ -13497,10 +13876,13 @@ describe("repository signal routing", () => {
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 2,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-catch-up"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-catch-up"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: create(ProjectOverviewStateSchema, {
         id: "task-catch-up",
@@ -13510,8 +13892,17 @@ describe("repository signal routing", () => {
       version: { number: 1 },
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-stale"),
-    ).resolves.toBeUndefined();
+      context.stand().queryVersioned(ProjectOverviewStateSchema, {}),
+    ).resolves.toMatchObject([
+      {
+        state: create(ProjectOverviewStateSchema, {
+          id: "task-catch-up",
+          name: "Task (projected)",
+          priority: 2,
+        }),
+        version: create(VersionSchema, { number: 1 }),
+      },
+    ]);
     await expect(eventStore.read()).resolves.toEqual(storedBefore);
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
@@ -13569,12 +13960,19 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-catch-up-tenant", {
-        tenantId: createTenantId("tenant-a"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-catch-up-tenant"] },
+          {
+            tenantId: createTenantId("tenant-a"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-catch-up-tenant",
@@ -13583,9 +13981,16 @@ describe("repository signal routing", () => {
       }),
     );
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-catch-up-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-catch-up-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(tenantBBefore);
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
@@ -13660,12 +14065,14 @@ describe("repository signal routing", () => {
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 2,
       clearedEntityCount: 2,
-      clearedStateTypes: [
-        TypeUrls.derive(ProjectOverviewStateSchema),
-        TypeUrls.derive(TaskListSchema),
-      ],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema), TypeUrl.from(TaskListSchema)],
     });
-    await expect(context.stand().read(ProjectOverviewStateSchema, "task-primary")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-primary"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-primary",
         name: "Task (projected)",
@@ -13675,7 +14082,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .read(TaskListSchema, create(TodoTaskListIdSchema, { value: "task-alternate" })),
+        .queryVersioned(TaskListSchema, {
+          ids: [create(TodoTaskListIdSchema, { value: "task-alternate" })],
+        })
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(TaskListSchema, {
         id: create(TodoTaskListIdSchema, { value: "task-alternate" }),
@@ -13722,7 +14132,7 @@ describe("repository signal routing", () => {
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
@@ -13775,12 +14185,19 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-space-tenant", {
-        tenantId: createTenantId(rawTenantId),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-space-tenant"] },
+          {
+            tenantId: createTenantId(rawTenantId),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-space-tenant",
@@ -13789,9 +14206,16 @@ describe("repository signal routing", () => {
       }),
     );
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-space-tenant", {
-        tenantId: createTenantId(trimmedTenantId),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-space-tenant"] },
+          {
+            tenantId: createTenantId(trimmedTenantId),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(trimmedBefore);
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
@@ -13823,12 +14247,19 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 0,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-domain-tenant", {
-        tenantId: createTenantId("example.com", "domain"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-domain-tenant"] },
+          {
+            tenantId: createTenantId("example.com", "domain"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-domain-tenant",
@@ -13871,12 +14302,19 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 0,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-email-tenant", {
-        tenantId: createTenantId("owner@example.com", "email"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-email-tenant"] },
+          {
+            tenantId: createTenantId("owner@example.com", "email"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-email-tenant",
@@ -13928,9 +14366,16 @@ describe("repository signal routing", () => {
       clearedEntityCount: 1,
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-corrupt-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-corrupt-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({ name: "Task (projected)", priority: 2 });
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
@@ -13964,9 +14409,16 @@ describe("repository signal routing", () => {
       },
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-missing-tenant", {
-        tenantId: createTenantId("tenant-a"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-missing-tenant"] },
+          {
+            tenantId: createTenantId("tenant-a"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(ExecutingTaskProjection.subscriberCalls).toBe(0);
   });
@@ -14001,7 +14453,7 @@ describe("repository signal routing", () => {
     await expect(first).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await waitForCondition(() => BlockingCatchUpProjection.startedCalls === 2);
     expect(BlockingCatchUpProjection.completedCalls).toBe(1);
@@ -14010,7 +14462,7 @@ describe("repository signal routing", () => {
     await expect(second).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     expect(BlockingCatchUpProjection.completedCalls).toBe(2);
   });
@@ -14045,7 +14497,10 @@ describe("repository signal routing", () => {
     await expect(Promise.race([livePost.then(() => "posted"), delay(25)])).resolves.toBe("pending");
     expect(BlockingCatchUpProjection.completedCalls).toBe(0);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-live"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-live"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
 
     BlockingCatchUpProjection.release(0);
@@ -14053,7 +14508,7 @@ describe("repository signal routing", () => {
     await expect(catchUp).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await waitForCondition(() => BlockingCatchUpProjection.startedCalls === 2);
     expect(BlockingCatchUpProjection.completedCalls).toBe(1);
@@ -14063,7 +14518,12 @@ describe("repository signal routing", () => {
     await expect(livePost).resolves.toBeUndefined();
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     expect(BlockingCatchUpProjection.completedCalls).toBe(2);
-    await expect(context.stand().read(ProjectOverviewStateSchema, "task-live")).resolves.toEqual(
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-live"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toEqual(
       create(ProjectOverviewStateSchema, {
         id: "task-live",
         name: "Task (blocking)",
@@ -14104,7 +14564,7 @@ describe("repository signal routing", () => {
     await expect(catchUp).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [TypeUrls.derive(ProjectOverviewStateSchema)],
+      clearedStateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
     });
     await expect(close).resolves.toBe("closed");
   });
@@ -14322,7 +14782,10 @@ describe("repository signal routing", () => {
 
     expect(ManagedTaskProjection.subscriberCalls).toBe(1);
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-managed"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-managed"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: {
         id: "task-managed",
@@ -14357,7 +14820,7 @@ describe("repository signal routing", () => {
     expect(delivered[0]).toMatchObject({
       inboxId: {
         targetId: Identifiers.pack("string", "task-inbox"),
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
       signalId: "event-inbox",
       label: "UPDATE_SUBSCRIBER",
@@ -14396,7 +14859,7 @@ describe("repository signal routing", () => {
       1n,
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
     );
     const { signal: ignoredSignal, ...missingSignal } = valid;
@@ -14407,10 +14870,10 @@ describe("repository signal routing", () => {
         label: "UPDATE_SUBSCRIBER",
         signalId: "event-projection-delivery-undecodable",
         signal: create(AnySchema, {
-          typeUrl: TypeUrls.derive(EventSchema),
+          typeUrl: TypeUrl.from(EventSchema),
           value: new Uint8Array([0]),
         }),
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       }),
     ).rejects.toThrow();
     const invalidPayload = await storeEntityInboxEvent(
@@ -14439,12 +14902,12 @@ describe("repository signal routing", () => {
               ...(tenantAOrigin === undefined ? {} : { origin: tenantAOrigin }),
             }),
             message: create(AnySchema, {
-              typeUrl: TypeUrls.derive(ProjectCreatedSchema),
+              typeUrl: TypeUrl.from(ProjectCreatedSchema),
               value: new Uint8Array([255]),
             }),
           }),
         ),
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
     );
     const missingTenant = await storeEntityInboxEvent(
@@ -14455,7 +14918,7 @@ describe("repository signal routing", () => {
       {
         label: "UPDATE_SUBSCRIBER",
         signalId: "event-projection-delivery-missing-tenant",
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
     );
     const mismatchedTenant = await storeEntityInboxEvent(
@@ -14468,7 +14931,7 @@ describe("repository signal routing", () => {
       {
         label: "UPDATE_SUBSCRIBER",
         signalId: "event-projection-delivery-mismatched-tenant",
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
     );
     try {
@@ -14489,9 +14952,16 @@ describe("repository signal routing", () => {
       ).rejects.toThrow("Projection inbox delivery stored event tenant does not match.");
       expect(ExecutingTaskProjection.subscriberCalls).toBe(0);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "projection-delivery", {
-          tenantId: createTenantId("tenant-a"),
-        }),
+        context
+          .stand()
+          .queryVersioned(
+            ProjectOverviewStateSchema,
+            { ids: ["projection-delivery"] },
+            {
+              tenantId: createTenantId("tenant-a"),
+            },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
@@ -14527,7 +14997,7 @@ describe("repository signal routing", () => {
         createProjectCreated("event-projection-delivery-count", "projection-admission"),
         new Date("2026-08-11T04:56:00.000Z"),
         1n,
-        { label: "UPDATE_SUBSCRIBER", targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
+        { label: "UPDATE_SUBSCRIBER", targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
       );
 
       await expect(
@@ -14544,7 +15014,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     ExecutingTaskProjection.reset();
     const factory = new InMemoryStorageFactory();
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const decisions: { id: string; type: string }[] = [];
     const strategy: import("../../src/delivery/delivery-builder.js").DeliveryStrategy = {
       shardCount: 8,
@@ -14635,7 +15105,7 @@ describe("repository signal routing", () => {
     const written = await held.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "pending-projection"),
-        targetTypeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
       },
       signalId: "pending-projection-event",
       signal: AnyPacker.pack(EventSchema, event),
@@ -14659,7 +15129,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "pending-projection"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["pending-projection"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task (projected)" });
       await expect(delivery.inbox.read(shard, { statuses: ["TO_DELIVER"] })).resolves.toEqual([]);
     } finally {
@@ -14688,7 +15161,10 @@ describe("repository signal routing", () => {
 
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-duplicate-inbox"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-duplicate-inbox"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       name: "Task (projected)",
       priority: 2,
@@ -14755,7 +15231,7 @@ describe("repository signal routing", () => {
           (row) =>
             row.label === "UPDATE_SUBSCRIBER" &&
             row.status === "DELIVERED" &&
-            row.inboxId.targetTypeUrl === TypeUrls.derive(ProjectOverviewStateSchema) &&
+            row.inboxId.targetTypeUrl === TypeUrl.from(ProjectOverviewStateSchema) &&
             Identifiers.unpack("string", row.inboxId.targetId) === "task-distinct-inbox",
         ),
       ).toBe(true);
@@ -14794,7 +15270,10 @@ describe("repository signal routing", () => {
     expect(BlockingCatchUpProjection.startedCalls).toBe(1);
     expect(BlockingCatchUpProjection.completedCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-concurrent-inbox"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-concurrent-inbox"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       name: "Task (blocking)",
       priority: 2,
@@ -14849,7 +15328,10 @@ describe("repository signal routing", () => {
 
     expect(PassiveTaskProjection.subscriberCalls).toBe(1);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-passive"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-passive"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -14887,14 +15369,20 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
       expect(DiagnosticOnlyProcessManager.calls).toBe(1);
-      await expect(context.stand().read(ProjectQueueStateSchema, "pm-diagnostic")).resolves.toEqual(
-        existing,
-      );
       await expect(
-        context.stand().readVersioned(ProjectQueueStateSchema, "pm-diagnostic"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-diagnostic"] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toEqual(existing);
+      await expect(
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-diagnostic"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 2 } });
       await expect(storage.readEvents("pm-diagnostic")).resolves.toMatchObject([
-        { message: { typeUrl: TypeUrls.derive(ProjectCreatedSchema) } },
+        { message: { typeUrl: TypeUrl.from(ProjectCreatedSchema) } },
       ]);
     } finally {
       await context.close();
@@ -14992,7 +15480,12 @@ describe("repository signal routing", () => {
     expect(FilteredProcessManager.calls).toEqual(["react-fallback:Task"]);
     await expect(storage.readCurrent("pm-void")).resolves.toBeUndefined();
     await expect(storage.readStates("pm-void")).resolves.toEqual([]);
-    await expect(context.stand().read(ProjectQueueStateSchema, "pm-void")).resolves.toBeUndefined();
+    await expect(
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-void"] })
+        .then((rows) => rows[0]?.state),
+    ).resolves.toBeUndefined();
     await expect(storage.readEvents("pm-void")).resolves.toEqual([]);
   });
 
@@ -15028,7 +15521,10 @@ describe("repository signal routing", () => {
     await expect(storage.readCurrent("pm-command-only")).resolves.toBeUndefined();
     await expect(storage.readStates("pm-command-only")).resolves.toEqual([]);
     await expect(
-      context.stand().readVersioned(ProjectQueueStateSchema, "pm-command-only"),
+      context
+        .stand()
+        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-command-only"] })
+        .then((rows) => rows[0]),
     ).resolves.toBeUndefined();
     await expect(storage.readEvents("pm-command-only")).resolves.toEqual([]);
   });
@@ -15057,8 +15553,8 @@ describe("repository signal routing", () => {
       .post(createProjectCreated("union-followup", "union-followup", { name: "followup" }));
     await waitForCondition(() => commands.length === 2);
     expect(commands.map((command) => command.message?.typeUrl)).toEqual([
-      TypeUrls.derive(DraftProjectSchema),
-      TypeUrls.derive(CreateFollowUpProjectSchema),
+      TypeUrl.from(DraftProjectSchema),
+      TypeUrl.from(CreateFollowUpProjectSchema),
     ]);
   });
 
@@ -15086,9 +15582,9 @@ describe("repository signal routing", () => {
       .post(createProjectCreated("optional-both", "optional-both", { name: "both" }));
     await waitForCondition(() => commands.length === 3);
     expect(commands.map((command) => command.message?.typeUrl)).toEqual([
-      TypeUrls.derive(CreateFollowUpProjectSchema),
-      TypeUrls.derive(CreateFollowUpProjectSchema),
-      TypeUrls.derive(DraftProjectSchema),
+      TypeUrl.from(CreateFollowUpProjectSchema),
+      TypeUrl.from(CreateFollowUpProjectSchema),
+      TypeUrl.from(DraftProjectSchema),
     ]);
   });
 
@@ -15114,7 +15610,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(SilentCommandProcessManager.calls).toBe(1);
       await expect(
-        context.stand().readVersioned(ProjectQueueStateSchema, "silent-target"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["silent-target"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { id: "silent-target", queue: "Task" },
         version: { number: 1 },
@@ -15161,7 +15660,10 @@ describe("repository signal routing", () => {
       await context.eventBus().post(source);
       await waitForCondition(() => SilentCommandProcessManager.rejectionCalls === 1);
       await expect(
-        context.stand().readVersioned(ProjectQueueStateSchema, "silent-rejection"),
+        context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: ["silent-rejection"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { id: "silent-rejection", queue: "rejected" },
         version: { number: 1 },
@@ -15184,14 +15686,20 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-accumulated"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-accumulated"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       id: "task-accumulated",
       name: "Task",
       priority: 2,
     });
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-accumulated"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-accumulated"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({ version: { number: 2 } });
   });
 
@@ -15238,7 +15746,10 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
       await expect(
-        context.stand().readVersioned(ProjectOverviewStateSchema, "timestamped-cas"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["timestamped-cas"] })
+          .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: create(ProjectOverviewStateSchema, {
           id: "timestamped-cas",
@@ -15248,7 +15759,10 @@ describe("repository signal routing", () => {
         version: { number: 2 },
       });
       const standVersion = (
-        await context.stand().readVersioned(ProjectOverviewStateSchema, "timestamped-cas")
+        await context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["timestamped-cas"] })
+          .then((rows) => rows[0])
       )?.version;
       const storedVersions = await storage.readVersionMessages("timestamped-cas");
       expect(standVersion?.timestamp).toBeDefined();
@@ -15269,7 +15783,10 @@ describe("repository signal routing", () => {
     await context.eventBus().post(createProjectCreated("event-reacting", "task-reacting"));
 
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-reacting"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-reacting"] })
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15295,7 +15812,12 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .read(ProjectOverviewStateSchema, "task-tenant", { tenantId: createTenantId("tenant-b") }),
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-tenant"] },
+          { tenantId: createTenantId("tenant-b") },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15330,9 +15852,16 @@ describe("repository signal routing", () => {
       priority: 2,
     });
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-past-message-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-past-message-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15351,14 +15880,28 @@ describe("repository signal routing", () => {
         .post(createIdlessAggregateCommand("task-no-id-tenant", "NoIdTenant", "tenant-a")),
     ).rejects.toBeInstanceOf(CommandValidationError);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-no-id-tenant", {
-        tenantId: createTenantId("tenant-a"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-no-id-tenant"] },
+          {
+            tenantId: createTenantId("tenant-a"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-no-id-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-no-id-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15377,14 +15920,28 @@ describe("repository signal routing", () => {
         .post(createAggregateCommand("   ", "task-blank-id-tenant", "BlankId", "tenant-a")),
     ).rejects.toThrow(/command\.id/i);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-blank-id-tenant", {
-        tenantId: createTenantId("tenant-a"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-blank-id-tenant"] },
+          {
+            tenantId: createTenantId("tenant-a"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-blank-id-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-blank-id-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15433,9 +15990,16 @@ describe("repository signal routing", () => {
       }),
     ]);
     await expect(
-      context.stand().read(ProjectOverviewStateSchema, "task-command-tenant", {
-        tenantId: createTenantId("tenant-b"),
-      }),
+      context
+        .stand()
+        .queryVersioned(
+          ProjectOverviewStateSchema,
+          { ids: ["task-command-tenant"] },
+          {
+            tenantId: createTenantId("tenant-b"),
+          },
+        )
+        .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
 
@@ -15525,12 +16089,18 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-without-version"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-without-version"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: { name: "Task (projected)" },
     });
     await expect(
-      context.stand().readVersioned(ProjectOverviewStateSchema, "task-without-version"),
+      context
+        .stand()
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-without-version"] })
+        .then((rows) => rows[0]),
     ).resolves.toMatchObject({ version: { number: 1 } });
   });
 
@@ -15547,7 +16117,7 @@ describe("repository signal routing", () => {
     const event = createProjectCreated("event-unreadable-producer", "first-field-task");
     if (event.context === undefined) throw new Error("Expected Event context.");
     event.context.producerId = create(AnySchema, {
-      typeUrl: TypeUrls.derive(StringValueSchema),
+      typeUrl: TypeUrl.from(StringValueSchema),
       value: new Uint8Array([255]),
     });
 
@@ -17834,7 +18404,7 @@ async function storeEntityInboxCommand(
   const message = await delivery.inbox.receive({
     inboxId: {
       targetId: overrides.targetId ?? Identifiers.pack("string", readAggregateId(command)),
-      targetTypeUrl: overrides.targetTypeUrl ?? TypeUrls.derive(ProjectQueueStateSchema),
+      targetTypeUrl: overrides.targetTypeUrl ?? TypeUrl.from(ProjectQueueStateSchema),
     },
     signalId: overrides.signalId ?? command.id?.uuid ?? "missing-command-id",
     signal: AnyPacker.pack(CommandSchema, command),
@@ -17867,7 +18437,7 @@ async function storeEntityInboxEvent(
       targetId:
         overrides.packedTargetId ??
         Identifiers.pack("string", overrides.targetId ?? readProjectOverviewId(event)),
-      targetTypeUrl: overrides.targetTypeUrl ?? TypeUrls.derive(ProjectQueueStateSchema),
+      targetTypeUrl: overrides.targetTypeUrl ?? TypeUrl.from(ProjectQueueStateSchema),
     },
     signalId: overrides.signalId ?? event.id?.value ?? "missing-event-id",
     signal: overrides.signal ?? AnyPacker.pack(EventSchema, event),
@@ -17999,7 +18569,7 @@ function projectionEventOrigin(options: {
       value: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "past-command" })),
-          typeUrl: TypeUrls.derive(CreateProjectSchema),
+          typeUrl: TypeUrl.from(CreateProjectSchema),
         }),
         actorContext: create(ActorContextSchema, {
           tenantId: createTenantId(options.pastMessageTenantId, options.pastMessageTenantKind),
@@ -18116,11 +18686,12 @@ async function waitForProjectOverviewState(
   while (Date.now() < deadline) {
     const state = await context
       .stand()
-      .read(
+      .queryVersioned(
         ProjectOverviewStateSchema,
-        id,
+        { ids: [id] },
         tenantId === undefined ? {} : { tenantId: createTenantId(tenantId) },
-      );
+      )
+      .then((rows) => rows[0]?.state);
     if (state !== undefined) {
       return state;
     }
@@ -18503,17 +19074,13 @@ class GatedRepositoryReadFactory extends ObservedReadStorageFactory {
 
   override createEntityStorage(input: unknown): unknown {
     const storage = super.createEntityStorage(input) as ReadEntityStorage;
-    return {
-      ...storage,
-      current: {
-        ...storage.current,
-        query: async (plan: NormalizedQueryPlan<unknown>) => {
-          this.#reached();
-          await this.#gate;
-          return storage.current.query(plan);
-        },
-      },
-    };
+    const query = storage.current.query.bind(storage.current);
+    vi.spyOn(storage.current, "query").mockImplementation(async (plan) => {
+      this.#reached();
+      await this.#gate;
+      return query(plan);
+    });
+    return storage;
   }
 
   release(): void {
@@ -19520,7 +20087,7 @@ describe("Projection state-update routing", () => {
         EntityStateChangedSchema,
         create(EntityStateChangedSchema, {
           newState: create(AnySchema, {
-            typeUrl: TypeUrls.derive(SubscribedProjectStateSchema),
+            typeUrl: TypeUrl.from(SubscribedProjectStateSchema),
             value: new Uint8Array([255]),
           }),
         }),
@@ -19593,14 +20160,20 @@ describe("Projection state-update routing", () => {
       expect(route).toHaveBeenCalledOnce();
       expect(StateObservingProjection.subscriberCalls).toBe(2);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "first"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["first"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "first",
         name: "Source (projected)",
         priority: 1,
       });
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "second"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["second"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "second",
         name: "Source (projected)",
@@ -19661,7 +20234,7 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     StateObservingProjection.reset();
     const factory = new InMemoryStorageFactory();
-    const targetTypeUrl = TypeUrls.derive(ProjectOverviewStateSchema);
+    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
     const decisions: { id: string; type: string }[] = [];
     setup.settings = {
       storageFactory: factory,
@@ -19782,7 +20355,10 @@ describe("Projection state-update routing", () => {
       await boundedContextAccess.postSystemEvent(context, external);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "local-only-state"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-state"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
       const local = createSubscribedStateChangedEvent("local-only-state");
@@ -19791,7 +20367,10 @@ describe("Projection state-update routing", () => {
       await boundedContextAccess.postSystemEvent(context, local);
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "local-only-state"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-state"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "local-only-state",
       });
@@ -19846,7 +20425,7 @@ describe("Projection state-update routing", () => {
           ...stored,
           inboxId: {
             ...stored.inboxId,
-            targetTypeUrl: TypeUrls.derive(SubscribedProjectStateSchema),
+            targetTypeUrl: TypeUrl.from(SubscribedProjectStateSchema),
           },
         }),
       ).rejects.toThrow(/stored target type/);
@@ -19903,7 +20482,10 @@ describe("Projection state-update routing", () => {
       expect(route).toHaveBeenCalledOnce();
       expect(StateObservingProjection.subscriberCalls).toBe(0);
       await expect(
-        context.stand().read(ProjectOverviewStateSchema, "source"),
+        context
+          .stand()
+          .queryVersioned(ProjectOverviewStateSchema, { ids: ["source"] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
       await context.close();
@@ -19982,7 +20564,10 @@ describe("Projection state-update routing", () => {
         await expect(boundedContextAccess.postSystemEvent(context, event)).resolves.toBeUndefined();
         expect(StateObservingProjection.subscriberCalls).toBe(0);
         await expect(
-          context.stand().read(ProjectOverviewStateSchema, "valid"),
+          context
+            .stand()
+            .queryVersioned(ProjectOverviewStateSchema, { ids: ["valid"] })
+            .then((rows) => rows[0]?.state),
         ).resolves.toBeUndefined();
       } finally {
         await context.close();
@@ -20045,12 +20630,22 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .read(ProjectOverviewStateSchema, "shared", { tenantId: createTenantId("tenant-a") }),
+          .queryVersioned(
+            ProjectOverviewStateSchema,
+            { ids: ["shared"] },
+            { tenantId: createTenantId("tenant-a") },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Tenant A (projected)" });
       await expect(
         context
           .stand()
-          .read(ProjectOverviewStateSchema, "shared", { tenantId: createTenantId("tenant-b") }),
+          .queryVersioned(
+            ProjectOverviewStateSchema,
+            { ids: ["shared"] },
+            { tenantId: createTenantId("tenant-b") },
+          )
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(
         boundedContextAccess.postSystemEvent(
@@ -20102,13 +20697,13 @@ function createStateChangedEvent(
       create(EntityStateChangedSchema, {
         entity: create(MessageIdSchema, {
           id: AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: id })),
-          typeUrl: TypeUrls.derive(stateSchema),
+          typeUrl: TypeUrl.from(stateSchema),
         }),
         newState: AnyPacker.pack(stateSchema, state as never),
         signalId: [
           create(MessageIdSchema, {
             id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: `signal-${id}` })),
-            typeUrl: TypeUrls.derive(EventSchema),
+            typeUrl: TypeUrl.from(EventSchema),
           }),
         ],
       }),

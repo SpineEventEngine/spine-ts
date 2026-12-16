@@ -38,6 +38,9 @@ function driver(engines = ["InnoDB", "InnoDB"]) {
       calls.push("rollback");
       return Promise.resolve();
     }),
+    destroy: vi.fn(() => {
+      calls.push("destroy");
+    }),
   };
   const acquire = vi.fn(() => Promise.resolve(connection as unknown as PoolConnection));
   const release = vi.fn((released: PoolConnection) => {
@@ -73,7 +76,7 @@ describe("MysqlAgentTransaction", () => {
   });
 
   it.each(["work", "commit"] as const)(
-    "rolls back and releases the connection after %s fails, preserving that error",
+    "destroys the connection after %s and rollback fail, preserving the operation error",
     async (failurePoint) => {
       const scope = driver();
       const failure = new Error(`${failurePoint} failed`);
@@ -100,13 +103,35 @@ describe("MysqlAgentTransaction", () => {
         "work",
         ...(failurePoint === "commit" ? ["commit"] : []),
         "rollback",
-        "release",
+        "destroy",
       ]);
       expect(work).toHaveBeenCalledOnce();
       expect(scope.acquire).toHaveBeenCalledOnce();
-      expect(scope.release).toHaveBeenCalledOnce();
+      expect(scope.release).not.toHaveBeenCalled();
+      expect(scope.connection.destroy).toHaveBeenCalledOnce();
     },
   );
+
+  it("does not retry a deadlock when rollback fails", async () => {
+    const scope = driver();
+    const deadlock = Object.assign(new Error("deadlock"), { code: "ER_LOCK_DEADLOCK" });
+    const work = vi.fn(() => {
+      scope.calls.push("work");
+      return Promise.reject(deadlock);
+    });
+    scope.connection.rollback.mockImplementation(() => {
+      scope.calls.push("rollback");
+      return Promise.reject(new Error("rollback failed"));
+    });
+
+    await expect(scope.transaction.commit(tables, work)).rejects.toBe(deadlock);
+
+    expect(scope.calls).toEqual(["inspect", "begin", "work", "rollback", "destroy"]);
+    expect(work).toHaveBeenCalledOnce();
+    expect(scope.connection.beginTransaction).toHaveBeenCalledOnce();
+    expect(scope.connection.destroy).toHaveBeenCalledOnce();
+    expect(scope.release).not.toHaveBeenCalled();
+  });
 
   it("retries one deadlock on the same connection and commits the second attempt", async () => {
     const scope = driver();

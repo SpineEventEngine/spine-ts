@@ -23,27 +23,28 @@ import {
 import { timestampFromDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { InboxMessageSchema, InboxMessageStatus } from "@spine-event-engine/proto/delivery";
 import type { google } from "@google-cloud/datastore/build/protos/protos.js";
-import type { DatastoreInboxMutations } from "./inbox-mutations.js";
+import type {
+  ResolvedRecordPredicate,
+  ResolvedRecordQuery,
+} from "@spine-event-engine/storage/provider";
+import { maximumNativeQueryInteger, type DatastoreInboxMutations } from "./inbox-mutations.js";
 import { and, Datastore, or, PropertyFilter } from "@google-cloud/datastore";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   ColumnMappings,
-  defaultQueryCandidateLimit,
   RecordStorage,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
   type RecordEntry,
   type InboxRecordEntry,
-  type RecordQuery,
+  RecordQuery,
   type RecordSpec,
-  type RecordIndex,
   type StorageContext,
   type StorageGroup,
   type StorageQueryCapabilities,
 } from "@spine-event-engine/storage";
-import { TenantBoundary } from "@spine-event-engine/storage/provider";
-import { StorageQueryValues } from "@spine-event-engine/storage/provider";
+import { RecordPredicateTraversal, TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreColumnMapping } from "./column-mapping.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
@@ -98,7 +99,7 @@ export interface DatastorePageQuery {
   readonly filters?: readonly DatastoreRangeFilter[];
 
   /**
-   * Defines the stable provider-side ordering of the page.
+   * Specifies the columns and directions to order by in Datastore.
    */
   readonly order?: readonly { readonly property: string; readonly direction: "asc" | "desc" }[];
 
@@ -109,14 +110,12 @@ export interface DatastorePageQuery {
 
   /**
    * Limits the number of rows decoded for this page.
-   *
-   * @param indexes Declared lookup index requirements.
    */
   readonly limit: number;
 }
 
 /**
- * Returns one bounded Datastore page and its explicit keyset continuation.
+ * Returns one Datastore page and the native cursor for the next page.
  *
  * @typeParam I Record identifier type in the page.
  * @typeParam R Generated record message type in the page.
@@ -141,21 +140,9 @@ export interface DatastorePage<I, R extends Message> {
 }
 
 /**
- * Identifies the last provider row in a stable ordered page.
+ * Opaque continuation returned by the Datastore client.
  */
-export interface DatastorePageCursor {
-  // prettier-ignore
-
-  /**
-   * Values for the requested provider ordering.
-   */
-  readonly values: readonly unknown[];
-
-  /**
-   * Physical key used as the deterministic final tie-breaker.
-   */
-  readonly key: unknown;
-}
+export type DatastorePageCursor = Buffer | string;
 
 /**
  * Private flat Datastore-entity codec for one record storage handle.
@@ -183,7 +170,6 @@ class FlatEntityCodec<I, R extends Message> {
    * @param context Storage tenant context.
    * @param recordSpec Generated record and column contract.
    * @param client Datastore client supplying the default namespace.
-   * @param maxClientSideScan Optional local materialization budget.
    * @param group Optional storage group used in the physical kind.
    * @param kind Optional explicit physical kind.
    * @param namespaceConverter Converts tenant IDs to Datastore namespaces.
@@ -194,7 +180,6 @@ class FlatEntityCodec<I, R extends Message> {
     context: StorageContext,
     private readonly recordSpec: RecordSpec<I, R>,
     client: Datastore,
-    private readonly maxClientSideScan: number | undefined,
     private readonly group: StorageGroup | undefined,
     kind: string | undefined,
     namespaceConverter: NamespaceConverter,
@@ -286,24 +271,6 @@ class FlatEntityCodec<I, R extends Message> {
   }
 
   /**
-   * Decodes a query result once and reads its declared columns from that record.
-   *
-   * @param entity Datastore entity returned by the query.
-   * @param client Client that supplies the key for this entity.
-   * @returns The record, its identifier, and its column values.
-   */
-  queryEntry(entity: Record<string | symbol, unknown>, client: Datastore): QueriedEntry<I, R> {
-    const record = this.decode(entity);
-    return {
-      id: this.id(entity, client),
-      record,
-      columns: new Map(
-        this.recordSpec.columns.map((column) => [column.name, column.valueIn(record)]),
-      ),
-    };
-  }
-
-  /**
    * Decodes the message and storage revision returned in a single inbox page result.
    *
    * @param item Native entity and storage metadata.
@@ -371,17 +338,6 @@ class FlatEntityCodec<I, R extends Message> {
   }
 
   /**
-   * Returns a row limit with one sentinel when a local scan budget is configured.
-   *
-   * @returns The overflow-detection limit, or infinity without a scan budget.
-   */
-  queryLimit(): number {
-    return this.maxClientSideScan === undefined
-      ? Number.POSITIVE_INFINITY
-      : this.maxClientSideScan + 1;
-  }
-
-  /**
    * Returns the tenant namespace selected for this handle.
    *
    * @returns Datastore namespace, if tenant scoping requires one.
@@ -410,33 +366,6 @@ class FlatEntityCodec<I, R extends Message> {
     if (declared === undefined)
       throw new Error(`Datastore record column "${column}" is not declared.`);
     return ColumnMappings.value(this.#columnMapping, declared.type, value);
-  }
-
-  /**
-   * Captures ordered values and the physical key from the final page entity.
-   *
-   * @param entity Last raw Datastore entity in a page.
-   * @param order Provider ordering used for the page.
-   * @param keySymbol Client symbol for the physical entity key.
-   * @returns Stable keyset continuation for the next page.
-   */
-  pageCursor(
-    entity: Record<string | symbol, unknown>,
-    order: readonly { readonly property: string; readonly direction: "asc" | "desc" }[],
-    keySymbol: unknown,
-  ): DatastorePageCursor {
-    const key = datastoreKey(entity, keySymbol);
-    const record = this.decode(entity);
-    const values = order.map((item) => {
-      if (item.property === "__key__") return key;
-      const column = this.recordSpec.columns.find((candidate) => candidate.name === item.property);
-      return column === undefined
-        ? undefined
-        : ColumnMappings.value(this.#columnMapping, column.type, column.valueIn(record));
-    });
-    if (key === undefined || values.some((value) => value === undefined))
-      throw new Error("Datastore provider page continuation is malformed.");
-    return { values, key };
   }
 
   /**
@@ -480,36 +409,6 @@ function datastoreKeyName(key: unknown): unknown {
   return value.name ?? (Array.isArray(value.path) ? value.path.at(-1) : undefined);
 }
 
-function keysetFilter(
-  order: readonly { readonly property: string; readonly direction: "asc" | "desc" }[],
-  cursor: DatastorePageCursor,
-  keyDirection: "asc" | "desc" = order.at(-1)?.direction ?? "asc",
-) {
-  if (cursor.values.length !== order.length || cursor.key === undefined)
-    throw new Error("Datastore provider page continuation is malformed.");
-  const fields = [...order, { property: "__key__", direction: keyDirection }];
-  const values = [...cursor.values, cursor.key];
-  const alternatives = fields.map((field, index) => {
-    const equal = fields
-      .slice(0, index)
-      .map((prior, priorIndex) => new PropertyFilter(prior.property, "=", values[priorIndex]));
-    const operator = field.direction === "asc" ? ">" : "<";
-    const current = new PropertyFilter(field.property, operator, values[index]);
-    return equal.length === 0 ? current : and([...equal, current]);
-  });
-  return or(alternatives);
-}
-
-function sameCursor(left: DatastorePageCursor, right: DatastorePageCursor | undefined): boolean {
-  return (
-    right !== undefined && JSON.stringify(left, cursorJson) === JSON.stringify(right, cursorJson)
-  );
-}
-
-function cursorJson(_key: string, value: unknown): unknown {
-  return typeof value === "bigint" ? value.toString() : value;
-}
-
 /**
  * Provides one Datastore-backed storage handle for a record family.
  *
@@ -532,7 +431,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @param context Storage tenancy and naming context.
    * @param recordSpec Schema, identifier, and column materialization contract.
    * @param client Injected Datastore client owned by the factory.
-   * @param maxClientSideScan Optional maximum candidate records to materialize locally.
    * @param group The optional generated storage group.
    * @param kind The optional physical Datastore kind override.
    * @param namespaceConverter Converts complete tenants to native namespaces.
@@ -544,7 +442,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     context: StorageContext,
     recordSpec: RecordSpec<I, R>,
     readonly client: Datastore,
-    maxClientSideScan: number | undefined,
     group?: StorageGroup,
     kind?: string,
     namespaceConverter: NamespaceConverter = new DefaultNamespaceConverter(),
@@ -557,7 +454,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       context,
       recordSpec,
       client,
-      maxClientSideScan,
       group,
       kind,
       namespaceConverter instanceof NamespaceAssignments
@@ -656,20 +552,16 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   /**
    * Reads one bounded, fully provider-executed page.
    *
-   * Entity history uses this internal seam for records that would otherwise
-   * exceed the public query materialization budget.
+   * Entity history uses the returned cursor to read the next page.
    *
    * @param request The provider filters, ordering, continuation, and row limit.
    * @returns The decoded page and an explicit continuation when more rows remain.
    * @internal
    */
   async queryProviderPage(request: DatastorePageQuery): Promise<DatastorePage<I, R>> {
-    if (!Number.isSafeInteger(request.limit) || request.limit <= 0 || request.limit > 128)
-      throw new Error(
-        "Datastore provider page limit must be a positive integer no greater than 128.",
-      );
+    if (!Number.isSafeInteger(request.limit) || request.limit <= 0)
+      throw new Error("Datastore provider page limit must be a positive integer.");
     const query = this.providerQuery(request);
-    const order = request.order ?? [];
     const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
     const entities = DatastoreResults.entities(response);
     const info = DatastoreResults.queryInfo(response);
@@ -677,16 +569,18 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       id: this.#codec.id(entity, this.client),
       record: this.#codec.decode(entity),
     }));
-    const cursor = entities.at(-1);
-    if (info.more && cursor === undefined)
-      throw new Error("Datastore provider page continuation is malformed.");
-    const next =
-      cursor === undefined ? undefined : this.#codec.pageCursor(cursor, order, this.client.KEY);
-    if (info.more && request.cursor !== undefined && sameCursor(request.cursor, next))
+    const next = info.more ? info.cursor : undefined;
+    if (
+      next !== undefined &&
+      request.cursor !== undefined &&
+      (typeof next === "string"
+        ? next === request.cursor
+        : Buffer.isBuffer(request.cursor) && next.equals(request.cursor))
+    )
       throw new Error("Datastore provider page continuation did not advance.");
     return {
       entries,
-      cursor: info.more ? next : undefined,
+      cursor: next,
       hasMore: info.more,
     };
   }
@@ -710,15 +604,8 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     }
     const order = request.order ?? [];
     for (const item of order) query.order(item.property, { descending: item.direction === "desc" });
-    if (!order.some((item) => item.property === "__key__"))
-      query.order("__key__", {
-        descending: order.at(-1)?.direction === "desc",
-      });
-    if (request.cursor !== undefined) {
-      const continuation = keysetFilter(order, request.cursor);
-      query.filter(continuation);
-    }
-    query.limit(request.limit);
+    if (request.cursor !== undefined) query.start(request.cursor);
+    query.limit(Math.min(request.limit, maximumNativeQueryInteger));
     return query;
   }
 
@@ -766,20 +653,17 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    */
   async queryInboxEntries(request: RecordQuery<I>): Promise<readonly InboxRecordEntry<I, R>[]> {
     const inbox = this.requireInbox();
-    if (request.filters?.some((filter) => Array.isArray(filter.value) && !filter.value.length))
-      return [];
+    const resolved = RecordQuery.resolve(request, this.recordSpec);
+    if (RecordQuery.isEmpty(resolved)) return [];
     const query = this.#codec.createQuery(this.client);
     DatastoreQueryPushdown.translate(
       query,
-      request,
+      resolved,
       (id) => this.transactionKey(id),
       (name) => this.#codec.columnProperty(name),
       (name, value) => this.#codec.columnValue(name, value),
-      true,
     );
-    if (request.limit === undefined) throw new TypeError("An inbox page needs a page size.");
-    query.limit(request.limit);
-    if (request.offset !== undefined) query.offset(request.offset);
+    if (request.limit !== undefined) query.limit(request.limit);
     const messages = await this.provider(() => inbox.page(query));
     return messages.map((item) => this.#codec.inboxEntry(item));
   }
@@ -822,91 +706,46 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
-   * Returns records matching a query.
+   * Reads a maintenance batch after the last visited storage slot.
    *
-   * @param _query The record query.
-   * @returns The matching storage entries.
+   * @internal
+   * @param query Batch selection.
+   * @param after Last visited slot, even if deleted.
+   * @returns A detached batch in storage order.
    */
-  protected async queryRecordEntries(
-    _query: RecordQuery<I>,
-  ): Promise<readonly RecordEntry<I, R>[]> {
-    const exactPage = DatastoreRecordQuery.isKeysetPage(_query, this.recordSpec.indexes);
-    const providerLimit = this.queryPageLimit(_query);
-    if (!Number.isFinite(providerLimit)) return this.exhaustiveLegacyEntries(_query);
-    const query = this.#codec.createQuery(this.client);
-    DatastoreQueryPushdown.translate(
-      query,
-      _query,
-      (id) => this.#codec.key(this.client, id),
-      (column) => this.#codec.columnProperty(column),
-      (column, value) => this.#codec.columnValue(column, value),
-      exactPage,
-    );
-    query.limit(providerLimit);
-    const entities = DatastoreResults.entities(
-      await this.provider(() => this.client.runQuery(query, wrappedReadOptions)),
-    );
-    if (
-      !exactPage &&
-      providerLimit === this.#codec.queryLimit() &&
-      entities.length >= providerLimit
-    ) {
-      throw new DatastoreQueryLimitError(providerLimit - 1);
-    }
-    if (exactPage)
-      return entities.map((entity) => ({
-        id: this.#codec.id(entity, this.client),
-        record: this.#codec.decode(entity),
-      }));
-    const entries = entities.map((entity) => this.#codec.queryEntry(entity, this.client));
-    return LocalQueryResults.apply(entries, _query);
+  override scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
+    return this.readBatch(query, after);
   }
 
   /**
-   * Reads provider cursor pages until local filters and ordering have every candidate.
+   * Executes a record query in Datastore order.
    *
-   * @param request The legacy query to evaluate.
-   * @returns Exact filtered and ordered entries.
+   * @param selection The record query.
+   * @param traversal Optional position in an internal maintenance scan.
+   * @returns Provider-selected storage entries.
    */
-  private async exhaustiveLegacyEntries(
-    request: RecordQuery<I>,
+  protected async queryRecordEntries(
+    selection: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]> {
-    const entries: QueriedEntry<I, R>[] = [];
-    let cursor: Buffer | string | undefined;
-    const seen = new Set<string>();
-    for (;;) {
-      const query = this.#codec.createQuery(this.client);
+    const request = RecordQuery.resolve(selection, this.recordSpec);
+    if (RecordQuery.isEmpty(request)) return [];
+    return this.queryPages(request.limit, (query) => {
+      if (traversal) {
+        if (traversal.after !== undefined)
+          query.filter(
+            new PropertyFilter("__key__", ">", this.#codec.key(this.client, traversal.after)),
+          );
+        query.order("__key__");
+      }
       DatastoreQueryPushdown.translate(
         query,
         request,
         (id) => this.#codec.key(this.client, id),
         (column) => this.#codec.columnProperty(column),
         (column, value) => this.#codec.columnValue(column, value),
-        false,
       );
-      query.limit(128);
-      if (cursor !== undefined) query.start(cursor);
-      const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
-      for (const entity of DatastoreResults.entities(response))
-        entries.push(this.#codec.queryEntry(entity, this.client));
-      const info = DatastoreResults.queryInfo(response);
-      if (!info.more) return LocalQueryResults.apply(entries, request);
-      const next = info.cursor;
-      const key = typeof next === "string" ? next : next.toString("base64");
-      if (seen.has(key)) throw new Error("Datastore query continuation did not advance.");
-      seen.add(key);
-      cursor = next;
-    }
-  }
-
-  /**
-   * Returns the safe native row limit for one record query.
-   *
-   * @param query Requested record query.
-   * @returns Exact page size, configured candidate limit, or infinity for cursor paging.
-   */
-  private queryPageLimit(query: RecordQuery<I>): number {
-    return DatastoreRecordQuery.limit(query, this.#codec.queryLimit(), this.recordSpec.indexes);
+    });
   }
 
   /**
@@ -922,79 +761,58 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
-   * Returns candidate records for a normalized query plan.
+   * Returns the final provider selection for a normalized query plan.
    *
    * @param plan The normalized query plan.
-   * @returns The candidate storage entries.
+   * @returns The selected storage entries in Datastore order.
    */
   protected override async queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
-    const legal = DatastoreQueryPushdown.legal(plan);
-    const largeIds =
-      plan.exhaustive && plan.predicate !== undefined
-        ? DatastoreQueryPushdown.largeIdSet(plan.predicate, plan.order)
-        : undefined;
-    if (plan.predicate !== undefined && legal === undefined && largeIds === undefined)
+    if (plan.predicate !== undefined && DatastoreQueryPushdown.legal(plan) === undefined)
       throw new TypeError(
         "Datastore normalized query has an illegal predicate or inequality ordering.",
       );
     for (const order of plan.order ?? []) this.#codec.columnProperty(order.column);
-    if (plan.exhaustive) {
-      if (largeIds !== undefined) return this.largeIdPlanEntries(largeIds);
-      return this.exhaustivePlanEntries(plan, true);
-    }
-    return this.boundedPlanEntries(plan);
-  }
-
-  /**
-   * Reads a mandatory large ID set through provider-legal key batches.
-   *
-   * @param ids Explicit IDs that every matching record must have.
-   * @returns Unique candidates for global predicate and ordering evaluation.
-   */
-  private async largeIdPlanEntries(ids: readonly I[]): Promise<readonly RecordEntry<I, R>[]> {
-    const unique = new Map<string, I>();
-    for (const id of ids) unique.set(this.#codec.idName(id), id);
-    const selected = [...unique.values()];
-    const entries: RecordEntry<I, R>[] = [];
-    for (let start = 0; start < selected.length; start += 30) {
-      const batch = selected.slice(start, start + 30);
-      entries.push(
-        ...(await this.exhaustivePlanEntries(
-          { exhaustive: true, predicate: { kind: "ids", ids: batch } },
-          true,
-        )),
+    return this.queryPages(plan.limit, (query) => {
+      DatastoreQueryPushdown.plan(
+        query,
+        plan,
+        (id) => this.#codec.key(this.client, id),
+        (column) => this.#codec.columnProperty(column),
+        (column, value) => this.#codec.columnValue(column, value),
       );
-    }
-    return entries;
+    });
   }
 
   /**
-   * Reads every provider page before storage applies the global query semantics.
+   * Reads consecutive Datastore pages and applies the remaining limit to each request.
    *
-   * @param plan Validated normalized query plan.
-   * @param pushdown Whether the provider can apply the predicate and ordering.
-   * @returns Every candidate entry in provider page order.
+   * @param limit Maximum result count supplied by the caller.
+   * @param onConfigure Adds the native predicates and requested ordering to each query.
+   * @returns Decoded records in the order received from Datastore.
    */
-  private async exhaustivePlanEntries(
-    plan: NormalizedQueryPlan<I>,
-    pushdown: boolean,
+  private async queryPages(
+    limit: number | undefined,
+    onConfigure: (query: ReturnType<Datastore["createQuery"]>) => void,
   ): Promise<readonly RecordEntry<I, R>[]> {
     const entries: RecordEntry<I, R>[] = [];
     let cursor: Buffer | string | undefined;
     const seen = new Set<string>();
     for (;;) {
-      const query = this.planQuery(plan, pushdown);
-      query.limit(128);
+      const query = this.#codec.createQuery(this.client);
+      onConfigure(query);
+      if (limit !== undefined)
+        query.limit(Math.min(limit - entries.length, maximumNativeQueryInteger));
       if (cursor !== undefined) query.start(cursor);
       const response = await this.provider(() => this.client.runQuery(query, wrappedReadOptions));
-      entries.push(
-        ...DatastoreResults.entities(response).map((entity) => ({
+      for (const entity of DatastoreResults.entities(response)) {
+        entries.push({
           id: this.#codec.id(entity, this.client),
           record: this.#codec.decode(entity),
-        })),
-      );
+        });
+      }
+      if (limit !== undefined && entries.length >= limit) return entries;
       const info = DatastoreResults.queryInfo(response);
       if (!info.more) return entries;
       const next = info.cursor;
@@ -1003,58 +821,6 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       seen.add(key);
       cursor = next;
     }
-  }
-
-  /**
-   * Reads one bounded provider result for public and Process Manager plans.
-   *
-   * @param plan Validated normalized query plan.
-   * @returns Candidate entries within the provider's configured bound.
-   */
-  private async boundedPlanEntries(
-    plan: NormalizedQueryPlan<I>,
-  ): Promise<readonly RecordEntry<I, R>[]> {
-    const query = this.planQuery(plan, true);
-    const providerLimit = Math.min(
-      this.#codec.queryLimit(),
-      plan.limit ?? Number.POSITIVE_INFINITY,
-      (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-    );
-    query.limit(providerLimit);
-    const entities = DatastoreResults.entities(
-      await this.provider(() => this.client.runQuery(query, wrappedReadOptions)),
-    );
-    if (entities.length >= providerLimit && providerLimit === this.#codec.queryLimit()) {
-      throw new DatastoreQueryLimitError(providerLimit - 1);
-    }
-    return entities.map((entity) => ({
-      id: this.#codec.id(entity, this.client),
-      record: this.#codec.decode(entity),
-    }));
-  }
-
-  /**
-   * Builds one Datastore query with safe predicate and order pushdown.
-   *
-   * @param plan Normalized query plan to translate.
-   * @param pushdown Whether the plan is legal for provider filtering.
-   * @returns Query without a page bound or cursor.
-   */
-  private planQuery(
-    plan: NormalizedQueryPlan<I>,
-    pushdown: boolean,
-  ): ReturnType<Datastore["createQuery"]> {
-    const query = this.#codec.createQuery(this.client);
-    if (pushdown)
-      DatastoreQueryPushdown.plan(
-        query,
-        plan,
-        (id) => this.#codec.key(this.client, id),
-        (column) => this.#codec.columnProperty(column),
-        (column, value) => this.#codec.columnValue(column, value),
-      );
-    if (plan.exhaustive && (!pushdown || (plan.order?.length ?? 0) === 0)) query.order("__key__");
-    return query;
   }
 
   /**
@@ -1216,28 +982,6 @@ class RecordValueMethods {
   // prettier-ignore
 
   /**
-   * Compares canonical local values for equality.
-   *
-   * @param left First decoded query value.
-   * @param right Second decoded query value.
-   * @returns True when the query evaluator considers the values equal.
-   */
-  equal(left: unknown, right: unknown): boolean {
-      return StorageQueryValues.equal(left, right);
-    }
-
-  /**
-   * Compares canonical local values for ordering.
-   *
-   * @param left First decoded query value.
-   * @param right Second decoded query value.
-   * @returns Signed query sort comparison.
-   */
-  compare(left: unknown, right: unknown): number {
-    return StorageQueryValues.compare(left, right);
-  }
-
-  /**
    * Compares two persisted payload byte arrays.
    *
    * @param left First persisted payload candidate.
@@ -1260,33 +1004,6 @@ class RecordValueMethods {
 const RecordValues = Object.freeze(new RecordValueMethods());
 
 /**
- * Raised when a query would exceed the adapter's configured finite client-side scan budget.
- */
-export class DatastoreQueryLimitError extends Error {
-  // prettier-ignore
-
-  /**
-   * Creates the scan-budget error.
-   *
-   * @param maxClientSideScan Configured maximum number of locally scanned candidates.
-   */
-  constructor(readonly maxClientSideScan: number) {
-    super(`Datastore query exceeded the client-side scan limit of ${String(maxClientSideScan)}.`);
-    this.name = "DatastoreQueryLimitError";
-  }
-}
-
-/**
- * Pairs a decoded record with its materialized query columns.
- *
- * @typeParam I Record identifier type.
- * @typeParam R Generated record message type.
- */
-interface QueriedEntry<I, R extends Message> extends RecordEntry<I, R> {
-  readonly columns: ReadonlyMap<string, unknown>;
-}
-
-/**
  * Translates safe normalized record queries to Datastore query operations.
  */
 
@@ -1294,60 +1011,42 @@ class DatastoreQueryPushdownHelper {
   // prettier-ignore
 
   /**
-   * Translates the legacy record-query surface.
+   * Translates a resolved record query into native filters and ordering.
    *
    * @typeParam I Record identifier type used by the query.
    * @param query Mutable Datastore query receiving filters and ordering.
-   * @param recordQuery Legacy record query to translate.
+   * @param recordQuery Resolved record query to translate.
    * @param keyFor Converts a record ID to a Datastore key.
    * @param columnProperty Resolves a declared column to a property name.
    * @param columnValue Converts a column value for the provider.
-   * @param exactPage Whether the requested keyset page is fully pushed down.
    */
   translate<I>(
       query: ReturnType<Datastore["createQuery"]>,
-      recordQuery: RecordQuery<I>,
+      recordQuery: ResolvedRecordQuery<I>,
       keyFor: (id: I) => ReturnType<Datastore["key"]>,
       columnProperty: (column: string) => string,
       columnValue: (column: string, value: unknown) => unknown,
-      exactPage: boolean,
     ): void {
       this.translateFilters(query, recordQuery, keyFor, columnProperty, columnValue);
       for (const order of recordQuery.sort ?? []) {
-        query.order(order.field === "id" ? "__key__" : columnProperty(order.field), {
+        query.order(columnProperty(order.field), {
           descending: order.direction === "desc",
         });
-      }
-      if (!(recordQuery.sort ?? []).some((order) => order.field === "id")) query.order("__key__");
-      if (recordQuery.after !== undefined && exactPage) {
-        const fields = (recordQuery.sort ?? []).map((item) => ({
-          property: item.field === "id" ? "__key__" : columnProperty(item.field),
-          direction: item.direction ?? "asc",
-        }));
-        const values = recordQuery.after.values.map((item) =>
-          item.field === "id" ? keyFor(item.value as I) : columnValue(item.field, item.value),
-        );
-        const cursor = { values, key: keyFor(recordQuery.after.id) };
-        if (fields.length === 1 && fields[0]?.property === "__key__") {
-          query.filter(new PropertyFilter("__key__", ">", cursor.key));
-        } else {
-          query.filter(keysetFilter(fields, cursor, "asc"));
-        }
       }
     }
 
   /**
-   * Applies legacy ID and column filters to one native query.
+   * Applies ID and column filters to one native query.
    * @typeParam I Record identifier type.
    * @param query Mutable Datastore query.
-   * @param recordQuery Legacy record query.
+   * @param recordQuery Resolved record query.
    * @param keyFor Converts a record ID to a Datastore key.
    * @param columnProperty Resolves a declared column to a property name.
    * @param columnValue Converts a column value for the provider.
    */
   private translateFilters<I>(
     query: ReturnType<Datastore["createQuery"]>,
-    recordQuery: RecordQuery<I>,
+    recordQuery: ResolvedRecordQuery<I>,
     keyFor: (id: I) => ReturnType<Datastore["key"]>,
     columnProperty: (column: string) => string,
     columnValue: (column: string, value: unknown) => unknown,
@@ -1365,20 +1064,47 @@ class DatastoreQueryPushdownHelper {
         ),
       );
     }
-    for (const filter of recordQuery.filters ?? []) {
-      const values = Array.isArray(filter.value) ? filter.value : [filter.value];
-      const providerValues =
-        filter.column === "id"
-          ? values.map((value) => keyFor(value as I))
-          : values.map((value) => columnValue(filter.column, value));
-      query.filter(
-        new PropertyFilter(
-          filter.column === "id" ? "__key__" : columnProperty(filter.column),
+    if (!recordQuery.predicate) return;
+
+    const root = recordQuery.predicate;
+    for (const condition of root.kind === "all" ? root.predicates : [root])
+      query.filter(this.recordFilter(condition, columnProperty, columnValue));
+  }
+
+  /**
+   * Builds a native Datastore comparison or group of comparisons.
+   *
+   * @param condition Encoded column predicate.
+   * @param columnProperty Resolves a declared column to a native property.
+   * @param columnValue Converts the operand to the Datastore representation.
+   * @returns Datastore filter for this predicate.
+   */
+  private recordFilter(
+    condition: ResolvedRecordPredicate,
+    columnProperty: (column: string) => string,
+    columnValue: (column: string, value: unknown) => unknown,
+  ): PropertyFilter<string> | ReturnType<typeof and> {
+    return RecordPredicateTraversal.map<
+      ResolvedRecordPredicate,
+      PropertyFilter<string> | ReturnType<typeof and>
+    >(condition, (node, children) => {
+      if (node.kind !== "comparison") return node.kind === "all" ? and(children) : or(children);
+      const { column, operator, value } = node;
+      const name = columnProperty(column);
+      if (operator === "in") {
+        const values = (value as readonly unknown[]).map((item) => columnValue(column, item));
+        return new PropertyFilter(
+          name,
           values.length === 1 ? "=" : "IN",
-          values.length === 1 ? providerValues[0] : providerValues,
-        ),
+          values.length === 1 ? values[0] : values,
+        );
+      }
+      return new PropertyFilter(
+        name,
+        operator === "equal" ? "=" : operator === "lessThan" ? "<" : ">",
+        columnValue(column, value),
       );
-    }
+    });
   }
 
   /**
@@ -1406,7 +1132,6 @@ class DatastoreQueryPushdownHelper {
       for (const order of plan.order ?? []) {
         query.order(columnProperty(order.column), { descending: order.direction === "desc" });
       }
-      if ((plan.order?.length ?? 0) > 0) query.order("__key__");
     }
   }
 
@@ -1427,7 +1152,7 @@ class DatastoreQueryPushdownHelper {
       if (leaf.kind !== "ids" && leaf.kind !== "comparison") return undefined;
       if (leaf.kind === "ids") {
         idCount += leaf.ids.length;
-        if (idCount > 30) return undefined;
+        if (idCount > 30) throw new TypeError("Datastore IN supports at most 30 ID values.");
         continue;
       }
       if (leaf.operator !== "equal") {
@@ -1436,40 +1161,14 @@ class DatastoreQueryPushdownHelper {
     }
     if (inequalityColumns.size > 1) return undefined;
     const inequalityColumn = inequalityColumns.values().next().value;
-    if (inequalityColumn !== undefined && plan.order?.[0]?.column !== inequalityColumn) {
+    const firstOrder = plan.order?.[0];
+    if (
+      inequalityColumn !== undefined &&
+      firstOrder !== undefined &&
+      firstOrder.column !== inequalityColumn
+    )
       return undefined;
-    }
     return predicate;
-  }
-
-  /**
-   * Finds a mandatory ID set too wide for one Datastore IN filter.
-   *
-   * @typeParam I Identifier type in the predicate.
-   * @param predicate Predicate checked for a mandatory large ID set.
-   * @param order Ordering checked against any inequality comparison.
-   * @returns A required large ID set, or undefined for other shapes.
-   */
-  largeIdSet<I>(
-    predicate: NormalizedQueryPredicate<I>,
-    order: NormalizedQueryPlan<I>["order"],
-  ): readonly I[] | undefined {
-    const leaves = predicate.kind === "all" ? predicate.predicates : [predicate];
-    if (leaves.some((leaf) => leaf.kind !== "ids" && leaf.kind !== "comparison")) return undefined;
-    const large = leaves.find((leaf) => leaf.kind === "ids" && leaf.ids.length > 30);
-    if (large?.kind !== "ids") return undefined;
-    const narrowed = leaves.map((leaf) =>
-      leaf.kind === "ids" && leaf.ids.length > 30 ? { ...leaf, ids: leaf.ids.slice(0, 1) } : leaf,
-    );
-    const representative: NormalizedQueryPredicate<I> =
-      predicate.kind === "all"
-        ? { kind: "all", predicates: narrowed }
-        : { kind: "ids", ids: large.ids.slice(0, 1) };
-    const legal = this.legal({
-      predicate: representative,
-      ...(order === undefined ? {} : { order }),
-    });
-    return legal === undefined ? undefined : large.ids;
   }
 
   /**
@@ -1530,201 +1229,6 @@ class DatastoreQueryPushdownHelper {
  * Frozen Datastore query pushdown operations.
  */
 const DatastoreQueryPushdown = Object.freeze(new DatastoreQueryPushdownHelper());
-
-/**
- * Selects safe provider bounds for direct legacy record queries.
- */
-class DatastoreRecordQueryMethods {
-  // prettier-ignore
-
-  /**
-   * Returns a caller limit only when it cannot change local query semantics.
-   *
-   * @typeParam I Record identifier type in the legacy query.
-   * @param query Supplies the requested record query.
-   * @param scanLimit Supplies the configured materialization limit.
-   * @param indexes Declared native-compatible equality indexes.
-   * @returns The finite provider row bound.
-   */
-  limit<I>(query: RecordQuery<I>, scanLimit: number, indexes: readonly RecordIndex[]): number {
-      const requestedLimit = query.limit;
-      if (requestedLimit !== undefined && this.isKeysetPage(query, indexes)) return requestedLimit;
-      if (
-        query.limit !== undefined &&
-        query.ids === undefined &&
-        query.filters === undefined &&
-        query.sort === undefined &&
-        query.after === undefined &&
-        query.offset === undefined
-      )
-        return query.limit;
-      return scanLimit;
-    }
-
-  /**
-   * Returns whether a legacy query is exactly an ascending identifier keyset page.
-   *
-   * @typeParam I Record identifier type in the legacy query.
-   * @param query The record query to classify.
-   * @param indexes Declared native-compatible equality indexes.
-   * @returns `true` when Datastore can apply its limit and continuation completely.
-   */
-  isKeysetPage<I>(query: RecordQuery<I>, indexes: readonly RecordIndex[]): boolean {
-    const order = query.sort;
-    const continuation = query.after;
-    const continuationValue = continuation?.values[0];
-    return (
-      query.limit !== undefined &&
-      query.ids === undefined &&
-      (query.filters === undefined ||
-        (query.filters.length === 1 &&
-          query.filters[0] !== undefined &&
-          query.filters[0].column !== "id" &&
-          !Array.isArray(query.filters[0].value) &&
-          DatastoreRecordIndexes.hasEquality(indexes, query.filters[0].column))) &&
-      query.offset === undefined &&
-      order?.length === 1 &&
-      order[0]?.field === "id" &&
-      order[0].direction !== "desc" &&
-      (continuation === undefined ||
-        (continuation.values.length === 1 &&
-          continuationValue?.field === "id" &&
-          RecordValues.equal(continuationValue.value, continuation.id)))
-    );
-  }
-}
-
-/**
- * Provides the bounded legacy record-query checks used by this adapter.
- */
-const DatastoreRecordQuery = Object.freeze(new DatastoreRecordQueryMethods());
-
-/**
- * Applies record-query filtering, ordering, continuation, and paging locally.
- */
-
-class LocalQueryResultsHelper {
-  // prettier-ignore
-
-  /**
-   * Applies one legacy record query to materialized candidate entries.
-   *
-   * @typeParam I Record identifier type in the candidates.
-   * @typeParam R Generated record message type in the candidates.
-   * @param entries Materialized candidates with declared column values.
-   * @param query Legacy filter, ordering, continuation, and paging request.
-   * @returns Selected record entries after local query evaluation.
-   */
-  apply<I, R extends Message>(
-      entries: readonly QueriedEntry<I, R>[],
-      query: RecordQuery<I>,
-    ): readonly RecordEntry<I, R>[] {
-      const matching = entries.filter((entry) => this.matches(entry, query));
-      const orders = query.sort ?? [];
-      const sorted = [...matching].sort((left, right) => this.order(left, right, orders));
-      const continuation = query.after;
-      const continued =
-        continuation === undefined
-          ? sorted
-          : sorted.filter((entry) => this.continuation(entry, orders, continuation) > 0);
-      const start = query.offset ?? 0;
-      const end = query.limit === undefined ? undefined : start + query.limit;
-
-      return continued.slice(start, end).map(({ id, record }) => ({ id, record }));
-    }
-
-  /**
-   * Tests whether a candidate satisfies the ID and equality filters.
-   *
-   * @typeParam I Record identifier type in the candidate.
-   * @typeParam R Generated record message type in the candidate.
-   * @param entry Candidate record with materialized columns.
-   * @param query Legacy ID and column filters.
-   * @returns True when the candidate satisfies every requested filter.
-   */
-  matches<I, R extends Message>(entry: QueriedEntry<I, R>, query: RecordQuery<I>): boolean {
-    return (
-      (query.ids === undefined ||
-        query.ids.length === 0 ||
-        query.ids.some((id) => RecordValues.equal(id, entry.id))) &&
-      (query.filters ?? []).every((filter) => {
-        const actual = filter.column === "id" ? entry.id : entry.columns.get(filter.column);
-        const expected = Array.isArray(filter.value) ? filter.value : [filter.value];
-        return expected.some((value) => RecordValues.equal(value, actual));
-      })
-    );
-  }
-
-  /**
-   * Compares candidates by requested sort fields and canonical ID tie-breaker.
-   *
-   * @typeParam I Record identifier type in the candidates.
-   * @typeParam R Generated record message type in the candidates.
-   * @param left First candidate entry.
-   * @param right Second candidate entry.
-   * @param orders Requested field order in priority order.
-   * @returns Signed sort comparison with ID as final tie-breaker.
-   */
-  order<I, R extends Message>(
-    left: QueriedEntry<I, R>,
-    right: QueriedEntry<I, R>,
-    orders: readonly NonNullable<RecordQuery<I>["sort"]>[number][],
-  ): number {
-    for (const order of orders) {
-      const comparison = RecordValues.compare(
-        this.value(left, order.field),
-        this.value(right, order.field),
-      );
-      if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
-    }
-    return RecordValues.compare(left.id, right.id);
-  }
-
-  /**
-   * Compares a candidate with a normalized continuation cursor.
-   *
-   * @typeParam I Record identifier type in the candidate and cursor.
-   * @typeParam R Generated record message type in the candidate.
-   * @param entry Candidate record with materialized columns.
-   * @param orders Requested field order used by the cursor.
-   * @param after Continuation cursor from the preceding page.
-   * @returns Signed comparison after applying order directions and ID tie-breaker.
-   */
-  continuation<I, R extends Message>(
-    entry: QueriedEntry<I, R>,
-    orders: readonly NonNullable<RecordQuery<I>["sort"]>[number][],
-    after: NonNullable<RecordQuery<I>["after"]>,
-  ): number {
-    for (let index = 0; index < orders.length; index += 1) {
-      const order = orders[index];
-      if (order === undefined) throw new Error("Record query continuation sort order is invalid.");
-      const comparison = RecordValues.compare(
-        this.value(entry, order.field),
-        after.values[index]?.value,
-      );
-      if (comparison !== 0) return order.direction === "desc" ? comparison * -1 : comparison;
-    }
-    return RecordValues.compare(entry.id, after.id);
-  }
-
-  /**
-   * Reads an ID or indexed column value from a candidate.
-   *
-   * @typeParam I Record identifier type in the candidate.
-   * @typeParam R Generated record message type in the candidate.
-   * @param entry Candidate record with materialized columns.
-   * @param field ID or declared column name.
-   * @returns Candidate ID or stored column value.
-   */
-  value<I, R extends Message>(entry: QueriedEntry<I, R>, field: string): unknown {
-    return field === "id" ? entry.id : entry.columns.get(field);
-  }
-}
-
-/**
- * Frozen local record-query reconciliation operations.
- */
-const LocalQueryResults = Object.freeze(new LocalQueryResultsHelper());
 
 /**
  * Protects transaction failures and coordinates bounded CAS retries.
@@ -1835,6 +1339,7 @@ class DatastoreResultsHelper {
     if (more) {
       if (!(cursor instanceof Buffer || typeof cursor === "string"))
         throw new Error("Datastore returned an invalid query response.");
+      if (cursor.length === 0) throw new Error("Datastore query continuation is malformed.");
       return { cursor, more: true };
     }
     return {

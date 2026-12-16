@@ -92,7 +92,4 @@ message PlaceView {
 
   // Hides deleted places while preserving a stale or duplicate Event revision boundary.
   bool removed = 9 [(column) = true];
-
-  reserved 10;
-  reserved "place_key";
 }

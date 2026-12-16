@@ -337,9 +337,26 @@ describe("EventStore", () => {
 
     await store.appendAll([later, earlier]);
 
-    const read = await store.read({
-      sort: [{ field: "created", direction: "asc" }],
-    });
+    await expect(
+      store.read(
+        store
+          .queryBuilder()
+          .byId(...[])
+          .build(),
+      ),
+    ).resolves.toEqual([]);
+    await expect(store.read()).resolves.toHaveLength(2);
+    const { columns } = store;
+    const read = await store.read(store.queryBuilder().orderBy(columns.created).build());
+    const fullType = earlier.message?.typeUrl;
+    if (!fullType) throw new Error("Missing Event type URL.");
+    const byType = store.queryBuilder().where(columns.type).isEqualTo(fullType);
+    await expect(store.read(byType.build())).resolves.toEqual([earlier]);
+    const shortType = store
+      .queryBuilder()
+      .where(columns.type)
+      .isEqualTo(TaskCreatedSchema.typeName);
+    await expect(store.read(shortType.build())).resolves.toEqual([]);
 
     expect(read.map((event) => event.id?.value)).toEqual(["event-1", "event-2"]);
     expect(read[0]).not.toBe(earlier);

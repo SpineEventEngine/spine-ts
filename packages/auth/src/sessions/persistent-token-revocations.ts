@@ -19,10 +19,8 @@ import { Time } from "@spine-event-engine/core/time";
 import { TokenRevocationSchema, type TokenRevocation } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,
-  defaultQueryCandidateLimit,
   RecordColumn,
   RecordSpec,
-  type RecordContinuation,
   type RecordStorage,
   type StorageContext,
   type StorageFactory,
@@ -32,6 +30,8 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 
 import type { SignedTokenRevocation } from "./signed.js";
 import { SessionRecords } from "./session-record.js";
+
+const revocationCleanupBatchSize = 10_000;
 
 /**
  * Placement, token scope and explicit preparation for durable revocations.
@@ -353,17 +353,18 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
     cutoff: Timestamp,
     signal?: AbortSignal,
   ): Promise<[number, boolean]> {
-    let after: RecordContinuation<string> | undefined;
+    let after: string | undefined;
     let removed = 0;
     let raced = false;
     for (;;) {
       signal?.throwIfAborted();
-      const entries = await this.#storage.queryEntries({
-        filters: [{ column: "expires_order", value: key }],
-        sort: [{ field: "id" }],
-        limit: defaultQueryCandidateLimit,
-        ...(after === undefined ? {} : { after }),
-      });
+      const layout = this.#storage.recordSpec;
+      const builder = layout
+        .queryBuilder()
+        .where(expiresOrder)
+        .isEqualTo(key)
+        .limit(revocationCleanupBatchSize);
+      const entries = await this.#storage.scan(builder.build(), after);
       signal?.throwIfAborted();
       this.#checkOpen();
       if (entries.length === 0) return [removed, raced];
@@ -374,7 +375,7 @@ export class PersistentTokenRevocations implements SignedTokenRevocation {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = last.id;
     }
   }
 
@@ -518,11 +519,17 @@ const RevocationKeys = Object.freeze({
   },
 });
 
+const expiresOrder = new RecordColumn<TokenRevocation, Uint8Array>(
+  "expires_order",
+  ColumnTypes.fixedBytes(44),
+  RevocationKeys.order,
+);
+
 const context: StorageContext = { name: "__AUTH_TOKEN_REVOCATIONS__", multitenant: false };
 const spec = new RecordSpec<string, TokenRevocation>({
   recordType: TokenRevocationSchema,
   idKind: "string",
   extractId: (record) => record.id,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), RevocationKeys.order)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });

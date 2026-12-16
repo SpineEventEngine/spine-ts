@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -132,7 +132,7 @@ it("routes matching order IDs through queries and subscriptions within their ori
       timestamp: metadata.timestamp(),
     });
   const target = create(TargetSchema, {
-    type: TypeUrls.derive(OrderSummarySchema),
+    type: TypeUrl.from(OrderSummarySchema),
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {

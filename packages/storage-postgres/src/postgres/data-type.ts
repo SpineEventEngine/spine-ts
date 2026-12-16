@@ -16,6 +16,7 @@
  * Describes SQL type names emitted by the PostgreSQL storage provider.
  */
 interface PostgresDataTypeNames {
+  readonly smallInt: "SMALLINT";
   readonly bigInt: "BIGINT";
   readonly boolean: "BOOLEAN";
   readonly bytea: "BYTEA";
@@ -32,6 +33,7 @@ interface PostgresDataTypeNames {
  * The `pg` package exposes numeric wire OIDs, not SQL DDL type names.
  */
 export const PostgresDataTypes: Readonly<PostgresDataTypeNames> = Object.freeze({
+  smallInt: "SMALLINT",
   bigInt: "BIGINT",
   boolean: "BOOLEAN",
   bytea: "BYTEA",

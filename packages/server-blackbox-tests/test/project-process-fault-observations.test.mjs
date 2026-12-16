@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { EventIdSchema } from "@spine-event-engine/proto";
 import { InboxMessageIdSchema } from "@spine-event-engine/proto/delivery";
 import { expect, test } from "vitest";
@@ -29,7 +29,7 @@ import { classifyCrashReplay } from "../test-fixtures/project-process-fault-obse
 
 const eventId = create(EventIdSchema, { value: randomUUID() });
 const messageId = create(InboxMessageIdSchema, { uuid: randomUUID() });
-const recipientTypeUrl = TypeUrls.derive(PortfolioStateSchema);
+const recipientTypeUrl = TypeUrl.from(PortfolioStateSchema);
 const recipientId = projectWorkflowIds("fault-observation", 1).portfolio;
 const priorPids = [101, 102];
 const freshPids = [201, 202];
@@ -46,7 +46,7 @@ function input() {
             messageId: messageId.uuid,
             signalId: eventId.value,
             targetTypeUrl: recipientTypeUrl,
-            targetIdTypeUrl: TypeUrls.derive(PortfolioIdSchema),
+            targetIdTypeUrl: TypeUrl.from(PortfolioIdSchema),
             targetIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString(
               "base64",
             ),
@@ -71,13 +71,13 @@ function input() {
       {
         method: "portfolio",
         pid: 101,
-        recipientTypeUrl: TypeUrls.derive(PortfolioIdSchema),
+        recipientTypeUrl: TypeUrl.from(PortfolioIdSchema),
         recipientIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString("base64"),
       },
       {
         method: "portfolio",
         pid: 201,
-        recipientTypeUrl: TypeUrls.derive(PortfolioIdSchema),
+        recipientTypeUrl: TypeUrl.from(PortfolioIdSchema),
         recipientIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString("base64"),
       },
     ],

@@ -150,6 +150,16 @@ function request(service: string, method: string, value: Uint8Array): UnaryGatew
 }
 
 describe("UnaryGateway", () => {
+  it("accepts a request without a configured byte limit", async () => {
+    const fixture = setup();
+    const { maxRequestBytes: _limit, ...options } = fixture.options;
+    void _limit;
+    const gateway = new UnaryGateway(options);
+    const value = toBinary(ResolveContextRequestSchema, create(ResolveContextRequestSchema));
+    const incoming = request("spine.auth.AuthenticationService", "ResolveContext", value);
+    await expect(gateway.handle(incoming)).resolves.toMatchObject({ kind: "resolved" });
+  });
+
   it.each([
     ["neither", { sessions: undefined }],
     ["both", { publicAccess: true }],
@@ -678,7 +688,6 @@ describe("UnaryGateway", () => {
     const gateway = new UnaryGateway({
       authorize: fixture.options.authorize,
       clock: fixture.options.clock,
-      maxRequestBytes: fixture.options.maxRequestBytes,
       publicAccess: true,
       contexts: {
         ...fixture.options.contexts,

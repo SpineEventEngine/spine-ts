@@ -84,15 +84,6 @@
     "rule": "standalone-function",
     "file": "packages/storage-datastore/src/datastore/record-storage.ts",
     "kind": "function-declaration",
-    "identity": "cursorJson()#1",
-    "name": "cursorJson",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore pagination boundary: cursorJson remains standalone because read, query, and continuation paths share the exact cursor json encoding rule."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/record-storage.ts",
-    "kind": "function-declaration",
     "identity": "datastoreKey()#1",
     "name": "datastoreKey",
     "disposition": "necessity",
@@ -106,24 +97,6 @@
     "name": "datastoreKeyName",
     "disposition": "necessity",
     "reason": "TypeScript Datastore pagination boundary: datastoreKeyName remains standalone because read, query, and continuation paths share the exact datastore key name encoding rule."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/record-storage.ts",
-    "kind": "function-declaration",
-    "identity": "keysetFilter()#1",
-    "name": "keysetFilter",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore pagination boundary: keysetFilter remains standalone because read, query, and continuation paths share the exact keyset filter encoding rule."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/record-storage.ts",
-    "kind": "function-declaration",
-    "identity": "sameCursor()#1",
-    "name": "sameCursor",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore pagination boundary: sameCursor remains standalone because read, query, and continuation paths share the exact same cursor encoding rule."
   },
   {
     "rule": "standalone-function",
@@ -169,15 +142,6 @@
     "name": "disabledStates",
     "disposition": "necessity",
     "reason": "TypeScript MySQL history boundary: disabledStates remains standalone because state and event history ports share the exact disabled states operation."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-mysql/src/mysql/entity-history.ts",
-    "kind": "function-declaration",
-    "identity": "sameEntityId()#1",
-    "name": "sameEntityId",
-    "disposition": "necessity",
-    "reason": "TypeScript MySQL history boundary: sameEntityId remains standalone because state and event history ports share the exact same entity id operation."
   },
   {
     "rule": "standalone-function",

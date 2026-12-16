@@ -13,7 +13,11 @@
  */
 
 import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
+import {
+  SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS,
+  SUBSCRIPTION_RECONCILIATION_MS,
+  SubscriptionCleanupRetry,
+} from "@spine-event-engine/core/spi/subscription-lifecycle";
 import {
   ReaderIdentities,
   snapshotTrustedReader,
@@ -207,7 +211,7 @@ interface GatewaySession {
 }
 
 /**
- * Finite B3 ownership limits. Every supplied value must be a positive safe integer.
+ * Optional B3 operation limits. Every supplied value must be a positive safe integer.
  */
 export interface SubscriptionGatewayLimits {
   // prettier-ignore
@@ -237,13 +241,6 @@ export interface SubscriptionGatewayLimits {
    */
   readonly shutdownTimeoutMs?: number;
 }
-const defaultLimits: Required<SubscriptionGatewayLimits> = {
-  maxRequestBytes: 1_048_576,
-  maxBackendEnvelopeBytes: 1_048_576,
-  pendingOperationLimit: 1,
-  operationTimeoutMs: 30_000,
-  shutdownTimeoutMs: 1_000,
-};
 
 /**
  * Trusted infrastructure store for logical subscription ownership. Results expose only transition state;
@@ -310,7 +307,7 @@ export interface SubscriptionBindings {
    * Implementations without durable storage may omit this operation.
    *
    * @param input Supplies the restart time and logical-definition callback.
-   * @returns Completes after the bounded recovery pass.
+   * @returns Completes after all live definitions have been restored.
    */
   recoverActive?(input: {
     readonly nowMs: number;
@@ -346,9 +343,11 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
 
   readonly #disposeCallback: OnSubscriptionDefinition;
 
+  readonly #expiryRetry: SubscriptionCleanupRetry;
+
   #closed = false;
 
-  readonly #limits: Required<SubscriptionGatewayLimits>;
+  readonly #limits: SubscriptionGatewayLimits;
 
   /**
    * Creates the in-memory binding store.
@@ -363,6 +362,7 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
     this.#nextId = options.nextId;
     this.#limits = SubscriptionGatewayValues.limits(options.limits);
     this.#disposeCallback = options.dispose;
+    this.#expiryRetry = new SubscriptionCleanupRetry((cutoff) => this.purgeExpired(cutoff));
   }
 
   /**
@@ -388,17 +388,16 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
   }
 
   /**
-   * Closes the store by aborting work and waiting for bounded cleanup.
+   * Closes the store by aborting work and waiting for cleanup.
    * Cooperative callbacks allow cleanup to complete before this method resolves.
-   * Non-cooperative raw callbacks cause an `AggregateError` after
-   * `shutdownTimeoutMs`; their exactly-once disposal remains queued until they
-   * settle.
-   * `AggregateError` when cleanup exceeds its shutdown limit.
+   * When `shutdownTimeoutMs` is supplied, non-cooperative callbacks cause an
+   * `AggregateError` after that interval; disposal remains queued until they settle.
    *
-   * @returns Completes after bounded cooperative cleanup, or rejects with an
+   * @returns Completes after cleanup, or rejects with an AggregateError.
    */
   async close(): Promise<void> {
     this.#closed = true;
+    this.#expiryRetry.close();
     const closing = [...this.#bindings.entries()];
     for (const [, binding] of closing) binding.controller.abort();
     const results = await Promise.allSettled(
@@ -588,7 +587,12 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
     binding.expiring = true;
     binding.controller.abort();
     // spine-log-boundary: auth.subscription_expiry_cleanup
-    void this.#disposeAfterWork(id, binding).catch(() => undefined);
+    void this.#disposeAfterWork(id, binding).catch(() => {
+      if (this.#bindings.get(id) === binding) {
+        binding.expiring = false;
+        if (binding.expiresAtMs !== undefined) this.#expiryRetry.retry(binding.expiresAtMs);
+      }
+    });
   }
 
   /**
@@ -715,7 +719,6 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
       kind: "public-subscription",
       bytes: binding.definition,
     });
-    this.#dispose(id, binding);
     const controller = new AbortController();
     try {
       await SubscriptionGatewayValues.withTimeout(
@@ -723,6 +726,7 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
         this.#limits.shutdownTimeoutMs,
         controller,
       );
+      this.#dispose(id, binding);
     } finally {
       definition.bytes.fill(0);
     }
@@ -739,7 +743,11 @@ export class InMemorySubscriptionBindings implements SubscriptionBindings {
   async #coordinate<T>(id: string, operation: () => Promise<T>): Promise<T> {
     const binding = this.#bindings.get(id);
     if (binding === undefined) return operation();
-    if (binding.pending > this.#limits.pendingOperationLimit) throw new Error("binding-busy");
+    if (
+      this.#limits.pendingOperationLimit !== undefined &&
+      binding.pending > this.#limits.pendingOperationLimit
+    )
+      throw new Error("binding-busy");
     binding.pending++;
     const previous = binding.tail;
     let release: () => void = () => undefined;
@@ -878,7 +886,7 @@ export interface SubscriptionCoordinator {
   subscribe(
     request: PublicSubscriptionWire,
     signal: SubscriptionAbortSignal,
-    maxBackendEnvelopeBytes: number,
+    maxBackendEnvelopeBytes?: number,
   ): Promise<void>;
 
   /**
@@ -941,7 +949,7 @@ export interface SubscriptionGatewayCollaborators {
   readonly creator: SubscriptionCoordinator;
 
   /**
-   * Overrides finite gateway limits.
+   * Configures optional gateway limits.
    */
   readonly limits?: SubscriptionGatewayLimits;
 
@@ -1018,9 +1026,11 @@ export type SubscriptionGatewayResult =
 export class SubscriptionGateway {
   readonly #options: SubscriptionGatewayOptions;
 
-  readonly #limits: Required<SubscriptionGatewayLimits>;
+  readonly #limits: SubscriptionGatewayLimits;
 
   readonly #expiryTimers = new Set<unknown>();
+
+  readonly #expiryRetry: SubscriptionCleanupRetry;
 
   readonly #publicPendingTimers = new Map<string, unknown>();
 
@@ -1042,6 +1052,9 @@ export class SubscriptionGateway {
     if ((options.sessions === undefined) === (options.publicAccess !== true))
       throw new Error("Subscription gateway requires exactly one of sessions or publicAccess.");
     this.#options = options;
+    this.#expiryRetry = new SubscriptionCleanupRetry((cutoff) =>
+      this.#options.bindings.purgeExpired(cutoff),
+    );
     this.#limits = SubscriptionGatewayValues.limits(options.limits);
   }
 
@@ -1069,6 +1082,7 @@ export class SubscriptionGateway {
    */
   async close(): Promise<void> {
     this.#closed = true;
+    this.#expiryRetry.close();
     for (const operation of this.#operations) operation.abort();
     for (const timer of this.#expiryTimers) clearTimeout(timer);
     this.#expiryTimers.clear();
@@ -1093,20 +1107,56 @@ export class SubscriptionGateway {
    * @returns Scheduled timer, or nothing when scheduling is unavailable.
    */
   #scheduleExpiry(whenExpires: number): (() => void) | undefined {
-    const nowMs = this.#nowMs();
-    if (nowMs === undefined || this.#closed) return;
-    const timer = setTimeout(
-      () => {
+    if (this.#closed) return;
+    return this.#scheduleDeadline(whenExpires, () => {
+      // spine-log-boundary: auth.subscription_timer_purge
+      void this.#options.bindings.purgeExpired(whenExpires).catch(() => {
+        this.#expiryRetry.retry(whenExpires);
+      });
+    });
+  }
+
+  /**
+   * Rechecks the gateway clock until a deadline is reached, using supported timer intervals.
+   *
+   * @param deadline Expiry in epoch milliseconds.
+   * @param onExpire Runs once when the deadline is reached.
+   * @param onClockFailure Stops activation on an invalid clock. Cleanup waits for the next check.
+   * @returns Cancels the pending deadline timer.
+   */
+  #scheduleDeadline(
+    deadline: number,
+    onExpire: () => void,
+    onClockFailure?: () => void,
+  ): () => void {
+    let timer: unknown;
+    const schedule = () => {
+      if (this.#closed) return;
+      const now = this.#nowMs();
+      if (now === undefined && onClockFailure) {
+        onClockFailure();
+        return;
+      }
+      if (now !== undefined && now >= deadline) {
+        onExpire();
+        return;
+      }
+      const delay =
+        now === undefined
+          ? SUBSCRIPTION_RECONCILIATION_MS
+          : Math.min(Math.ceil(deadline - now), 2_147_483_647);
+      timer = setTimeout(() => {
         this.#expiryTimers.delete(timer);
-        // spine-log-boundary: auth.subscription_timer_purge
-        void this.#options.bindings.purgeExpired(whenExpires).catch(() => undefined);
-      },
-      Math.max(0, whenExpires - nowMs),
-    );
-    this.#expiryTimers.add(timer);
+        schedule();
+      }, delay);
+      this.#expiryTimers.add(timer);
+    };
+    schedule();
     return () => {
-      clearTimeout(timer);
-      this.#expiryTimers.delete(timer);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.#expiryTimers.delete(timer);
+      }
     };
   }
 
@@ -1257,13 +1307,6 @@ export class SubscriptionGateway {
     if (kind === undefined) return SubscriptionGatewayValues.rejected("unknown-operation");
     const nowMs = this.#nowMs();
     if (nowMs === undefined) return SubscriptionGatewayValues.rejected("denied");
-    try {
-      await this.#options.bindings.purgeExpired(nowMs);
-    } catch (error) {
-      if (error instanceof Error && error.message === "binding-busy")
-        return SubscriptionGatewayValues.rejected("binding-busy");
-      throw error;
-    }
     if (signal.aborted) return SubscriptionGatewayValues.rejected("denied");
     return this.#prepareSecurity(kind, request, signal);
   }
@@ -1618,7 +1661,7 @@ export class SubscriptionGateway {
       activeController.abort();
     };
     signal?.addEventListener("abort", abort, { once: true });
-    const expiry = this.#activationExpiry(expiresAtMs, nowMs, activeController);
+    const expiry = this.#activationExpiry(expiresAtMs, activeController);
     try {
       const result = await this.#activateBinding(id, context, reader, nowMs, active, updates);
       return result.kind === "activated"
@@ -1629,7 +1672,7 @@ export class SubscriptionGateway {
         return SubscriptionGatewayValues.rejected("binding-busy");
       throw error;
     } finally {
-      if (expiry !== undefined) clearTimeout(expiry);
+      expiry?.();
       signal?.removeEventListener("abort", abort);
     }
   }
@@ -1638,23 +1681,18 @@ export class SubscriptionGateway {
    * Cancels activation when the admitted reader session reaches its expiry.
    *
    * @param expiresAtMs The session expiry in milliseconds, when present.
-   * @param nowMs The current time in milliseconds.
    * @param controller Abort controller for the active operation.
-   * @returns The pending activation expiry.
+   * @returns Cancels the pending activation expiry.
    */
   #activationExpiry(
     expiresAtMs: number | undefined,
-    nowMs: number,
     controller: AbortController,
-  ): unknown {
-    return expiresAtMs === undefined
-      ? undefined
-      : setTimeout(
-          () => {
-            controller.abort();
-          },
-          Math.max(0, expiresAtMs - nowMs),
-        );
+  ): (() => void) | undefined {
+    if (expiresAtMs === undefined) return undefined;
+    const abort = () => {
+      controller.abort();
+    };
+    return this.#scheduleDeadline(expiresAtMs, abort, abort);
   }
 
   /**
@@ -2321,13 +2359,13 @@ const SubscriptionGatewayValues = Object.freeze({
   },
 
   /**
-   * Validates and fills gateway subscription limits.
+   * Validates supplied gateway subscription limits.
    *
    * @param input Caller-supplied limits.
    * @returns Validated gateway limits.
    */
-  limits(input: SubscriptionGatewayLimits | undefined): Required<SubscriptionGatewayLimits> {
-    const value = { ...defaultLimits, ...input };
+  limits(input: SubscriptionGatewayLimits | undefined): SubscriptionGatewayLimits {
+    const value = { ...input };
     for (const limit of Object.values(value))
       if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new Error("subscription limits must be positive safe integers");
@@ -2335,7 +2373,7 @@ const SubscriptionGatewayValues = Object.freeze({
   },
 
   /**
-   * Copies a bounded gateway request for admission.
+   * Copies a gateway request for admission.
    *
    * @param request The admitted or incoming request.
    * @param limit Configured admission bounds.
@@ -2343,9 +2381,13 @@ const SubscriptionGatewayValues = Object.freeze({
    */
   admit(
     request: SubscriptionGatewayRequest,
-    limit: Required<SubscriptionGatewayLimits>,
+    limit: SubscriptionGatewayLimits,
   ): SubscriptionGatewayRequest | undefined {
-    if (request.wire.bytes.byteLength > limit.maxRequestBytes) return undefined;
+    if (
+      limit.maxRequestBytes !== undefined &&
+      request.wire.bytes.byteLength > limit.maxRequestBytes
+    )
+      return undefined;
     return {
       service: request.service,
       method: request.method,
@@ -2361,7 +2403,7 @@ const SubscriptionGatewayValues = Object.freeze({
   },
 
   /**
-   * Waits for one subscription operation within its finite timeout.
+   * Waits for one subscription operation, applying an optional timeout.
    *
    * @typeParam T The operation result.
    * @param effect The in-flight operation.
@@ -2371,17 +2413,20 @@ const SubscriptionGatewayValues = Object.freeze({
    */
   async withTimeout<T>(
     effect: Promise<T>,
-    milliseconds: number,
+    milliseconds: number | undefined,
     controller: AbortController,
   ): Promise<T> {
     if (controller.signal.aborted) throw new Error("subscription operation aborted");
     let handle: unknown;
-    const expiry = new Promise<never>((_, reject) => {
-      handle = setTimeout(() => {
-        controller.abort();
-        reject(new Error("subscription operation timed out"));
-      }, milliseconds);
-    });
+    const expiry =
+      milliseconds === undefined
+        ? undefined
+        : new Promise<never>((_, reject) => {
+            handle = setTimeout(() => {
+              controller.abort();
+              reject(new Error("subscription operation timed out"));
+            }, milliseconds);
+          });
     const aborted = new Promise<never>((_, reject) => {
       controller.signal.addEventListener(
         "abort",
@@ -2392,7 +2437,9 @@ const SubscriptionGatewayValues = Object.freeze({
       );
     });
     try {
-      return await Promise.race([effect, expiry, aborted]);
+      return await Promise.race(
+        expiry === undefined ? [effect, aborted] : [effect, expiry, aborted],
+      );
     } finally {
       clearTimeout(handle);
     }

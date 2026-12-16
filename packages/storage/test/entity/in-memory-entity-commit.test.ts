@@ -84,6 +84,8 @@ describe("MemoryEntityCommitStorage", () => {
     const input = entityInput(true);
     const agent = {
       context: input.context,
+      stateTypeUrl: historyScope.stateTypeUrl,
+      idText: historyScope.idText,
       agent: historyScope.agent,
     };
     const admitted = [
@@ -118,7 +120,11 @@ describe("MemoryEntityCommitStorage", () => {
   it("validates Agent audit tenancy before registering a preparation", async () => {
     const factory = new InMemoryStorageFactory();
     const preparation = StoragePreparations.for(factory);
-    const audit = { agent: historyScope.agent };
+    const audit = {
+      stateTypeUrl: historyScope.stateTypeUrl,
+      idText: historyScope.idText,
+      agent: historyScope.agent,
+    };
     await expect(
       preparation.prepareAgentHistory(
         { ...audit, context: { name: "Tasks", multitenant: true } as never },
@@ -162,6 +168,8 @@ describe("MemoryEntityCommitStorage", () => {
       await preparation.prepareAgentHistory(
         {
           context: input.context,
+          stateTypeUrl: historyScope.stateTypeUrl,
+          idText: historyScope.idText,
           agent: historyScope.agent,
         },
         "check",

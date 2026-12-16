@@ -42,7 +42,7 @@ describe("in-memory Inbox", () => {
   it("accepts batches and pages beyond the former 100 and 1000 record cutoffs", async () => {
     const core = InMemoryDelivery.create();
     const records = Array.from({ length: 1_001 }, (_, index) =>
-      message(`unbounded-${String(index)}`, 1, index),
+      message(`unbounded-${String(index)}`, 1, index, shard, index),
     );
     await core.inbox.writeMany(create(WriteMessagesSchema, { shard, message: records }), context);
     const page = await core.inbox.findManyInShard(
@@ -55,7 +55,7 @@ describe("in-memory Inbox", () => {
   it("removes a reverse-order batch while retaining survivor order and newest work", async () => {
     const core = InMemoryDelivery.create();
     const rows = Array.from({ length: 512 }, (_, index) =>
-      message(`batch-${String(index)}`, 1, index),
+      message(`batch-${String(index)}`, 1, index, shard, index),
     );
     await core.inbox.writeMany(create(WriteMessagesSchema, { shard, message: rows }), context);
     const removed = rows.filter((_row, index) => index % 2 === 1).reverse();
@@ -367,14 +367,14 @@ describe("in-memory Inbox", () => {
     ).toBeUndefined();
   });
 
-  it("selects newest pending by timestamp, version, then UUID", async () => {
+  it("selects the newest pending by receive time regardless of UUID or version", async () => {
     const core = InMemoryDelivery.create();
     await core.inbox.writeOne(
-      create(WriteMessageSchema, { message: message("a", 2, 1, shard, 1) }),
+      create(WriteMessageSchema, { message: message("a", 2, 1, shard, 2) }),
       context,
     );
     await core.inbox.writeOne(
-      create(WriteMessageSchema, { message: message("z", 2, 1, shard, 1) }),
+      create(WriteMessageSchema, { message: message("z", 2, 2, shard, 1) }),
       context,
     );
     await core.inbox.writeOne(
@@ -386,7 +386,7 @@ describe("in-memory Inbox", () => {
       }),
       context,
     );
-    expect((await core.inbox.newestMessageToDeliver(shard, context)).message?.id?.uuid).toBe("z");
+    expect((await core.inbox.newestMessageToDeliver(shard, context)).message?.id?.uuid).toBe("a");
   });
 });
 

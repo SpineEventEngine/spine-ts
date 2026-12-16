@@ -50,3 +50,13 @@ explicit focused test paths and a coverage choice; follow the
 [build protocol](build-protocol/BUILD_PROTOCOL.md#quality-gates). Changes to
 shared runtime, packaging, or release behavior require `pnpm verify:release`
 after focused checks and review converge.
+
+The release command runs Vitest once with shared coverage. Vitest runs
+package builds and tests that depend on process startup or RPC deadlines
+sequentially, apart from the parallel tests. The
+[test inventory](scripts/test-inventory.mjs) lists these files. You can
+still run a single file with `pnpm exec vitest run <path>`.
+
+Create disposable fixtures under `tmpdir()` so the test runner can remove
+them after the run. Close child processes and remove any temporary Git
+worktree in a `finally` block before its directory is removed.

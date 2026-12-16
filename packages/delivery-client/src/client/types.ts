@@ -137,21 +137,6 @@ export class DeliveryProtocolError extends Error {
 }
 
 /**
- * Raised when a local read position cannot be continued through JVM timestamp paging.
- */
-export class DeliveryPagingError extends Error {
-  // prettier-ignore
-
-  /**
-   * Creates an error for an unsupported local remote-read offset.
-   */
-  constructor() {
-    super("Remote Inbox cannot continue safely from the supplied page position.");
-    this.name = "DeliveryPagingError";
-  }
-}
-
-/**
  * Raised when a shard observation stream ends without a usable recovery.
  */
 export class DeliveryShardObservationError extends Error {

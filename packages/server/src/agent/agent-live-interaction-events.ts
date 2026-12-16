@@ -14,7 +14,7 @@
 
 import { create, equals, type MessageShape } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, Validate, type MessageSchema } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   EventIdSchema,
@@ -119,7 +119,7 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
         operation: operation.operation,
         agent: create(MessageIdSchema, {
           id: invocation.recipientId,
-          typeUrl: TypeUrls.derive(stateSchema),
+          typeUrl: TypeUrl.from(stateSchema),
         }),
         sourceSignal,
         model: selected.model,

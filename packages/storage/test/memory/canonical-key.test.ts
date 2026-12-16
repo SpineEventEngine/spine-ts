@@ -163,7 +163,29 @@ describe("canonical tenant record keys", () => {
     expect(records.read(sameSlot)).toBeUndefined();
   });
 
-  it("keeps bounded and continued ID ordering consistent across identity shapes", () => {
+  it("matches object and byte identifiers by value in ordinary queries", () => {
+    const identities = new Map<string, unknown>([
+      ["object", { label: "a", sequence: 2 }],
+      ["bytes", new Uint8Array([0, 255])],
+      ["other", { label: "b", sequence: 2 }],
+    ]);
+    const spec = new RecordSpec<unknown, StringValue>({
+      recordType: StringValueSchema,
+      idKind: "variant",
+      extractId: (record) => identities.get(record.value),
+    });
+    const records = new TenantRecords<unknown, StringValue>();
+    for (const label of identities.keys()) {
+      records.write(spec.materialize(create(StringValueSchema, { value: label })));
+    }
+
+    const selected = records.queryEntries({
+      ids: [{ sequence: 2, label: "a" }, Uint8Array.of(0, 255)],
+    });
+    expect(selected.map((entry) => entry.record.value)).toEqual(["object", "bytes"]);
+  });
+
+  it("orders internal traversal by storage ID across identity shapes", () => {
     const identities = new Map<string, unknown>([
       ["undefined", undefined],
       ["null", null],
@@ -193,46 +215,23 @@ describe("canonical tenant record keys", () => {
     for (const label of [...identities.keys()].reverse()) {
       records.write(spec.materialize(create(StringValueSchema, { value: label })));
     }
-    const sort = [{ field: "id", direction: "asc" as const }];
-    const full = records.queryEntries(spec, { sort });
+    const full = records.queryEntries({}, {});
     expect(full).toHaveLength(identities.size);
     expect(full.map((entry) => entry.record.value)).toEqual(
-      records.queryEntries(spec, { sort }).map((entry) => entry.record.value),
+      records.queryEntries({}, {}).map((entry) => entry.record.value),
     );
-    expect(records.queryEntries(spec, { sort, offset: 3, limit: 7 })).toEqual(full.slice(3, 10));
+    expect(records.queryEntries({ limit: 10 }, {})).toEqual(full.slice(0, 10));
     const cursor = full[7];
     if (cursor === undefined) throw new Error("Expected a cursor in the ordered result.");
-    const after = { values: [{ field: "id", value: cursor.id }], id: cursor.id };
-    expect(records.queryEntries(spec, { sort, after, limit: 5 })).toEqual(full.slice(8, 13));
-    expect(records.queryEntries(spec, { sort, after })).toEqual(full.slice(8));
+    const after = { after: cursor.id };
+    expect(records.queryEntries({ limit: 5 }, after)).toEqual(full.slice(8, 13));
+    expect(records.queryEntries({}, after)).toEqual(full.slice(8));
     for (const cursorId of [null, false, true]) {
       const index = full.findIndex((entry) => Object.is(entry.id, cursorId));
       if (index < 0) throw new Error("Expected a primitive cursor in the ordered result.");
-      expect(
-        records.queryEntries(spec, {
-          sort,
-          after: { values: [{ field: "id", value: cursorId }], id: cursorId },
-          limit: 3,
-        }),
-      ).toEqual(full.slice(index + 1, index + 4));
+      expect(records.queryEntries({ limit: 3 }, { after: cursorId })).toEqual(
+        full.slice(index + 1, index + 4),
+      );
     }
-
-    const descending = [{ field: "id", direction: "desc" as const }];
-    const reverse = records.queryEntries(spec, { sort: descending });
-    expect(reverse.map((entry) => entry.record.value)).toEqual(
-      full.map((entry) => entry.record.value).reverse(),
-    );
-    const reverseCursor = reverse[4];
-    if (reverseCursor === undefined) throw new Error("Expected a descending cursor.");
-    const afterDescending = {
-      values: [{ field: "id", value: reverseCursor.id }],
-      id: reverseCursor.id,
-    };
-    expect(
-      records.queryEntries(spec, { sort: descending, after: afterDescending, limit: 4 }),
-    ).toEqual(reverse.slice(5, 9));
-    expect(records.queryEntries(spec, { sort: descending, after: afterDescending })).toEqual(
-      reverse.slice(5),
-    );
   });
 });

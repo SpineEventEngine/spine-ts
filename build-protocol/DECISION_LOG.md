@@ -7559,3 +7559,75 @@ Node program or browser bundle can resolve an incoming Any before server startup
 Storage selection, handler registration and subscriptions do not determine which
 Proto definitions the program knows. In-memory integration publication completes
 when the transport accepts the message. Closing its channels joins accepted work.
+
+## Entity query result limits (2026-12-07)
+
+A client or handler that omits an Entity query result limit requests all
+matching states visible to it. An explicit positive limit selects an ordered
+prefix. The durable adapter sends the predicates, ordering, and optional result limit
+to the database. The result count on an unlimited report follows from its
+matching rows.
+Applications choose their page sizes. The user approved this change in the
+[Entity query result limit task](tasks/entity-query-result-limit/TASK.md).
+
+## Typed record queries and Event type URLs (2026-12-14)
+
+The maintainer approved the JVM-style builder comparison
+`where(column).isEqualTo(value)`. The column determines the argument type.
+Adapters apply the storage encoding declared for that column. Record IDs
+select keys separately from ordering by declared columns.
+
+The maintainer explicitly retained the complete type URL, including its
+prefix, in the Event Store's `type` column. A query uses that same URL.
+The JVM stores the Proto name there. See the [record query requirements](tasks/entity-query-result-limit/TASK.md#human-imposed-requirements-ledger).
+
+## Ordering ordinary reads and cursor pages (2026-12-14)
+
+The maintainer approved removing the automatic ID order from ordinary
+queries. Follow JVM QueryConverter and the JDBC adapter by applying only
+the requested columns. A limit alone does not request pagination. A record
+traversal that continues by key uses a consistent key order from the first
+page so equal column values cannot cause a skipped row.
+
+## Query boundaries and subscription settings (2026-12-14)
+
+The maintainer approved the [follow-up decisions](tasks/entity-query-result-limit/TASK.md#query-and-history-decisions-of-14-december).
+These replace the earlier record cursor contract and the November 2 default of
+100 waiting updates. A query orders only its declared columns. Inbox continues
+strictly after the last receive time. A storage implementation may enumerate
+records internally for maintenance. No query requests that traversal by flag.
+Subscription queue capacities are optional. An application can still set them.
+
+Use a generated Entity query in Process Managers. Stand executes one query
+path, including explicit IDs. Apply default lifecycle conditions once in the
+shared current Entity storage. Use TypeUrl.from(schema) for complete message
+URLs and the qualified Proto name for an Agent history storage group.
+
+## System time and Inbox receipt time (2026-12-15)
+
+The maintainer approved a random 0–999 nanosecond suffix on the system clock's
+microsecond increments to reduce equal readings across processes. This carries
+no uniqueness guarantee. The Inbox record specification converts receive times
+and query arguments to signed epoch nanoseconds. One integer column preserves
+the suffix in Datastore and replaces the separate seconds and nanos in Inbox
+ordering and indexes. Other Datastore timestamps retain native time semantics,
+including the Inbox retention deadline. The maintainer also required English
+for all repository text, as recorded in the build protocol.
+
+## Query and subscription filter structure (2026-12-15)
+
+The maintainer approved removing the framework's filter count, group count,
+nesting depth, node count and ordering count limits. For example, a remote
+query with 17 conditions and a result limit of one should reach storage.
+Entity and Event subscriptions must accept the same larger filter trees during
+registration and delivery. Keep checks for malformed and cyclic conditions.
+
+## Subscription cleanup and optional limits (2026-12-15)
+
+The maintainer approved removing default byte, queue, concurrency and operation
+limits in the query and subscription paths. Applications can set explicit
+limits. The storage provider and transport still enforce their technical
+constraints. Pending activation expires after 30 seconds and nodes reconcile
+every 10 seconds. Cleanup processes all expired records. A Gateway request
+does not wait for unrelated cleanup. Cancellation stops delivery and reports
+the outcome for the requested subscription only.

@@ -170,47 +170,58 @@ class TaskAssignee {
 Place the primary handler decorator first for readability. Reversing the two
 decorators has the same behavior.
 
-Process Managers have protected read-only `select()` during a handler. Agents use
-the generated `select(query).read()` form with the same actor, tenant, and
-1,000-state limits. Aggregates do not expose handler-scoped queries.
+Process Managers and Agents use protected `select(query).read()` with a generated
+Entity query during a handler. The read uses the current actor and tenant. Aggregates do not expose handler-scoped queries.
 
-For Process Manager's schema-and-columns query form:
+In the Orders example, the `OrderReview` Process Manager handles
+`OrderCreated` in the Ordering Bounded Context. It reads a different Entity,
+the `SkuCatalog` Projection in the Catalog Bounded Context. The generated
+query selects the SKU named by the Event.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
 
 ```ts
-import { EntityQuery, type EntityColumn } from "@spine-event-engine/core";
-import { ProcessManager } from "@spine-event-engine/server";
+import { create } from "@bufbuild/protobuf";
+import { ProcessManager, React } from "@spine-event-engine/server";
+import { OrderReviewSchema } from "../generated/spine/examples/orders/entities_pb.js";
+import {
+  type OrderCreated,
+  type OrderReviewed,
+  OrderReviewedSchema,
+} from "../generated/spine/examples/orders/events_pb.js";
+import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
 
-type RequestView = import("@bufbuild/protobuf").Message<"RequestView"> & {
-  id: string;
-  status: string;
-  createdAt: number;
-};
-declare const RequestViewSchema: import("@bufbuild/protobuf/codegenv2").GenMessage<RequestView>;
-declare const RequestViewColumns: {
-  readonly status: EntityColumn<typeof RequestViewSchema, "status", string, "equal">;
-  readonly createdAt: EntityColumn<
-    typeof RequestViewSchema,
-    "createdAt",
-    number,
-    "equal" | "greaterThan"
-  >;
-};
-abstract class RequestCoordinator extends ProcessManager<string, typeof RequestViewSchema> {
-  protected async handleRequest(requestId: string): Promise<void> {
-    const pending = await this.select(RequestViewSchema, RequestViewColumns)
-      .where(EntityQuery.eq(RequestViewColumns.status, "pending"))
-      .orderBy(RequestViewColumns.createdAt, "asc")
-      .limit(10)
-      .read();
-    const one = await this.select(RequestViewSchema, RequestViewColumns).findById(requestId);
-    void [pending, one];
+/**
+ * Records the catalog name visible when the order arrives.
+ */
+export class OrderReview extends ProcessManager<string, typeof OrderReviewSchema> {
+  /**
+   * Looks up the ordered SKU and records the result.
+   *
+   * @param event The newly placed order.
+   * @returns The review with the name visible to this handler.
+   */
+  @React async onOrderCreated(event: OrderCreated): Promise<OrderReviewed> {
+    const query = SkuCatalogQuery.create().byId(event.skuId).build();
+    const catalog = await this.select(query).read();
+    const skuName = catalog[0]?.value ?? "";
+
+    this.update((draft) => {
+      Object.assign(
+        draft,
+        create(OrderReviewSchema, { id: event.id, skuId: event.skuId, skuName }),
+      );
+    });
+
+    return create(OrderReviewedSchema, { id: event.id, skuId: event.skuId, skuName });
   }
 }
 ```
 
-These reads are eventually consistent. `limit()` may not exceed 1,000, and
-`all()` can be expensive for a large read model; prefer a targeted, ordered,
-bounded query.
+A SKU identifies one catalog entry. If the Projection has yet to receive
+the update, the handler records an empty name. A collection query without
+`limit()` requests every match. See the [ordered TaskList query](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/core/README.md#query-projection-state)
+for a query that requests only the ten lists with the most open tasks.
 
 The Entity type identifies its Bounded Context among those registered with the same
 `Server`. For example, an order process can query a product in a catalogue
@@ -440,7 +451,7 @@ import { BrowserServer, DurableSubscriptionBindings } from "@spine-event-engine/
 `BrowserServer.open(...)` composes a browser listener around a caller-managed
 native server; `BrowserServer.run(...)` starts and manages a standalone or
 combined browser host. Supply exact allowed origins, a session or intentional
-public admission, authorization and trusted-context resolvers, finite limits,
+public admission, authorization and trusted-context resolvers,
 and backend forwarding. Authenticated durable bindings are browser-host
 infrastructure, not native `Server` state. See the [browser/auth extension guide](https://github.com/SpineEventEngine/spine-ts/blob/master/docs/BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md)
 before exposing a backend to a browser.

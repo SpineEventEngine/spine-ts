@@ -21,7 +21,6 @@ export * from "./internal/entity-commit.js";
 export * from "./internal/agent-attributes.js";
 export * from "./internal/entity-history.js";
 export * from "./internal/event-store.js";
-export * from "./internal/query-values.js";
 export * from "./internal/storage-preparation.js";
 export * from "./internal/tenancy.js";
 
@@ -32,3 +31,12 @@ export * from "./internal/tenancy.js";
  * documentation without changing its type.
  */
 export type EntityRecord = EntityRecordValue;
+
+export { RecordPredicateTraversal } from "./record/record-query.js";
+
+export type {
+  ResolvedRecordQuery,
+  ResolvedRecordFilter,
+  ResolvedRecordPredicate,
+  ResolvedRecordOrder,
+} from "./record/record-query.js";

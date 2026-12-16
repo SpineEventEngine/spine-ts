@@ -24,7 +24,7 @@ import process from "node:process";
 import { setTimeout, clearTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { toBinary } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { EventSchema } from "@spine-event-engine/proto";
 import {
   PlanningIdSchema,
@@ -149,7 +149,7 @@ try {
   ].map(({ method, schema, id }) => ({
     method,
     correlation: `${organization}:1`,
-    recipientTypeUrl: TypeUrls.derive(schema),
+    recipientTypeUrl: TypeUrl.from(schema),
     recipientIdBase64: Buffer.from(toBinary(schema, id)).toString("base64"),
   }));
   const settings = {
@@ -202,7 +202,7 @@ try {
   assert.ok(original?.id && original.sha256 && original.binaryBase64);
   assert.equal(before.projects[0].states[selected.method], false);
   const exactPending = (observation, label) => {
-    const targetTypeUrl = TypeUrls.derive(
+    const targetTypeUrl = TypeUrl.from(
       selected.method === "planning" ? PlanningStateSchema : StaffingStateSchema,
     );
     const rows = completeInboxRows(observation, count).filter(
@@ -213,7 +213,7 @@ try {
         row.signalId === original.id,
     );
     assert.equal(rows.length, 1, `${label} must have exactly one original recipient row.`);
-    assert.equal(rows[0].signalTypeUrl, TypeUrls.derive(EventSchema));
+    assert.equal(rows[0].signalTypeUrl, TypeUrl.from(EventSchema));
     assert.equal(rows[0].signalValueSha256, original.sha256);
     assert.equal(rows[0].status, "TO_DELIVER");
     return rows[0];
@@ -330,7 +330,7 @@ try {
       shardCount: count,
       entries: finalEntries,
       method,
-      recipientTypeUrl: TypeUrls.derive(schema),
+      recipientTypeUrl: TypeUrl.from(schema),
       originalEventId: original.id,
       priorPids: [gated.pid],
       freshPids: ready.map((item) => item.pid),

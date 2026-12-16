@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import { Client } from "@spine-event-engine/client-node";
 import {
   CommandSchema,
@@ -126,7 +126,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         id,
         name: "Belém",
         coordinates,
@@ -136,7 +141,10 @@ describe("Fieldnotes Place domain", () => {
         removed: false,
       });
       await vi.waitFor(async () => {
-        const view = await context.stand().read(PlaceViewSchema, id);
+        const view = await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state);
         expect(view?.whenCreated).toBeDefined();
         expect(view).toMatchObject({
           name: "Belém",
@@ -160,7 +168,10 @@ describe("Fieldnotes Place domain", () => {
     const moved = create(CoordinatesSchema, { latitude: 41.1, longitude: -8.6 });
     const keyAt = async (revision: number) =>
       vi.waitFor(async () => {
-        const view = await context.stand().read(PlaceViewSchema, id);
+        const view = await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state);
         expect(view?.whenCreated).toBeDefined();
         expect(view).toMatchObject({
           id,
@@ -176,7 +187,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await keyAt(1);
-      const whenCreated = (await context.stand().read(PlaceSchema, id))?.whenCreated;
+      const whenCreated = (
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state)
+      )?.whenCreated;
       expect(whenCreated).toBeDefined();
       await context.commandBus().post(
         SignalEnvelopes.command({
@@ -186,7 +202,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "Renamed",
         revision: 2,
         whenCreated,
@@ -200,7 +221,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         coordinates: moved,
         revision: 3,
         whenCreated,
@@ -214,7 +240,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         markdown: "",
         revision: 4,
         whenCreated,
@@ -228,13 +259,21 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         removed: true,
         revision: 5,
         whenCreated,
       });
       await keyAt(5);
-      const deletedState = await context.stand().read(PlaceSchema, id);
+      const deletedState = await context
+        .stand()
+        .queryVersioned(PlaceSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       await context.commandBus().post(
         SignalEnvelopes.command({
           context: metadata.commandContext({ actorContext }),
@@ -249,9 +288,19 @@ describe("Fieldnotes Place domain", () => {
           message: create(RenamePlaceSchema, { id, name: "Resurrected", expectedRevision: 5 }),
         }),
       );
-      expect(await context.stand().read(PlaceSchema, id)).toEqual(deletedState);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(deletedState);
       await vi.waitFor(async () => {
-        expect(await context.stand().read(PlaceViewSchema, id)).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(PlaceViewSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
+        ).toMatchObject({
           removed: true,
           revision: 5,
           author: { value: "editor" },
@@ -286,8 +335,16 @@ describe("Fieldnotes Place domain", () => {
           }),
         );
       await waitForDelivery();
-      const before = await context.stand().read(PlaceSchema, first);
-      expect(await context.stand().read(PlaceSchema, second)).toMatchObject({
+      const before = await context
+        .stand()
+        .queryVersioned(PlaceSchema, { ids: [first] })
+        .then((rows) => rows[0]?.state);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [second] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         coordinates,
         author: { value: "one-author" },
         revision: 1,
@@ -301,7 +358,12 @@ describe("Fieldnotes Place domain", () => {
           }),
         );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, first)).toEqual(before);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [first] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(before);
     } finally {
       await session.close();
     }
@@ -317,7 +379,7 @@ describe("Fieldnotes Place domain", () => {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrls.derive(schema),
+            type: TypeUrl.from(schema),
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -384,10 +446,18 @@ describe("Fieldnotes Place domain", () => {
       });
       await context.commandBus().post(command);
       await waitForDelivery();
-      const accepted = await context.stand().read(PlaceSchema, id);
+      const accepted = await context
+        .stand()
+        .queryVersioned(PlaceSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       await context.commandBus().post(command);
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toEqual(accepted);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(accepted);
       const altered = clone(CommandSchema, command);
       altered.message = AnyPacker.pack(
         RenamePlaceSchema,
@@ -395,7 +465,12 @@ describe("Fieldnotes Place domain", () => {
       );
       await context.commandBus().post(altered);
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toEqual(accepted);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(accepted);
     } finally {
       await session.close();
     }
@@ -421,7 +496,10 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      const before = await context.stand().read(PlaceSchema, id);
+      const before = await context
+        .stand()
+        .queryVersioned(PlaceSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       await context.commandBus().post(
         SignalEnvelopes.command({
           context: metadata.commandContext({ actorContext: foreignContext }),
@@ -437,7 +515,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceSchema, id)).toEqual(before);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(before);
     } finally {
       await session.close();
     }
@@ -454,7 +537,7 @@ describe("Fieldnotes Place domain", () => {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrls.derive(schema),
+            type: TypeUrl.from(schema),
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -535,7 +618,12 @@ describe("Fieldnotes Place domain", () => {
           }),
         }),
       );
-      expect(await context.stand().read(PlaceSchema, id)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       await context.commandBus().post(
         SignalEnvelopes.command({
           context: metadata.commandContext({ actorContext }),
@@ -555,7 +643,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await vi.waitFor(async () => {
-        expect(await context.stand().read(PlaceViewSchema, id)).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(PlaceViewSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
+        ).toMatchObject({
           removed: true,
           revision: 2,
         });
@@ -576,7 +669,12 @@ describe("Fieldnotes Place domain", () => {
           }),
         }),
       );
-      expect(await context.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "",
         removed: true,
         revision: 2,
@@ -654,7 +752,12 @@ describe("Fieldnotes Place domain", () => {
         await restarted.eventBus().post(clone(EventSchema, { ...event, id: metadata.eventId() }));
       }
       await waitForDelivery();
-      expect(await restarted.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await restarted
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "Second",
         coordinates: nextPoint,
         markdown: "latest",
@@ -670,7 +773,12 @@ describe("Fieldnotes Place domain", () => {
         await restarted.eventBus().post(clone(EventSchema, { ...event, id: metadata.eventId() }));
       }
       await waitForDelivery();
-      expect(await restarted.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await restarted
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "",
         markdown: "",
         removed: true,
@@ -689,7 +797,12 @@ describe("Fieldnotes Place domain", () => {
         await noteFirst.eventBus().post(clone(EventSchema, { ...event, id: metadata.eventId() }));
       }
       await waitForDelivery();
-      expect(await noteFirst.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await noteFirst
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "Second",
         coordinates: nextPoint,
         markdown: "latest",
@@ -711,7 +824,12 @@ describe("Fieldnotes Place domain", () => {
           .post(clone(EventSchema, { ...event, id: metadata.eventId() }));
       }
       await waitForDelivery();
-      expect(await deletedFirst.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await deletedFirst
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "",
         markdown: "",
         revision: 5,
@@ -755,7 +873,10 @@ describe("Fieldnotes Place domain", () => {
       });
       await post(first);
       await waitForDelivery();
-      const accepted = await context.stand().read(PlaceViewSchema, id);
+      const accepted = await context
+        .stand()
+        .queryVersioned(PlaceViewSchema, { ids: [id] })
+        .then((rows) => rows[0]?.state);
       expect(accepted).toMatchObject({
         name: "First complete result",
         revision: 2,
@@ -771,7 +892,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceViewSchema, id)).toEqual(accepted);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(accepted);
       await post(
         create(PlaceRenamedSchema, {
           ...first,
@@ -781,7 +907,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceViewSchema, id)).toEqual(accepted);
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toEqual(accepted);
       await post(
         create(PlaceRenamedSchema, {
           ...first,
@@ -791,7 +922,12 @@ describe("Fieldnotes Place domain", () => {
         }),
       );
       await waitForDelivery();
-      expect(await context.stand().read(PlaceViewSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(PlaceViewSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         name: "Legitimate newer result",
         revision: 5,
         author: { value: "original-author" },
@@ -840,10 +976,20 @@ describe("Fieldnotes Place domain", () => {
           }),
         );
         await waitForDelivery();
-        expect(await context.stand().read(PlaceViewSchema, id)).toBeUndefined();
+        expect(
+          await context
+            .stand()
+            .queryVersioned(PlaceViewSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
+        ).toBeUndefined();
         await post(complete);
         await waitForDelivery();
-        expect(await context.stand().read(PlaceViewSchema, id)).toMatchObject({
+        expect(
+          await context
+            .stand()
+            .queryVersioned(PlaceViewSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
+        ).toMatchObject({
           id,
           name: "Complete result",
           coordinates,

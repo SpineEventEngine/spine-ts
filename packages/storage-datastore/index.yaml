@@ -3,59 +3,19 @@ indexes:
     properties:
       - name: shard_index
       - name: shard_total
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
-      - name: message_id
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
-      - name: when_received_nanos
+      - name: when_received
       - name: version
-      - name: message_id
-  - kind: spine.server.delivery.InboxMessage
-    properties:
-      - name: shard_index
-      - name: shard_total
-      - name: when_received_seconds
-        direction: desc
-      - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
-        direction: desc
-      - name: __key__
-        direction: asc
   - kind: spine.server.delivery.InboxMessage
     properties:
       - name: shard_index
       - name: shard_total
       - name: status
-      - name: when_received_seconds
+      - name: when_received
         direction: desc
-      - name: when_received_nanos
-        direction: desc
-      - name: version
-        direction: desc
-      - name: message_id
-        direction: desc
-      - name: __key__
-        direction: asc
-  - kind: spine_agent_history
-    properties:
-      - name: scope_digest
-      - name: order_key
-  - kind: spine_agent_history
-    properties:
-      - name: scope_digest
-      - name: category
-      - name: order_key
-  - kind: spine_agent_history
-    properties:
-      - name: scope_digest
-      - name: conversation_digest
-      - name: order_key

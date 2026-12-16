@@ -69,13 +69,13 @@ bearer in memory only and uses `credentials: "omit"`. The optional
 fresh metadata only; it must not pretend that informational actor/tenant facts
 are credentials.
 
-| Setting                       |                      Default | Failure or invariant                                                                                          |
-| ----------------------------- | ---------------------------: | ------------------------------------------------------------------------------------------------------------- |
-| `BrowserSession.maxRequestMs` |                    10,000 ms | Positive safe integer, at most 60,000 ms; expiry aborts Fetch/refresh work started by the session.            |
-| Update queue                  | 64 updates / 1,048,576 bytes | Overflow is terminal; updates are never silently dropped.                                                     |
-| Lifecycle queue               |                   32 notices | Overflow is terminal.                                                                                         |
-| Reconnect                     |        5 retries / 30,000 ms | Retry starts after the initial attempt; default delay is 250 ms exponential, ±20% jitter, capped at 5,000 ms. |
-| Remote Cancel                 |   1,000 ms per accepted wire | `cancel()` is idempotent and terminal. A reconnect can create more than one accepted wire to clean.           |
+| Setting                       |                    Default | Failure or invariant                                                                                                                   |
+| ----------------------------- | -------------------------: | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `BrowserSession.maxRequestMs` |                  10,000 ms | Positive safe integer, at most 60,000 ms; expiry aborts Fetch/refresh work started by the session.                                     |
+| Update queue                  |     No count or byte limit | Exceeding an explicit `updateBufferCapacity` or `updateBufferByteCapacity` terminates the subscription with `ClientProtocolError`.     |
+| Lifecycle queue               |             No count limit | Set `lifecycleBufferCapacity: 32` to allow 32 waiting notices. The next notice terminates the subscription if none have been consumed. |
+| Reconnect                     |      5 retries / 30,000 ms | Retry starts after the initial attempt; default delay is 250 ms exponential, ±20% jitter, capped at 5,000 ms.                          |
+| Remote Cancel                 | 1,000 ms per accepted wire | `cancel()` is idempotent and terminal. A reconnect can create more than one accepted wire to clean.                                    |
 
 Use `post` for Command acceptance and `postAndSubscribe` to observe its selected
 Event and rejection outcomes. Use `send` for queries. `createSubscription`
@@ -334,8 +334,8 @@ retry. Subscription creation and activation reconcile across every discovered
 node; merged notices are best-effort and can duplicate, gap, or be lost. Query
 responses remain authoritative after a reconnect or Gateway replacement. The
 expected 32 nodes is measured/recommended capacity, not a hard runtime maximum;
-the Gateway continues to use all discovered nodes with bounded connection
-starts. Infrastructure platforms scale identical application versions, while
+the Gateway starts all missing clients concurrently unless the application
+sets `maxConcurrentStarts`. Infrastructure platforms scale identical application versions, while
 Spine TS only follows the resulting membership. The supported shape has one
 Gateway; Cloud Run and multiple-Gateway operation are outside this guide's scope.
 
@@ -414,7 +414,7 @@ covers Subscribe, Activate, and Cancel. `createNativeGatewayServices()` adapts
 them to Connect service implementations. The gateway retains only the public
 Subscription definition and its trusted Topic context; applications and
 browsers receive no private backend subscription state. `SubscriptionUpdateRelay`
-copies public updates, keeps FIFO order, and has finite message/byte limits.
+copies public updates and keeps FIFO order. Message and byte limits are optional.
 
 `ResolveContext` is a gateway operation, but it is not an `IncomingRequest`:
 it validates the session and returns informational context without invoking the
@@ -534,19 +534,58 @@ behavior for that gateway's availability and restart policy. Open subscriptions
 are not instantaneously revoked: authorization
 is checked on each lifecycle request and again on reconnect/expiry.
 
-## Verified finite gateway and Envoy limits
+## Gateway and Envoy limits
 
-| Boundary                                             |                     Implemented default | Failure/operation behavior                                                                      |
-| ---------------------------------------------------- | --------------------------------------: | ----------------------------------------------------------------------------------------------- |
-| Unary gateway `maxRequestBytes`                      | Application-required constructor option | Oversize input rejects before session resolution.                                               |
-| Subscription request bytes                           |                         1,048,576 bytes | Rejects before retained binding/callback work.                                                  |
-| Subscription relay                                   |           64 messages / 1,048,576 bytes | FIFO relay terminates with `ResourceExhausted`; it does not silently discard.                   |
-| Pending work per binding                             |                                       1 | One active operation plus one queued operation is permitted; a third rejects as `binding-busy`. |
-| Subscription operation / shutdown                    |                    30,000 ms / 1,000 ms | Abort-aware callbacks; cleanup failures remain observable/retryable where appropriate.          |
-| Envoy connection-manager request/stream idle timeout |                             30 s / 30 s | Finite public request/header handling.                                                          |
-| Envoy maximum request headers                        |                                  16 KiB | Oversize headers are rejected by Envoy.                                                         |
-| Envoy routes                                         |                 30 s each; Activate 0 s | Activate is the only no-route-timeout live stream.                                              |
-| Envoy upstream connection                            |                                     2 s | Gateway upstream uses HTTP/2 `LOGICAL_DNS`.                                                     |
+The Gateway adds no default request, update queue or child envelope size
+limit. Applications can set each limit separately. For example, this Gateway
+allows two concurrent starts and up to 100 updates per relay. It has no
+separate relay byte limit.
+
+<!-- docs-snippet-path: packages/server/src/browser/index.ts -->
+
+```ts
+import {
+  BrowserServer,
+  type StandaloneBrowserServerOptions,
+} from "@spine-event-engine/server/browser";
+
+declare const options: StandaloneBrowserServerOptions;
+
+const gateway = await BrowserServer.run({
+  ...options,
+  maxConcurrentStarts: 2,
+  subscriptionRelay: { maxMessages: 100 },
+  childCleanupTimeoutMs: 5_000,
+});
+```
+
+With this configuration, the 101st queued update closes the stream with
+`ResourceExhausted`. The client can reconnect and refresh its state. The
+five-second timeout applies to each backend cancellation. A timeout reports
+incomplete cleanup. If the operation later succeeds, the coordinator records
+that result without issuing another cancellation.
+
+Set `subscriptionLimits` on the browser host for subscription admission
+and its built-in in-memory bindings. When supplying a separate binding store,
+configure its queue and deadlines in that store's constructor. Expiry timers
+and recovery trigger cleanup independently of client requests. A failed
+cleanup schedules another attempt after ten seconds, even if no more requests
+arrive. Failures during the same interval share a retry through the latest
+failed expiry. Closing the Gateway cancels scheduled retries. A reader
+cannot use an expired binding while it awaits removal.
+
+| Boundary                                                     | Default                 | Effect when configured                                                                                               |
+| ------------------------------------------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Listener `readMaxBytes` and `writeMaxBytes`                  | Connect maximum         | Bound RPC request and response bytes separately.                                                                     |
+| Unary Gateway `maxRequestBytes`                              | None                    | Rejects an oversized request before session resolution.                                                              |
+| Subscription `maxRequestBytes` and `maxBackendEnvelopeBytes` | None                    | Limit an incoming request and each native child definition separately.                                               |
+| `subscriptionRelay.maxMessages` and `maxBytes`               | None                    | Exceeding either closes the stream with `ResourceExhausted`.                                                         |
+| `pendingOperationLimit`                                      | None                    | Operations on one binding run in order. Additional waiting work beyond the limit receives `binding-busy`.            |
+| `operationTimeoutMs` and `shutdownTimeoutMs`                 | None                    | Limit setup or operation time and shutdown time respectively. A live, acknowledged stream has no operation deadline. |
+| Envoy connection-manager request/stream idle timeout         | 30 s / 30 s             | Finite public request/header handling.                                                                               |
+| Envoy maximum request headers                                | 16 KiB                  | Oversize headers are rejected by Envoy.                                                                              |
+| Envoy routes                                                 | 30 s each; Activate 0 s | Activate is the only no-route-timeout live stream.                                                                   |
+| Envoy upstream connection                                    | 2 s                     | Gateway upstream uses HTTP/2 `LOGICAL_DNS`.                                                                          |
 
 ## Third-party sign-in: generic OIDC, Google, GitHub, and custom providers
 

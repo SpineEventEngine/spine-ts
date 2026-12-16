@@ -37,14 +37,23 @@ the mutation.
 
 `readPage` calls the existing JVM `InboxService.FindManyInShard` RPC.
 Omit `sinceWhen` or pass the zero timestamp to start at the beginning. Any other
-timestamp selects messages received strictly later. When several messages share a receive time, the worker rereads that time and
-compares each message's inbox counter and UUID with the last one it visited.
-If a full reply contains only positions already visited, it requests more
-messages using the existing RPC. An unsupported offset, or a boundary that
-cannot be passed within the RPC's signed int32 page size, raises
-`DeliveryPagingError`. A malformed reply raises `DeliveryProtocolError`. Inbox read results expose `whenReceived` as a Protobuf
+timestamp selects messages received strictly later. The next page starts
+strictly after its previous page's last receive time. A malformed reply raises
+`DeliveryProtocolError`. Inbox read results expose `whenReceived` as a Protobuf
 `Timestamp` with seconds and nanoseconds. Single and batch writes and removals
 also preserve that timestamp.
+
+`RemoteInbox.read(shard)` follows these pages until the end. For example, with
+`pageSize: 100` and 201 messages at distinct receive times, the client collects
+100, 100 and 1. Calling `read(shard, { limit: 101 })` returns the first 101.
+The RPC cannot resume inside a group with the same receive time. Messages at
+the last timestamp of a page are excluded from the next page.
+
+The zero timestamp is also the Unix epoch. A bounded read can return a
+message received at that instant. If a full page ends there, the RPC cannot
+express the next exclusive boundary. A client collecting more pages reports
+a protocol error. The delivery worker rejects a repeated page before
+processing any of its messages again.
 
 ## Observation and topology
 

@@ -114,8 +114,8 @@ application closes the strategy, store, and factory separately. See the
 behavior.
 
 For a real gateway, construct `UnaryGateway` with exactly one admission mode:
-`sessions`, or deliberate `publicAccess: true`. It requires a finite request
-limit, policy, trusted-context resolver, clock, and forwarder. Every approved
+`sessions`, or deliberate `publicAccess: true`. Supply the policy, trusted-context
+resolver, clock and forwarder. Use `maxRequestBytes` to set a request limit if needed. Every approved
 operation is independently admitted and authorized; forwarded data excludes
 credentials and untrusted transport headers.
 
@@ -183,7 +183,7 @@ to the browser and supply the actual callback parameters.
 For browser-facing hosting, install the server browser entry point and use
 `BrowserServer` and `DurableSubscriptionBindings` from
 `@spine-event-engine/server/browser`. That boundary requires exact origins,
-finite request limits, authorization and trusted-context collaborators, and
+authorization and trusted-context collaborators, and
 durable authenticated bindings when applicable.
 
 ## Limits and next steps

@@ -42,8 +42,6 @@ import {
 
 import { StandSubscriptionRecords } from "./subscription-records.js";
 
-const cleanupPageSize = 25;
-
 /**
  * Maps a logical Bounded Context name to one provider-safe durable record family.
  *
@@ -55,27 +53,39 @@ export const subscriptionRecordGroup = (contextName: string): StorageGroup => {
   return new StorageGroup(`sub_${digest}`);
 };
 
+const subscriptionColumns: {
+  readonly status: RecordColumn<SubscriptionRecord, SubscriptionStatus>;
+
+  readonly whenActivationExpires: RecordColumn<SubscriptionRecord, number>;
+} = {
+  status: new RecordColumn<SubscriptionRecord, SubscriptionStatus>(
+    "status",
+    ColumnTypes.fromField(StandSubscriptionRecords.schema.field.status),
+    (record) => record.status,
+  ),
+  whenActivationExpires: new RecordColumn<SubscriptionRecord, number>(
+    "when_activation_expires",
+    ColumnTypes.scalar(ScalarType.INT64),
+    (record) =>
+      record.whenActivationExpires === undefined
+        ? Number.MAX_SAFE_INTEGER
+        : time(record.whenActivationExpires),
+  ),
+};
+
 /**
  * Exact durable subscription layout shared by the registry and preparation.
  */
-export const subscriptionRecordSpec: RecordSpec<SubscriptionId, SubscriptionRecord> =
-  new RecordSpec<SubscriptionId, SubscriptionRecord>({
-    recordType: StandSubscriptionRecords.schema,
-    idSchema: SubscriptionIdSchema,
-    extractId: (record) => record.id ?? fail("Stand subscription record is invalid."),
-    columns: [
-      new RecordColumn(
-        "status",
-        ColumnTypes.fromField(StandSubscriptionRecords.schema.field.status),
-        (record) => record.status,
-      ),
-      new RecordColumn("when_activation_expires", ColumnTypes.scalar(ScalarType.INT64), (record) =>
-        record.whenActivationExpires === undefined
-          ? Number.MAX_SAFE_INTEGER
-          : time(record.whenActivationExpires),
-      ),
-    ],
-  });
+export const subscriptionRecordSpec: RecordSpec<
+  SubscriptionId,
+  SubscriptionRecord,
+  typeof subscriptionColumns
+> = new RecordSpec<SubscriptionId, SubscriptionRecord, typeof subscriptionColumns>({
+  recordType: StandSubscriptionRecords.schema,
+  idSchema: SubscriptionIdSchema,
+  extractId: (record) => record.id ?? fail("Stand subscription record is invalid."),
+  namedColumns: subscriptionColumns,
+});
 
 /**
  * Describes one canonical durable subscription lifecycle entry.
@@ -213,7 +223,8 @@ export interface StandCleanupResult {
   readonly deleted: number;
 
   /**
-   * Indicates that one observed expired definition remains for a later pass.
+   * Indicates that a custom registry retained expired definitions for a later pass.
+   * Built-in registries attempt the complete selection and return false.
    */
   readonly more: boolean;
 }
@@ -282,14 +293,14 @@ export interface StandSubscriptionRegistry {
   get(id: SubscriptionId): Promise<StandSubscriptionEntry | undefined>;
 
   /**
-   * Returns isolated definitions in identifier order.
+   * Returns isolated definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   snapshot(): Promise<readonly StandSubscriptionEntry[]>;
 
   /**
-   * Deletes one bounded page of expired pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
@@ -412,47 +423,32 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Returns isolated in-memory definitions in identifier order.
+   * Returns isolated in-memory definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     await Promise.resolve();
     this.#open();
-    return Promise.resolve(
-      [...this.#entries.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([, entry]) => copy(entry)),
-    );
+    return Array.from(this.#entries.values(), copy);
   }
 
   /**
-   * Deletes a bounded page of expired in-memory pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
   async cleanup(): Promise<StandCleanupResult> {
     await Promise.resolve();
     this.#open();
-    const candidates = [...this.#entries.entries()]
-      .filter(([, entry]) => entry.phase === "pending")
-      .sort(
-        ([leftId, left], [rightId, right]) =>
-          expiresAt(left) - expiresAt(right) || leftId.localeCompare(rightId),
-      )
-      .slice(0, cleanupPageSize + 1);
-    const page = candidates
-      .slice(0, cleanupPageSize)
-      .filter(([, entry]) => expiresAt(entry) <= Time.currentTimeMillis());
-    for (const [id] of page) this.#entries.delete(id);
-    return Promise.resolve({
-      scanned: page.length,
-      deleted: page.length,
-      more:
-        candidates.length > cleanupPageSize &&
-        expiresAt(candidates[cleanupPageSize]?.[1] ?? fail("cleanup candidate is missing.")) <=
-          Time.currentTimeMillis(),
-    });
+    const now = Time.currentTimeMillis();
+    let deleted = 0;
+    for (const [id, entry] of this.#entries) {
+      if (entry.phase !== "pending" || entry.pendingUntil > now) continue;
+      this.#entries.delete(id);
+      deleted += 1;
+    }
+    return { scanned: deleted, deleted, more: false };
   }
 
   /**
@@ -678,44 +674,39 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Returns isolated durable definitions in identifier order.
+   * Returns isolated durable definitions.
    *
-   * @returns Resolves to the ordered definitions.
+   * @returns Resolves to copies of all definitions in no particular order.
    */
   async snapshot(): Promise<readonly StandSubscriptionEntry[]> {
     this.#open();
-    const rows = await this.#storage.queryEntries({ sort: [{ field: "id" }] });
+    const rows = await this.#storage.queryEntries();
     return rows.map((row) => copy(StandSubscriptionRecords.read(row.record, idValue(row.id))));
   }
 
   /**
-   * Deletes a bounded page of expired durable pending definitions.
+   * Deletes all pending definitions expired at the start of this pass.
    *
    * @returns Resolves to the cleanup result.
    */
   async cleanup(): Promise<StandCleanupResult> {
     this.#open();
-    const rows = await this.#storage.queryEntries({
-      filters: [{ column: "status", value: SubscriptionStatus.PENDING }],
-      sort: [{ field: "when_activation_expires" }, { field: "id" }],
-      limit: cleanupPageSize + 1,
-    });
-    const candidates = rows.map((row) => ({
-      row,
-      entry: StandSubscriptionRecords.read(row.record, idValue(row.id)),
-    }));
-    const page = candidates
-      .slice(0, cleanupPageSize)
-      .filter((candidate) => expiresAt(candidate.entry) <= Time.currentTimeMillis());
+    // Deadlines are integer milliseconds. An exclusive upper bound includes this millisecond.
+    const before = Time.currentTimeMillis() + 1;
+    const query = this.#storage.recordSpec
+      .queryBuilder()
+      .where(subscriptionColumns.status)
+      .isEqualTo(SubscriptionStatus.PENDING)
+      .where(subscriptionColumns.whenActivationExpires)
+      .isLessThan(before)
+      .build();
+    const rows = await this.#storage.queryEntries(query);
     let deleted = 0;
-    for (const { row } of page)
+    for (const row of rows) {
+      StandSubscriptionRecords.read(row.record, idValue(row.id));
       if (await this.#storage.compareAndSet(row.id, row.record, undefined)) deleted += 1;
-    const lookahead = candidates[cleanupPageSize];
-    return {
-      scanned: page.length,
-      deleted,
-      more: lookahead !== undefined && expiresAt(lookahead.entry) <= Time.currentTimeMillis(),
-    };
+    }
+    return { scanned: rows.length, deleted, more: false };
   }
 
   /**

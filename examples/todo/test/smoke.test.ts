@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import {
   EntityStateWithVersionSchema,
   QueryResponseSchema,
@@ -39,7 +39,7 @@ describe("to-do smoke row inspection", () => {
         }),
         create(EntityStateWithVersionSchema, {
           state: create(AnySchema, {
-            typeUrl: TypeUrls.derive(TaskListSchema),
+            typeUrl: TypeUrl.from(TaskListSchema),
             value: new Uint8Array([0xff]),
           }),
         }),

@@ -14,6 +14,8 @@
 
 import type { MysqlResolvedTable } from "./table-spec.js";
 
+import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
+
 /**
  * Resolves stable MySQL-safe table names for record families.
  */
@@ -130,10 +132,13 @@ export class MysqlTableResolver {
     recordType: string | undefined,
     eventStoreIdentity: string | undefined,
   ): string {
+    const agentState = group === undefined ? undefined : this.agentState(group, recordType);
     const registered =
       group === undefined
         ? this.#names.get(`record:${sourceType}`)
-        : this.#names.get(`group:${sourceType}:${recordType ?? ""}`);
+        : agentState === undefined
+          ? this.#names.get(`group:${sourceType}:${recordType ?? ""}`)
+          : this.#names.get(`group:${agentState}:${recordType ?? ""}`);
     if (eventStoreIdentity !== undefined) {
       const selected = this.#eventNames.get(eventStoreIdentity);
       if (selected !== undefined) return selected;
@@ -143,8 +148,28 @@ export class MysqlTableResolver {
     if (eventStoreIdentity !== undefined && group !== undefined)
       return `${group.replace(/[^A-Za-z0-9_]/gu, "_")}_Event`;
     if (group === undefined) return sourceType.replaceAll(".", "_");
+    const state = this.agentState(group, recordType);
+    if (state !== undefined) {
+      return `agent_history_${state.replaceAll(".", "_")}`;
+    }
     const type = recordType ?? sourceType;
     return `${group.replaceAll(".", "_")}_${type.slice(type.lastIndexOf(".") + 1)}`;
+  }
+
+  /**
+   * Returns the registered Agent state type represented by a per-type history group.
+   *
+   * @param group Physical history group.
+   * @param recordType Stored record type, if supplied.
+   * @returns Registered state type name or absence for another group.
+   */
+  private agentState(group: string, recordType: string | undefined): string | undefined {
+    if (
+      recordType !== AgentHistoryEntrySchema.typeName ||
+      !/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/u.test(group)
+    )
+      return undefined;
+    return group;
   }
 
   /**

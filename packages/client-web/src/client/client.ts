@@ -30,7 +30,7 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, TypeUrls, KnownTypes } from "@spine-event-engine/core";
+import { SignalEnvelopes, AnyPacker, Time, TypeUrl, KnownTypes } from "@spine-event-engine/core";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -308,23 +308,25 @@ export interface ClientOptions {
 }
 
 /**
- * Bounded queues, retry policy, and scheduling for subscription recovery.
+ * Optional update bounds, lifecycle queue, retry policy, and scheduling for subscription recovery.
  */
 export interface SubscriptionRuntimeOptions {
   // prettier-ignore
 
   /**
-   * Limits queued updates by count.
+   * Limits queued updates by count when configured. Without this option,
+   * updates can queue without a count limit. Overflow ends the subscription.
    */
   readonly updateBufferCapacity?: number;
 
   /**
-   * Limits queued updates by serialized byte size.
+   * Limits queued updates by serialized byte size when configured. Without this
+   * option, updates can queue without a byte limit. Overflow ends the subscription.
    */
   readonly updateBufferByteCapacity?: number;
 
   /**
-   * Limits queued lifecycle notices by count.
+   * Limits queued lifecycle notices by count when configured.
    */
   readonly lifecycleBufferCapacity?: number;
 
@@ -1916,7 +1918,7 @@ class TopicSubscription implements Subscription {
   readonly #options: CreateSubscriptionOptions | ReceptorSubscriptionOptions;
 
   /**
-   * Validated bounded-queue, retry, and scheduler settings.
+   * Validated queue, retry, and scheduler settings.
    */
   readonly #runtime: RequiredSubscriptionRuntimeOptions;
 
@@ -1959,7 +1961,7 @@ class TopicSubscription implements Subscription {
   #firstUpdateExpired = false;
 
   /**
-   * Creates bounded update and lifecycle queues and registers the inactive stream.
+   * Creates an optionally limited update queue and an optional lifecycle queue.
    *
    * @param owner The client lifecycle coordinator for this scope.
    * @param topic The requested topic with its target.
@@ -2355,7 +2357,7 @@ class TopicSubscription implements Subscription {
       kind: "update",
       update: clone(SubscriptionUpdateSchema, update),
     });
-    this.#pushUpdate(delivery, toBinary(SubscriptionUpdateSchema, update).byteLength);
+    this.#pushUpdate(delivery, () => toBinary(SubscriptionUpdateSchema, update).byteLength);
   }
 
   /**
@@ -2419,7 +2421,7 @@ class TopicSubscription implements Subscription {
     if (schema === undefined) throw new ClientProtocolError("Event target schema is missing.");
     for (const event of update.update.value.event) {
       const packed = event.message;
-      if (packed?.typeUrl !== TypeUrls.derive(schema))
+      if (packed?.typeUrl !== TypeUrl.from(schema))
         throw new ClientProtocolError("Event update type does not match its Topic target.");
       const decoded = this.#decodeReceptor(schema, packed.value);
       for (const callback of receptor.callbacks)
@@ -2443,7 +2445,7 @@ class TopicSubscription implements Subscription {
     for (const entity of update.update.value.update) {
       if (entity.kind.case === "state") {
         const packed = entity.kind.value;
-        if (packed.typeUrl !== TypeUrls.derive(receptor.schema))
+        if (packed.typeUrl !== TypeUrl.from(receptor.schema))
           throw new ClientProtocolError("Entity update type does not match its Topic target.");
         const decoded = this.#decodeReceptor(receptor.schema, packed.value);
         for (const callback of receptor.callbacks)
@@ -2481,7 +2483,7 @@ class TopicSubscription implements Subscription {
         : field.fieldKind === "scalar"
           ? ReceptorWire.scalarSchema(field.scalar)
           : undefined;
-    if (schema === undefined || packed.typeUrl !== TypeUrls.derive(schema))
+    if (schema === undefined || packed.typeUrl !== TypeUrl.from(schema))
       throw new ClientProtocolError("Entity update ID type does not match its state schema.");
     const decoded = this.#decodeReceptor(schema, packed.value);
     return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
@@ -2747,7 +2749,7 @@ class TopicSubscription implements Subscription {
         kind: "resynchronization",
         response: clone(QueryResponseSchema, response),
       }),
-      toBinary(QueryResponseSchema, response).byteLength,
+      () => toBinary(QueryResponseSchema, response).byteLength,
     );
   }
 
@@ -2772,7 +2774,7 @@ class TopicSubscription implements Subscription {
     const decoded = responses.map(({ receptor, response }) => ({
       receptor,
       states: response.message.map(({ state }) => {
-        if (state?.typeUrl !== TypeUrls.derive(receptor.schema))
+        if (state?.typeUrl !== TypeUrl.from(receptor.schema))
           throw new ClientProtocolError(
             "authoritative state type does not match its Topic target.",
           );
@@ -2831,13 +2833,13 @@ class TopicSubscription implements Subscription {
   }
 
   /**
-   * Rejects an update when the bounded delivery queue overflows.
+   * Rejects an update when a configured delivery queue limit is exceeded.
    *
    * @param value The live update or authoritative recovery delivery.
-   * @param bytes The serialized byte charge for this update.
+   * @param measure Returns the serialized byte charge when the queue needs it.
    */
-  #pushUpdate(value: SubscriptionDelivery, bytes: number): void {
-    const error = this.#updates.push(value, bytes);
+  #pushUpdate(value: SubscriptionDelivery, measure: () => number): void {
+    const error = this.#updates.push(value, measure);
     if (error !== undefined) throw error;
     if (value.kind === "resynchronization" || BrowserClientValues.hasActualUpdate(value.update)) {
       this.#firstUpdateSeen = true;
@@ -2846,7 +2848,7 @@ class TopicSubscription implements Subscription {
   }
 
   /**
-   * Rejects a lifecycle notice when its bounded queue overflows.
+   * Rejects a lifecycle notice when the configured capacity is exceeded.
    *
    * @param value The lifecycle transition to announce.
    */
@@ -3002,7 +3004,7 @@ class CallbackHandle implements ObservationHandle {
 }
 
 /**
- * Combines several Event topics into one bounded logical subscription.
+ * Combines several Event topics into one logical subscription.
  */
 class GroupSubscription implements Subscription {
   readonly #members: readonly TopicSubscription[];
@@ -3073,7 +3075,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Exposes one bounded stream of selected Event deliveries.
+   * Exposes one stream of selected Event deliveries.
    *
    * @returns Deliveries from every selected Event member.
    */
@@ -3191,7 +3193,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Reads one member's deliveries into the bounded logical output.
+   * Reads one member's deliveries into the logical output.
    *
    * @param member The activated Event member.
    * @returns Completion when that member ends.
@@ -3200,11 +3202,11 @@ class GroupSubscription implements Subscription {
     try {
       for await (const delivery of member.updates) {
         if (this.#closed) return;
-        const bytes =
+        const error = this.#updates.push(delivery, () =>
           delivery.kind === "update"
             ? toBinary(SubscriptionUpdateSchema, delivery.update).byteLength
-            : toBinary(QueryResponseSchema, delivery.response).byteLength;
-        const error = this.#updates.push(delivery, bytes);
+            : toBinary(QueryResponseSchema, delivery.response).byteLength,
+        );
         if (error !== undefined) throw error;
         if (
           delivery.kind === "resynchronization" ||
@@ -3290,7 +3292,7 @@ class GroupSubscription implements Subscription {
   }
 
   /**
-   * Admits a lifecycle notice or fails the group on bounded overflow.
+   * Admits a lifecycle notice or fails the group when its queue overflows.
    *
    * @param value The logical lifecycle notice.
    */
@@ -3393,12 +3395,12 @@ const ClientTerminalValues = Object.freeze({
 });
 
 /**
- * Holds validated subscription queue limits, retry policy, and scheduler.
+ * Holds validated optional update and lifecycle limits, retry policy, and scheduler.
  */
 interface RequiredSubscriptionRuntimeOptions {
-  readonly updateCapacity: number;
-  readonly updateByteCapacity: number;
-  readonly lifecycleCapacity: number;
+  readonly updateCapacity: number | undefined;
+  readonly updateByteCapacity: number | undefined;
+  readonly lifecycleCapacity: number | undefined;
   readonly retryPolicy: SubscriptionRetryPolicy;
   readonly scheduler: SubscriptionScheduler;
 }
@@ -3429,7 +3431,7 @@ const BrowserClientValues = Object.freeze({
    */
   uniqueSchemas(schemas: readonly GenMessage<Message>[]): readonly GenMessage<Message>[] {
     const unique = new Map<string, GenMessage<Message>>();
-    for (const schema of schemas) unique.set(TypeUrls.derive(schema), schema);
+    for (const schema of schemas) unique.set(TypeUrl.from(schema), schema);
     if (unique.size === 0)
       throw new TypeError("At least one Event or rejection schema is required.");
     return [...unique.values()];
@@ -3467,7 +3469,7 @@ const BrowserClientValues = Object.freeze({
    */
   eventTarget(schema: GenMessage<Message>, origin?: import("@spine-event-engine/proto").Origin) {
     return create(TargetSchema, {
-      type: TypeUrls.derive(schema),
+      type: TypeUrl.from(schema),
       criterion:
         origin === undefined
           ? { case: "includeAll", value: true }
@@ -3494,7 +3496,7 @@ const BrowserClientValues = Object.freeze({
   },
 
   /**
-   * Applies validated queue limits, retry policy, and scheduler defaults.
+   * Applies validated optional update limits, retry policy, and scheduler defaults.
    *
    * @param options The optional queue capacities, retry policy, and scheduler.
    * @returns Validated queue limits, retry policy, and scheduler.
@@ -3503,19 +3505,16 @@ const BrowserClientValues = Object.freeze({
     options: SubscriptionRuntimeOptions | undefined,
   ): RequiredSubscriptionRuntimeOptions {
     return {
-      updateCapacity: BrowserClientValues.positiveSubscriptionOption(
+      updateCapacity: BrowserClientValues.optionalPositiveSubscriptionOption(
         options?.updateBufferCapacity,
-        64,
         "update buffer capacity",
       ),
-      updateByteCapacity: BrowserClientValues.positiveSubscriptionOption(
+      updateByteCapacity: BrowserClientValues.optionalPositiveSubscriptionOption(
         options?.updateBufferByteCapacity,
-        1_048_576,
         "update buffer byte capacity",
       ),
-      lifecycleCapacity: BrowserClientValues.positiveSubscriptionOption(
+      lifecycleCapacity: BrowserClientValues.optionalPositiveSubscriptionOption(
         options?.lifecycleBufferCapacity,
-        32,
         "lifecycle buffer capacity",
       ),
       retryPolicy: BrowserClientValues.retryPolicy(options?.retryPolicy),
@@ -3604,18 +3603,16 @@ const BrowserClientValues = Object.freeze({
   },
 
   /**
-   * Returns a default and rejects invalid queue capacity values.
+   * Validates an optional update queue limit.
    *
-   * @param value The configured capacity when present.
-   * @param fallback The default value used when none was supplied.
-   * @param name The queue label or option name used in errors.
-   * @returns A positive safe integer capacity.
+   * @param value The configured limit, if present.
+   * @param name The option name used in errors.
+   * @returns The positive safe integer limit or undefined.
    */
-  positiveSubscriptionOption(value: number | undefined, fallback: number, name: string): number {
-    const resolved = value ?? fallback;
-    if (!Number.isSafeInteger(resolved) || resolved <= 0)
+  optionalPositiveSubscriptionOption(value: number | undefined, name: string): number | undefined {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))
       throw new TypeError(`Client subscription ${name} must be a positive safe integer.`);
-    return resolved;
+    return value;
   },
 
   /**
@@ -3673,18 +3670,20 @@ const BrowserClientValues = Object.freeze({
   },
 
   /**
-   * Buffers one consumer stream within count and optional byte limits.
+   * Buffers one consumer stream within optional count and byte limits.
    *
    * @typeParam Value The value type carried through reading or delivery.
    */
   BoundedChannel: class BoundedChannel<Value> implements AsyncIterable<Value> {
     readonly #name: string;
 
-    readonly #capacity: number;
+    readonly #capacity: number | undefined;
 
     readonly #byteCapacity: number | undefined;
 
-    readonly #values: Readonly<{ value: Value; bytes: number }>[] = [];
+    readonly #incoming: Readonly<{ value: Value; bytes: number }>[] = [];
+
+    readonly #outgoing: Readonly<{ value: Value; bytes: number }>[] = [];
 
     #bytes = 0;
 
@@ -3699,13 +3698,13 @@ const BrowserClientValues = Object.freeze({
     #pending: PromiseWithResolvers<IteratorResult<Value>> | undefined;
 
     /**
-     * Sets the count and optional byte bounds for a single consumer queue.
+     * Sets optional count and byte bounds for a single consumer queue.
      *
      * @param name The queue label or option name used in errors.
-     * @param capacity The maximum count of buffered values.
+     * @param capacity The optional maximum count of buffered values.
      * @param byteCapacity The optional maximum buffered byte count.
      */
-    constructor(name: string, capacity: number, byteCapacity?: number) {
+    constructor(name: string, capacity?: number, byteCapacity?: number) {
       this.#name = name;
       this.#capacity = capacity;
       this.#byteCapacity = byteCapacity;
@@ -3714,25 +3713,28 @@ const BrowserClientValues = Object.freeze({
     /**
      * Admits a value or reports a closed stream or capacity overflow.
      *
-     * @param value The value offered to the bounded queue.
-     * @param bytes The serialized byte charge for this update.
+     * @param value The value offered to the queue.
+     * @param measure Computes the serialized byte charge only when buffered under a byte limit.
      * @returns A protocol error when admission fails, otherwise undefined.
      */
-    push(value: Value, bytes = 0): ClientProtocolError | undefined {
+    push(value: Value, measure?: () => number): ClientProtocolError | undefined {
       if (this.#closed || this.#error !== undefined)
         return new ClientProtocolError(`${this.#name} stream is closed.`);
-      if (
-        this.#values.length >= this.#capacity ||
-        this.#bytes + bytes > (this.#byteCapacity ?? Infinity)
-      ) {
-        return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
-      }
       if (this.#pending !== undefined) {
         this.#pending.resolve({ done: false, value });
         this.#pending = undefined;
         return undefined;
       }
-      this.#values.push({ value, bytes });
+      if (
+        this.#capacity !== undefined &&
+        this.#incoming.length + this.#outgoing.length >= this.#capacity
+      )
+        return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
+      const bytes = this.#byteCapacity === undefined ? 0 : (measure?.() ?? 0);
+      if (this.#byteCapacity !== undefined && this.#bytes + bytes > this.#byteCapacity) {
+        return new SubscriptionBufferOverflowError(`${this.#name} buffer overflow.`);
+      }
+      this.#incoming.push({ value, bytes });
       this.#bytes += bytes;
       return undefined;
     }
@@ -3749,7 +3751,7 @@ const BrowserClientValues = Object.freeze({
         this.#pending.resolve({ done: false, value });
         this.#pending = undefined;
       } else {
-        this.#values.push({ value, bytes: 0 });
+        this.#incoming.push({ value, bytes: 0 });
       }
     }
 
@@ -3758,7 +3760,7 @@ const BrowserClientValues = Object.freeze({
      */
     close(): void {
       this.#closed = true;
-      if (this.#values.length === 0 && this.#error === undefined) {
+      if (this.#incoming.length + this.#outgoing.length === 0 && this.#error === undefined) {
         this.#pending?.resolve({ done: true, value: undefined });
         this.#pending = undefined;
       }
@@ -3769,7 +3771,8 @@ const BrowserClientValues = Object.freeze({
      */
     discard(): void {
       this.#closed = true;
-      this.#values.length = 0;
+      this.#incoming.length = 0;
+      this.#outgoing.length = 0;
       this.#bytes = 0;
       if (this.#error === undefined) {
         this.#pending?.resolve({ done: true, value: undefined });
@@ -3791,7 +3794,7 @@ const BrowserClientValues = Object.freeze({
         this.#pending = undefined;
         return;
       }
-      this.#values.push({ value, bytes: 0 });
+      this.#incoming.push({ value, bytes: 0 });
     }
 
     /**
@@ -3802,7 +3805,9 @@ const BrowserClientValues = Object.freeze({
     fail(error: Error): void {
       if (this.#error !== undefined) return;
       this.#error = error;
-      this.#values.length = 0;
+      this.#incoming.length = 0;
+      this.#outgoing.length = 0;
+      this.#bytes = 0;
       this.#pending?.reject(error);
       this.#pending = undefined;
     }
@@ -3826,7 +3831,10 @@ const BrowserClientValues = Object.freeze({
      */
     next(): Promise<IteratorResult<Value>> {
       if (this.#error !== undefined) return Promise.reject(this.#error);
-      const entry = this.#values.shift();
+      if (this.#outgoing.length === 0)
+        for (let entry = this.#incoming.pop(); entry !== undefined; entry = this.#incoming.pop())
+          this.#outgoing.push(entry);
+      const entry = this.#outgoing.pop();
       if (entry !== undefined) {
         this.#bytes -= entry.bytes;
         return Promise.resolve({ done: false, value: entry.value });
@@ -4095,11 +4103,11 @@ interface BoundedChannel<Value> extends AsyncIterable<Value> {
   /**
    * Admits a value or reports a closed stream or capacity overflow.
    *
-   * @param value The value offered to the bounded queue.
-   * @param bytes The serialized byte charge for this update.
+   * @param value The value offered to the queue.
+   * @param measure Computes the serialized byte charge only when buffered under a byte limit.
    * @returns A protocol error when admission fails, otherwise undefined.
    */
-  push(value: Value, bytes?: number): ClientProtocolError | undefined;
+  push(value: Value, measure?: () => number): ClientProtocolError | undefined;
 
   /**
    * Adds one extra lifecycle notice without failing update delivery.

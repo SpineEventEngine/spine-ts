@@ -31,7 +31,7 @@ import {
   type ModelRef,
 } from "@spine-event-engine/ai";
 import { Client, type SubscriptionDelivery } from "@spine-event-engine/client-node";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventIdSchema,
@@ -989,6 +989,19 @@ export class ReleaseStudio {
   }
 
   /**
+   * Reads a draft and its current version with one explicit ID selection.
+   *
+   * @param id Release draft identifier.
+   * @returns The selected record when visible.
+   */
+  private async draftRecord(id: string) {
+    const [record] = await this.context.stand().queryVersioned(ReleaseDraftStateSchema, {
+      ids: [create(ReleaseDraftIdSchema, { value: id })],
+    });
+    return record;
+  }
+
+  /**
    * Reads the authoritative Aggregate state and Version as one committed snapshot.
    *
    * @param id Draft identifier issued by this session.
@@ -996,9 +1009,7 @@ export class ReleaseStudio {
    */
   async readDraft(id: string): Promise<StudioDraft> {
     if (!this.drafts.has(id)) throw new Error("Release draft is unavailable.");
-    const record = await this.context
-      .stand()
-      .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id }));
+    const record = await this.draftRecord(id);
     if (!record?.state || !record.version) {
       const pending = this.pendingDrafts.get(id);
       if (pending) return this.sharedOpenDraft(id, pending);
@@ -1108,9 +1119,7 @@ export class ReleaseStudio {
     readonly digest: string;
   }> {
     if (!this.drafts.has(id)) throw new Error("Release draft is unavailable.");
-    const read = await this.context
-      .stand()
-      .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id }));
+    const read = await this.draftRecord(id);
     if (!read?.state.markdown || !read.version) throw new Error("Release draft is unavailable.");
     const markdown = new Uint8Array(read.state.markdown.utf8);
     return {
@@ -1267,12 +1276,7 @@ export class ReleaseStudio {
   ): Promise<StudioDraft> {
     const message = "Draft outcome is not yet confirmed; read current state before another action.";
     for (;;) {
-      const record = await this.awaitWhileOpen(
-        this.context
-          .stand()
-          .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id })),
-        message,
-      );
+      const record = await this.awaitWhileOpen(this.draftRecord(id), message);
       if (record?.state && record.version) {
         const draft = await this.awaitWhileOpen(this.readDraft(id), message);
         if (accepted(draft)) return draft;
@@ -1334,11 +1338,11 @@ export class ReleaseStudio {
     if (!this.drafts.has(id) || this.generations.get(id) !== generation)
       throw new Error("Release generation is unavailable.");
     const canceled = await this.cancellationSubscription(
-      TypeUrls.derive(ReleaseGenerationCanceledSchema),
+      TypeUrl.from(ReleaseGenerationCanceledSchema),
     );
     let ignored: Awaited<ReturnType<typeof this.cancellationSubscription>> | undefined;
     try {
-      ignored = await this.cancellationSubscription(TypeUrls.derive(CancelIgnoredSchema));
+      ignored = await this.cancellationSubscription(TypeUrl.from(CancelIgnoredSchema));
       this.options.plan.abortGeneration?.(generation);
       const result = await this.client.asGuest().post(
         CancelReleaseGenerationSchema,
@@ -1475,9 +1479,7 @@ export class ReleaseStudio {
   private async submitGeneration(id: string, instruction: string): Promise<string> {
     const binding = await this.options.plan.activeBinding();
     if (!binding) throw new Error("Select an available ChatGPT plan model.");
-    const read = await this.context
-      .stand()
-      .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id }));
+    const read = await this.draftRecord(id);
     const selectionId = read?.state.comparison?.repository?.value ?? "";
     const comparison = this.comparisons.get(selectionId);
     if (!read?.state || !read.version || !read.state.comparison || !comparison)
@@ -1597,9 +1599,7 @@ export class ReleaseStudio {
    * @returns Whether the exact generation was accepted by the Aggregate.
    */
   private async hasReceipt(id: string, generation: string): Promise<boolean> {
-    const record = await this.context
-      .stand()
-      .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id }));
+    const record = await this.draftRecord(id);
     return record?.state.receipts.some((item) => item.generation?.value === generation) ?? false;
   }
 
@@ -1696,8 +1696,8 @@ export class ReleaseStudio {
     if (origin?.case !== "pastMessage") return false;
     const sourceType = origin.value.message?.typeUrl;
     if (
-      sourceType !== TypeUrls.derive(ModelRepliedSchema) &&
-      sourceType !== TypeUrls.derive(ModelCallFailedSchema)
+      sourceType !== TypeUrl.from(ModelRepliedSchema) &&
+      sourceType !== TypeUrl.from(ModelCallFailedSchema)
     )
       return false;
     const value =
@@ -1859,9 +1859,7 @@ export class ReleaseStudio {
     request: HistoryRead,
     id: string,
   ): Promise<StudioHistoryPage> {
-    const draft = await this.context
-      .stand()
-      .readVersioned(ReleaseDraftStateSchema, create(ReleaseDraftIdSchema, { value: id }));
+    const draft = await this.draftRecord(id);
     if (!draft?.state.conversation) {
       if (request.cursor) throw new Error("No generation conversation is available.");
       return { items: [] };

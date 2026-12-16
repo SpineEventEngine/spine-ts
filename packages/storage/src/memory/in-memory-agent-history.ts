@@ -21,7 +21,6 @@ import type {
   AgentHistoryStorageInput,
 } from "../entity/agent-history.js";
 import { TenantBoundary } from "../internal/tenancy.js";
-import { AgentIdentity } from "../internal/agent-identity.js";
 import { AgentHistoryRecords } from "../entity/agent-history-record-spec.js";
 import { AgentHistoryIndex } from "./agent-history-index.js";
 import { AgentHistoryMutationQueue } from "./agent-history-mutation-queue.js";
@@ -66,11 +65,13 @@ export const MemoryAgentHistory: MemoryAgentHistoryAccess = Object.freeze({
       backend,
       "entity",
       TenantBoundary.of(input.context),
-      "agent-history",
+      `agent-history:${AgentHistoryRecords.groupFor(input.stateTypeUrl).name}`,
       () => new Map<string, AgentHistoryIndex>(),
     );
     return new MemoryAgentHistoryHandle(
       input.agent,
+      input.stateTypeUrl,
+      input.idText,
       records,
       AgentHistoryMutationQueue.bind(backend, TenantBoundary.of(input.context)),
     );
@@ -89,6 +90,10 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
 
   readonly #records: Map<string, AgentHistoryIndex>;
 
+  readonly #stateTypeUrl: string;
+
+  readonly #idText: AgentHistoryStorageInput<Id>["idText"];
+
   readonly #queue: KeyedSerialQueue;
 
   #open = true;
@@ -97,15 +102,21 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    * Binds one typed ID codec to the retained per-Agent indexes.
    *
    * @param agent Constructs the complete typed Agent identity.
+   * @param stateTypeUrl Registered state type for this handle.
+   * @param idText Converts typed IDs to configured instance keys.
    * @param records Retained indexes in the provider backend.
    * @param queue Serializes standalone append with fenced execution writes.
    */
   constructor(
     agent: AgentHistoryStorageInput<Id>["agent"],
+    stateTypeUrl: string,
+    idText: AgentHistoryStorageInput<Id>["idText"],
     records: Map<string, AgentHistoryIndex>,
     queue: KeyedSerialQueue,
   ) {
     this.#agent = agent;
+    this.#stateTypeUrl = stateTypeUrl;
+    this.#idText = idText;
     this.#records = records;
     this.#queue = queue;
   }
@@ -122,7 +133,7 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Writes atomically adds an immutable group after validating all rows and indexes.
+   * Validates all rows and indexes before appending the group atomically.
    *
    * @param entityId Typed Entity identifier.
    * @param entries Complete immutable history group.
@@ -130,11 +141,12 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    */
   async appendAll(entityId: Id, entries: readonly AgentHistoryEntry[]): Promise<void> {
     this.#requireOpen();
-    const key = this.#key(entityId);
-    const agent = this.#agent(entityId);
+    const agent = this.#verifiedAgent(entityId);
+    const key = AgentHistoryRecords.scope(agent);
+    const queueKey = this.#idText(entityId);
     const captured = entries.map((entry) => AgentHistoryRecords.capture(agent, entry));
     if (captured.length === 0) return;
-    await this.#queue.run(key, () => {
+    await this.#queue.run(queueKey, () => {
       const existing = this.#records.get(key);
       const index = existing ?? new AgentHistoryIndex();
       index.withEntries(captured).apply();
@@ -152,7 +164,8 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
     return Promise.resolve().then(() => {
       this.#requireOpen();
       this.#validateRead(request);
-      const index = this.#records.get(this.#key(request.entityId)) ?? new AgentHistoryIndex();
+      const agent = this.#verifiedAgent(request.entityId);
+      const index = this.#records.get(AgentHistoryRecords.scope(agent)) ?? new AgentHistoryIndex();
       return index.read(request.view, request.after, request.count, request.maxBytes);
     });
   }
@@ -168,7 +181,8 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
     return Promise.resolve().then(() => {
       this.#requireOpen();
       if (!callId) throw new TypeError("Model call ID is required.");
-      return this.#records.get(this.#key(entityId))?.modelRequest(callId);
+      const agent = this.#verifiedAgent(entityId);
+      return this.#records.get(AgentHistoryRecords.scope(agent))?.modelRequest(callId);
     });
   }
 
@@ -198,13 +212,16 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Maps a typed Agent ID to its canonical storage key.
+   * Checks that the ID codec produces the registered Agent state type.
    *
    * @param entityId Typed Agent identifier.
-   * @returns Canonical storage key.
+   * @returns Complete typed Agent identity.
    */
-  #key(entityId: Id): string {
-    return AgentIdentity.text(this.#agent(entityId));
+  #verifiedAgent(entityId: Id): ReturnType<AgentHistoryStorageInput<Id>["agent"]> {
+    const agent = this.#agent(entityId);
+    if (agent.stateTypeUrl !== this.#stateTypeUrl)
+      throw new TypeError("Agent history state type differs from registration.");
+    return agent;
   }
 
   /**

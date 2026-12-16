@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import { base64Encode } from "@bufbuild/protobuf/wire";
-import { TypeUrls, Validate } from "@spine-event-engine/core";
+import { TypeUrl, Validate } from "@spine-event-engine/core";
 import { AgentIdSchema, type AgentId } from "@spine-event-engine/proto/agent";
 
 import type { EntityStorageInput } from "./entity-history.js";
@@ -55,7 +55,7 @@ export const AgentIdentity: AgentIdentityAccess = Object.freeze({
    */
   id<I, S extends Message>(entity: EntityStorageInput<I, S>, entityId: I): AgentId {
     return create(AgentIdSchema, {
-      stateTypeUrl: TypeUrls.derive(entity.stateSchema),
+      stateTypeUrl: TypeUrl.from(entity.stateSchema),
       entityId: entity.id.pack(entity.id.clone(entityId)),
     });
   },

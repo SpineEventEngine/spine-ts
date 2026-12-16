@@ -17,11 +17,6 @@ import type { Message } from "@bufbuild/protobuf";
 import { RecordQuery } from "./record-query.js";
 import type { RecordSpec } from "./record-spec.js";
 import type { Storage, StorageContext } from "../storage/storage.js";
-import {
-  defaultQueryCandidateLimit,
-  QueryCandidateLimitError,
-  StorageQueryEvaluator,
-} from "../query/query-execution.js";
 import { StorageQueryPolicy } from "../query/query-policy.js";
 import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
 
@@ -116,7 +111,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Reads matching logical record identifiers derived from stored record bodies
-   * in deterministic query order.
+   * in the requested order. Without sorting, the provider determines the order.
    * @param query The record query.
    * @returns The matching logical identifiers.
    */
@@ -132,7 +127,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Processes records by actual storage slot IDs, columns, sorting,
-   * continuations, and limits.
+   * and limits.
    *
    * `RecordQuery.ids`, when present, filters storage slot IDs rather than
    * logical IDs derived from record bodies.
@@ -149,7 +144,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
 
   /**
    * Processes stored records together with the actual storage slot IDs they
-   * currently occupy in the requested sorted and continued order.
+   * currently occupy in the requested order.
    *
    * `RecordQuery.ids`, when present, filters those storage slot IDs rather
    * than logical IDs derived from record bodies.
@@ -157,9 +152,58 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
    * @returns The matching storage entries.
    */
   async queryEntries(query: RecordQuery<I> = {}): Promise<readonly RecordEntry<I, R>[]> {
+    return this.readEntries(query);
+  }
+
+  /**
+   * Reads a bounded batch for internal maintenance in provider order.
+   * @internal
+   * @param query Selection and requested batch size.
+   * @param after Last visited storage slot, even if it has since been deleted.
+   * @returns Detached entries for this batch.
+   */
+  scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
     this.requireOpen();
     RecordQuery.validate(query);
-    const entries = await this.queryRecordEntries(query);
+    const operation = after === undefined ? "start" : "continue";
+    return Promise.reject(
+      new TypeError(
+        "Storage provider must implement maintenance scans to " + operation + " a batch.",
+      ),
+    );
+  }
+
+  /**
+   * Reads a batch from an adapter that implements traversal in queryRecordEntries().
+   *
+   * @param query Selection and requested batch size.
+   * @param after Last visited storage slot.
+   * @returns Entries in stable storage order.
+   */
+  protected async readBatch(
+    query: RecordQuery<I>,
+    after?: I,
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    if (query.sort?.length) throw new TypeError("Maintenance scans use provider order.");
+    return this.readEntries(
+      query,
+      after === undefined ? {} : { after: this.#recordSpec.cloneId(after) },
+    );
+  }
+
+  /**
+   * Reads detached entries for a query or a maintenance scan.
+   * @param query Checked selection.
+   * @param traversal Position for internal enumeration only.
+   * @returns Independent copies of selected entries.
+   */
+  private async readEntries(
+    query: RecordQuery<I>,
+    traversal?: { readonly after?: I },
+  ): Promise<readonly RecordEntry<I, R>[]> {
+    this.requireOpen();
+    RecordQuery.validate(query);
+    const entries = await this.queryRecordEntries(query, traversal);
 
     return entries.map((entry) =>
       Object.freeze({
@@ -187,16 +231,8 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   async queryPlanEntries(plan: NormalizedQueryPlan<I>): Promise<readonly RecordEntry<I, R>[]> {
     this.requireOpen();
     StorageQueryPolicy.validate(plan, this.queryCapabilities());
-    const candidates = await this.queryPlanRecordEntries(plan);
-    const candidateLimit = plan.candidateLimit ?? defaultQueryCandidateLimit;
-    if (!plan.exhaustive && candidates.length > candidateLimit) {
-      throw new QueryCandidateLimitError(candidateLimit);
-    }
-    const materialized = candidates.map((entry) => {
-      const stored = this.#recordSpec.materialize(entry.record);
-      return { id: entry.id, record: stored.record, columns: stored.columns };
-    });
-    return StorageQueryEvaluator.evaluate(materialized, plan).map((entry) =>
+    const selected = await this.queryPlanRecordEntries(plan);
+    return selected.map((entry) =>
       Object.freeze({
         id: this.#recordSpec.cloneId(entry.id),
         record: this.#recordSpec.cloneRecord(entry.record),
@@ -266,10 +302,12 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
    * `RecordEntry.record`, so adapters must not substitute logical IDs into
    * `RecordEntry.id` here.
    * @param query The record query.
+   * @param traversal Optional internal enumeration position.
    * @returns The matching storage entries.
    */
   protected abstract queryRecordEntries(
     query: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]>;
 
   /**
@@ -281,7 +319,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
   }
 
   /**
-   * Returns provider candidates for a normalized plan; shared evaluation applies the complete plan afterward.
+   * Returns the final provider selection for a normalized plan.
    * @param plan The normalized query plan.
    * @returns The candidate storage entries.
    */
@@ -292,9 +330,7 @@ export abstract class RecordStorage<I, R extends Message> implements Storage {
       return Promise.reject(
         new TypeError("Storage provider must implement normalized query-plan execution."),
       );
-    return this.queryRecordEntries({
-      limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-    });
+    return this.queryRecordEntries({});
   }
 
   /**

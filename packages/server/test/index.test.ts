@@ -73,7 +73,7 @@ import {
   AbstractEventReactor,
   AbstractEventSubscriber,
   type InboxMessage,
-  type InboxReadContinuation,
+  type InboxPage,
   type PrimitiveId,
   Repository,
   ShardIndex,
@@ -218,6 +218,7 @@ describe("@spine-event-engine/server", () => {
         "Entity",
         "InMemorySubscriptionRegistry",
         "InboxMessageError",
+        "InboxPage",
         "LocalDeliveryFacility",
         "ManagedServerApplication",
         "PersistentTenantIndex",
@@ -276,7 +277,8 @@ describe("@spine-event-engine/server", () => {
     expectTypeOf<StandObserver<typeof ProjectOverviewStateSchema>["next"]>().toBeFunction();
     expect(StandSubscriptionCapacityError).toBeTypeOf("function");
     expectTypeOf<InboxMessage>().not.toHaveProperty("claim");
-    expectTypeOf<InboxReadContinuation["whenReceived"]>().toEqualTypeOf<Timestamp>();
+    expectTypeOf<InboxPage["contents"]>().toBeFunction();
+    expectTypeOf<InboxPage["next"]>().toBeFunction();
     expectTypeOf<DeliveryInbox["removeExpiredDelivered"]>().toEqualTypeOf<
       | ((
           shard: ShardIndex,
@@ -291,7 +293,9 @@ describe("@spine-event-engine/server", () => {
     expectTypeOf<ServerEnvironmentSettings["subscriptionQueueCapacity"]>().toEqualTypeOf<
       number | undefined
     >();
-    expectTypeOf<ServerEnvironment["subscriptionQueueCapacity"]>().toEqualTypeOf<number>();
+    expectTypeOf<ServerEnvironment["subscriptionQueueCapacity"]>().toEqualTypeOf<
+      number | undefined
+    >();
     expectTypeOf<StandSubscribeOptions>().not.toHaveProperty("queueLimit");
     expectTypeOf<SpineServicesOptions>().not.toHaveProperty("queueLimit");
     expectTypeOf<{

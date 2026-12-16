@@ -38,7 +38,7 @@ import {
   scope,
 } from "../../storage/test/entity/agent-history-fixtures.js";
 import { DatastoreStorageFactory } from "../src/index.js";
-import { AgentHistoryHash } from "../src/datastore/agent-history.js";
+import { AgentHistoryHash, DatastoreAgentHistoryKinds } from "../src/datastore/agent-history.js";
 
 const emulatorHost = process.env.DATASTORE_EMULATOR_HOST;
 
@@ -159,10 +159,49 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     }
   }, 120_000);
 
-  it("reopens persisted entries in the fixed indexed kind", async () => {
+  it("keeps same-instance histories in distinct state type kinds with long conversation IDs", async () => {
+    const client = new Datastore({ projectId: `spine-agent-types-${randomUUID()}` });
+    const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
+    const otherScope = {
+      ...scope,
+      stateTypeUrl: `${scope.stateTypeUrl}.Other`,
+      agent: (id: string) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+    };
+    const first = AgentHistoryStorageFactories.create(factory, scope);
+    const second = AgentHistoryStorageFactories.create(factory, otherScope);
+    try {
+      const id = "I".repeat(4096);
+      const conversationId = "C".repeat(1501);
+      const left = conversation("same-record", conversationId, occurredAt(1_789_000_001n));
+      const right = response("same-record", conversationId, occurredAt(1_789_000_001n));
+      await first.append(id, left);
+      await second.append(id, right);
+      const request = {
+        entityId: id,
+        view: {
+          kind: "conversation" as const,
+          conversation: create(ConversationIdSchema, { value: conversationId }),
+        },
+        count: 2,
+      };
+      expect((await first.read(request)).entries).toEqual([
+        AgentHistoryRecords.capture(scope.agent(id), left),
+      ]);
+      expect((await second.read(request)).entries).toEqual([
+        AgentHistoryRecords.capture(otherScope.agent(id), right),
+      ]);
+    } finally {
+      first.close();
+      second.close();
+      await factory.close();
+    }
+  }, 120_000);
+
+  it("reopens persisted entries in the registered state type kind", async () => {
     const client = new Datastore({ projectId: `spine-agent-reopen-${randomUUID()}` });
     const input = {
       ...scope,
+      stateTypeUrl: `${scope.stateTypeUrl}.datastore.reopen`,
       agent: (id: string) => {
         const agent = scope.agent(id);
         return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.datastore.reopen` };
@@ -193,7 +232,11 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
         AgentHistoryRecords.scope(input.agent("ticket-datastore")),
       );
       const [stored] = await client.runQuery(
-        client.createQuery("spine_agent_history").filter("scope_digest", "=", digest),
+        client
+          .createQuery(
+            DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(input.stateTypeUrl).name),
+          )
+          .filter("scope_digest", "=", digest),
       );
       expect(stored).toHaveLength(1);
       history.close();
@@ -208,6 +251,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const variant = randomUUID();
     const input = {
       ...scope,
+      stateTypeUrl: `${scope.stateTypeUrl}.batch.${variant}`,
       agent: (id: string) => {
         const agent = scope.agent(id);
         return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.batch.${variant}` };
@@ -313,7 +357,10 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const order = AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry));
     try {
       await client.save({
-        key: client.key(["spine_agent_history", randomUUID()]),
+        key: client.key([
+          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name),
+          randomUUID(),
+        ]),
         data: {
           bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, wrong)),
           scope_digest: requested,
@@ -341,7 +388,10 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const order = AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry));
     try {
       await client.save({
-        key: client.key(["spine_agent_history", randomUUID()]),
+        key: client.key([
+          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name),
+          randomUUID(),
+        ]),
         data: {
           bytes: Buffer.from(toBinary(AgentHistoryEntrySchema, record)),
           scope_digest: requested,

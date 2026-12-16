@@ -644,7 +644,7 @@ does not authorize another user to activate or cancel that subscription.
 ## Private reads and live updates
 
 The browser requests `PlaceView` records for its verified author. The gateway
-checks the author predicate before storage selects query candidates. State
+verifies the author predicate before forwarding the query. State
 and outcome filters independently check the authenticated principal before
 returning data.
 
@@ -656,77 +656,70 @@ can also carry identifiers.
 
 ### Complete collection reads
 
-An Entity query has a per-request result capacity. Fieldnotes uses the public
-`QUERY_SERVICE_MAX_RESULTS` value for each request and continues through all
-pages until an empty page confirms the end. There is no total-place or
-page-count limit in the application.
+Fieldnotes reads every active place for the verified author in one query without
+a result limit.
 
 Each `PlaceView` includes `when_created`, its trusted immutable creation time.
 The collection is newest first, independent of display name and pin position.
-The cursor retains the full Protobuf Timestamp, including seconds and nanos.
+The ordering uses the full Protobuf Timestamp, including seconds and nanos.
 
-A page uses the generated query builder. Here `client` is the authenticated
-browser client, `principalId` is the identity returned by session bootstrap,
-and `cursor` is the previous raw page's last creation time, or `undefined` for page one:
+The read uses the generated query builder. Here `client` is the authenticated
+browser client and `principalId` is the identity returned by session bootstrap:
 
 <!-- docs-snippet-path: examples/fieldnotes/server/src/fieldnotes-host.ts -->
 
 ```ts
 import { create } from "@bufbuild/protobuf";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Client } from "@spine-event-engine/client-web";
-import { QUERY_SERVICE_MAX_RESULTS } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { QueryResponse } from "@spine-event-engine/proto/client";
-import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
+import { Ordering } from "@spine-event-engine/core";
+import {
+  PlaceViewQuery,
+  PlaceViewQueryColumns,
+} from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 
 /**
- * Reads one active-place page for the authenticated principal.
+ * Reads all active places for the authenticated principal.
  *
  * @param client Authenticated browser client.
  * @param principalId Identity returned by session bootstrap.
- * @param cursor Last raw page creation time, absent for the first page.
- * @returns One bounded response, not the complete collection.
+ * @returns Matching active Place views.
  */
-async function readPlacePage(
-  client: Client,
-  principalId: string,
-  cursor?: Timestamp,
-): Promise<QueryResponse> {
+async function readActivePlaces(client: Client, principalId: string): Promise<QueryResponse> {
   const author = create(UserIdSchema, { value: principalId });
-  let query = PlaceViewQuery.create().author().is(author).removed().is(false);
-  if (cursor !== undefined) {
-    query = query.whenCreated().isLessThan(cursor);
-  }
+  const query = PlaceViewQuery.create().author().is(author).removed().is(false);
   return client
     .onBehalfOf(principalId)
-    .send(query.orderBy("whenCreated", "desc").limit(QUERY_SERVICE_MAX_RESULTS).build());
+    .send(query.orderBy(PlaceViewQueryColumns.whenCreated, Ordering.descending).build());
 }
 ```
 
-This reads one page. The collection controller repeats that operation and
-reconciles its results with the live subscription; rendering only that response would
-omit the remaining saved places. The author in this query is checked against
+The collection controller reconciles read results with the live subscription.
+The author in this query is checked against
 the session by the gateway, so changing `principalId` cannot select someone
 else's collection.
 
-The browser retains a detached Timestamp cursor from the raw returned page and
-checks descending order with both seconds and nanos. Every page still has the
-verified author predicate; a cursor never grants access to another collection.
+The browser checks descending order with both seconds and nanos. The query
+always has the verified author predicate.
 
 The author-only live subscription includes removal markers. During an initial
-load or reconnect, the application merges live updates with the pages by
-revision and keeps terminal removal IDs. An older page cannot restore a deleted
-place. The client's bounded reconnect response triggers a new complete scan;
-it is not evidence that omitted places were deleted. A scan becomes complete
-only after its final empty page and reconciliation with concurrent updates.
-This is a live collection, not a database snapshot across several requests.
+load or reconnect, the application merges live updates with the read by
+revision and keeps terminal removal IDs. An older read cannot restore a deleted
+place. The client's complete reconnect response replaces the active collection
+after reconciliation with concurrent updates. The browser records visible IDs
+and pending confirmed DeletePlace waits when the reconnect read starts. An ID
+in that record but absent from the authoritative response becomes terminal, even
+if a separate gap read already removed it from the map. A place first observed
+after the reconnect read started remains eligible for resumed updates.
+An initial scan becomes complete after its one response and reconciliation.
+This is a live collection maintained from one read and subscription updates.
 
 The browser keeps each observed deleted-place ID until that private workspace
 closes, including across reconnect scans. It retains the ID, not the deleted
 note. Memory therefore grows with observed deletions during that workspace
-lifetime, as well as with active places. Clearing the ID after an empty query
-would be unsafe: an older buffered stream update could still arrive afterward.
+lifetime, as well as with active places. Clearing an observed terminal ID after
+an empty query would be unsafe: an older buffered stream update could still arrive afterward.
 Logout or workspace disposal clears this collection state.
 
 The map uses keyless OpenFreeMap tiles through MapLibre. Map rendering requires

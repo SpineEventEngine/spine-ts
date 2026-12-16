@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
@@ -30,6 +30,7 @@ import {
   AgentAttributes,
   AgentHistoryRecords,
   EntityCommitStorageFactories,
+  StoragePreparations,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -48,10 +49,11 @@ import {
   SupportReplyAgentIdSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { entityInput as supportAgentInput } from "../../storage/test/entity/agent-live-fixtures.js";
-import { conversation } from "../../storage/test/entity/agent-history-fixtures.js";
+import { conversation, scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import { PostgresTableInitializer } from "../src/postgres/table-initializer.js";
 import { PostgresEntityCommitStorage } from "../src/postgres/entity-commit.js";
+import { PostgresAgentHistorySql } from "../src/postgres/agent-history.js";
 
 const driver = vi.hoisted(() => {
   let commitFailure: Error | undefined;
@@ -119,7 +121,9 @@ const driver = vi.hoisted(() => {
     if (sql.startsWith("INSERT")) {
       const isImmutable = sql.includes("DO NOTHING");
       if (isImmutable && immutableConflict) return Promise.resolve({ rowCount: 0, rows: [] });
-      const bytes = values[1] as Uint8Array;
+      const bytes = (
+        sql.includes("(agent_id,entry_kind,record_id,") ? values[7] : values[1]
+      ) as Uint8Array;
       const write = () => {
         durableWrites += 1;
         if (
@@ -211,6 +215,81 @@ vi.mock("pg", () => ({ Pool: driver.Pool }));
 import { PostgresStorageFactory } from "../src/index.js";
 
 describe("PostgreSQL Entity commit", () => {
+  it("locks native Agent creation and passes the eight-column layout to custom DDL", async () => {
+    const operation = vi.fn(
+      (
+        table: import("../src/postgres/storage-factory.js").PostgresTableSpec<unknown, Message>,
+      ) => ({
+        sql: `CREATE TABLE IF NOT EXISTS "${table.schema}"."${table.tableName}" (custom_native_layout INT)`,
+      }),
+    );
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .useOperationFactory(operation as never)
+      .build();
+    const prepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
+    try {
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");
+      expect(operation).toHaveBeenCalledOnce();
+      const table = operation.mock.calls[0]?.[0];
+      expect(table?.columns.map((column) => column.name)).toEqual([
+        "agent_id",
+        "entry_kind",
+        "record_id",
+        "conversation_id",
+        "when_seconds",
+        "when_nanos",
+        "ID",
+        "bytes",
+      ]);
+      expect(table?.primaryKey).toEqual(["ID"]);
+      expect(prepare.mock.calls[0]?.[2]).toBe(table);
+      expect(prepare.mock.calls[0]?.[4]).toContain("custom_native_layout");
+      const sql = driver.query.mock.calls.map(([statement]) => statement);
+      expect(sql.indexOf("BEGIN")).toBeLessThan(sql.indexOf("SELECT pg_advisory_xact_lock($1)"));
+      expect(sql.indexOf("SELECT pg_advisory_xact_lock($1)")).toBeLessThan(sql.indexOf("COMMIT"));
+    } finally {
+      prepare.mockRestore();
+      await factory.close();
+    }
+  });
+
+  it("rolls back native Agent creation when custom DDL fails and keeps check mode read-only", async () => {
+    const failure = new Error("custom native creation failed");
+    const operation = vi.fn(() => {
+      throw failure;
+    });
+    const factory = await PostgresStorageFactory.newBuilder()
+      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
+      .useOperationFactory(operation)
+      .build();
+    const prepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
+    try {
+      await expect(
+        StoragePreparations.for(factory).prepareAgentHistory(scope, "create"),
+      ).rejects.toBe(failure);
+      const sql = driver.query.mock.calls.map(([statement]) => statement);
+      expect(sql).toContain("BEGIN");
+      expect(sql).toContain("SELECT pg_advisory_xact_lock($1)");
+      expect(sql).toContain("ROLLBACK");
+      expect(sql).not.toContain("COMMIT");
+      expect(driver.release).toHaveBeenCalled();
+      driver.query.mockClear();
+      operation.mockClear();
+      await StoragePreparations.for(factory).prepareAgentHistory(scope, "check");
+      expect(operation).not.toHaveBeenCalled();
+      expect(
+        driver.query.mock.calls.every(
+          ([statement]) =>
+            statement !== "BEGIN" && statement !== "COMMIT" && !statement.includes("pg_advisory"),
+        ),
+      ).toBe(true);
+      expect(prepare.mock.calls.at(-1)?.[3]).toBe("check");
+    } finally {
+      prepare.mockRestore();
+      await factory.close();
+    }
+  });
   it("reads current state and attributes with one PostgreSQL data statement after preparation", async () => {
     const stringifiers = new StringifierRegistry();
     const factory = await PostgresStorageFactory.newBuilder()
@@ -244,6 +323,7 @@ describe("PostgreSQL Entity commit", () => {
     const layout = supportAgentInput();
     const commits = EntityCommitStorageFactories.create(factory, layout);
     const prepare = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
+    const historyPrepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-rollback" });
     const input = {
       entityId: id,
@@ -255,19 +335,24 @@ describe("PostgreSQL Entity commit", () => {
       ],
     };
     try {
+      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
+      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
       const failure = new Error("final transaction failed");
       driver.failCommit(failure);
       await expect(commits.commitAgent(input)).rejects.toBe(failure);
+      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
       expect(driver.durableWrites()).toBe(0);
       await commits.commitAgent(input);
       expect(driver.durableWrites()).toBe(2);
       expect(driver.query.mock.calls.map(([sql]) => sql)).toContain("ROLLBACK");
       const writes = driver.query.mock.calls.filter(([sql]) => sql.startsWith("INSERT")).slice(-2);
-      const auditBytes = writes[0]?.[1]?.[1];
-      const preferenceBytes = writes[1]?.[1]?.[1];
+      const [auditBytes, preferenceBytes] = writes.map(([sql, values]) => {
+        const columns = sql.slice(sql.indexOf("(") + 1, sql.indexOf(")")).split(/,\s*/);
+        return values?.[columns.indexOf('"bytes"')];
+      });
       if (!(auditBytes instanceof Uint8Array) || !(preferenceBytes instanceof Uint8Array))
         throw new Error("Final Agent transaction must persist audit and preference rows.");
-      const audit = fromBinary(AgentHistoryEntrySchema, auditBytes);
+      const audit = fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes));
       const preferences = fromBinary(ActiveAgentRecordSchema, preferenceBytes);
       expect(audit.agent).toEqual(AgentAttributes.id(layout, id));
       const historyEntry = input.historyEntries[0];
@@ -310,13 +395,19 @@ describe("PostgreSQL Entity commit", () => {
       ).resolves.toBeUndefined();
       expect(driver.durableWrites()).toBe(5);
       const committedCurrent = driver.query.mock.calls
-        .filter(([sql]) => sql.startsWith("INSERT") && sql.includes("supportreplyagentstate"))
+        .filter(
+          ([sql]) =>
+            sql.startsWith("INSERT") &&
+            sql.includes("supportreplyagentstate") &&
+            !sql.includes("agent_history_"),
+        )
         .at(-1)?.[1]?.[1];
       expect(committedCurrent).toBeInstanceOf(Uint8Array);
       if (!(committedCurrent instanceof Uint8Array))
         throw new Error("Agent current row is missing.");
       expect(fromBinary(EntityRecordSchema, committedCurrent)).toEqual(next);
     } finally {
+      historyPrepare.mockRestore();
       prepare.mockRestore();
       await commits.close();
       await factory.close();
@@ -462,7 +553,15 @@ describe("PostgreSQL Entity commit", () => {
         R
       >;
     };
-    const commit = new PostgresEntityCommitStorage(entity, open, () => undefined);
+    const commit = new PostgresEntityCommitStorage(
+      entity,
+      open,
+      () => {
+        throw new Error("An Entity commit does not open Agent history.");
+      },
+      () => undefined,
+      () => Promise.resolve(),
+    );
     try {
       await commit.commit({
         context: entity.context,

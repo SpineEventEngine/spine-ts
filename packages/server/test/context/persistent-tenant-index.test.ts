@@ -292,8 +292,8 @@ describe("persistent tenant index", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const query = storage.queryEntries.bind(storage);
-    vi.spyOn(storage, "queryEntries").mockImplementation(async (request) => {
+    const query = storage.scan.bind(storage);
+    vi.spyOn(storage, "scan").mockImplementation(async (request) => {
       await gate;
       return query(request);
     });

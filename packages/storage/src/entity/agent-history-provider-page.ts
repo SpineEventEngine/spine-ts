@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { Ordering } from "@spine-event-engine/core";
 import { toBinary } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,
@@ -19,17 +20,91 @@ import {
   type AgentId,
 } from "@spine-event-engine/proto/agent";
 
-import { AgentHistoryKeys, type AgentHistoryPage } from "./agent-history.js";
+import {
+  AgentHistoryKeys,
+  type AgentHistoryPage,
+  type AgentHistoryOrderKey,
+  type AgentHistoryRead,
+} from "./agent-history.js";
+import type { RecordQueryBuilder } from "../record/record-query.js";
+import type { RecordStorage } from "../record/record-storage.js";
 import { AgentHistoryRecords } from "./agent-history-record-spec.js";
 
 /**
-
- * Combines bounded native query chunks into one byte-bounded history page.
-
+ * Reads one entry-count or byte-bounded history page.
  */
 export const AgentHistoryPages = {
   /**
-   * Reads complete-key native query chunks until a count or byte boundary.
+   * Reads one history view through the repository's typed SQL record layout.
+   * @typeParam Id Concrete Agent identifier.
+   * @param spec History columns bound to the repository ID type.
+   * @param records Tenant-scoped record handle.
+   * @param request Requested view, page size and optional cursor.
+   * @param agent Expected complete identity for returned entries.
+   * @returns A page in native database order.
+   */
+  readSql<Id>(
+    spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
+    records: RecordStorage<Uint8Array, AgentHistoryEntry>,
+    request: AgentHistoryRead<Id>,
+    agent: AgentId,
+  ): Promise<AgentHistoryPage> {
+    const { whenSeconds, whenNanos, entryKind, recordId } = spec.columns;
+    const builder = this.sqlQuery(spec, request);
+    return this.readByKey(request, agent, (after, limit) => {
+      if (after) {
+        const { seconds, nanos } = after.occurredAt;
+        const kind = AgentHistoryKeys.kind(after.category);
+        const sameSecond = (q: typeof builder) => q.where(whenSeconds).isEqualTo(seconds);
+        const sameTime = (q: typeof builder) => sameSecond(q).where(whenNanos).isEqualTo(nanos);
+        builder.anyOf(
+          (q) => q.where(whenSeconds).isLessThan(seconds),
+          (q) => sameSecond(q).where(whenNanos).isLessThan(nanos),
+          (q) => sameTime(q).where(entryKind).isGreaterThan(kind),
+          (q) =>
+            sameTime(q)
+              .where(entryKind)
+              .isEqualTo(kind)
+              .where(recordId)
+              .isGreaterThan(after.recordId),
+        );
+      }
+      return records.query(builder.limit(limit).build());
+    });
+  },
+
+  /**
+   * Builds a typed selection for a history view before reading any pages.
+   * @typeParam Id Concrete repository identifier.
+   * @param spec History record layout.
+   * @param request Requested Agent and history view.
+   * @returns An ordered builder without the page boundary.
+   */
+  sqlQuery<Id>(
+    spec: ReturnType<typeof AgentHistoryRecords.sqlSpec<Id>>,
+    request: AgentHistoryRead<Id>,
+  ): RecordQueryBuilder<Uint8Array, AgentHistoryEntry> {
+    const kind = request.view.kind;
+    if (kind === "conversation" && request.view.conversation.value.length === 0)
+      throw new TypeError("Conversation history requires a ConversationId.");
+    if (request.after !== undefined && kind !== "full" && request.after.category !== kind)
+      throw new TypeError("Agent history boundary category does not match the view.");
+    const columns = spec.columns;
+    const builder = spec.queryBuilder().where(columns.agentId).isEqualTo(request.entityId);
+    const view = request.view;
+    if (view.kind === "conversation")
+      builder.where(columns.conversationId).isEqualTo(view.conversation);
+    else if (view.kind !== "full")
+      builder.where(columns.entryKind).isEqualTo(AgentHistoryKeys.kind(view.kind));
+    return builder
+      .orderBy(columns.whenSeconds, Ordering.descending)
+      .orderBy(columns.whenNanos, Ordering.descending)
+      .orderBy(columns.entryKind, Ordering.ascending)
+      .orderBy(columns.recordId, Ordering.ascending);
+  },
+
+  /**
+   * Reads a page after the supplied provider boundary.
    *
    * @param input Positive count and byte bounds.
    * @param agent Requested complete Agent identity.
@@ -43,31 +118,31 @@ export const AgentHistoryPages = {
     after: string | undefined,
     fetch: (after: string | undefined, limit: number) => Promise<readonly AgentHistoryEntry[]>,
   ): Promise<AgentHistoryPage> {
-    AgentHistoryPages.validate(input);
-    const entries: AgentHistoryEntry[] = [];
-    let bytes = 0;
-    let next = after;
-    for (;;) {
-      const limit = Math.min(128, input.count + 1 - entries.length);
-      const records = await fetch(next, limit);
-      if (records.length === 0) return { entries: Object.freeze(entries), hasMore: false };
-      for (const record of records) {
-        const entry = AgentHistoryPages.entry(record, agent);
-        const length = toBinary(AgentHistoryEntrySchema, entry).length;
-        if (
-          entries.length === input.count ||
-          (input.maxBytes !== undefined && length > input.maxBytes - bytes)
-        ) {
-          if (entries.length === 0)
-            throw new RangeError("Agent history first entry exceeds maxBytes.");
-          return { entries: Object.freeze(entries), hasMore: true };
-        }
-        entries.push(entry);
-        bytes += length;
-        next = AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry));
-      }
-      if (records.length < limit) return { entries: Object.freeze(entries), hasMore: false };
-    }
+    return HistoryPage.read(input, agent, after, fetch);
+  },
+
+  /**
+   * Reads a SQL history page using the timestamp, kind and record ID as the native cursor.
+   *
+   * @param input Request bounds and optional complete key of the previous entry.
+   * @param agent Requested typed Agent identity.
+   * @param fetch Selects a page strictly after the supplied key.
+   * @returns Independent original entries and continuation status.
+   */
+  async readByKey(
+    input: {
+      readonly count: number;
+      readonly maxBytes?: number;
+      readonly after?: AgentHistoryOrderKey;
+    },
+    agent: AgentId,
+    fetch: (
+      after: AgentHistoryOrderKey | undefined,
+      limit: number,
+    ) => Promise<readonly AgentHistoryEntry[]>,
+  ): Promise<AgentHistoryPage> {
+    if (input.after !== undefined) AgentHistoryKeys.validate(input.after);
+    return HistoryPage.read(input, agent, input.after, fetch);
   },
 
   /**
@@ -94,5 +169,49 @@ export const AgentHistoryPages = {
    */
   entry(record: AgentHistoryEntry, agent: AgentId): AgentHistoryEntry {
     return AgentHistoryRecords.requireIdentity(record, agent);
+  },
+};
+
+/**
+ * Fills a history page from either native cursor representation.
+ */
+const HistoryPage = {
+  /**
+   * Reads the requested entries and probes for one more in the same query.
+   *
+   * @typeParam Cursor Provider cursor encoding.
+   * @param input Requested number of entries and byte budget.
+   * @param agent Complete Agent identity.
+   * @param after Exclusive initial boundary.
+   * @param fetch Reads the next native chunk.
+   * @returns The selected entries and whether older entries remain.
+   */
+  async read<Cursor>(
+    input: { readonly count: number; readonly maxBytes?: number },
+    agent: AgentId,
+    after: Cursor | undefined,
+    fetch: (after: Cursor | undefined, limit: number) => Promise<readonly AgentHistoryEntry[]>,
+  ): Promise<AgentHistoryPage> {
+    AgentHistoryPages.validate(input);
+    const entries: AgentHistoryEntry[] = [];
+    let bytes = 0;
+    // A JavaScript array cannot fill a page of MAX_SAFE_INTEGER entries.
+    const limit = input.count === Number.MAX_SAFE_INTEGER ? input.count : input.count + 1;
+    const records = await fetch(after, limit);
+    for (const record of records) {
+      const entry = AgentHistoryPages.entry(record, agent);
+      if (entries.length === input.count) return { entries: Object.freeze(entries), hasMore: true };
+      if (input.maxBytes !== undefined) {
+        const length = toBinary(AgentHistoryEntrySchema, entry).length;
+        if (length > input.maxBytes - bytes) {
+          if (entries.length === 0)
+            throw new RangeError("Agent history first entry exceeds maxBytes.");
+          return { entries: Object.freeze(entries), hasMore: true };
+        }
+        bytes += length;
+      }
+      entries.push(entry);
+    }
+    return { entries: Object.freeze(entries), hasMore: false };
   },
 };

@@ -16,6 +16,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return */
 /* eslint-disable @typescript-eslint/require-await */
 
+import { connectMessageMaxBytes } from "../server/message-size.js";
 import * as http from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AddressInfo } from "node:net";
@@ -439,17 +440,18 @@ export const browserServerImplementation: Readonly<{
       ...admission,
       host: input.host ?? "127.0.0.1",
       port: input.port ?? 0,
-      readMaxBytes: input.readMaxBytes ?? 4_194_304,
-      writeMaxBytes: input.writeMaxBytes ?? 4_194_304,
+      readMaxBytes: input.readMaxBytes ?? connectMessageMaxBytes,
+      writeMaxBytes: input.writeMaxBytes ?? connectMessageMaxBytes,
       production,
     };
     if (!options.host.trim()) throw new Error("Browser server host must not be blank.");
     if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65_535)
       throw new Error("Browser server port must be an integer from 0 through 65535.");
-    if (!Number.isInteger(options.readMaxBytes) || options.readMaxBytes < 1)
-      throw new Error("Browser server readMaxBytes must be a positive integer.");
-    if (!Number.isInteger(options.writeMaxBytes) || options.writeMaxBytes < 1)
-      throw new Error("Browser server writeMaxBytes must be a positive integer.");
+    for (const field of ["readMaxBytes", "writeMaxBytes"] as const) {
+      const bytes = options[field];
+      if (!Number.isInteger(bytes) || bytes < 1 || bytes > connectMessageMaxBytes)
+        throw new Error(`Browser server ${field} must be a positive integer up to 4294967295.`);
+    }
     if (mode === "standalone" && options.backend === undefined && options.discovery === undefined)
       throw new Error("Standalone browser server requires a backend or discovery.");
     BrowserServer.origins(options.origins);
@@ -1361,6 +1363,7 @@ const BrowserServerValues = Object.freeze({
     return (
       options.bindings ??
       new InMemorySubscriptionBindings({
+        ...(options.subscriptionLimits && { limits: options.subscriptionLimits }),
         nextId: () => globalThis.crypto.randomUUID(),
         dispose: (definition, signal) => creator.cancel({ wire: definition }, signal),
       })
@@ -1451,6 +1454,15 @@ const BrowserServerValues = Object.freeze({
    */
   dynamic(options: BrowserHostOptions): DynamicUnaryForwarder {
     return new DynamicUnaryForwarder({
+      ...(options.maxConcurrentStarts !== undefined && {
+        maxConcurrentStarts: options.maxConcurrentStarts,
+      }),
+      ...(options.childCleanupTimeoutMs !== undefined && {
+        childCleanupTimeoutMs: options.childCleanupTimeoutMs,
+      }),
+      ...(options.subscriptionLimits?.maxBackendEnvelopeBytes !== undefined && {
+        maxBackendEnvelopeBytes: options.subscriptionLimits.maxBackendEnvelopeBytes,
+      }),
       create: (node) => BrowserServerValues.nativeClient(node, options),
     });
   },
@@ -1514,7 +1526,6 @@ const BrowserServerValues = Object.freeze({
         ? ({ publicAccess: true } as const)
         : ({ sessions: options.sessions } as const);
     const unary = new UnaryGateway({
-      maxRequestBytes: 1_048_576,
       ...admission,
       authorize: options.authorize,
       contexts: options.contexts,
@@ -1522,6 +1533,7 @@ const BrowserServerValues = Object.freeze({
       forward: dynamic.forward.bind(dynamic),
     });
     const subscriptions = new SubscriptionGateway({
+      ...(options.subscriptionLimits && { limits: options.subscriptionLimits }),
       bindings,
       ...admission,
       authorize: options.authorize,
@@ -1645,6 +1657,7 @@ const BrowserServerValues = Object.freeze({
    */
   createListener(input: BrowserListenerInput): http.Server {
     const services = createNativeGatewayServices({
+      ...(input.options.subscriptionRelay && { relay: input.options.subscriptionRelay }),
       unary: input.unary,
       subscriptions: input.subscriptions,
       requests: input.requests,

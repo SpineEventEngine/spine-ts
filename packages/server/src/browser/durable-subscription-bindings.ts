@@ -26,6 +26,7 @@ import {
 } from "@spine-event-engine/proto/client";
 import { TenantIdSchema, type ActorContext } from "@spine-event-engine/proto";
 import { ReaderIdentities, type ReaderIdentity } from "@spine-event-engine/core/spi/trusted-reader";
+import { SubscriptionCleanupRetry } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import type {
   OnSubscriptionDefinition,
   PublicSubscriptionWire,
@@ -42,8 +43,6 @@ import {
   type StorageFactory,
 } from "@spine-event-engine/storage";
 import { SubscriptionReaderBindings } from "../stand/subscription-reader-binding.js";
-
-const expiryBatchSize = 25;
 
 /**
  * Original cleanup callback and its installed durable-store delegate.
@@ -83,12 +82,20 @@ export interface DurableSubscriptionBindingsOptions {
   readonly cleanup: OnSubscriptionDefinition;
 
   /**
-   * Limits one local per-ID operation queue.
+   * Configures optional limits for local operations.
    */
   readonly limits?: Pick<
     SubscriptionGatewayLimits,
     "pendingOperationLimit" | "operationTimeoutMs" | "shutdownTimeoutMs"
   >;
+}
+
+/**
+ * Captures the recovery time and the callback for each live subscription.
+ */
+interface Recovery {
+  readonly nowMs: number;
+  readonly onDefinition: (definition: PublicSubscriptionWire, whenExpires: number) => Promise<void>;
 }
 
 /**
@@ -115,22 +122,24 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
 
   readonly #activeReaders = new Map<string, ReaderIdentity>();
 
-  readonly #limits: Required<
-    Pick<
-      SubscriptionGatewayLimits,
-      "pendingOperationLimit" | "operationTimeoutMs" | "shutdownTimeoutMs"
-    >
+  readonly #limits: Pick<
+    SubscriptionGatewayLimits,
+    "pendingOperationLimit" | "operationTimeoutMs" | "shutdownTimeoutMs"
   >;
 
   readonly #queued = new Map<string, number>();
 
   readonly #running = new Set<Promise<unknown>>();
 
+  readonly #expiryRetry: SubscriptionCleanupRetry;
+
   #purgeHorizon: number | undefined;
 
   #activePurgeHorizon: number | undefined;
 
   #purging: Promise<void> | undefined;
+
+  #purgeWake: (() => void) | undefined;
 
   #closed = false;
 
@@ -146,16 +155,12 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
       throw new Error("Gateway namespace must be non-blank.");
     this.namespace = options.namespace;
     durableCleanupStates.set(this, { caller: options.cleanup, backend: undefined });
-    this.#limits = {
-      pendingOperationLimit: 1,
-      operationTimeoutMs: 30_000,
-      shutdownTimeoutMs: 1_000,
-      ...options.limits,
-    };
+    this.#limits = { ...options.limits };
     for (const limit of Object.values(this.#limits))
       if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new Error("subscription limits must be positive safe integers");
     this.#nextId = options.nextId;
+    this.#expiryRetry = new SubscriptionCleanupRetry((cutoff) => this.#requestPurge(cutoff, true));
     this.#storage = options.storageFactory.createRecordStorage(
       { name: `spine.auth.${options.namespace}`, multitenant: false },
       new RecordSpec({
@@ -165,11 +170,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
           if (record.id === undefined) throw new Error("Authenticated subscription has no ID.");
           return record.id;
         },
-        columns: [
-          new RecordColumn("when_expires", ColumnTypes.scalar(ScalarType.INT64), (record) =>
-            DurableSubscriptionValues.expiryMs(record.whenExpires),
-          ),
-        ],
+        columns: [whenExpires],
       }),
     );
     if (!this.#storage.atomicCompareAndSet) {
@@ -359,12 +360,23 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
   }
 
   /**
-   * Removes at most the earliest 25 expired definitions.
+   * Removes expired definitions at the supplied time.
    *
    * @param nowMs Supplies the current epoch milliseconds.
-   * @returns A completion result after the bounded cleanup pass.
+   * @returns A completion result after the cleanup pass.
    */
   purgeExpired(nowMs: number): Promise<void> {
+    return this.#requestPurge(nowMs, false);
+  }
+
+  /**
+   * Joins duplicate purges but schedules an explicit retry even at an active cutoff.
+   *
+   * @param nowMs Requested expiry cutoff.
+   * @param retry Whether a failed cleanup requested another scan.
+   * @returns Completion after the joined purge work settles.
+   */
+  #requestPurge(nowMs: number, retry: boolean): Promise<void> {
     try {
       this.#open();
     } catch {
@@ -375,21 +387,16 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
         this.#activePurgeHorizon ?? Number.NEGATIVE_INFINITY,
         this.#purgeHorizon ?? Number.NEGATIVE_INFINITY,
       );
-      if (nowMs > coveredHorizon) this.#purgeHorizon = nowMs;
+      if (retry || nowMs > coveredHorizon) {
+        this.#purgeHorizon = Math.max(nowMs, coveredHorizon);
+        this.#purgeWake?.();
+      }
       return this.#purging;
     }
     this.#purgeHorizon = Math.max(this.#purgeHorizon ?? nowMs, nowMs);
     const task = this.#drainPurges();
     this.#purging = task;
     this.#track(task);
-    void task.then(
-      () => {
-        if (this.#purging === task) this.#purging = undefined;
-      },
-      () => {
-        if (this.#purging === task) this.#purging = undefined;
-      },
-    );
     return task;
   }
 
@@ -398,35 +405,91 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    *
    * @returns Completion after the operation settles.
    */ async #drainPurges(): Promise<void> {
-    while (this.#purgeHorizon !== undefined) {
-      const horizon = this.#purgeHorizon;
-      this.#purgeHorizon = undefined;
-      this.#activePurgeHorizon = horizon;
-      try {
-        await this.#purgeExpired(horizon);
-      } finally {
-        this.#activePurgeHorizon = undefined;
+    const pending = new Set<string>();
+    let failure: Error | undefined;
+    const onFailure = (reason: unknown) => {
+      failure ??=
+        reason instanceof Error
+          ? reason
+          : new Error("Subscription purge failed.", { cause: reason });
+    };
+    try {
+      while (this.#purgeHorizon !== undefined || pending.size > 0) {
+        const horizon = this.#purgeHorizon;
+        if (horizon === undefined) {
+          await new Promise<void>((resolve) => {
+            this.#purgeWake = resolve;
+          });
+          this.#purgeWake = undefined;
+          continue;
+        }
+        this.#purgeHorizon = undefined;
+        this.#activePurgeHorizon = horizon;
+        await this.#scanExpired(horizon, pending, onFailure).catch(onFailure);
       }
+    } finally {
+      this.#activePurgeHorizon = undefined;
+      this.#purging = undefined;
+    }
+    if (failure !== undefined) throw failure;
+  }
+
+  /**
+   * Starts cleanup once per expired ID while allowing a later scan to proceed.
+   *
+   * @param horizon Latest expiry in epoch milliseconds to include.
+   * @param pending IDs being cleaned up across overlapping scans.
+   * @param onFailure Records a failure for the caller after all pending work settles.
+   * @returns Completion of the storage scan.
+   */
+  async #scanExpired(
+    horizon: number,
+    pending: Set<string>,
+    onFailure: (reason: unknown) => void,
+  ): Promise<void> {
+    const query = this.#storage.recordSpec
+      .queryBuilder()
+      .where(whenExpires)
+      .isLessThan(horizon + 1);
+    const records = await this.#storage.queryEntries(query.build());
+    for (const { id, record } of records) {
+      if (pending.has(id.value)) continue;
+      pending.add(id.value);
+      void this.#purgeOne(id, record, horizon)
+        .catch(onFailure)
+        .finally(() => {
+          pending.delete(id.value);
+          if (pending.size === 0) this.#purgeWake?.();
+        });
     }
   }
 
   /**
-   * Deletes expired durable subscriptions from storage.
+   * Stops delivery for an expired binding and rechecks it under per-ID serialization.
    *
-   * @param nowMs The current time in milliseconds.
-   * @returns Completion after the operation settles.
-   */ async #purgeExpired(nowMs: number): Promise<void> {
-    const records = await this.#storage.queryEntries({
-      sort: [{ field: "when_expires" }, { field: "id" }],
-      limit: expiryBatchSize,
-    });
-    for (const { id: slotId, record } of records) {
-      DurableSubscriptionValues.validate(record, slotId);
-      if (!this.#expired(record, nowMs)) break;
-      const id = slotId.value;
-      this.#active.get(id)?.abort();
-      await this.#forId(id, () => this.#removeExpired(record), true);
-    }
+   * @param slotId Subscription identifier from storage.
+   * @param record Stored binding selected by the expiry scan.
+   * @param nowMs Cutoff in epoch milliseconds.
+   * @returns Completion of this binding's cleanup.
+   */
+  async #purgeOne(
+    slotId: SubscriptionId,
+    record: GatewayAuthenticatedSubscription,
+    nowMs: number,
+  ): Promise<void> {
+    DurableSubscriptionValues.validate(record, slotId);
+    if (!this.#expired(record, nowMs)) return;
+    const id = slotId.value;
+    this.#active.get(id)?.abort();
+    await this.#forId(
+      id,
+      async () => {
+        const current = await this.#read(id);
+        if (current !== undefined && this.#expired(current, nowMs))
+          await this.#removeExpired(current);
+      },
+      true,
+    );
   }
 
   /**
@@ -435,13 +498,7 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    * @param input Supplies the current epoch milliseconds and rehydration callback.
    * @returns A completion result after recovery.
    */
-  recoverActive(input: {
-    readonly nowMs: number;
-    readonly onDefinition: (
-      definition: PublicSubscriptionWire,
-      whenExpires: number,
-    ) => Promise<void>;
-  }): Promise<void> {
+  recoverActive(input: Recovery): Promise<void> {
     return this.#admit(() => this.#recoverActive(input));
   }
 
@@ -450,69 +507,35 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    *
    * @param input Durable operation parameters and verified reader state.
    * @returns Completion after the operation settles.
-   */ async #recoverActive(input: {
-    readonly nowMs: number;
-    readonly onDefinition: (
-      definition: PublicSubscriptionWire,
-      whenExpires: number,
-    ) => Promise<void>;
-  }): Promise<void> {
-    let after:
-      | {
-          readonly id: SubscriptionId;
-          readonly values: readonly [{ readonly field: "id"; readonly value: SubscriptionId }];
-        }
-      | undefined;
-    for (;;) {
-      const page = await this.#storage.queryEntries({
-        sort: [{ field: "id" }],
-        limit: expiryBatchSize,
-        ...(after === undefined ? {} : { after }),
-      });
-      if (page.length === 0) return;
-      for (const { id: slotId, record } of page) await this.#recoverRecord(slotId, record, input);
-      const last = page.at(-1);
-      if (last === undefined)
-        throw new Error("Authenticated subscription recovery page is invalid.");
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
-    }
-  }
-
-  /**
-   * Rehydrates a verified durable reader record under its ID serialization.
-   *
-   * @param slotId Subscription slot ID.
-   * @param record The paged durable subscription record used for slot validation.
-   * @param input Durable operation parameters and verified reader state.
-   * @returns Completion after the operation settles.
-   */
-  async #recoverRecord(
-    slotId: SubscriptionId,
-    record: GatewayAuthenticatedSubscription,
-    input: {
-      readonly nowMs: number;
-      readonly onDefinition: (
-        definition: PublicSubscriptionWire,
-        whenExpires: number,
-      ) => Promise<void>;
-    },
-  ): Promise<void> {
-    DurableSubscriptionValues.validate(record, slotId);
-    await this.#forId(
-      slotId.value,
-      async () => {
-        const current = await this.#read(slotId.value);
-        if (current === undefined) return;
-        if (SubscriptionReaderBindings.read(current.reader) === undefined) return;
-        if (this.#expired(current, input.nowMs)) await this.#removeExpired(current);
-        else
+   */ async #recoverActive(input: Recovery): Promise<void> {
+    const records = await this.#storage.queryEntries();
+    for (const { id, record } of records) DurableSubscriptionValues.validate(record, id);
+    for (const { id } of records) {
+      // Expired cleanup stays serialized by ID and tracked by close. It need not delay startup.
+      const expired = Promise.withResolvers<undefined>();
+      const recovery = this.#forId(
+        id.value,
+        async () => {
+          const current = await this.#read(id.value);
+          if (
+            current === undefined ||
+            SubscriptionReaderBindings.read(current.reader) === undefined
+          )
+            return;
+          if (this.#expired(current, input.nowMs)) {
+            expired.resolve(undefined);
+            await this.#removeExpired(current);
+            return;
+          }
           await input.onDefinition(
             DurableSubscriptionValues.wire(current),
             DurableSubscriptionValues.expiryMs(current.whenExpires),
           );
-      },
-      true,
-    );
+        },
+        true,
+      );
+      await Promise.race([recovery, expired.promise]);
+    }
   }
 
   /**
@@ -531,20 +554,69 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    * @returns Completion after the operation settles.
    */ async #close(): Promise<void> {
     this.#closed = true;
+    this.#expiryRetry.close();
     for (const controller of this.#active.values()) controller.abort();
-    const joined = Promise.allSettled([...this.#running]);
-    let rejectTimeout: (error: Error) => void = () => undefined;
-    const limit = new Promise<never>((_, onReject: (error: Error) => void) => {
-      rejectTimeout = onReject;
-    });
-    const timeout = setTimeout(() => {
-      rejectTimeout(new Error("subscription shutdown timed out"));
-    }, this.#limits.shutdownTimeoutMs);
+    const controller = new AbortController();
     try {
-      await Promise.race([joined, limit]);
+      await this.#waitFor(
+        this.#drainRunning(controller.signal),
+        this.#limits.shutdownTimeoutMs,
+        "shutdown",
+        controller,
+      );
     } finally {
-      clearTimeout(timeout);
       this.#storage.close();
+    }
+  }
+
+  /**
+   * Waits for tracked work, including child cleanup started by an accepted recovery.
+   *
+   * @param signal Stops the drain when the configured shutdown deadline expires.
+   */
+  async #drainRunning(signal: AbortSignal): Promise<void> {
+    const stopped = new Promise<void>((resolve) => {
+      signal.addEventListener(
+        "abort",
+        () => {
+          resolve();
+        },
+        { once: true },
+      );
+    });
+    while (!signal.aborted && this.#running.size > 0)
+      await Promise.race([Promise.allSettled([...this.#running]), stopped]);
+  }
+
+  /**
+   * Waits for accepted work, installing a deadline only when the application supplies one.
+   *
+   * @param work Pending operation or shutdown.
+   * @param timeoutMs Application deadline in milliseconds.
+   * @param phase Operation to identify in a timeout error.
+   * @param controller Cancellation handle for the current callback.
+   */
+  async #waitFor(
+    work: Promise<unknown>,
+    timeoutMs: number | undefined,
+    phase: "operation" | "shutdown",
+    controller?: AbortController,
+  ): Promise<void> {
+    if (timeoutMs === undefined) {
+      await work;
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new Error(`subscription ${phase} timed out`));
+      }, timeoutMs);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -555,17 +627,17 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
    * @returns Completion after the operation settles.
    */ async #removeExpired(record: GatewayAuthenticatedSubscription): Promise<void> {
     try {
-      const id = record.id?.value;
-      if (id === undefined) throw new Error("Authenticated subscription has no ID.");
+      const slotId = record.id;
+      if (slotId === undefined) throw new Error("Authenticated subscription has no ID.");
       await this.#callbackForId(
-        id,
+        slotId.value,
         durableCleanupFor(this),
         DurableSubscriptionValues.wire(record),
       );
+      await this.#storage.compareAndSet(slotId, record, undefined);
     } catch {
-      return;
+      this.#expiryRetry.retry(DurableSubscriptionValues.expiryMs(record.whenExpires));
     }
-    if (record.id !== undefined) await this.#storage.compareAndSet(record.id, record, undefined);
   }
 
   /**
@@ -605,7 +677,12 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
     const previous = this.#pending.get(id) ?? Promise.resolve();
     const queued = this.#queued.get(id) ?? 0;
     const waits = this.#pending.has(id);
-    if (waits && queued >= this.#limits.pendingOperationLimit) throw new Error("binding-busy");
+    if (
+      waits &&
+      this.#limits.pendingOperationLimit !== undefined &&
+      queued >= this.#limits.pendingOperationLimit
+    )
+      throw new Error("binding-busy");
     if (waits) this.#queued.set(id, queued + 1);
     const start = () => {
       if (waits) {
@@ -676,19 +753,12 @@ export class DurableSubscriptionBindings implements SubscriptionBindings {
     wire: PublicSubscriptionWire,
     controller: AbortController,
   ): Promise<void> {
-    let rejectTimeout: (error: Error) => void = () => undefined;
-    const timeout = new Promise<never>((_, onReject: (error: Error) => void) => {
-      rejectTimeout = onReject;
-    });
-    const timer = setTimeout(() => {
-      controller.abort();
-      rejectTimeout(new Error("subscription operation timed out"));
-    }, this.#limits.operationTimeoutMs);
-    try {
-      await Promise.race([callback(wire, controller.signal), timeout]);
-    } finally {
-      clearTimeout(timer);
-    }
+    await this.#waitFor(
+      callback(wire, controller.signal),
+      this.#limits.operationTimeoutMs,
+      "operation",
+      controller,
+    );
   }
 
   /**
@@ -920,3 +990,9 @@ const DurableSubscriptionValues = Object.freeze({
       throw new Error("Authenticated subscription record is invalid.");
   },
 });
+
+const whenExpires = new RecordColumn<GatewayAuthenticatedSubscription, number>(
+  "when_expires",
+  ColumnTypes.scalar(ScalarType.INT64),
+  (record) => DurableSubscriptionValues.expiryMs(record.whenExpires),
+);

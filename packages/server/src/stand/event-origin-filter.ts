@@ -26,7 +26,7 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import { EventIdSchema, OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
@@ -35,6 +35,15 @@ import {
   type Filter,
   type TargetFilters,
 } from "@spine-event-engine/proto/client";
+
+/**
+ * Stores a compiled Event comparison group.
+ */
+interface EventFilterNode {
+  kind: "all" | "either";
+  simple: readonly ((event: Event) => boolean)[];
+  children: EventFilterNode[];
+}
 
 /**
  * Compiles the supported JVM-style Event.context.past_message equality filter.
@@ -59,68 +68,133 @@ export class EventOriginFilters {
     if (ids?.length === 0) throw this.#invalid("Event id_filter requires at least one EventId.");
     if ((ids?.length ?? 0) === 0 && filters.filter.length === 0)
       throw this.#invalid("Event filters require a nonempty field or ID filter.");
-    const count = { composites: 0, leaves: 0 };
-    const predicates = filters.filter.map((filter) =>
-      this.#compileComposite(filter, 1, count, schema),
-    );
+    const idSet = ids === undefined ? undefined : new Set(ids);
+    const predicates = filters.filter.map((filter) => this.#compileComposite(filter, schema));
     return (event) =>
-      (ids === undefined || ids.includes(event.id?.value ?? "")) &&
+      (idSet === undefined || idSet.has(event.id?.value ?? "")) &&
       predicates.every((predicate) => predicate(event));
   }
 
   /**
-   * Compiles an ALL/EITHER node while enforcing the existing subscription bounds.
+   * Compiles an ALL/EITHER node for stack-safe matching.
    * @param filter The composite node.
-   * @param depth Its depth, starting at one.
-   * @param count Shared complexity counters.
    * @returns A predicate for one domain Event.
    */
   static #compileComposite(
     filter: CompositeFilter,
-    depth: number,
-    count: { composites: number; leaves: number },
     schema?: MessageSchema,
   ): (event: Event) => boolean {
-    count.composites++;
+    const compiled = new WeakMap<object, EventFilterNode>();
+    const pending: ({ node: CompositeFilter } | { leave: CompositeFilter })[] = [{ node: filter }];
+    const active = new WeakSet<object>();
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      if ("leave" in frame) {
+        this.#finishComposite(frame.leave, compiled, active);
+        continue;
+      }
+      const node = frame.node;
+      if (active.has(node)) throw this.#invalid("Event filter tree must not contain cycles.");
+      active.add(node);
+      pending.push({ leave: node });
+      this.#validateCompositeNode(node);
+      compiled.set(node, {
+        kind: node.operator === CompositeFilter_CompositeOperator.ALL ? "all" : "either",
+        simple: node.filter.map((simple) => this.#compileLeaf(simple, schema)),
+        children: [],
+      });
+      for (const child of node.compositeFilter.slice().reverse()) pending.push({ node: child });
+    }
+    const root = compiled.get(filter);
+    if (root === undefined) throw this.#invalid("Event filter is incomplete.");
+    return (event) => this.#matchesComposite(root, event);
+  }
+
+  /**
+   * Attaches compiled children after a composite subtree was visited.
+   *
+   * @param source Source filter.
+   * @param compiled Compiled filter nodes.
+   * @param active Active source nodes.
+   */
+  static #finishComposite(
+    source: CompositeFilter,
+    compiled: WeakMap<object, EventFilterNode>,
+    active: WeakSet<object>,
+  ): void {
+    const node = compiled.get(source);
+    if (node === undefined) throw this.#invalid("Event filter is incomplete.");
+    for (const child of source.compositeFilter) {
+      const result = compiled.get(child);
+      if (result === undefined) throw this.#invalid("Event filter is incomplete.");
+      node.children.push(result);
+    }
+    active.delete(source);
+  }
+
+  /**
+   * Validates one Event composite node.
+   *
+   * @param node Candidate filter node.
+   */
+  static #validateCompositeNode(node: CompositeFilter): void {
+    if (node.filter.length + node.compositeFilter.length === 0)
+      throw this.#invalid("Event filter tree is empty.");
     if (
-      depth > 8 ||
-      count.composites > 8 ||
-      filter.filter.length + filter.compositeFilter.length === 0
-    )
-      throw this.#invalid("Event filter tree is empty or exceeds subscription limits.");
-    if (
-      filter.operator !== CompositeFilter_CompositeOperator.ALL &&
-      filter.operator !== CompositeFilter_CompositeOperator.EITHER
+      ![CompositeFilter_CompositeOperator.ALL, CompositeFilter_CompositeOperator.EITHER].includes(
+        node.operator,
+      )
     )
       throw this.#invalid("Event filter composite operator is unsupported.");
-    const leaves = filter.filter.map((simple) => this.#compileLeaf(simple, count, schema));
-    const nested = filter.compositeFilter.map((child) =>
-      this.#compileComposite(child, depth + 1, count, schema),
-    );
-    const predicates = [...leaves, ...nested];
-    return filter.operator === CompositeFilter_CompositeOperator.ALL
-      ? (event) => predicates.every((predicate) => predicate(event))
-      : (event) => predicates.some((predicate) => predicate(event));
+  }
+
+  /**
+   * Evaluates a compiled Event filter with short-circuit semantics.
+   *
+   * @param root Compiled filter.
+   * @param event Event to test.
+   * @returns Whether the Event matches.
+   */
+  static #matchesComposite(root: EventFilterNode, event: Event): boolean {
+    const frames: { node: EventFilterNode; next: number }[] = [{ node: root, next: 0 }];
+    let result = false;
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      const node = frame.node;
+      const simple = node.simple;
+      if (
+        frame.next > 0 &&
+        ((node.kind === "all" && !result) || (node.kind === "either" && result))
+      ) {
+        frames.pop();
+        continue;
+      }
+      if (frame.next < simple.length) {
+        const leaf = simple[frame.next++];
+        if (leaf === undefined) throw this.#invalid("Event filter is incomplete.");
+        result = leaf(event);
+      } else if (frame.next - simple.length < node.children.length) {
+        const child = node.children[frame.next++ - simple.length];
+        if (child === undefined) throw this.#invalid("Event filter is incomplete.");
+        frames.push({ node: child, next: 0 });
+      } else {
+        result = node.kind === "all";
+        frames.pop();
+      }
+    }
+    return result;
   }
 
   /**
    * Compiles one exact Origin equality comparison.
    * @param filter The simple field filter.
-   * @param count Shared complexity counters.
    * @returns A predicate for one domain Event.
    */
-  static #compileLeaf(
-    filter: Filter,
-    count: { composites: number; leaves: number },
-    schema?: MessageSchema,
-  ): (event: Event) => boolean {
-    count.leaves++;
+  static #compileLeaf(filter: Filter, schema?: MessageSchema): (event: Event) => boolean {
     const path = filter.fieldPath?.fieldName ?? [];
-    if (count.leaves > 16 || filter.operator !== Filter_Operator.EQUAL)
+    if (filter.operator !== Filter_Operator.EQUAL)
       throw this.#invalid("Event filters require supported EQUAL criteria.");
     if (path.length !== 2 || path[0] !== "context" || path[1] !== "past_message")
       return this.#compilePayload(filter, path, schema);
-    if (filter.value?.typeUrl !== TypeUrls.derive(OriginSchema))
+    if (filter.value?.typeUrl !== TypeUrl.from(OriginSchema))
       throw this.#invalid("Event origin filter must pack spine.core.Origin.");
     let expected: Origin;
     try {
@@ -198,7 +272,7 @@ export class EventOriginFilters {
   static #decodePayloadValue(field: DescField, filter: Filter): unknown {
     if (filter.value === undefined) throw this.#invalid("Event payload filter value is required.");
     const valueSchema = this.#valueSchema(field);
-    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrls.derive(valueSchema))
+    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrl.from(valueSchema))
       throw this.#invalid("Event payload filter value has the wrong type.");
     const unpacked = AnyPacker.tryUnpack(filter.value, valueSchema);
     if (unpacked === undefined) throw this.#invalid("Event payload filter value is malformed.");

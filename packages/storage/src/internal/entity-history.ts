@@ -24,8 +24,10 @@ export {
   disabledEventHistoryPort,
   disabledStateHistoryPort,
 } from "../entity/entity-history-storage.js";
-export type { EntityRecord, EntityRecordStorage } from "../entity/entity-record.js";
+export type { EntityRecord } from "../entity/entity-record.js";
+export { EntityRecordStorage } from "../entity/entity-record.js";
 export { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-record-spec.js";
+export { AgentHistorySql } from "../entity/agent-history-sql.js";
 export { AgentHistoryRecords } from "../entity/agent-history-record-spec.js";
 export { AgentHistoryPages } from "../entity/agent-history-provider-page.js";
 export {

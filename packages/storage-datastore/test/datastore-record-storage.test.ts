@@ -14,111 +14,15 @@
 
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
+import { InboxMessageIdSchema, InboxMessageSchema } from "@spine-event-engine/proto/delivery";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
 
 import { DatastoreRecordStorage } from "../src/datastore/record-storage.js";
 
 describe("DatastoreRecordStorage", () => {
-  it("reconciles composite filtered pages beyond the default scan cutoff", async () => {
-    const client = new PagingFlatDatastore();
-    const spec = new RecordSpec<string, StringValue>({
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [
-        new RecordColumn(
-          "shard",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (record) => record.value.split(":")[0],
-        ),
-        new RecordColumn(
-          "status",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (record) => record.value.split(":")[1],
-        ),
-        new RecordColumn(
-          "time",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (record) => record.value.split(":")[2],
-        ),
-        new RecordColumn(
-          "version",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (record) => record.value.split(":")[3],
-        ),
-        new RecordColumn(
-          "message_id",
-          ColumnTypes.scalar(ScalarType.STRING),
-          (record) => record.value.split(":")[4],
-        ),
-      ],
-    });
-    const records = new DatastoreRecordStorage(
-      { name: "inbox", multitenant: false },
-      spec,
-      client as never,
-      undefined,
-    );
-    const values = Array.from({ length: 1_002 }, (_, index) =>
-      message(
-        `a:TO_DELIVER:${String(Math.floor(index / 2)).padStart(4, "0")}:${String((index % 2) + 1)}:${String(index)}`,
-      ),
-    );
-    values.push(message("a:SCHEDULED:9999:1:scheduled"));
-    values.push(message("b:TO_DELIVER:9999:1:other"));
-    await records.writeAll(values);
-    const query = {
-      filters: [
-        { column: "shard", value: "a" },
-        { column: "status", value: ["TO_DELIVER", "SCHEDULED"] },
-      ],
-      sort: [{ field: "time" }, { field: "version" }, { field: "message_id" }],
-      limit: 2,
-    };
-    const first = await records.queryEntries(query);
-    expect(first.map(({ id }) => id)).toEqual(["a:TO_DELIVER:0000:1:0", "a:TO_DELIVER:0000:2:1"]);
-    const next = await records.queryEntries({
-      ...query,
-      after: {
-        values: [
-          { field: "time", value: "0000" },
-          { field: "version", value: "2" },
-          { field: "message_id", value: "1" },
-        ],
-        id: "a:TO_DELIVER:0000:2:1",
-      },
-    });
-    expect(next.map(({ id }) => id)).toEqual(["a:TO_DELIVER:0001:1:2", "a:TO_DELIVER:0001:2:3"]);
-    const newest = await records.queryEntries({
-      filters: [
-        { column: "shard", value: "a" },
-        { column: "status", value: "TO_DELIVER" },
-      ],
-      sort: [
-        { field: "time", direction: "desc" },
-        { field: "version", direction: "desc" },
-        { field: "message_id", direction: "desc" },
-      ],
-      limit: 1,
-    });
-    expect(newest[0]?.id).toBe("a:TO_DELIVER:0500:2:1001");
-    const scheduled = await records.queryEntries({
-      filters: [
-        { column: "shard", value: "a" },
-        { column: "status", value: "SCHEDULED" },
-      ],
-      sort: [{ field: "time" }, { field: "version" }, { field: "message_id" }],
-      limit: 1,
-    });
-    expect(scheduled[0]?.id).toBe("a:SCHEDULED:9999:1:scheduled");
-    expect(client.pages).toBeGreaterThan(8);
-    expect(
-      client.queries.every((query) => query.filters.some((filter) => filter.name === "shard")),
-    ).toBe(true);
-  });
   it.each([
     ["two properties", ["initial", "value"]],
     ["ID before property", ["id", "initial"]],
@@ -140,8 +44,7 @@ describe("DatastoreRecordStorage", () => {
       indexes: [{ name: "unsupported", columns }],
     });
     expect(
-      () =>
-        new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never, 2),
+      () => new DatastoreRecordStorage({ name: "test", multitenant: false }, spec, client as never),
     ).toThrow(/requires a property and optional id/);
     expect(client.queries).toEqual([]);
   });
@@ -225,26 +128,25 @@ describe("DatastoreRecordStorage", () => {
     const records = storage(client);
 
     await expect(records.queryProviderPage({ limit: 0 })).rejects.toThrow("positive integer");
-    await expect(records.queryProviderPage({ limit: 129 })).rejects.toThrow("no greater than 128");
+    await expect(records.queryProviderPage({ limit: 129 })).resolves.toMatchObject({ entries: [] });
+    await records.queryProviderPage({ limit: 0x8000_0000 });
+    expect(client.lastQuery?.limitValue).toBe(0x7fff_ffff);
     await expect(records.queryProviderPage({ limit: 1.5 })).rejects.toThrow("positive integer");
   });
 
-  it("rejects malformed explicit provider continuations before querying", async () => {
+  it("continues a history page with the native cursor and only the requested order", async () => {
     const client = new FlatDatastore();
     const records = storage(client);
-
-    await expect(
-      records.queryProviderPage({
-        limit: 1,
-        cursor: { values: ["unexpected"], key: "key" },
-      }),
-    ).rejects.toThrow("continuation is malformed");
-    await expect(
-      records.queryProviderPage({
-        limit: 1,
-        cursor: { values: [], key: undefined },
-      }),
-    ).rejects.toThrow("continuation is malformed");
+    const order = [{ property: "value", direction: "desc" }] as const;
+    const cursor = Buffer.from("next");
+    client.queryResponse = [[], { moreResults: "MORE_RESULTS_AFTER_LIMIT", endCursor: cursor }];
+    const page = await records.queryProviderPage({ order, limit: 1 });
+    expect(page.cursor).toEqual(cursor);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: true }]);
+    await expect(records.queryProviderPage({ order, limit: 1, cursor })).rejects.toThrow(
+      "did not advance",
+    );
+    expect(client.lastQuery?.startValue).toEqual(cursor);
   });
 
   it("filters and orders declared columns while keeping storage IDs as Datastore keys", async () => {
@@ -252,18 +154,147 @@ describe("DatastoreRecordStorage", () => {
     const records = storage(client);
     await records.writeAll(["beta", "alpha", "bravo"].map(message));
 
-    const values = await records.query({
-      filters: [{ column: "initial", value: "b" }],
-      sort: [{ field: "value", direction: "desc" }],
-    });
+    const values = await records.query(
+      records.recordSpec
+        .queryBuilder()
+        .where(records.recordSpec.column("initial"))
+        .isEqualTo("b")
+        .orderBy(records.recordSpec.column("value"), Ordering.descending)
+        .build(),
+    );
 
     expect(values.map((record) => record.value)).toEqual(["bravo", "beta"]);
     expect(client.lastQuery?.filters).toMatchObject([{ name: "initial", op: "=" }]);
-    expect(client.lastQuery?.orders).toEqual([
-      { field: "value", descending: true },
-      { field: "__key__", descending: false },
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: true }]);
+    await records.queryEntries({ limit: 1 });
+    expect(client.lastQuery?.orders).toEqual([]);
+  });
+
+  it("pushes typed record boundaries and ID selections to Datastore", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+    const value = records.recordSpec.column("value");
+
+    const selected = await records.query(
+      records.recordSpec
+        .queryBuilder()
+        .where(value)
+        .isGreaterThan("alpha")
+        .orderBy(value)
+        .limit(1)
+        .build(),
+    );
+    expect(selected.map((record) => record.value)).toEqual(["bravo"]);
+    expect(client.lastQuery?.filters).toEqual([{ name: "value", op: ">", value: "alpha" }]);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: false }]);
+    expect(client.lastQuery?.limitValue).toBe(1);
+
+    await records.query({ ids: ["alpha", "charlie"] });
+    expect(client.lastQuery?.filters).toMatchObject([{ name: "__key__", op: "IN" }]);
+  });
+
+  it("scans matching records strictly after an ID in storage order with the requested limit", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+    const query = records.recordSpec
+      .queryBuilder()
+      .where(records.recordSpec.column("value"))
+      .isGreaterThan("alpha")
+      .limit(1)
+      .build();
+
+    const page = await records.scan(query, "alpha");
+
+    expect(page.map((entry) => entry.id)).toEqual(["bravo"]);
+    expect(client.lastQuery?.filters).toMatchObject([
+      { name: "__key__", op: ">" },
+      { name: "value", op: ">", value: "alpha" },
     ]);
-    expect((await records.queryEntries())[0]?.id).toBe("alpha");
+    expect(client.lastQuery?.orders).toEqual([{ field: "__key__", descending: false }]);
+    expect(client.lastQuery?.limitValue).toBe(1);
+  });
+
+  it("sends one native filter for a deeply nested single comparison", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const value = records.recordSpec.column("value");
+    let predicate = records.recordSpec
+      .queryBuilder()
+      .where(value)
+      .isEqualTo("alpha")
+      .build().predicate;
+    if (!predicate) throw new Error("Expected a comparison.");
+    for (let index = 0; index < 12_000; index++)
+      predicate = { kind: "all", predicates: [predicate] };
+
+    await records.query({ predicate });
+
+    expect(client.lastQuery?.filters).toEqual([{ name: "value", op: "=", value: "alpha" }]);
+  });
+
+  it("executes nested alternatives of typed ranges through native filters", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie", "delta", "echo"].map(message));
+    const value = records.recordSpec.column("value");
+    const query = records.recordSpec
+      .queryBuilder()
+      .anyOf(
+        (branch) => branch.where(value).isGreaterThan("alpha").where(value).isLessThan("charlie"),
+        (branch) => branch.where(value).isGreaterThan("delta").where(value).isLessThan("zulu"),
+      )
+      .orderBy(value)
+      .build();
+
+    const selected = await records.query(query);
+
+    expect(selected.map((record) => record.value)).toEqual(["bravo", "echo"]);
+    expect(client.lastQuery?.filters).toMatchObject([
+      {
+        op: "OR",
+        filters: [
+          {
+            op: "AND",
+            filters: [
+              { name: "value", op: ">" },
+              { name: "value", op: "<" },
+            ],
+          },
+          {
+            op: "AND",
+            filters: [
+              { name: "value", op: ">" },
+              { name: "value", op: "<" },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("reads an unbounded Inbox query through every native page", async () => {
+    const client = new PagingFlatDatastore();
+    const records = new DatastoreRecordStorage(
+      { name: "inbox", multitenant: false },
+      new RecordSpec({
+        recordType: InboxMessageSchema,
+        idKind: "string",
+        extractId: (record) => record.id?.uuid ?? "",
+      }),
+      client as never,
+    );
+    await records.writeAll(
+      Array.from({ length: 130 }, (_, index) =>
+        create(InboxMessageSchema, {
+          id: create(InboxMessageIdSchema, { uuid: `inbox-${String(index).padStart(3, "0")}` }),
+        }),
+      ),
+    );
+
+    await expect(records.query()).resolves.toHaveLength(130);
+    expect(client.pages).toBeGreaterThan(1);
   });
 
   it("uses the same custom stringifier for a stored column and its query operand", async () => {
@@ -284,7 +315,6 @@ describe("DatastoreRecordStorage", () => {
         columns: [new RecordColumn("owner", ColumnTypes.message(UserIdSchema), () => owner)],
       }),
       client as never,
-      1_000,
       undefined,
       undefined,
       undefined,
@@ -292,7 +322,13 @@ describe("DatastoreRecordStorage", () => {
     );
 
     await records.write(message("one"));
-    await records.query({ filters: [{ column: "owner", value: owner }] });
+    await records.query(
+      records.recordSpec
+        .queryBuilder()
+        .where(records.recordSpec.column("owner"))
+        .isEqualTo(owner)
+        .build(),
+    );
 
     expect(client.lastData?.owner).toBe("user:ada");
     expect(client.lastQuery?.filters).toMatchObject([
@@ -300,92 +336,70 @@ describe("DatastoreRecordStorage", () => {
     ]);
   });
 
-  it("pushes direct ID lists, ID filters, and keyset pages to Datastore", async () => {
+  it("returns empty legacy selections before creating a provider query", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.write(message("alpha"));
+
+    await expect(records.queryEntries({ ids: [] })).resolves.toEqual([]);
+    await expect(
+      records.queryEntries(
+        records.recordSpec
+          .queryBuilder()
+          .where(records.recordSpec.column("value"))
+          .isIn([])
+          .build(),
+      ),
+    ).resolves.toEqual([]);
+    expect(client.queries).toEqual([]);
+  });
+
+  it.each([
+    ["equal", "=", ["bravo"]],
+    ["lessThan", "<", ["alpha"]],
+    ["lessOrEqual", "<=", ["alpha", "bravo"]],
+    ["greaterOrEqual", ">=", ["bravo", "charlie"]],
+  ] as const)(
+    "pushes normalized %s comparisons to Datastore",
+    async (operator, symbol, expected) => {
+      const client = new FlatDatastore();
+      const records = storage(client);
+      await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+      const selected = await records.queryPlan({
+        predicate: { kind: "comparison", column: "value", operator, value: "bravo" },
+        order: [{ column: "value", direction: "asc" }],
+      });
+
+      expect(selected.map((record) => record.value)).toEqual(expected);
+      expect(client.lastQuery?.filters).toEqual([{ name: "value", op: symbol, value: "bravo" }]);
+    },
+  );
+
+  it("pushes flat normalized ID and column conjunctions without local materialization", async () => {
     const client = new FlatDatastore();
     const records = storage(client);
     await records.writeAll(["alpha", "bravo", "charlie"].map(message));
 
-    await records.query({
-      ids: ["alpha", "charlie"],
-      filters: [{ column: "id", value: ["alpha", "charlie"] }],
-      sort: [{ field: "id", direction: "asc" }],
-    });
-    expect(client.lastQuery?.filters).toMatchObject([
-      { name: "__key__", op: "IN" },
-      { name: "__key__", op: "IN" },
-    ]);
-
-    await records.query({
-      ids: ["alpha"],
-      filters: [{ column: "id", value: "alpha" }],
-    });
-    expect(client.lastQuery?.filters).toMatchObject([
-      { name: "__key__", op: "=" },
-      { name: "__key__", op: "=" },
-    ]);
-
-    await records.query({
-      sort: [{ field: "id", direction: "asc" }],
-      after: { values: [{ field: "id", value: "alpha" }], id: "alpha" },
+    const selected = await records.queryPlan({
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "ids", ids: ["alpha", "bravo"] },
+          { kind: "comparison", column: "initial", operator: "equal", value: "b" },
+        ],
+      },
+      order: [{ column: "value", direction: "asc" }],
       limit: 1,
     });
+
+    expect(selected.map((record) => record.value)).toEqual(["bravo"]);
+    expect(client.lastQuery?.filters).toMatchObject([
+      { name: "__key__", op: "IN" },
+      { name: "initial", op: "=", value: "b" },
+    ]);
     expect(client.lastQuery?.limitValue).toBe(1);
-    expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
-  });
-
-  it.each([false, true])(
-    "accepts a full exact provider keyset page with equality=%s",
-    async (filtered) => {
-      const client = new FlatDatastore();
-      const spec = new RecordSpec<string, StringValue>({
-        recordType: StringValueSchema,
-        idKind: "string",
-        extractId: (record) => record.value,
-        columns: [
-          new RecordColumn(
-            "initial",
-            ColumnTypes.scalar(ScalarType.STRING),
-            (record) => record.value[0],
-          ),
-        ],
-        indexes: [{ name: "by_initial", columns: ["initial", "id"] }],
-      });
-      const records = new DatastoreRecordStorage(
-        { name: "test", multitenant: false },
-        spec,
-        client as never,
-        2,
-      );
-      await records.writeAll(["alpha", "apple", "apricot"].map(message));
-      const query = {
-        ...(filtered ? { filters: [{ column: "initial", value: "a" }] } : {}),
-        sort: [{ field: "id", direction: "asc" as const }],
-        limit: 3,
-      };
-      await expect(records.queryEntries(query)).resolves.toHaveLength(3);
-      expect(client.lastQuery?.limitValue).toBe(3);
-      await records.queryEntries({
-        ...query,
-        after: { values: [{ field: "id", value: "alpha" }], id: "alpha" },
-      });
-      expect(client.lastQuery?.filters.at(-1)).toMatchObject({ name: "__key__", op: ">" });
-    },
-  );
-
-  it("applies offset, limits, and continued windows after local reconciliation", async () => {
-    const records = storage(new FlatDatastore());
-    await records.writeAll(["delta", "alpha", "charlie", "bravo"].map(message));
-
-    await expect(
-      records.query({ sort: [{ field: "value", direction: "asc" }], offset: 1, limit: 2 }),
-    ).resolves.toMatchObject([{ value: "bravo" }, { value: "charlie" }]);
-    await expect(
-      records.query({
-        sort: [{ field: "value", direction: "asc" }],
-        after: { values: [{ field: "value", value: "bravo" }], id: "bravo" },
-        limit: 1,
-      }),
-    ).resolves.toMatchObject([{ value: "charlie" }]);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: false }]);
   });
 
   it("rejects disjunctions and oversized ID sets before an unfiltered provider read", async () => {
@@ -414,104 +428,8 @@ describe("DatastoreRecordStorage", () => {
           ids: Array.from({ length: 31 }, (_, index) => `id-${String(index)}`),
         },
       }),
-    ).rejects.toThrow("illegal predicate");
+    ).rejects.toThrow("Datastore IN supports at most 30 ID values");
     expect(client.lastQuery).toBeUndefined();
-  });
-
-  it("pages exhaustive reads past the provider bound and applies a global order and limit", async () => {
-    const client = new PagingFlatDatastore();
-    const records = storage(client);
-    await records.writeAll(
-      Array.from({ length: 1_002 }, (_, index) =>
-        message(`item-${String(index).padStart(4, "0")}`),
-      ),
-    );
-
-    const late = await records.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "comparison",
-        column: "value",
-        operator: "greaterThan",
-        value: "item-0999",
-      },
-      order: [{ column: "value", direction: "desc" }],
-      limit: 1,
-    });
-    expect(late.map((row) => row.value)).toEqual(["item-1001"]);
-    expect(client.pages).toBeGreaterThan(1);
-
-    const ids = Array.from(
-      { length: 1_002 },
-      (_, index) => `item-${String(index).padStart(4, "0")}`,
-    );
-    expect(
-      await records.queryPlan({ exhaustive: true, predicate: { kind: "ids", ids } }),
-    ).toHaveLength(1_002);
-    expect(
-      await records.queryPlan({
-        exhaustive: true,
-        predicate: {
-          kind: "all",
-          predicates: [
-            { kind: "comparison", column: "value", operator: "greaterThan", value: "item-0999" },
-            { kind: "ids", ids },
-          ],
-        },
-        order: [{ column: "value", direction: "asc" }],
-      }),
-    ).toHaveLength(2);
-  });
-
-  it("narrows exhaustive large ID reads before globally filtering and ordering", async () => {
-    const client = new PagingFlatDatastore();
-    const records = storage(client);
-    const requested = Array.from(
-      { length: 1_002 },
-      (_, index) => `item-${String(index).padStart(4, "0")}`,
-    );
-    await records.writeAll([
-      ...requested.map(message),
-      ...Array.from({ length: 1_100 }, (_, index) =>
-        message(`other-${String(index).padStart(4, "0")}`),
-      ),
-    ]);
-    const ids = [...requested, "item-0000", "missing"];
-
-    const complete = await records.queryPlan({
-      exhaustive: true,
-      predicate: { kind: "ids", ids },
-    });
-    expect(complete.map((row) => row.value)).toEqual(requested);
-    expect(client.queries.length).toBeGreaterThan(1);
-    expect(
-      client.queries.every((query) =>
-        query.filters.some(
-          (filter) =>
-            filter.name === "__key__" &&
-            filter.op === "IN" &&
-            Array.isArray(filter.value) &&
-            filter.value.length <= 30,
-        ),
-      ),
-    ).toBe(true);
-
-    const selected = await records.queryPlan({
-      exhaustive: true,
-      predicate: {
-        kind: "all",
-        predicates: [
-          { kind: "ids", ids },
-          { kind: "comparison", column: "value", operator: "greaterThan", value: "item-0997" },
-        ],
-      },
-      order: [{ column: "value", direction: "desc" }],
-      limit: 2,
-    });
-    expect(selected.map((row) => row.value)).toEqual(["item-1001", "item-1000"]);
-    expect(
-      client.queries.every((query) => query.filters.some((filter) => filter.name === "__key__")),
-    ).toBe(true);
   });
 
   it("does not admit an exhaustive disjunction through a large ID clause", async () => {
@@ -519,7 +437,6 @@ describe("DatastoreRecordStorage", () => {
     const records = storage(client);
     await expect(
       records.queryPlan({
-        exhaustive: true,
         predicate: {
           kind: "either",
           predicates: [
@@ -532,14 +449,13 @@ describe("DatastoreRecordStorage", () => {
     expect(client.queries).toEqual([]);
   });
 
-  it("keeps unsupported nested predicates and inequality order illegal with large IDs", async () => {
+  it("keeps nested predicates illegal and reports oversized IDs with an inequality", async () => {
     const client = new PagingFlatDatastore();
     const records = storage(client);
     const ids = Array.from({ length: 31 }, (_, index) => `id-${String(index)}`);
 
     await expect(
       records.queryPlan({
-        exhaustive: true,
         predicate: {
           kind: "all",
           predicates: [{ kind: "all", predicates: [{ kind: "ids", ids }] }],
@@ -548,7 +464,6 @@ describe("DatastoreRecordStorage", () => {
     ).rejects.toThrow("nested predicates");
     await expect(
       records.queryPlan({
-        exhaustive: true,
         predicate: {
           kind: "all",
           predicates: [
@@ -557,7 +472,7 @@ describe("DatastoreRecordStorage", () => {
           ],
         },
       }),
-    ).rejects.toThrow("illegal predicate");
+    ).rejects.toThrow("Datastore IN supports at most 30 ID values");
     expect(client.queries).toEqual([]);
   });
 
@@ -567,13 +482,13 @@ describe("DatastoreRecordStorage", () => {
     );
     const buffered = storage(new PagingFlatDatastore("buffer"));
     await buffered.writeAll(values);
-    await expect(buffered.queryPlan({ exhaustive: true })).resolves.toHaveLength(130);
+    await expect(buffered.queryPlan({})).resolves.toHaveLength(130);
 
     const stalled = storage(new PagingFlatDatastore("repeat"));
     await stalled.writeAll(
       Array.from({ length: 260 }, (_, index) => message(`item-${String(index).padStart(4, "0")}`)),
     );
-    await expect(stalled.queryPlan({ exhaustive: true })).rejects.toThrow("did not advance");
+    await expect(stalled.queryPlan({})).rejects.toThrow("did not advance");
   });
 
   it("rejects illegal inequalities and ordering before an unfiltered provider read", async () => {
@@ -617,26 +532,25 @@ describe("DatastoreRecordStorage", () => {
     expect(client.lastQuery?.limitValue).toBe(1);
   });
 
-  it("pushes one legal ID predicate and ordered inequality to Datastore", async () => {
+  it("decodes a single SDK response larger than the JavaScript argument limit", async () => {
     const client = new FlatDatastore();
     const records = storage(client);
-    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+    const row = records.transactionEntity(message("result"));
+    const entity = { ...row.data, [client.KEY]: row.key };
+    client.queryResponse = [Array(150_000).fill(entity), { moreResults: "NO_MORE_RESULTS" }];
+    await expect(records.queryPlan({})).resolves.toHaveLength(150_000);
+  });
 
-    await records.queryPlan({
-      predicate: {
-        kind: "all",
-        predicates: [
-          { kind: "ids", ids: ["bravo"] },
-          { kind: "comparison", column: "value", operator: "greaterOrEqual", value: "bravo" },
-        ],
-      },
+  it("represents a uint32 Entity limit in Datastore's signed limit field", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.write(message("only"));
+    const selected = await records.queryPlan({
       order: [{ column: "value", direction: "asc" }],
+      limit: 0xffff_ffff,
     });
-
-    expect(client.lastQuery?.filters).toMatchObject([
-      { name: "__key__", op: "=" },
-      { name: "value", op: ">=", value: "bravo" },
-    ]);
+    expect(client.lastQuery?.limitValue).toBe(0x7fff_ffff);
+    expect(selected.map((row) => row.value)).toEqual(["only"]);
   });
 
   it("uses the smaller exact plan limit for a normalized provider fetch", async () => {
@@ -647,9 +561,32 @@ describe("DatastoreRecordStorage", () => {
     await records.queryPlan({
       order: [{ column: "value", direction: "asc" }],
       limit: 1,
-      candidateLimit: 500,
     });
 
+    expect(client.lastQuery?.limitValue).toBe(1);
+    expect(client.lastQuery?.orders).toEqual([{ field: "value", descending: false }]);
+  });
+
+  it("sends the normalized predicate and exact ordered limit to Datastore", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    await records.writeAll(["alpha", "bravo", "charlie"].map(message));
+
+    const selected = await records.queryPlan({
+      predicate: { kind: "comparison", column: "initial", operator: "greaterThan", value: "a" },
+      order: [
+        { column: "initial", direction: "desc" },
+        { column: "value", direction: "desc" },
+      ],
+      limit: 1,
+    });
+
+    expect(selected.map((record) => record.value)).toEqual(["charlie"]);
+    expect(client.lastQuery?.filters).toEqual([{ name: "initial", op: ">", value: "a" }]);
+    expect(client.lastQuery?.orders).toEqual([
+      { field: "initial", descending: true },
+      { field: "value", descending: true },
+    ]);
     expect(client.lastQuery?.limitValue).toBe(1);
   });
 
@@ -687,7 +624,6 @@ describe("DatastoreRecordStorage", () => {
         ],
       }),
       client as never,
-      1_000,
     );
 
     await expect(records.write(message("one"))).rejects.toThrow();
@@ -708,7 +644,6 @@ describe("DatastoreRecordStorage", () => {
         ],
       }),
       client as never,
-      1_000,
     );
 
     await records.write(message("missing"));
@@ -792,7 +727,6 @@ function storage(client: FlatDatastore): DatastoreRecordStorage<string, StringVa
       ],
     }),
     client as never,
-    1_000,
   );
 }
 
@@ -860,20 +794,44 @@ class FlatDatastore {
     this.queries.push(query);
     if (this.providerError !== undefined) return Promise.reject(this.providerError);
     if (this.queryResponse !== undefined) return Promise.resolve(this.queryResponse as never);
-    return Promise.resolve([
-      [...this.#rows.values()]
-        .filter((entity) =>
-          query.filters.every((filter) => {
-            if (filter.name !== "__key__" || !["=", "IN"].includes(filter.op)) return true;
-            const key = entity[this.KEY] as Key;
-            const selected = Array.isArray(filter.value)
-              ? (filter.value as Key[])
-              : [filter.value as Key];
-            return selected.some((candidate) => candidate.path.join("/") === key.path.join("/"));
-          }),
-        )
-        .map((entity) => ({ ...entity })),
-    ]);
+    const value = (entity: Entity, field: string): unknown =>
+      field === "__key__" ? (entity[this.KEY] as Key).path.join("/") : entity[field];
+    const compare = (left: unknown, right: unknown): number =>
+      String(left).localeCompare(String(right));
+    const matches = (entity: Entity, filter: FlatFilter): boolean => {
+      if ("filters" in filter) {
+        return filter.op === "OR"
+          ? filter.filters.some((child) => matches(entity, child))
+          : filter.filters.every((child) => matches(entity, child));
+      }
+      const actual = value(entity, filter.name);
+      const expected =
+        filter.name === "__key__"
+          ? Array.isArray(filter.value)
+            ? (filter.value as Key[]).map((key) => key.path.join("/"))
+            : (filter.value as Key).path.join("/")
+          : filter.value;
+      if (filter.op === "IN") return (expected as unknown[]).includes(actual);
+      const order = compare(actual, expected);
+      if (filter.op === "=") return order === 0;
+      if (filter.op === ">") return order > 0;
+      if (filter.op === ">=") return order >= 0;
+      if (filter.op === "<") return order < 0;
+      return order <= 0;
+    };
+    const rows = [...this.#rows.values()]
+      .filter((entity) => query.filters.every((filter) => matches(entity, filter)))
+      .sort((left, right) => {
+        for (const order of query.orders) {
+          const result = compare(value(left, order.field), value(right, order.field));
+          if (result !== 0) return order.descending ? -result : result;
+        }
+        return 0;
+      })
+      .slice(query.offsetValue ?? 0)
+      .slice(0, query.limitValue)
+      .map((entity) => ({ ...entity }));
+    return Promise.resolve([rows, { endCursor: "", moreResults: "NO_MORE_RESULTS" }] as never);
   }
 
   transaction(): FlatTransaction {
@@ -970,23 +928,43 @@ function isSaveRows(value: SaveRow | readonly SaveRow[]): value is readonly Save
   return Array.isArray(value);
 }
 
+type FlatFilter =
+  | { readonly name: string; readonly op: string; readonly value: unknown }
+  | { readonly op: string; readonly filters: readonly FlatFilter[] };
+
 class FlatQuery {
-  readonly filters: { name: string; op: string; value: unknown }[] = [];
+  readonly filters: FlatFilter[] = [];
   readonly orders: { field: string; descending: boolean }[] = [];
   limitValue: number | undefined;
+  offsetValue: number | undefined;
   startValue: string | Buffer | undefined;
   filter(
-    name: string | { name: string; op: string; val: unknown },
+    name:
+      | string
+      | { name: string; op: string; val: unknown }
+      | { op: string; filters: readonly unknown[] },
     op?: string,
     value?: unknown,
   ): this {
     if (typeof name === "object") {
-      this.filters.push({ name: name.name, op: name.op, value: name.val });
+      this.filters.push(FlatQuery.detach(name));
       return this;
     }
     if (op === undefined) throw new Error("Query filter requires an operator.");
     this.filters.push({ name, op, value });
     return this;
+  }
+  private static detach(
+    filter:
+      { name: string; op: string; val: unknown } | { op: string; filters: readonly unknown[] },
+  ): FlatFilter {
+    if ("filters" in filter) {
+      return {
+        op: filter.op,
+        filters: filter.filters.map((child) => FlatQuery.detach(child as never)),
+      };
+    }
+    return { name: filter.name, op: filter.op, value: filter.val };
   }
   order(field: string, options?: { descending?: boolean }): this {
     this.orders.push({ field, descending: options?.descending ?? false });
@@ -994,6 +972,10 @@ class FlatQuery {
   }
   limit(value: number): this {
     this.limitValue = value;
+    return this;
+  }
+  offset(value: number): this {
+    this.offsetValue = value;
     return this;
   }
   start(value: string | Buffer): this {

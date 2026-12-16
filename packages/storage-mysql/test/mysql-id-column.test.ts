@@ -29,6 +29,16 @@ import { MysqlColumnMapping } from "../src/mysql/column-mapping.js";
 import { MysqlIdColumn } from "../src/mysql/id-column.js";
 
 describe("MysqlIdColumn", () => {
+  it("binds a 32-byte identifier as binary data and reads it back exactly", () => {
+    const column = new MysqlIdColumn<Uint8Array>("binary32");
+    const id = Uint8Array.from({ length: 32 }, (_, index) => 255 - index);
+    const bound = column.value(id);
+    expect(bound).toEqual(Buffer.from(id));
+    expect(column.read(bound)).toEqual(id);
+    expect(() => column.value(id.subarray(1))).toThrow();
+    expect(() => column.read("not binary")).toThrow();
+  });
+
   it("uses a generated application Any for default ID and query-column text", () => {
     const task = create(TaskIdSchema, { value: "task-1" });
     const packed = AnyPacker.pack(TaskIdSchema, task);

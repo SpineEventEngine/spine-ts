@@ -36,7 +36,7 @@ import {
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   SupportTicketFactsSchema,
   SupportTicketNumberSchema,
@@ -124,11 +124,11 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
         create(AgentModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeUrl: TypeUrls.derive(SupportReplyAgentIdSchema),
+            typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeUrl: TypeUrls.derive(EventIdSchema),
+            typeUrl: TypeUrl.from(EventIdSchema),
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,
@@ -163,6 +163,9 @@ describe("in-memory Agent history", () => {
       );
       await expect(storage.readModelRequest("other", "call-1")).resolves.toBeUndefined();
       await expect(storage.readModelRequest("T-history", "missing")).resolves.toBeUndefined();
+      await expect(storage.readModelRequest("T-history", "")).rejects.toThrow(
+        "Model call ID is required.",
+      );
       const page = await storage.read({
         entityId: "T-history",
         view: { kind: "full" },
@@ -210,6 +213,79 @@ describe("in-memory Agent history", () => {
       await factory.close();
     }
   });
+  it("rejects an Agent identity outside its registered state type", async () => {
+    const factory = new InMemoryStorageFactory();
+    const history = AgentHistoryStorageFactories.create(factory, {
+      ...scope,
+      agent: (id) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+    });
+    try {
+      await expect(
+        history.append("T-history", conversation("wrong-type", "reply", occurredAt(1n))),
+      ).rejects.toThrow(/state type/);
+    } finally {
+      history.close();
+      await factory.close();
+    }
+  });
+
+  it("retains independent histories for two state types with the same instance and record IDs", async () => {
+    const factory = new InMemoryStorageFactory();
+    const secondScope = {
+      ...scope,
+      stateTypeUrl: `${scope.stateTypeUrl}.Other`,
+      agent: (id: string) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+    };
+    const first = AgentHistoryStorageFactories.create(factory, scope);
+    const second = AgentHistoryStorageFactories.create(factory, secondScope);
+    try {
+      const firstEntry = conversation("same-record", "first", occurredAt(1n));
+      const secondEntry = conversation("same-record", "second", occurredAt(1n));
+      await first.append("same-instance", firstEntry);
+      await second.append("same-instance", secondEntry);
+      const read = { entityId: "same-instance", view: { kind: "full" } as const, count: 2 };
+      expect((await first.read(read)).entries).toEqual([
+        AgentHistoryRecords.capture(scope.agent("same-instance"), firstEntry),
+      ]);
+      expect((await second.read(read)).entries).toEqual([
+        AgentHistoryRecords.capture(secondScope.agent("same-instance"), secondEntry),
+      ]);
+    } finally {
+      first.close();
+      second.close();
+      await factory.close();
+    }
+  });
+
+  it("keeps distinct Agent identities separate when configured ID text folds case", async () => {
+    const factory = new InMemoryStorageFactory();
+    const history = AgentHistoryStorageFactories.create(factory, {
+      ...scope,
+      idText: (id) => id.toLowerCase(),
+    });
+    try {
+      const upper = conversation("same-record", "upper", occurredAt(1n));
+      const lower = conversation("same-record", "lower", occurredAt(2n));
+      const request = modelRequest("same-call", occurredAt(3n));
+      await history.append("T-A", upper);
+      await history.append("t-a", lower);
+      await history.append("T-A", request);
+      expect(
+        (await history.read({ entityId: "T-A", view: { kind: "full" }, count: 2 })).entries,
+      ).toContainEqual(AgentHistoryRecords.capture(scope.agent("T-A"), upper));
+      expect(
+        (await history.read({ entityId: "t-a", view: { kind: "full" }, count: 2 })).entries,
+      ).toEqual([AgentHistoryRecords.capture(scope.agent("t-a"), lower)]);
+      expect(await history.readModelRequest("t-a", "same-call")).toBeUndefined();
+      expect(await history.readModelRequest("T-A", "same-call")).toEqual(
+        AgentHistoryRecords.capture(scope.agent("T-A"), request),
+      );
+    } finally {
+      history.close();
+      await factory.close();
+    }
+  });
+
   it("passes reusable provider history conformance", async () => {
     const factory = new InMemoryStorageFactory();
     await AgentHistoryConformance.check({

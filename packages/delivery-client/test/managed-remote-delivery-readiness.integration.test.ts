@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { connectNodeAdapter, createGrpcTransport } from "@connectrpc/connect-node";
-import { AnyPacker, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import {
   InboxService,
   ShardService,
@@ -163,7 +163,7 @@ function projectStateId(update: SubscriptionUpdate): string | undefined {
   if (update.update.case !== "entityUpdates") return undefined;
   const state = update.update.value.update[0]?.kind;
   if (state?.case !== "state") return undefined;
-  if (state.value.typeUrl !== TypeUrls.derive(ProjectOverviewStateSchema)) return undefined;
+  if (state.value.typeUrl !== TypeUrl.from(ProjectOverviewStateSchema)) return undefined;
   return AnyPacker.unpack(state.value, ProjectOverviewStateSchema).id;
 }
 
@@ -379,7 +379,7 @@ function projectOverviewTopic() {
     id: create(TopicIdSchema, { value: "t0209" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
+        type: TypeUrl.from(ProjectOverviewStateSchema),
         criterion: { case: "includeAll", value: true },
       }),
     ],

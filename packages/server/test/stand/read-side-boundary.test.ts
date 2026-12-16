@@ -14,7 +14,6 @@
 
 import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
-import { TypeUrls } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
@@ -63,9 +62,15 @@ describe("Stand read-side boundary", () => {
       }),
     );
     const abort = new AbortController();
-    const reading = stand.read(ProjectOverviewStateSchema, "project-1", {
-      signal: abort.signal,
-    });
+    const reading = stand
+      .queryVersioned(
+        ProjectOverviewStateSchema,
+        { ids: ["project-1"] },
+        {
+          signal: abort.signal,
+        },
+      )
+      .then((rows) => rows[0]?.state);
     await policyEntered;
     let closed = false;
     const closing = stand.close().then(() => {
@@ -105,13 +110,15 @@ describe("Stand read-side boundary", () => {
     });
     await stand.update(ProjectOverviewStateSchema, original);
 
-    const result = await stand.read(ProjectOverviewStateSchema, "project-1");
+    const result = await stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+      .then((rows) => rows[0]?.state);
     expect(result?.name).toBe("Visible");
     expect(original.name).toBe("Private");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.operation).toEqual({
       kind: "direct",
-      read: { typeUrl: TypeUrls.derive(ProjectOverviewStateSchema), id: "project-1" },
+      query: { ids: ["project-1"] },
     });
     expect(
       (await standAccess.readCurrent(stand, ProjectOverviewStateSchema, "project-1", {}))?.state
@@ -144,7 +151,11 @@ describe("Stand read-side boundary", () => {
         create(ProjectOverviewStateSchema, { id, name, priority: 1 }),
       );
     }
-    expect(await stand.read(ProjectOverviewStateSchema, "project-1")).toBeUndefined();
+    expect(
+      await stand
+        .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+        .then((rows) => rows[0]?.state),
+    ).toBeUndefined();
     expect(
       (await stand.queryVersioned(ProjectOverviewStateSchema, {})).map((row) => row.state.id),
     ).toEqual(["project-2"]);
@@ -262,13 +273,15 @@ describe("Stand read-side boundary", () => {
     });
     const input = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
     const claimed = create(TenantIdSchema, { kind: { case: "value", value: "tenant-b" } });
-    const reading = stand.read(ProjectOverviewStateSchema, "project-1", {
-      tenantId: input,
-      readSide: {
-        operation: { kind: "query", query: { $typeName: "forged" } },
-        effectiveTenant: claimed,
-      },
-    } as unknown as StandReadOptions);
+    const reading = stand
+      .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] }, {
+        tenantId: input,
+        readSide: {
+          operation: { kind: "query", query: { $typeName: "forged" } },
+          effectiveTenant: claimed,
+        },
+      } as unknown as StandReadOptions)
+      .then((rows) => rows[0]?.state);
     await admitted;
     input.kind = { case: "value", value: "tenant-b" };
     release();
@@ -276,7 +289,7 @@ describe("Stand read-side boundary", () => {
     expect(observed[0]?.effectiveTenant).toEqual(tenant);
     expect(observed[0]?.operation).toEqual({
       kind: "direct",
-      read: { typeUrl: TypeUrls.derive(ProjectOverviewStateSchema), id: "project-1" },
+      query: { ids: ["project-1"] },
     });
     await stand.close();
   });

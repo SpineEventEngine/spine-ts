@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
 import {
   AgentAiOperationStartedSchema,
   AgentOperationRefSchema,
@@ -212,7 +212,7 @@ describe("Wave 13 ThirdPartyContext", () => {
         expect(withMetadata).toHaveBeenCalledWith(
           expect.objectContaining({
             contextName: "RemoteStateReceiver",
-            entityType: TypeUrls.derive(SubscribedStateSchema),
+            entityType: TypeUrl.from(SubscribedStateSchema),
             reasonCode: "external_source_unresolved",
           }),
         );
@@ -220,7 +220,7 @@ describe("Wave 13 ThirdPartyContext", () => {
           transport.created.some(
             ({ channel }) =>
               (channel as { targetType?: string }).targetType ===
-              TypeUrls.derive(SubscribedStateSchema),
+              TypeUrl.from(SubscribedStateSchema),
           ),
         ).toBe(true);
       } finally {
@@ -276,7 +276,7 @@ describe("Wave 13 ThirdPartyContext", () => {
           create(AgentAiOperationStartedSchema, {
             operation: create(AgentOperationRefSchema, {
               agent: create(MessageIdSchema, {
-                typeUrl: TypeUrls.derive(InternalProjectQueueSchema),
+                typeUrl: TypeUrl.from(InternalProjectQueueSchema),
               }),
             }),
           }),
@@ -337,7 +337,7 @@ describe("Wave 13 ThirdPartyContext", () => {
     let imported = 0;
     const factory = new InMemoryTransportFactory();
     const preceding = await factory.createSubscriber(
-      create(ChannelIdSchema, { targetType: TypeUrls.derive(ReviewTaskAssignedSchema) }),
+      create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
     );
     await preceding.addConsumer(async () => {
       started.resolve(undefined);
@@ -667,7 +667,7 @@ describe("Wave 13 ThirdPartyContext", () => {
       });
       const wantedTypes = wanted.flatMap((document) => document.type);
       expect(wantedTypes).toContainEqual(
-        expect.objectContaining({ typeUrl: TypeUrls.derive(SubscribedStateSchema) }),
+        expect.objectContaining({ typeUrl: TypeUrl.from(SubscribedStateSchema) }),
       );
     } finally {
       await application.close();

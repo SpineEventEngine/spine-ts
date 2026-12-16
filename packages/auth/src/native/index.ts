@@ -57,8 +57,7 @@ import type {
 } from "../subscriptions/index.js";
 
 /**
- * Finite public-stream bounds. Defaults are 64 messages and 1,048,576 bytes;
- * supplied bounds must be positive safe integers.
+ * Optional public-stream bounds. Supplied bounds must be positive safe integers.
  */
 export interface SubscriptionRelayLimits {
   // prettier-ignore
@@ -74,18 +73,15 @@ export interface SubscriptionRelayLimits {
   readonly maxBytes?: number;
 }
 
-const relayDefaults: Required<SubscriptionRelayLimits> = {
-  maxMessages: 64,
-  maxBytes: 1_048_576,
-};
-
 /**
- * A bounded asynchronous FIFO relay between one private backend stream and one public Connect stream.
+ * An asynchronous FIFO relay between one private backend stream and one public Connect stream.
  */
 export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate> {
-  readonly #limits: Required<SubscriptionRelayLimits>;
+  readonly #limits: SubscriptionRelayLimits;
 
-  readonly #queue: Uint8Array[] = [];
+  #incoming: Uint8Array[] = [];
+
+  #outgoing: Uint8Array[] = [];
 
   readonly #waiters: {
     readonly resolve: (result: IteratorResult<SubscriptionUpdate>) => void;
@@ -99,7 +95,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
   #closed = false;
 
   /**
-   * Creates a bounded FIFO relay.
+   * Creates a FIFO relay with optional bounds.
    *
    * @param limits The optional message and byte bounds.
    */
@@ -117,8 +113,8 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
   push(update: SubscriptionUpdateWire): Promise<void> {
     try {
       if (this.#closed) throw NativeGatewayValues.terminalError(this.#terminal);
-      const nextMessages = this.#queue.length + 1;
-      if (nextMessages > this.#limits.maxMessages)
+      const nextMessages = this.#incoming.length + this.#outgoing.length + 1;
+      if (this.#limits.maxMessages !== undefined && nextMessages > this.#limits.maxMessages)
         return this.#failOverflow("message", this.#limits.maxMessages, nextMessages);
       const bytes = update.bytes.slice();
       let decoded: SubscriptionUpdate;
@@ -130,7 +126,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
         throw error;
       }
       const nextBytes = this.#bytes + bytes.byteLength;
-      if (nextBytes > this.#limits.maxBytes) {
+      if (this.#limits.maxBytes !== undefined && nextBytes > this.#limits.maxBytes) {
         bytes.fill(0);
         return this.#failOverflow("byte", this.#limits.maxBytes, nextBytes);
       }
@@ -141,7 +137,7 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
         return Promise.resolve();
       }
       this.#bytes = nextBytes;
-      this.#queue.push(bytes);
+      this.#incoming.push(bytes);
       return Promise.resolve();
     } catch (error) {
       return NativeRelayValues.rejectedRelayPromise(error);
@@ -188,7 +184,12 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
    *
    * @returns The next iterator result.
    */ async #next(): Promise<IteratorResult<SubscriptionUpdate>> {
-    const bytes = this.#queue.shift();
+    // Reverse each batch once so removing its oldest update never shifts the rest.
+    if (this.#outgoing.length === 0 && this.#incoming.length > 0) {
+      this.#outgoing = this.#incoming.reverse();
+      this.#incoming = [];
+    }
+    const bytes = this.#outgoing.pop();
     if (bytes !== undefined) {
       this.#bytes -= bytes.byteLength;
       try {
@@ -227,19 +228,14 @@ export class SubscriptionUpdateRelay implements AsyncIterable<SubscriptionUpdate
    *
    * @param reason Failure reason returned to the caller.
    */ #finish(reason?: unknown): void {
-    if (this.#closed) {
-      if (this.#terminal !== undefined || reason === undefined) return;
-      this.#terminal = reason;
-      for (const bytes of this.#queue) bytes.fill(0);
-      this.#queue.length = 0;
-      this.#bytes = 0;
-      return;
-    }
+    if (this.#closed && (this.#terminal !== undefined || reason === undefined)) return;
     this.#closed = true;
     this.#terminal = reason;
     if (reason !== undefined) {
-      for (const bytes of this.#queue) bytes.fill(0);
-      this.#queue.length = 0;
+      for (const batch of [this.#incoming, this.#outgoing]) {
+        for (const bytes of batch) bytes.fill(0);
+        batch.length = 0;
+      }
       this.#bytes = 0;
     }
     const waiters = this.#waiters.splice(0);
@@ -287,19 +283,19 @@ export class NativeSubscriptionCreator implements SubscriptionCreator, UnaryForw
    * Creates a native adapter over one Connect transport.
    *
    * @param transport The native Connect transport.
-   * @param forwarding Proof issuer or network trust choice and existing request-size bound.
+   * @param forwarding Proof issuer or network trust choice and optional request-size bound.
    */
   constructor(
     transport: Transport,
     forwarding?:
       | {
           readonly issuer: ReaderProofIssuer;
-          readonly maxBytes: number;
+          readonly maxBytes?: number;
           readonly forwarding?: never;
         }
       | {
           readonly forwarding: "trusted-network";
-          readonly maxBytes: number;
+          readonly maxBytes?: number;
           readonly issuer?: never;
         },
   ) {
@@ -312,7 +308,7 @@ export class NativeSubscriptionCreator implements SubscriptionCreator, UnaryForw
     this.#transport = transport;
     this.#issuer = forwarding?.issuer;
     this.#trustedNetwork = forwarding?.forwarding === "trusted-network";
-    this.#maxBytes = forwarding?.maxBytes ?? 4 * 1024 * 1024;
+    this.#maxBytes = forwarding?.maxBytes ?? 0xffff_ffff;
   }
 
   /**
@@ -923,7 +919,7 @@ const NativeGatewayValues = Object.freeze({
   /**
    * Wraps a relay as an asynchronous update stream.
    *
-   * @param relay The bounded update relay.
+   * @param relay The update relay for the current stream.
    * @param onClose Callback invoked when the stream closes.
    * @returns An asynchronous stream of subscription updates.
    */
@@ -1029,13 +1025,13 @@ const NativeGatewayValues = Object.freeze({
   },
 
   /**
-   * Validates and fills the update relay limits.
+   * Validates the supplied update relay limits.
    *
    * @param input Caller-supplied limits.
    * @returns Validated relay limits.
    */
-  relayLimits(input: SubscriptionRelayLimits): Required<SubscriptionRelayLimits> {
-    const limits = { ...relayDefaults, ...input };
+  relayLimits(input: SubscriptionRelayLimits): SubscriptionRelayLimits {
+    const limits = { ...input };
     for (const limit of Object.values(limits))
       if (!Number.isSafeInteger(limit) || limit <= 0)
         throw new RangeError("subscription relay limits must be positive safe integers");

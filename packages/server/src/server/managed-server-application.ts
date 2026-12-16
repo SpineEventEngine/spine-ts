@@ -133,6 +133,18 @@ export interface ManagedServerApplicationOptions {
   readonly port: number;
 
   /**
+   * Limits simultaneous client starts and child subscription starts when supplied.
+   * Each free slot admits the next start immediately.
+   */
+  readonly maxConcurrentStarts?: number;
+
+  /**
+   * Limits the wait for each backend cancellation in milliseconds when supplied.
+   * A timeout reports incomplete cleanup. A later successful result clears that failure.
+   */
+  readonly childCleanupTimeoutMs?: number;
+
+  /**
    * Capacity for updates waiting behind an active parent Coordinator subscription result.
    * Defaults to the Node Coordinator setting when omitted.
    */
@@ -792,6 +804,8 @@ export interface ManagedServerCoordinatorDependencies {
     readonly host?: string;
     readonly port?: number;
     readonly subscriptionQueueCapacity?: number;
+    readonly maxConcurrentStarts?: number;
+    readonly childCleanupTimeoutMs?: number;
   }) => Promise<NodeCoordinator>;
 }
 
@@ -908,23 +922,7 @@ export class ManagedServerCoordinator {
     try {
       const openCoordinator = this.#dependencies.openCoordinator;
       if (openCoordinator !== undefined)
-        this.#nodeCoordinator = await openCoordinator({
-          members: this,
-          ...(this.#options.readerAdmission === undefined
-            ? {}
-            : { readerAdmission: this.#options.readerAdmission }),
-          ...(this.#options.forwardingProof === undefined
-            ? {}
-            : { forwardingProof: this.#options.forwardingProof }),
-          ...(this.#options.forwarding === undefined
-            ? {}
-            : { forwarding: this.#options.forwarding }),
-          ...(this.#options.host === undefined ? {} : { host: this.#options.host }),
-          ...(this.#options.port === undefined ? {} : { port: this.#options.port }),
-          ...(this.#options.subscriptionQueueCapacity === undefined
-            ? {}
-            : { subscriptionQueueCapacity: this.#options.subscriptionQueueCapacity }),
-        });
+        this.#nodeCoordinator = await openCoordinator(this.#coordinatorOptions());
     } catch (error) {
       try {
         await this.close();
@@ -936,6 +934,35 @@ export class ManagedServerCoordinator {
       }
       throw error;
     }
+  }
+
+  /**
+   * Passes only the configured listener and subscription options to the parent coordinator.
+   *
+   * @returns Listener configuration for this replica set.
+   */
+  #coordinatorOptions() {
+    return {
+      members: this,
+      ...(this.#options.readerAdmission === undefined
+        ? {}
+        : { readerAdmission: this.#options.readerAdmission }),
+      ...(this.#options.forwardingProof === undefined
+        ? {}
+        : { forwardingProof: this.#options.forwardingProof }),
+      ...(this.#options.forwarding === undefined ? {} : { forwarding: this.#options.forwarding }),
+      ...(this.#options.host === undefined ? {} : { host: this.#options.host }),
+      ...(this.#options.port === undefined ? {} : { port: this.#options.port }),
+      ...(this.#options.maxConcurrentStarts !== undefined && {
+        maxConcurrentStarts: this.#options.maxConcurrentStarts,
+      }),
+      ...(this.#options.childCleanupTimeoutMs !== undefined && {
+        childCleanupTimeoutMs: this.#options.childCleanupTimeoutMs,
+      }),
+      ...(this.#options.subscriptionQueueCapacity === undefined
+        ? {}
+        : { subscriptionQueueCapacity: this.#options.subscriptionQueueCapacity }),
+    };
   }
 
   /**

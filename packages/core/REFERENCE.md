@@ -14,7 +14,7 @@ transport semantic tags.
 
 Import from `@spine-event-engine/core`. The package exports `Validate`,
 `ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeUrls`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
+`TypeUrl`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
 `StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
 result, and metadata types.
 
@@ -43,17 +43,17 @@ Storage providers retain their existing date ranges: SQL timestamp indexes use
 signed 64-bit epoch nanoseconds, approximately years 1677–2262. The Protobuf
 Timestamp range does not expand those database columns.
 
-The system provider follows Spine JVM `IncrementalNanos`: its first reading of
-a millisecond has no added offset; further readings add 1,000 nanoseconds each,
-through 999,000 nanoseconds. The next reading in that same millisecond wraps to
-zero. A changed millisecond resets the offset, including when the system clock
-moves backward. `currentTime()` with the system provider and `systemTime()`
-share that sequence.
+The system clock uses the Spine JVM microsecond counter. Within one
+millisecond the counter runs from 0 to 999 and wraps to 0. A change of
+millisecond resets it, even when the clock moves backward. Each reading
+also adds a random integer from 0 through 999 nanoseconds. Two successive
+readings in the same millisecond could end in `.123000999` and `.123001000`.
 
-This behavior is local to one loaded Time module. It does not establish unique
-or increasing timestamps across separate workers, processes, duplicate package
-installations, restarts or backward clock adjustments. Preserve the supplied
-timestamp when copying a message instead of reading Time again.
+The random suffix reduces the chance that independent processes report
+the same time. It cannot guarantee uniqueness or establish order across
+processes. `Time.systemTime()` and the default `Time.currentTime()` share
+the counter. A replacement provider's `currentTime()` result is returned
+unchanged. Preserve the supplied timestamp when copying a message.
 
 ### Controlled time in tests
 
@@ -109,25 +109,44 @@ states. Their exported `StateQuery.create()` methods expose marked columns and t
 no actor or tenant context; it can be reused by a Process Manager, browser client, or subscription.
 Successive comparisons form a conjunction, and `either(...)` combines synchronous condition-only
 callback branches as a disjunction. Apply IDs, ordering, limits, and build to the outer query.
+The generated query companion also exports its registered columns. For example,
+Todo uses `orderBy(TaskListQueryColumns.openTaskCount, Ordering.descending)`.
+Import `Ordering` from `@spine-event-engine/core`. The builder expects a
+registered column and a direction constant. It rejects string arguments. Omitting the
+direction selects `Ordering.ascending`. JavaScript callers receive an error
+when they pass an unknown direction.
+
 Generated field methods that conflict with `build`, `either`, `byId`, `orderBy`,
 `limit`, `create`, `constructor`, or JavaScript object methods receive a `Column` suffix; a
 numeric suffix resolves a further collision. Nested query exports join message names with `_`.
 The first declared state field supplies the ID type even when its name is not `id`.
-Scalar `bytes` columns accept equality, all four range comparisons, and ordering using unsigned
-lexicographic byte order, with shorter equal prefixes first. `bool`, enum, and ordinary message
+Scalar `bytes` columns accept equality, all four range comparisons, and ordering.
+In memory, bytes are compared as unsigned values, with shorter equal prefixes first.
+Durable queries use the database's comparison rules. For example, MySQL can
+sort long binary values by a prefix. See the [MySQL reference](../storage-mysql/REFERENCE.md). `bool`, enum, and ordinary message
 columns retain equality-only comparisons. Generated and explicit query builders accept
 `Uint8Array` byte operands and detach them when building reusable queries.
 
-`QUERY_SERVICE_MAX_RESULTS` exports the current native QueryService per-request capacity for returned and
-evaluated records from the core package root. It is not a total collection limit; provider
-constraints may further restrict a particular query plan.
+An Entity query with no limit requests every match. An ordered query with
+`limit(n)` requests up to `n` states. Its positive limit must fit the Protobuf
+`uint32` field `ResponseFormat.limit`.
 
 ## Subscription lifecycle SPI
 
-Framework integrations that coordinate subscription activation import
-`SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS` from
-`@spine-event-engine/core/spi/subscription-lifecycle`. This is not an
-application subscription API and is not exported from the core root.
+Framework integrations import the following from
+`@spine-event-engine/core/spi/subscription-lifecycle`. The core root does not
+export these symbols.
+
+- `SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS` gives a client 30 seconds to activate
+  a pending subscription. Active subscriptions have no such deadline.
+- `SUBSCRIPTION_RECONCILIATION_MS` sets the 10-second interval between registry
+  reconciliations.
+- `new SubscriptionCleanupRetry(purge)` schedules work only after a failure.
+  Call `retry(cutoff)` with the failed pass's expiry cutoff in epoch milliseconds.
+  After 10 seconds, the helper calls `purge` with the latest reported cutoff.
+  If that call fails, it retries at the same interval. A successful pass needs
+  no further timer. Calling `close()` cancels a pending retry and prevents
+  another retry if a running pass fails later.
 
 ## Storage value helpers
 
@@ -172,9 +191,11 @@ route, persist, or publish themselves.
 
 ## Any and envelopes
 
-`TypeUrls.derive(schema)` uses the file's `type_url_prefix` option, or
-`type.googleapis.com` when no prefix is present. A fallback prefix must be
-non-empty and whitespace-free. `AnyPacker.pack(schema, message)` preserves
+`TypeUrl.from(schema)` uses the file's `type_url_prefix` option, or
+`type.googleapis.com` when no prefix is present. The optional second argument has type
+`TypeUrlOptions`. For example, `{ fallbackPrefix: "type.example.org" }` supplies
+a prefix for files without that option. The prefix must be non-empty and
+whitespace-free. `AnyPacker.pack(schema, message)` preserves
 unknown fields and does not validate domain constraints; `pack(any)` returns
 the same envelope unchanged. `unpack(packed, schema)` requires the exact
 derived type URL. `unpack(packed)` resolves the exact URL through

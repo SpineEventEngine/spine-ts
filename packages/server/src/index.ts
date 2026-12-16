@@ -155,9 +155,9 @@ export {
   InboxMessageError,
   type InboxMessage,
   type InboxMessageId,
-  type InboxReadContinuation,
   type InboxReadOptions,
 } from "./delivery/inbox.js";
+export { InboxPage } from "./delivery/inbox-page.js";
 export { ShardIndex } from "./delivery/shard-index.js";
 export {
   ShardedWorkRegistry,

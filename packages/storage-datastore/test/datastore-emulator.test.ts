@@ -15,9 +15,9 @@
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Datastore } from "@google-cloud/datastore";
+import { Datastore, PropertyFilter } from "@google-cloud/datastore";
 import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -78,7 +78,6 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       { name: kind, multitenant: false },
       spec,
       client,
-      2,
       undefined,
       kind,
     );
@@ -88,19 +87,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       const firstRecord = values[0];
       if (firstRecord === undefined) throw new Error("Expected first indexed record.");
       expect(records.transactionEntity(firstRecord).excludeFromIndexes).toEqual(["bytes"]);
-      const equality = await records.queryEntries({
-        filters: [{ column: "bucket", value: bucket(message("2:a")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 3,
-      });
-      expect(equality.map(({ id }) => id)).toEqual(["2:a", "2:b", "2:c"]);
-      const after = await records.queryEntries({
-        filters: [{ column: "bucket", value: bucket(message("2:a")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        after: { id: "2:a", values: [{ field: "id", value: "2:a" }] },
-        limit: 2,
-      });
-      expect(after.map(({ id }) => id)).toEqual(["2:b", "2:c"]);
+      const builder = spec
+        .queryBuilder()
+        .where(spec.column("bucket"))
+        .isEqualTo(bucket(message("2:a")));
+      const equality = await records.queryEntries(builder.limit(3).build());
+      expect(equality).toHaveLength(3);
+      expect(new Set(equality.map(({ id }) => id))).toEqual(new Set(["2:a", "2:b", "2:c"]));
+
       const first = await records.queryProviderPage({
         filters: [{ property: "lookup", operator: "<=", value: key(message("2:a")) }],
         order: [{ property: "lookup", direction: "asc" }],
@@ -176,7 +170,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(stored === undefined ? undefined : toBinary(EventSchema, stored)).toEqual(
         toBinary(EventSchema, firstEvent),
       );
-      const ordered = await storage.query({ sort: [{ field: "received" }] });
+      const received = spec.column("received");
+      const builder = spec.queryBuilder().orderBy(received);
+      const ordered = await storage.query(builder.build());
       expect(ordered.map((event) => event.id?.value)).toEqual(
         events.map((event) => event.id?.value),
       );
@@ -184,10 +180,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
         events.map((event) => toBinary(EventSchema, event)),
       );
-      const continued = await storage.query({
-        sort: [{ field: "received" }],
-        after: { id: "z-first", values: [{ field: "received", value: first }] },
-      });
+      const continued = await storage.query(
+        spec.queryBuilder().where(received).isGreaterThan(first).orderBy(received).build(),
+      );
       expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
@@ -211,10 +206,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       await records.writeAll(values.map(message));
       await expect(records.read("alpha")).resolves.toMatchObject({ value: "alpha" });
       await expect(
-        records.query({
-          filters: [{ column: "initial", value: "b" }],
-          sort: [{ field: "value", direction: "desc" }],
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("initial"))
+            .isEqualTo("b")
+            .orderBy(records.recordSpec.column("value"), Ordering.descending)
+            .build(),
+        ),
       ).resolves.toMatchObject([{ value: "bravo" }, { value: "beta" }]);
       await expect(
         records.queryPlan({
@@ -229,10 +228,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
         }),
       ).resolves.toEqual([message("beta"), message("bravo")]);
       await expect(
-        records.query({
-          sort: [{ field: "id" }],
-          after: { id: "beta", values: [{ field: "id", value: "beta" }] },
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("value"))
+            .isGreaterThan("beta")
+            .orderBy(records.recordSpec.column("value"))
+            .build(),
+        ),
       ).resolves.toMatchObject([{ value: "bravo" }, { value: "charlie" }]);
 
       const [first, second] = await Promise.all(
@@ -256,16 +259,14 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect((await records.query()).length).toBeGreaterThan(1_000);
       await expect(
         records.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "ids",
             ids: Array.from({ length: 1_001 }, (_, index) => `scan-${String(index)}`),
           },
         }),
-      ).resolves.toHaveLength(1_001);
+      ).rejects.toThrow(/illegal predicate|Datastore.*ID/i);
       await expect(
         records.queryPlan({
-          exhaustive: true,
           order: [{ column: "value", direction: "desc" }],
           limit: 1,
         }),
@@ -275,7 +276,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     }
   }, 30_000);
 
-  it("reads every exhaustive match and finds a late ordered match beyond 10,000 rows", async () => {
+  it("pages beyond 10,000 records and honors ordered limits through live Datastore", async () => {
     const client = datastore();
     const kind = unique("ExhaustiveRows");
     const records = DatastoreStorageFactory.newBuilder()
@@ -291,22 +292,34 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await records.writeAll(values.slice(offset, offset + 500).map(message));
       }
+      await expect(records.queryPlan({})).resolves.toHaveLength(values.length);
+      const first = await records.queryPlan({
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       await expect(
-        records.query({
-          filters: [{ column: "value", value: "item-10001" }],
-          limit: 1,
-        }),
+        records.query(
+          records.recordSpec
+            .queryBuilder()
+            .where(records.recordSpec.column("value"))
+            .isEqualTo("item-10001")
+            .limit(1)
+            .build(),
+        ),
       ).resolves.toEqual([message("item-10001")]);
-      await expect(records.queryPlan({ exhaustive: true })).resolves.toHaveLength(10_002);
+      const range = {
+        kind: "comparison",
+        column: "value",
+        operator: "greaterThan",
+        value: "item-10000",
+      } as const;
+      await expect(records.queryPlan({ predicate: range })).resolves.toEqual([
+        message("item-10001"),
+      ]);
       await expect(
         records.queryPlan({
-          exhaustive: true,
-          predicate: {
-            kind: "comparison",
-            column: "value",
-            operator: "greaterThan",
-            value: "item-10000",
-          },
+          predicate: range,
           order: [{ column: "value", direction: "asc" }],
           limit: 1,
         }),
@@ -316,6 +329,43 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       await deleteKind(client, kind);
     }
   }, 120_000);
+
+  it("returns the native Datastore selection for an ordered text range", async () => {
+    const client = datastore();
+    const kind = unique("TextRanges");
+    const storage = DatastoreStorageFactory.newBuilder()
+      .setClient(client)
+      .organizeRecords(StringValueSchema, { kind })
+      .build()
+      .createRecordStorage({ name: kind, multitenant: false }, stringSpec());
+    try {
+      await storage.writeAll(["A", "x😀", "x\uE000"].map(message));
+      for (const limit of [undefined, 1]) {
+        const direct = client
+          .createQuery(kind)
+          .filter(new PropertyFilter("value", "<", "x\uE000"))
+          .order("value", { descending: true });
+        if (limit !== undefined) direct.limit(limit);
+        const [rows] = await client.runQuery(direct);
+        const selected = await storage.queryPlan({
+          predicate: {
+            kind: "comparison",
+            column: "value",
+            operator: "lessThan",
+            value: "x\uE000",
+          },
+          order: [{ column: "value", direction: "desc" }],
+          ...(limit === undefined ? {} : { limit }),
+        });
+        expect(selected.map((item) => item.value)).toEqual(
+          rows.map((row: { value: string }) => row.value),
+        );
+      }
+    } finally {
+      storage.close();
+      await deleteKind(client, kind);
+    }
+  });
 
   it("shares context-neutral families while groups and tenant namespaces isolate", async () => {
     const client = datastore();

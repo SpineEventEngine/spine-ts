@@ -21,20 +21,8 @@ import {
   type MessageShape,
 } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import {
-  EntityQuery,
-  type EntityColumn,
-  type EntityColumnOperator,
-  type EntityQueryIdentifier,
-  type EntityQueryPredicateFor,
-  type EntityPredicate,
-  type EntityQueryBuilder,
-} from "@spine-event-engine/core";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
-import type {
-  EntityQueryPlan,
-  EntityQueryPlanPredicate,
-} from "@spine-event-engine/core/spi/entity-query-plan";
+import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-plan";
 import {
   type ConstraintViolation,
   type Event,
@@ -88,15 +76,6 @@ import type { StateTransitionResult } from "./entity-transition-validation.js";
 type RejectedCommitSnapshot = EntityTransactionRejectedCommit<DescriptorMessageSchema>;
 
 /**
- * Descriptor-backed columns available to a Process Manager query.
- *
- * @typeParam Schema State schema containing the queried columns.
- */
-type ProcessManagerQueryColumns<Schema extends DescriptorMessageSchema> = Readonly<
-  Record<string, EntityColumn<Schema>>
->;
-
-/**
  * Reads states using the invoking handler's actor and tenant.
  *
  * @typeParam Schema State schema selected by the query.
@@ -120,7 +99,7 @@ interface EntityQueryRead<Schema extends DescriptorMessageSchema> {
   /**
    * Reads matching states using the current handler actor and tenant.
    *
-   * @returns Matching state snapshots, capped at 1,000.
+   * @returns Matching state snapshots.
    */
   read(): Promise<readonly MessageShape<Schema>[]>;
 }
@@ -137,37 +116,6 @@ interface ProcessManagerQueryCapability {
 }
 
 const processManagerQueries = new WeakMap<object, ProcessManagerQueryCapability>();
-
-/**
- * Keeps handler query limits at the read boundary.
- */
-const ProcessManagerQueryLimits = Object.freeze({
-  /**
-   * Rejects plans that exceed Entity query result or explicit-ID limits.
-   *
-   * @param plan Compiled query plan to execute.
-   */
-  check(plan: EntityQueryPlan): void {
-    if (plan.limit !== undefined && plan.limit > 1_000) {
-      throw new TypeError("Entity query limit may be at most 1000.");
-    }
-    if (plan.predicate !== undefined && this.ids(plan.predicate) > 1_000) {
-      throw new TypeError("Entity query ID filter may contain at most 1000 IDs.");
-    }
-  },
-
-  /**
-   * Returns the number of explicit IDs in a compiled predicate tree.
-   *
-   * @param predicate Compiled filter node.
-   * @returns Number of explicit IDs in that node.
-   */
-  ids(predicate: EntityQueryPlanPredicate): number {
-    if (predicate.kind === "ids") return predicate.ids.length;
-    if (predicate.kind === "comparison") return 0;
-    return predicate.predicates.reduce((total, child) => total + this.ids(child), 0);
-  },
-});
 
 /**
  * Binds detached generated queries to a currently executing Entity handler.
@@ -191,16 +139,15 @@ const EntityQueryReads = Object.freeze({
       /**
        * Reads projection states with the current handler actor and tenant.
        *
-       * @returns Matching state snapshots, capped at 1,000.
+       * @returns Matching state snapshots.
        */
       async read(): Promise<readonly MessageShape<Schema>[]> {
         const active = processManagerQueryAccess.require(entity);
         const plan = query.buildPlan();
-        ProcessManagerQueryLimits.check(plan);
         const wire = query.build();
         wire.context = clone(ActorContextSchema, active.actorContext);
         const states = await active.execute(plan, query.schema, wire);
-        return Object.freeze(states.slice(0, 1_000));
+        return Object.freeze([...states]);
       },
     });
   },
@@ -295,128 +242,6 @@ export const processManagerQueryAccess: Readonly<{
     return capability;
   },
 });
-
-/**
- * A repository-scoped, read-only Entity query issued by a Process Manager.
- *
- * @typeParam Schema State schema read by the query.
- * @typeParam Columns Registered descriptor-backed columns for `Schema`.
- */
-export class ProcessManagerQuery<
-  Schema extends DescriptorMessageSchema,
-  Columns extends ProcessManagerQueryColumns<Schema>,
-> {
-  readonly #entity: object;
-
-  readonly #schema: Schema;
-
-  readonly #builder: EntityQueryBuilder<Schema, Columns>;
-
-  /**
-   * Creates the repository-scoped query facade.
-   *
-   * @internal
-   * @param entity Process Manager using this query capability.
-   * @param schema State schema read by this query.
-   * @param builder Typed query builder used to create the wire query.
-   */
-  constructor(entity: object, schema: Schema, builder: EntityQueryBuilder<Schema, Columns>) {
-    this.#entity = entity;
-    this.#schema = schema;
-    this.#builder = builder;
-  }
-
-  /**
-   * Adds the supplied Entity IDs to the query target.
-   *
-   * @param ids Entity IDs to include.
-   * @returns This query for fluent configuration.
-   */
-  byId(...ids: readonly EntityQueryIdentifier<Schema>[]): this {
-    this.#builder.byId(...ids);
-    return this;
-  }
-
-  /**
-   * Adds a typed state predicate to the query.
-   *
-   * @typeParam Predicate Comparison supported by the registered columns.
-   * @param predicate Predicate evaluated against registered state columns.
-   * @returns This query for fluent configuration.
-   */
-  where<Predicate extends EntityPredicate>(
-    predicate: EntityQueryPredicateFor<Schema, Columns, Predicate>,
-  ): this {
-    this.#builder.where(predicate);
-    return this;
-  }
-
-  /**
-   * Sets the ordering for matching states by one registered column.
-   *
-   * @typeParam Column Registered column supplying the ordered values.
-   * @param column Registered orderable column used for sorting.
-   * @param direction Optional sort direction, ascending by default.
-   * @returns This query for fluent configuration.
-   */
-  orderBy<Column extends Columns[keyof Columns]>(
-    column: "greaterThan" extends EntityColumnOperator<Column> ? Column : never,
-    direction: "asc" | "desc" = "asc",
-  ): this {
-    this.#builder.orderBy(column, direction);
-    return this;
-  }
-
-  /**
-   * Sets the returned-state limit to at most 1,000 entries.
-   *
-   * @param value Maximum number of states to return.
-   * @returns This query for fluent configuration.
-   */
-  limit(value: number): this {
-    if (value > 1_000) {
-      throw new TypeError("Process Manager query limit may be at most 1000.");
-    }
-    this.#builder.limit(value);
-    return this;
-  }
-
-  /**
-   * Reads matching state snapshots from the eventually consistent query projection.
-   *
-   * @returns Readonly state snapshots, subject to the configured result limit.
-   */
-  async read(): Promise<readonly MessageShape<Schema>[]> {
-    const capability = processManagerQueryAccess.require(this.#entity);
-    const plan = this.#builder.buildPlan();
-    ProcessManagerQueryLimits.check(plan);
-    const states = await capability.execute(plan, this.#schema, this.#builder.build());
-    return Object.freeze(states.slice(0, 1_000));
-  }
-
-  /**
-   * Reads the first state snapshot for one Entity ID.
-   *
-   * @param id Entity ID to read.
-   * @returns The eventually consistent state snapshot, or `undefined` when it is absent.
-   */
-  async findById(id: EntityQueryIdentifier<Schema>): Promise<MessageShape<Schema> | undefined> {
-    const states = await this.byId(id).read();
-    return states[0];
-  }
-
-  /**
-   * Reads every matching state snapshot within the configured result limit.
-   *
-   * This can be more expensive than an ID-targeted read because the projection must evaluate all
-   * matching states.
-   *
-   * @returns Readonly eventually consistent state snapshots.
-   */
-  async all(): Promise<readonly MessageShape<Schema>[]> {
-    return await this.read();
-  }
-}
 
 const rejectedCommits = new WeakMap<object, RejectedCommitSnapshot>();
 
@@ -1500,62 +1325,8 @@ export abstract class ProcessManager<
    */
   protected select<QuerySchema extends DescriptorMessageSchema, Id>(
     query: EntityQueryDescription<QuerySchema, Id>,
-  ): Readonly<{
-    /**
-     * Executes the bound Entity query and returns its visible states.
-     */
-    read(): Promise<readonly MessageShape<QuerySchema>[]>;
-  }>;
-
-  /**
-   * Starts the existing schema-and-columns query builder for the active handler.
-   *
-   * @typeParam QuerySchema Queried Entity state schema.
-   * @typeParam Columns Registered columns selected for the builder.
-   * @param schema Query-visible Entity state schema.
-   * @param columns Registered columns for that schema.
-   * @returns Read-only Process Manager query builder.
-   */
-  protected select<
-    QuerySchema extends DescriptorMessageSchema,
-    Columns extends ProcessManagerQueryColumns<QuerySchema>,
-  >(schema: QuerySchema, columns: Columns): ProcessManagerQuery<QuerySchema, Columns>;
-
-  /**
-   * Binds either query form to the active handler capability.
-   *
-   * @typeParam QuerySchema Queried Entity state schema.
-   * @typeParam Columns Registered columns for the legacy builder.
-   * @typeParam Id Identifier type of a detached query.
-   * @param schemaOrQuery State schema or built context-free query.
-   * @param columns Columns required with a state schema.
-   * @returns Legacy builder or detached-query read facade.
-   */
-  protected select<
-    QuerySchema extends DescriptorMessageSchema,
-    Columns extends ProcessManagerQueryColumns<QuerySchema>,
-    Id,
-  >(
-    schemaOrQuery: QuerySchema | EntityQueryDescription<QuerySchema, Id>,
-    columns?: Columns,
-  ):
-    | ProcessManagerQuery<QuerySchema, Columns>
-    | Readonly<{
-        /**
-         * Executes the bound Entity query and returns its visible states.
-         */
-        read(): Promise<readonly MessageShape<QuerySchema>[]>;
-      }> {
-    const capability = processManagerQueryAccess.require(this);
-    if (schemaOrQuery instanceof EntityQueryDescription) {
-      return EntityQueryReads.select(this, schemaOrQuery);
-    }
-    if (columns === undefined) throw new TypeError("Process Manager query columns are required.");
-    return new ProcessManagerQuery(
-      this,
-      schemaOrQuery,
-      EntityQuery.select({ schema: schemaOrQuery, columns, context: capability.actorContext }),
-    );
+  ): Readonly<EntityQueryRead<QuerySchema>> {
+    return EntityQueryReads.select(this, query);
   }
 }
 
@@ -1655,7 +1426,7 @@ export abstract class Agent<Id, Schema extends DescriptorMessageSchema> extends 
   }
 
   /**
-   * Reads every recorded Agent occurrence, newest first.
+   * Reads the Agent’s history entries, newest first.
    *
    * @param request Page size and continuation from this method.
    * @returns Complete Proto history entries and continuation.

@@ -64,8 +64,11 @@ table and metadata statement.
 
 ## Physical layout and queries
 
-Family tables contain `ID`, `bytes`, declared native columns, and the Entity
-framework columns where applicable. `ID` is the primary key. Payloads and byte
+Ordinary record tables contain `ID`, `bytes`, declared native columns, and the Entity
+framework columns where applicable. `ID` is their primary key. For Agent history, the
+value of `"ID"` is a 32-byte digest. See [Agent history](#agent-history).
+
+Payloads and byte
 columns use `BYTEA`; text IDs use `VARCHAR(512)`; ordinary text uses `TEXT`;
 integer, boolean, timestamp, version, `REAL`, and `DOUBLE PRECISION` values use
 their PostgreSQL-native mappings. Existing tables are inspected and never
@@ -73,15 +76,26 @@ altered. Missing, extra, or incompatible columns, defaults, nullability,
 primary keys, or unique constraints reject with `PostgresStorageSchemaError`.
 
 The adapter uses `$1` parameters, `IS NOT DISTINCT FROM`, PostgreSQL upsert,
-independent bounded history maintenance pages, and a normalized query plan. It preserves
-the common 1,000-bind plan budget and 10,000-row default with one
-overflow lookahead row. The database collation controls text ordering; the
-provider does not invent a JavaScript-compatible collation.
+independent bounded history maintenance pages, and a normalized query plan.
+PostgreSQL executes the complete predicate, ordering, and optional result
+limit in one statement. The returned rows stay in PostgreSQL order, including
+for text columns with provider collation. A `RecordQuery` with a limit and no
+ordering produces SQL without `ORDER BY`. PostgreSQL chooses which matches
+to return. A normalized Entity plan requires an order when limited. Neither
+path adds an implicit ID order. An omitted limit has no application row cap.
+Comparisons and sort fields
+use declared columns. Select the storage `ID` through the IDs predicate; a
+separately declared lowercase `id` column uses its declared type. For a
+continued read, declare a column comparison and order that define the boundary.
+
+A large list of IDs can reach PostgreSQL's [65,535 query parameter limit](https://www.postgresql.org/docs/current/limits.html).
+Each ID in an `IN` predicate uses a parameter. Other bound values in the same
+statement count too. This limit does not restrict how many rows a query can return.
 
 Normalized plans support IDs; equal, greater-than, less-than, greater-or-equal,
 and less-or-equal comparisons; nested all/either predicates; declared-column
-ordering; and finite limits. They do not support normalized offsets:
-`RecordQuery.offset` is the separate provider-side pagination feature.
+ordering; and finite limits. Record queries use typed comparisons, nested
+`all` / `either` predicates, declared-column ordering, and positive limits.
 
 `Timestamp` values are stored as epoch nanoseconds in `BIGINT`; `Version` is
 stored as numeric `INT`. Indexed timestamp values must fit signed 64-bit epoch
@@ -113,23 +127,33 @@ cross-provider limits.
 
 ## Agent history
 
-The provider-only Agent history handle stores `AgentHistoryEntry` in one
-`agent_history` record family per selected tenant database. Its payload retains
-the complete `AgentHistoryEntry` and its encoded typed `AgentId`.
-SHA-256 digests provide bounded physical record IDs and indexed scope keys;
-reads also compare the complete encoded typed `AgentId`. Three validated B-tree
-indexes cover scope plus full order, scope plus category plus full order, and
-scope plus conversation digest plus full order. Conversation reads also compare
-the complete conversation key. `order_key` encodes original seconds,
-nanoseconds, category, and unsigned UTF-8 record ID under PostgreSQL `C`
-collation. The handle rejects incompatible existing same-name indexes; native
-B-tree entry limits still apply to exceptionally long record IDs. Pages use
-bounded SQL chunks and sum serialized entry bytes; a fetched chunk can be
-larger than the returned byte budget.
+Each registered Agent state type has a separate history table in the selected tenant
+schema. Reads use only that table. They never consult the former shared table.
+The default table name is `agent_history_` followed by the qualified Proto
+state name with dots replaced by underscores. For example,
+`example.support.ReplyAssistant` uses `agent_history_example_support_replyassistant`.
+A name above the provider identifier limit fails before table creation. A configured
+`setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
+table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
+as the first argument does not configure any Agent state type.
+
+The table stores `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
+`ID`, and the complete serialized entry in `bytes`. RecordStorage writes the
+entry on the transaction connection. A retry compares the original Agent ID,
+kind, record ID, conversation ID, timestamp, and payload. Three per-table
+B-tree indexes support full, kind-filtered, and conversation pages. Each uses
+`DESC NULLS LAST` on both time columns to match the record query. Their
+selector expressions use digests so wide original identifiers remain available;
+queries compare the complete original bytes before applying `LIMIT`.
+
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+record ID ascending. A page continuation compares those original fields.
+The provider returns a page of entries plus a cursor when more entries exist.
 
 ## Agent live persistence
 
-Agent audit entries use the indexed tenant-scoped `agent_history` family above.
+Agent history entries use the per-type tenant table above.
 `appendAll()` writes the complete immutable group in one PostgreSQL transaction.
 Agent saves use `EntityCommitStorage.commitAgent()` to compare the
 exact Entity state and Agent attributes, then commit state, attributes,

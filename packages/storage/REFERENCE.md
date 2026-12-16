@@ -6,19 +6,74 @@ This reference is for coding agents working with the Spine TS storage contract.
 
 Import public types from `@spine-event-engine/storage`. The entry point exports
 `StorageFactory`, `RecordStorage`, `RecordStorageOptions`, `RecordSpec`, `RecordSpecOptions`,
-`RecordColumn`, `RecordIndex`, `RecordQuery`,
+`RecordColumn`, `RecordIndex`, `RecordQuery`, `RecordQueryBuilder`, `RecordCriterion`,
 `StorageGroup`, `ColumnTypes`, `ColumnMappings`, the exported
 column-mapping contracts, `InMemoryStorageFactory`,
-`InMemoryStorageBackend`, event-store types, normalized query policy/evaluator
-types, and entity history interfaces.
+`InMemoryStorageBackend`, event-store types, normalized query plans and policy,
+and Entity history interfaces. The query evaluator is internal to the
+in-memory implementation.
 
 ## Provider SPI
 
 Storage-adapter implementers import the complete provider-only contract set from
 `@spine-event-engine/storage/provider`: Event Store record access, Entity
-history and Entity commit contracts, query values, tenant boundaries/catalogs,
+history and Entity commit contracts, tenant boundaries/catalogs,
 and record access. The storage root intentionally does not export
 these provider seams; application code uses its root storage contracts instead.
+
+An adapter receives the typed selection in `queryRecordEntries(query)`.
+Call `RecordQuery.resolve(query, this.recordSpec)` to check selected
+columns and encode comparison values once. The result is a `ResolvedRecordQuery`.
+Its nested predicate carries declared column names and the operations `equal`,
+`in`, `greaterThan`, and `lessThan`. Its sort terms carry declared column names
+and directions. `RecordQuery.plan()` converts that query to a normalized plan.
+A wrapper forwarding a query to another record handle passes the original
+query through unchanged. A record selection accepts `ids`, `predicate`, `sort`
+and `limit`. Unsupported selection fields are rejected before storage access.
+
+For a native filter, `RecordPredicateTraversal.map(predicate, onVisit)` from
+`@spine-event-engine/storage/provider` visits each comparison before its
+enclosing group. For example, for `value > "a" AND value < "z"`, the Datastore
+adapter can build two property filters and then combine them in query order.
+A group around a single comparison resolves to that comparison. Cycles are
+rejected during resolution.
+
+A branch of `anyOf()` must add its comparisons synchronously. For example,
+when a branch selects labels greater than M and less than Z, resolve both
+bounds before calling `anyOf()`. An asynchronous branch could otherwise
+add the upper bound after the query was built. The builder rejects such
+callbacks. A hand-built `all` or `either` group must contain at least one
+predicate. An empty list of IDs or values for `in` still selects no records.
+
+Providers that run tenant enumeration or cleanup in batches also implement
+`scan(query, after?)`. The default method rejects the call. For example, the
+in-memory provider forwards it to `this.readBatch(query, after)`. This helper
+rejects caller-supplied sorting and passes a second argument to
+`queryRecordEntries(query, traversal)`.
+
+| `traversal`     | Provider behavior                                       |
+| --------------- | ------------------------------------------------------- |
+| `undefined`     | Run an ordinary query. A limit alone adds no key order. |
+| `{}`            | Start the scan in stable storage key order.             |
+| `{ after: id }` | Continue strictly after that key in the same order.     |
+
+Suppose cleanup reads keys A and B, then deletes both. The next batch starts
+after B and can return C. Use the supplied key as a boundary even if the
+corresponding row has already been removed.
+
+The shared `EntityRecordStorage.query()` method adds the default lifecycle conditions before the adapter executes the query.
+An ordinary collection query selects `archived == false AND deleted == false`.
+Explicit IDs or a lifecycle predicate anywhere in the query suppress both defaults.
+For example, an ordered `archived == true` query with a limit of one selects one archived
+record in database order.
+
+These defaults apply to the whole selection. Consider a TaskList query for
+`archived == true OR open_task_count > 0`. The first branch explicitly
+selects a lifecycle value, so storage adds neither default. A deleted list
+with an open task can match the second branch. To exclude every deleted
+list, request `deleted == false AND (archived == true OR open_task_count > 0)`.
+The same rule applies to a nonempty ID selection inside a provider plan.
+A configured outward read policy still applies to the selected rows.
 
 `StorageFactory.close()` synchronously rejects new handles and returns a Promise
 for admitted provider work and cleanup. Await it to observe cleanup failures;
@@ -42,13 +97,12 @@ The provider entry point also exports `AgentHistoryStorage`,
 open a handle fails if the supplied factory has not registered the capability.
 Agent repository registration requires this capability. Opening the actual
 tenant handle also checks the selected provider before accepting Agent work.
-Agent history's append-only entries
-retain the original conversation record or Event envelope,
-ID, and occurrence time. The full, conversation, System, and domain views use
-separate indexes. Conversation reads require a `ConversationId`. The complete
-order is occurrence seconds and nanoseconds descending, then conversation,
-System, domain, then unsigned UTF-8 record ID ascending. `AgentHistoryKeys`
-derives a sortable index value from that order; it is not a record identity.
+An Agent history entry stores the original conversation exchange, Event or
+model audit record with its typed Agent identity and full timestamp. All views
+order newer seconds and nanoseconds first. At equal timestamps, the order is
+conversation, System Event, domain Event, model request, submission attempt,
+handled outcome and abandonment, followed by unsigned UTF-8 record ID.
+Conversation reads require a `ConversationId`.
 
 Provider reads require a positive count and accept an optional complete
 ordering-key boundary and positive byte limit. Omitting the byte limit adds no
@@ -61,12 +115,27 @@ is rejected. `AgentHistoryConformance` runs reusable view, order, paging,
 scope, and retention checks for adapter implementations. The memory provider
 retains entries across handles sharing a backend during the process lifetime;
 it does not provide restart durability.
-The PostgreSQL, MySQL, and Datastore providers store complete entries in one
-tenant-scoped `agent_history` record family with native full, category, and
-conversation ordering indexes. Each derives a bounded physical record ID from
-the full state type, Agent key, category, and original record ID, then checks
-immutable payload equality on repeated appends. Their provider references
-specify physical index and payload constraints.
+
+PostgreSQL and MySQL/MariaDB use one history table per registered Agent state
+type within the tenant. The repository's `idText` must produce the same text
+for every use of a given ID and distinct text for different IDs in that table.
+If `T-A` and `t-a` identify different tickets, lowercasing both would select
+the same history. Preserve the case in that repository's ID conversion.
+When a provider starts from a captured history entry, it needs `unpackId`
+to recover the typed ID before applying `idText`. An append that already
+has the typed ID can use it directly.
+
+A SQL row stores the full `agent_id`, numeric
+`entry_kind`, original `record_id`, optional `conversation_id`, timestamp
+parts `when_seconds` and `when_nanos`, and the serialized Proto in `bytes`.
+The record’s `ID` contains 32 bytes of SHA-256 computed from the instance ID,
+entry kind and record ID. For example, two instances may both record model
+request `call-7`. The two rows have the same `record_id` and different
+primary keys. RecordStorage writes
+the complete entry and its columns. A repeated append with the same key
+checks the original immutable entry. Datastore stores
+entries in a per-type kind. Its provider reference describes the composite
+indexes to deploy for each kind.
 
 ## Tenant catalog paging
 
@@ -99,8 +168,24 @@ operation remains available to callers requiring the complete catalog.
 
 ## Agent live persistence and history
 
-Providers retain indexed Agent history separately from Entity state. The
-provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
+SQL history pages use `RecordStorage.query()`. The history reader filters
+by the repository's Agent ID. A conversation read adds a `ConversationId`,
+and a system or domain Event read adds the corresponding entry kind. The
+column conversion encodes these arguments. The database orders seconds and
+nanoseconds descending, then entry kind and record ID ascending. For a page
+of 25 the reader asks for 26 entries. If a 26th exists and the first 25 fit,
+the cursor resumes after entry 25. A configured `maxBytes` limits the encoded
+entries returned to the caller. The database can still send all 26 records
+to the adapter. If only ten fit, the next page starts after entry ten.
+An ordinary Entity query with `limit(25)` requests only 25.
+
+Providers retain indexed Agent history separately from Entity state. Memory
+groups history by the qualified Proto state name, for example
+`example.support.ReplyAssistant`. Within a tenant and group, the history
+index uses the full typed Agent identity, including its type URL and packed ID.
+The configured instance ID text serializes concurrent writes to the same Agent.
+Durable providers select a separate physical history family
+for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
 batch; reads use the same scoped indexes and finite cursors as individual
 appends. A complete System audit group is saved before its original Event is
 published. Its failure remains observable and does not create a replacement
@@ -136,8 +221,8 @@ or automatic preparation of indexed specifications requires a provider that
 attests physical index checks. A handle with `prepareOnAccess: false` skips
 that preparation path; provider-local declaration validation still applies.
 `ColumnTypes.fixedBytes(width)` declares an exact-width byte column, validated
-on stored and queried values. The common query evaluator compares its bytes
-in unsigned order.
+on stored and queried values. In-memory storage compares these bytes in
+unsigned order. Durable adapters send the comparison to the database.
 For generated application records, Proto `(column)` declarations determine the
 materialized fields. A field without that declaration remains only in the
 authoritative serialized record; providers do not infer columns from every
@@ -172,39 +257,46 @@ that needs that guarantee must reject a handle that does not declare it.
 
 ## Query behavior
 
-Record queries validate positive limits, non-negative offsets, and
-continuations that match the requested sort fields. Query plans are normalized
-and checked against adapter capabilities. If a provider returns more candidates
-than a plan's explicit query budget, or the exported
-`defaultQueryCandidateLimit` of 10,000 when it is omitted,
-`QueryCandidateLimitError` is thrown before
-local materialization can return a partial semantic result.
-An explicit query budget must be a positive safe integer no greater
-than 10,000.
+A normalized Entity query selects matching rows in storage, in the requested
+order, before applying its optional result limit. An omitted limit requests all
+matching rows. The selected storage provider returns its final selection in
+provider order. In-memory storage evaluates the plan with
+`StorageQueryEvaluator`. Durable providers execute predicates, ordering, and
+limits directly. `StorageQueryPolicy` validates plans before provider access.
 
-An accepted query budget is distinct from the one-row raw-provider
-overflow lookahead used to detect excess: the shared default accepts 10,000
-records and can fetch 10,001 raw rows; a provider may declare a lower accepted
-ceiling, such as Datastore's 1,000 accepted / 1,001 raw rows.
+Current-Entity queries add `archived == false` and `deleted == false` when the
+caller supplies neither a nonempty ID selection nor a lifecycle predicate.
+An explicit ID set or lifecycle predicate, including one nested in a compound
+predicate, stays as written. Outward read policies can remove selected states
+without replenishing the result limit.
 
-`StorageQueryPolicy` validates normalized plans and
-`StorageQueryEvaluator` applies the portable query semantics. Provider packages
-can push down supported ID, declared-column, and sort parts of a plan, but must
-preserve these semantics and enforce their documented bounds. `RecordQuery<I>`
-statically types IDs only; filter and sort names are strings and filter values
-are `unknown`. Each provider documents the runtime mapping and validation it
-applies before using those inputs; callers cannot infer shared filter or sort
-name validation from the common query shape.
+A [record query](README.md#-store-a-protobuf-record-in-memory) starts with
+`spec.queryBuilder()`. Select keys with `byId(...ids)`. An empty list selects no
+keys. Omitting the key selection leaves every key eligible. For a declared
+column, `where(column)` accepts `isEqualTo(value)`, `isIn(values)`,
+`isGreaterThan(value)`, and `isLessThan(value)`. The operands use the column's
+comparison type and pass through its storage codec. An empty membership list
+selects no records.
 
-The normalized-plan matrix is intentionally provider-specific. MySQL admits
-IDs; equality and the five comparisons on mapped orderable columns; nested
-`all` and `either`; declared-column ordering; and positive limits.
-Datastore admits only IDs, equality, one provider-legal inequality column, flat
-`all`, compatible ordering, and limits. Both reject unsupported shapes
-before provider access. Normalized plans never include offset: the existing
-`RecordQuery.offset` path is separate. MySQL executes every admitted predicate,
-order, and finite bound in contained parameterized SQL; Datastore executes only
-that stated overlap. See each provider reference for mappings and index needs.
+Chained `where()` comparisons form a conjunction. Use
+`anyOf((branch) => branch.where(first).isEqualTo(a),
+(branch) => branch.where(second).isGreaterThan(b))` for alternatives. Each
+branch can chain multiple `where()` comparisons. `RecordQuery.resolve()`
+preserves the meaning of nested groups when it prepares the provider query.
+
+Each `orderBy(column, direction)` adds a term. The default is
+`Ordering.ascending`. An ordinary read uses only the requested order. With no
+ordering, the provider may return records in any order. A limit does not add a
+key sort. A positive `limit` bounds one read. To continue from a selected
+value, the caller defines a boundary with a column comparison and declares
+an order that makes the boundary meaningful. Generic record continuations,
+offsets, and implicit key ordering are absent from this API.
+
+MySQL and PostgreSQL support IDs, all five comparisons, nested `all` and
+`either` predicates, declared-column ordering, and positive limits. Datastore
+supports provider-legal IDs, comparisons, flat conjunctions, ordering, and
+limits. Datastore reports unsupported query shapes. The durable adapters use
+their native comparison and collation rules for text columns.
 
 ## Lifecycle
 
@@ -229,8 +321,25 @@ ports. Current Entity state is a generated `spine.server.entity.EntityRecord`.
 Retained state history stores generated `EntityStateKey`/`EntityRecord` rows in
 a `StorageGroup` named after the Entity state type. Retained diagnostic event
 history stores generated `EventId`/`Event` rows in that same state-type-named
-group. The framework Event Store is a separate, ungrouped `EventId`/`Event`
-record family.
+group. The Event Store uses a separate group for its Bounded Context and
+store role. State and Event backward history exclude the starting version when supplied.
+For example, `states.backward(id, 1, 7n)` returns the newest state before
+version 7. MySQL and PostgreSQL store a missing state timestamp as SQL
+`NULL` in `created`. A time comparison cannot select that state. Its version
+still counts for retention. The in-memory state history requires a timestamp.
+The Event history column uses the Unix epoch when the Event timestamp is
+absent. Trimming retains the requested number of newest versions,
+even when timestamps are absent. For example, `states.trim(id, 0)` removes
+all retained states for that Entity.
+A backward history read for one Entity orders Events by
+descending producer version and then descending creation time. Equal version
+and time imply no application-visible Event ID ordering contract.
+
+Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
+to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
+and `type` from the packed message's full type URL. For example, an Event
+packed as `type.spine.examples.todo/spine.examples.todo.TaskCreated` matches that exact URL.
+The bare name `spine.examples.todo.TaskCreated` does not match it.
 
 `EventStore.append()` and `appendAll()` store immutable complete Events. An
 identical Event ID and envelope is a successful retry without rewriting; a

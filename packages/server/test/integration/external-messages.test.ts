@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,
@@ -40,7 +40,7 @@ describe("external integration messages", () => {
     const value = event("published-event");
     const frame = wrapExternalEvent(value, origin());
 
-    expect(frame.id.typeUrl).toBe(TypeUrls.derive(EventIdSchema));
+    expect(frame.id.typeUrl).toBe(TypeUrl.from(EventIdSchema));
     expect(AnyPacker.unpack(frame.id, EventIdSchema)).toEqual(value.id);
     expect(unpackExternalEvent(frame)).toEqual(value);
   });
@@ -65,7 +65,7 @@ describe("external integration messages", () => {
       unpackExternalEvent({
         ...frame,
         originalMessage: create(AnySchema, {
-          typeUrl: TypeUrls.derive(StringValueSchema),
+          typeUrl: TypeUrl.from(StringValueSchema),
           value: frame.originalMessage?.value ?? new Uint8Array(),
         }),
       }),
@@ -74,7 +74,7 @@ describe("external integration messages", () => {
       unpackExternalEvent({
         ...frame,
         id: create(AnySchema, {
-          typeUrl: TypeUrls.derive(StringValueSchema),
+          typeUrl: TypeUrl.from(StringValueSchema),
           value: toBinary(StringValueSchema, create(StringValueSchema, { value: "wrong" })),
         }),
       }),
@@ -98,8 +98,8 @@ describe("external integration messages", () => {
     const wantedId = controlId(wanted.id);
     const onlineId = controlId(online.id);
 
-    expect(wanted.id.typeUrl).toBe(TypeUrls.derive(StringValueSchema));
-    expect(online.id.typeUrl).toBe(TypeUrls.derive(StringValueSchema));
+    expect(wanted.id.typeUrl).toBe(TypeUrl.from(StringValueSchema));
+    expect(online.id.typeUrl).toBe(TypeUrl.from(StringValueSchema));
     expect(wantedId).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
     );

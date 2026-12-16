@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { type MessageSchema, KnownTypes, TypeUrls } from "@spine-event-engine/core";
+import { type MessageSchema, KnownTypes, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventSchema,
@@ -33,7 +33,7 @@ import {
   type StorageContext,
   type StorageMode,
 } from "@spine-event-engine/storage";
-import { TenantBoundary } from "@spine-event-engine/storage/provider";
+import { TenantBoundary, type ResolvedRecordQuery } from "@spine-event-engine/storage/provider";
 import type { StorageFactory } from "@spine-event-engine/storage";
 import type { EntityRecordStorage, EntityStorageInput } from "@spine-event-engine/storage/provider";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -279,7 +279,7 @@ interface Registration<Schema extends MessageSchema = MessageSchema> {
 export class Stand {
   readonly #context: StorageMode;
 
-  readonly #subscriptionQueueCapacity: number;
+  readonly #subscriptionQueueCapacity: number | undefined;
 
   readonly #storageFactory: StorageFactory;
 
@@ -317,7 +317,7 @@ export class Stand {
    * @param options The storage context and factory used for state records.
    */
   constructor(options: StandOptions) {
-    this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity ?? 100;
+    this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity;
     this.#context = Stand.#cloneContext(options.context);
     this.#storageFactory = options.storageFactory;
     deferredUpdates.set(this, (schema, state, updateOptions, metadata) =>
@@ -338,7 +338,7 @@ export class Stand {
    */
   register(schema: MessageSchema, options: StandRegisterOptions = {}): void {
     this.#requireOpen();
-    const typeUrl = TypeUrls.derive(schema);
+    const typeUrl = TypeUrl.from(schema);
     if (this.#registrations.has(typeUrl)) {
       return;
     }
@@ -394,90 +394,6 @@ export class Stand {
   }
 
   /**
-   * Reads the latest state for one entity ID.
-   *
-   * @typeParam Schema The registered state schema.
-   * @param schema The registered entity state schema.
-   * @param id The entity ID to read.
-   * @param options The tenant slice to read.
-   * @returns The latest state, or undefined when no live record exists.
-   * @throws If the registered Entity state is internal to its Bounded Context.
-   */
-  async read<Schema extends MessageSchema>(
-    schema: Schema,
-    id: unknown,
-    options: StandReadOptions = {},
-  ): Promise<MessageShape<Schema> | undefined> {
-    const result = await this.readVersioned(schema, id, options);
-
-    return result?.state;
-  }
-
-  /**
-   * Reads the latest state and its supplied version metadata for one entity ID.
-   *
-   * @typeParam Schema The registered state schema.
-   * @param schema The registered entity state schema.
-   * @param id The entity ID to read.
-   * @param options The tenant slice to read.
-   * @returns The current state and version, or undefined when no live record exists.
-   * @throws If the registered Entity state is internal to its Bounded Context.
-   */
-  async readVersioned<Schema extends MessageSchema>(
-    schema: Schema,
-    id: unknown,
-    options: StandReadOptions = {},
-  ): Promise<StandReadResult<Schema> | undefined> {
-    const finish = this.#beginPublicOperation();
-    try {
-      const captured = Stand.#snapshotRead(options);
-      const copiedId = ReadSideMessages.copy(id);
-      const registration = this.#registration(schema, "read", true);
-      const tenantId = await this.#checkedTenantId(captured.tenantId);
-      const result = await this.#readStored(registration, copiedId, tenantId);
-      return await this.#filteredResult(
-        registration.schema,
-        result,
-        {
-          ...captured,
-          ...(tenantId === undefined ? {} : { tenantId }),
-        },
-        {
-          kind: "direct",
-          read: { typeUrl: registration.typeUrl, id: copiedId },
-        },
-      );
-    } finally {
-      finish();
-    }
-  }
-
-  /**
-   * Captures a current record and releases its provider lease before policy awaits.
-   *
-   * @typeParam Schema Registered state schema.
-   * @param registration State metadata and storage descriptor.
-   * @param id Detached Entity identifier.
-   * @param tenantId Admitted tenant, if multitenant.
-   * @returns Detached live state and version, or undefined.
-   */
-  async #readStored<Schema extends MessageSchema>(
-    registration: Registration<Schema>,
-    id: unknown,
-    tenantId: TenantId | undefined,
-  ): Promise<StandReadResult<Schema> | undefined> {
-    const storage = this.#leaseCurrent(registration, tenantId);
-    try {
-      const stored = await storage.current.read(id);
-      if (stored === undefined || EntityRecords.unpack(registration.schema, stored).deleted)
-        return undefined;
-      return this.#currentResult(registration, stored);
-    } finally {
-      storage.release();
-    }
-  }
-
-  /**
    * Reads all latest states and version metadata in storage query order.
    *
    * @typeParam Schema The registered state schema.
@@ -498,7 +414,7 @@ export class Stand {
    *
    * @typeParam Schema The registered state schema.
    * @param schema The registered entity state schema.
-   * @param query The legacy record query to apply.
+   * @param query Selection by ID, column predicates, order and limit.
    * @param options The tenant slice to read.
    * @returns The matching current states and versions.
    * @throws If the registered Entity state is internal to its Bounded Context.
@@ -511,16 +427,16 @@ export class Stand {
     const finish = this.#beginPublicOperation();
     try {
       const captured = Stand.#snapshotRead(options);
-      const copiedQuery = ReadSideMessages.copy(query);
+      const copiedQuery = ReadSideMessages.copy(RecordQuery.resolve(query));
       const registration = this.#registration(schema, "read", true);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
+      const plan = Stand.#recordPlan(copiedQuery);
+      if (!plan) return [];
       const storage = this.#leaseCurrent(registration, tenantId);
       let results: StandReadResult<Schema>[];
       try {
-        const stored = await storage.current.query(Stand.#legacyPlan(copiedQuery));
-        results = stored
-          .map((entry) => this.#entryResult(registration, entry.record))
-          .filter((result): result is StandReadResult<Schema> => result !== undefined);
+        const stored = await storage.current.query(plan);
+        results = stored.map((entry) => this.#entryResult(registration, entry.record));
       } finally {
         storage.release();
       }
@@ -577,16 +493,7 @@ export class Stand {
       const copiedPlan = ReadSideMessages.copy(plan);
       const registration = this.#registration(schema, "read", readSide === undefined);
       const tenantId = await this.#checkedTenantId(captured.tenantId);
-      const storage = this.#leaseCurrent(registration, tenantId);
-      let results: StandReadResult<Schema>[];
-      try {
-        const stored = await storage.current.query(copiedPlan);
-        results = stored
-          .map((entry) => this.#entryResult(registration, entry.record))
-          .filter((result): result is StandReadResult<Schema> => result !== undefined);
-      } finally {
-        storage.release();
-      }
+      const results = await this.#queryCurrent(registration, copiedPlan, tenantId);
       return await this.#filteredResults(
         registration.schema,
         results,
@@ -598,6 +505,29 @@ export class Stand {
       );
     } finally {
       finish();
+    }
+  }
+
+  /**
+   * Reads current records within one storage lease and decodes visible states.
+   *
+   * @typeParam Schema Registered state schema.
+   * @param registration State registration.
+   * @param plan Detached normalized query plan.
+   * @param tenantId Effective tenant.
+   * @returns Decoded current state records.
+   */
+  async #queryCurrent<Schema extends MessageSchema>(
+    registration: Registration<Schema>,
+    plan: NormalizedQueryPlan<unknown>,
+    tenantId: TenantId | undefined,
+  ): Promise<StandReadResult<Schema>[]> {
+    const storage = this.#leaseCurrent(registration, tenantId);
+    try {
+      const stored = await storage.current.query(plan);
+      return stored.map((entry) => this.#entryResult(registration, entry.record));
+    } finally {
+      storage.release();
     }
   }
 
@@ -703,7 +633,7 @@ export class Stand {
       const storage = this.#leaseCurrent(registration, tenantId);
       try {
         const entries = await storage.current.query({
-          candidateLimit: 10_000,
+          predicate: { kind: "comparison", column: "deleted", operator: "equal", value: false },
         });
         const ids = entries.map((entry) => entry.id);
         for (const id of ids) {
@@ -1179,7 +1109,7 @@ export class Stand {
     publicAccess = false,
   ): Registration<Schema> {
     this.#requireOpen();
-    const typeUrl = TypeUrls.derive(schema);
+    const typeUrl = TypeUrl.from(schema);
     const registration = this.#registrations.get(typeUrl);
     if (registration === undefined) {
       throw new StandStateTypeError(typeUrl, operation);
@@ -1265,14 +1195,13 @@ export class Stand {
    * @typeParam Schema The decoded state schema.
    * @param registration State registration.
    * @param current Stored Entity record.
-   * @returns Current state and version unless deleted.
+   * @returns Current state and version.
    */
   #entryResult<Schema extends MessageSchema>(
     registration: Registration<Schema>,
     current: EntityRecord,
-  ): StandReadResult<Schema> | undefined {
+  ): StandReadResult<Schema> {
     const value = EntityRecords.unpack(registration.schema, current);
-    if (value.deleted) return undefined;
     const version =
       value.version === 0n && value.versionMessage.timestamp === undefined
         ? undefined
@@ -1282,21 +1211,6 @@ export class Stand {
       state: clone(registration.schema, value.state as MessageShape<Schema>),
       ...(version === undefined ? {} : { version: clone(VersionSchema, version) }),
     });
-  }
-
-  /**
-   * Decodes a complete current record.
-   *
-   * @typeParam Schema The decoded state schema.
-   * @param registration State registration.
-   * @param current Stored Entity record.
-   * @returns Current state and version unless deleted.
-   */
-  #currentResult<Schema extends MessageSchema>(
-    registration: Registration<Schema>,
-    current: EntityRecord,
-  ): StandReadResult<Schema> | undefined {
-    return this.#entryResult(registration, current);
   }
 
   /**
@@ -1503,37 +1417,10 @@ export class Stand {
   /**
    * Translates a supported RecordQuery into the normalized storage query plan.
    */
-  static #legacyPlan(query: RecordQuery<unknown>): NormalizedQueryPlan<unknown> {
-    RecordQuery.validate(query);
-    if (query.after !== undefined) {
-      throw new Error("Stand query continuations require the normalized entity query API.");
-    }
-    const predicates = [
-      ...(query.ids === undefined ? [] : [{ kind: "ids" as const, ids: query.ids }]),
-      ...(query.filters ?? []).map((filter) => ({
-        kind: "comparison" as const,
-        column: filter.column,
-        operator: "equal" as const,
-        value: filter.value,
-      })),
-    ];
-    return {
-      ...(predicates.length === 0
-        ? {}
-        : {
-            predicate:
-              predicates.length === 1 ? predicates[0] : { kind: "all" as const, predicates },
-          }),
-      ...(query.sort === undefined
-        ? {}
-        : {
-            order: query.sort
-              .map((sort) => ({ field: sort.field, direction: sort.direction ?? "asc" }))
-              .map(({ field, direction }) => ({ column: field, direction })),
-          }),
-      ...(query.limit === undefined ? {} : { limit: query.limit }),
-      candidateLimit: 10_000,
-    };
+  static #recordPlan(
+    query: ResolvedRecordQuery<unknown>,
+  ): NormalizedQueryPlan<unknown> | undefined {
+    return RecordQuery.isEmpty(query) ? undefined : RecordQuery.plan(query);
   }
 
   /**

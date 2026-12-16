@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { type MessageSchema, TypeUrls } from "@spine-event-engine/core";
+import { type MessageSchema, TypeUrl } from "@spine-event-engine/core";
 
 import type { EventDispatcher } from "./event-dispatcher.js";
 
@@ -188,7 +188,7 @@ export class EventDispatcherRegistry {
     const seen = new Set<string>();
 
     for (const schema of schemas) {
-      const typeUrl = TypeUrls.derive(schema);
+      const typeUrl = TypeUrl.from(schema);
 
       if (!seen.has(typeUrl)) {
         seen.add(typeUrl);

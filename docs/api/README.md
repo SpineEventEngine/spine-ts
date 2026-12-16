@@ -86,7 +86,7 @@ final updates. The application selects its Delivery service and shard strategy;
 managed mode does not choose them or check where they came from.
 `ManagedServerApplicationOptions.subscriptionQueueCapacity` configures the
 Coordinator’s waiting queue, independently of each child Application’s environment
-setting. Both retain the existing default of 100.
+setting. Both allow unlimited waiting updates by default.
 Managed close drains Delivery, cancels subscription relays while child listeners
 remain reachable, and then completes child close. Failed cleanup remains
 observable and retryable. Private IPC acknowledgement and process reaping have
@@ -147,15 +147,22 @@ means attachment was acknowledged, not that every future update is delivered.
 `cancel()` immediately stops local delivery and coalesces concurrent remote
 cleanup. A failed remote Cancel remains retryable from the same handle; a
 successful Cancel is terminal and idempotent. Each remote attempt is bounded to
-1,000 ms. `updates` and `lifecycle` are separate bounded single-consumer
-streams, with no cross-stream order guarantee. Defaults are 64 update
-deliveries, 1,048,576 update bytes, 32 lifecycle notices, five retries after
-the initial attempt, and 30,000 ms total retry elapsed time. The default delay
+1,000 ms. `updates` and `lifecycle` are separate single-consumer streams,
+with no cross-stream order guarantee. By default the browser client places
+no count or byte limit on waiting updates. Applications can set
+`subscriptions.updateBufferCapacity` for the number of waiting deliveries and
+`subscriptions.updateBufferByteCapacity` for their total encoded bytes. Each is
+optional. Exceeding either configured limit terminates the subscription with
+`ClientProtocolError`. The separate `subscriptions.lifecycleBufferCapacity` setting
+limits waiting lifecycle notices. It is also optional. Recovery defaults to five
+retries after the initial attempt and 30,000 ms total retry elapsed time. The default delay
 uses a 250 ms exponential base, ±20% jitter, and a 5,000 ms cap (minimum 1 ms).
 Capacities, retry counts, elapsed time, and returned custom delay values are
 positive safe integers; the scheduler clock is a non-negative safe integer.
-Overflow is terminal, never a silent drop, and directly fails both streams with
-the same error rather than enqueueing `failed`.
+On update queue overflow, the client clears the pending updates and the next
+read of `updates` rejects. For a raw Topic subscription, reading `lifecycle`
+also rejects with the same error. A grouped Event subscription reports that
+error in its final `failed` lifecycle notice.
 
 Each reconnect increments the lifecycle generation. Event recovery reports
 `connecting`, `gapPossible`, then `connected` and continues; it does not replay
@@ -462,20 +469,48 @@ metadata to register known state types with their direct read-side `Stand`.
 `StandUpdate`, `StandObserver`, `StandSubscription`,
 `StandSubscriptionCapacityError`, and `StandStateTypeError` form the
 direct read-side entity-state API. A stand registers known generated state
-schemas, rejects unknown state types on read/update/subscribe, stores latest
-states through `StorageFactory`/`RecordStorage`, reads latest state by schema
-and entity ID, can return the stored Spine `Version` through
-`readVersioned()`, can return storage-backed query results through
-`queryVersioned()`, can return storage-order list results through
-`readAllVersioned()`, can clear one registered state type through
+schemas, rejects unknown state types on read/update/subscribe, queries current
+states by ID or by column through `queryVersioned()`.
+
+For example, the Orders application exposes a catalog entry as a
+`SkuCatalog` Projection. In a multitenant Stand,
+`stand.queryVersioned(SkuCatalogSchema, { ids: ["A"] }, { tenantId })`
+can return the state and version of entry A even when it is archived or
+deleted. Explicit IDs suppress both default lifecycle conditions. The
+application's read policy can still withhold the entry.
+
+When only active entries are wanted, include both conditions in the
+Entity query. The Orders example generates this builder from the catalog
+Projection's schema.
+
+<!-- docs-snippet-path: examples/orders/src/cross-context-domain.ts -->
+
+```ts
+import { SkuCatalogQuery } from "../generated/spine/examples/orders/read_models_query.js";
+
+const activeEntry = SkuCatalogQuery.create()
+  .byId("A")
+  .archived()
+  .is(false)
+  .deleted()
+  .is(false)
+  .build();
+```
+
+If A is archived, this query returns no entries. A collection read with
+`readAllVersioned()` applies the same two conditions by default because it
+delegates to `queryVersioned()` with an empty selection.
+
+A Stand can clear one registered state type through
 `clear(schema, options?)`, and delivers direct in-process filtered updates.
 `Stand` reads durable version and lifecycle metadata from the authoritative
-current entity record alongside the latest state.
+current entity record alongside the latest state. A direct `queryVersioned()`
+call with an empty ID or membership list selects nothing.
 `subscribe(schema, { next, error }, options)` runs read policies and observer
 delivery sequentially per subscriber. `ServerEnvironmentSettings.subscriptionQueueCapacity`
 sets the waiting count for direct and server-served subscriptions before their
-Stand or service adapter is constructed. The default is 100 waiting updates
-beyond one active update; zero permits only the active update.
+Stand or service adapter is constructed. By default, the waiting count is unlimited.
+Zero permits only the active update.
 Overflow reports `StandSubscriptionCapacityError` only to the affected observer
 and closes that subscription without undoing a committed write. A policy may
 remove the current state, yielding a removal update with original identity;
@@ -505,17 +540,17 @@ Entity reads use registered query-visible routes and target-specific tenant
 admission. `QueryService.Read` supports ID-filter reads for any registered state
 route and projection-state `Target.include_all = true` reads, packing
 `EntityStateWithVersion` replies from
-`Stand.queryVersioned()`. Column filters support `EQUAL`, `GREATER_THAN`,
+`Stand.queryPlanVersioned()`. Column filters support `EQUAL`, `GREATER_THAN`,
 `LESS_THAN`, `GREATER_OR_EQUAL`, and `LESS_OR_EQUAL` inside nested `ALL`/`EITHER`
 composites. Each filter path names one declared `(column)` proto field or
 supported system column, and its value must match that column's type. Range
-comparisons and ordering require a string or numeric scalar column,
+comparisons and ordering accept string, bytes and numeric scalar columns,
 `Timestamp`, or `version`; ordering accepts only `ASCENDING` or `DESCENDING`.
 Use proto field names such as `open_task_count`, not generated TS local names such as
-`openTaskCount`. At most 100 IDs, 16 simple filters, 8 composites, and 8
-ordering directives are accepted. Absent or zero wire limits use an implicit
-1,000-row cap without requiring ordering; a positive limit of at most 1,000
-requires ordering.
+`openTaskCount`. The framework imposes no count limit on comparisons, logical
+groups or ordering clauses, and no depth limit on nested groups.
+An absent or zero wire limit requests every match.
+A positive limit requires ordering and selects at most the requested number of rows.
 The imported `ResponseFormat.field_mask` field is ignored; reads return complete states.
 Undeclared columns, wrong value types, unsupported operators, invalid ordering
 or limits, missing criteria, and `include_all = false` reject with gRPC
@@ -525,6 +560,24 @@ constraint failures include a packed `ValidationError`; native gRPC also sends
 the same Spine Error in `spine-error-bin`. Unexpected read failures reject with
 sanitized `INTERNAL`. A valid read with no matching states succeeds with an
 empty message list.
+
+For example, an `EITHER` group can contain 17 comparisons on
+`open_task_count`. If only the last comparison matches, an ordered query
+with `limit(1)` returns one matching list. The result limit applies to rows,
+not to the number of conditions. The database must support the requested
+operators, ordering and query size.
+
+`SubscriptionService` applies the same rule to the number and nesting of
+conditions on Entity and Event Topics. A subscription with 17 alternatives
+can deliver an update matching only the last alternative. Each condition
+must still be valid for its target. For an Entity subscription, the server
+checks each field name against the declared state. For example, the path
+`["author", "value"]` selects `UserId.value` when `author` is a `UserId`.
+If `author` is a string, the server rejects the second step. It imposes no
+limit on the number of steps or the length of a field name. Remote requests
+must fit the transport and Protobuf codec, including the decoder's nesting
+constraints.
+
 `Subscribe` validates the complete Topic before allocating an opaque ID and creating one pending
 definition in the context's Stand registry. `Activate` changes that definition
 to active before attaching this process's delivery. A well-formed activation
@@ -551,11 +604,12 @@ terminal.
 The built-in registry has no global quota for retained definitions, and active
 definitions have no framework TTL. Application or ingress admission must bound
 acceptable use. Separately,
-`SpineServices.subscriptionLimit` defaults to 100 per service instance and
-bounds concurrent unknown-ID cancellation work; it is not a registry or
-distributed quota. The environment's `subscriptionQueueCapacity` defaults to
-100 waiting updates beyond one active update per local stream and closes slow
-delivery when exhausted.
+`SpineServicesOptions.subscriptionLimit` bounds concurrent cleanup for subscription IDs
+missing from the local service. Omit it to leave that work uncapped. An explicit
+value must be a positive safe integer. Public `Cancel` checks the shared registry
+and returns OK for an unknown ID. This setting is local to one service instance.
+The optional `subscriptionQueueCapacity` counts waiting updates beyond the
+active update per local stream. Exceeding it closes that stream.
 `Subscribe` accepts an ordered list of targets. The service validates every
 target before it saves the Topic. A state target observes permitted changes
 from the Bounded Context serving that Entity type. An Event target observes
@@ -695,7 +749,7 @@ Durable-delivery exports include the `Delivery` interface created by the builder
 `DeliveryResult`, `DeliveryRunOptions`, `DeliveryStrategy`, `DeliveryAttempt`,
 `UniformAcrossAllShards`, `DeliveryStorageCorruptionError`, `InboxId`,
 `InboxMessage`, `InboxMessageError`, `InboxMessageId`,
-`InboxReadContinuation`, `InboxReadOptions`, `DeliveryLabel`, `DeliveryStatus`, `ShardIndex`,
+`InboxPage`, `InboxReadOptions`, `DeliveryLabel`, `DeliveryStatus`, `ShardIndex`,
 `ShardSession`, `ShardedWorkRegistry`, and `ShardedWorkRegistryOptions`.
 `ServerEnvironmentSettings.deliveryStrategy` maps routed receiver IDs and Entity
 state type URLs to shards for Aggregates, Process Managers, Agents, and
@@ -746,11 +800,16 @@ reports the error. For example, a handler may already have saved a new Entity
 state while its inbox message still says `TO_DELIVER`. A later delivery can
 invoke the handler again.
 
-`InboxReadOptions.limit` remains the page-size control for a single ordered
-inbox read. Supply a positive safe integer. For example, `limit: 2000` asks
-for up to 2,000 rows.
-`InboxReadContinuation` names the stable row key used to read the next ordered
-inbox page after a previous message: message ID, receive time, and version.
+`DeliveryInbox.read(shard, { limit: 2000 })` returns an array of up to 2,000
+messages. Omitting `limit` asks for all matches. To continue a nonempty
+result, pass the last message’s full receive timestamp to the next read,
+for example `inbox.read(shard, { sinceWhen: last.whenReceived, limit: 2000 })`.
+This excludes all messages at that timestamp.
+
+Inside the server, `Inbox.readAll(shard, 2000)` returns an `InboxPage`.
+Its `contents()` method returns the current rows and `next()` loads the next
+page using the same exclusive timestamp rule.
+
 `ShardedWorkRegistryOptions.leaseMs` sets the application-storage lease
 in milliseconds and accepts a positive safe integer. When acknowledging a
 message in application-managed storage, the framework checks that its saved contents still match the original
@@ -1115,7 +1174,7 @@ validator, service, transport, or handler invocation.
 Storage exports include `Storage`, `StorageContext`, `StorageFactory`,
 `StorageGroup`,
 `RecordStorage`, `RecordStorageOptions`, `RecordEntry`, `RecordSpec`, `RecordColumn`, `RecordQuery`,
-`RecordContinuation`, `RecordContinuationValue`, `RecordFilter`, `RecordIndex`,
+`RecordPredicate`, `RecordFilter`, `RecordIndex`,
 `RecordOrder`, `InMemoryStorageFactory`,
 `InMemoryStorageBackend`, `InMemoryRecordStorage`, `EventStore`,
 `OnEventAccepted`, `EntityStateHistoryStorage`, and `EntityEventStorage`.
@@ -1126,10 +1185,10 @@ record family on access by default. Pass `{ prepareOnAccess: false }` in
 the choice stays with that handle, and missing structures cause ordinary data
 operation failures. Custom factories reject the option until they implement
 the protected `onCreateUnprepared` hook.
-`RecordStorage` persists identified Protobuf records with deterministic
-ID/column/path queries, stable continuations after sorted row keys,
-non-negative offsets, positive limits, and complete cloned
-results. The in-memory adapter is process-local, tenant-aware through
+`RecordStorage` persists identified Protobuf records. Use
+`spec.queryBuilder().byId(...ids)` to select keys, or compare and order
+declared columns. A positive limit bounds one read. For example, the Inbox
+uses a receive-time predicate to continue after its previous page. Results contain complete, cloned records. The in-memory adapter is process-local, tenant-aware through
 `StorageContext`, and non-durable. A factory without an
 `InMemoryStorageBackend` provides an isolated backend; independently constructed
 factories deliberately share compatible tenant and record-family slices only

@@ -32,7 +32,7 @@ import {
   type UnaryRequest,
   type UnaryResponse,
 } from "@connectrpc/connect";
-import { AnyPacker, Time, TypeUrls, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl, Validate } from "@spine-event-engine/core";
 import {
   AckSchema,
   ActorContextSchema,
@@ -1101,7 +1101,7 @@ describe("Client", () => {
     expect(target?.criterion.case).toBe("filters");
     if (target?.criterion.case === "filters") {
       expect(target.criterion.value.filter[0]?.filter[0]?.value?.typeUrl).toBe(
-        TypeUrls.derive(Int32ValueSchema),
+        TypeUrl.from(Int32ValueSchema),
       );
     }
     await handle.cancel();
@@ -1771,7 +1771,7 @@ describe("Client", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "entity-recovery" }),
             target: create(TargetSchema, {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: { case: "includeAll", value: true },
             }),
             context: create(ActorContextSchema),
@@ -1782,7 +1782,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "client-options-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -2719,11 +2719,155 @@ describe("Client", () => {
   it("rejects invalid subscription capacities during client construction", () => {
     for (const subscriptions of [
       { updateBufferCapacity: 0 },
+      { updateBufferCapacity: Number.MAX_SAFE_INTEGER + 1 },
       { updateBufferByteCapacity: Number.POSITIVE_INFINITY },
+      { updateBufferByteCapacity: -1 },
       { lifecycleBufferCapacity: Number.NaN },
     ]) {
       expect(() => Client.usingTransport(source(), { subscriptions })).toThrow("subscription");
     }
+  });
+
+  it("queues more than 64 updates when only the byte limit is configured", async () => {
+    let topic: Topic | undefined;
+    let queued = false;
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            topic = input as Topic;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
+              topic,
+            });
+          },
+          undefined,
+          () =>
+            (async function* () {
+              for (let index = 0; index < 65; index++) {
+                yield create(SubscriptionUpdateSchema, {
+                  subscription: create(SubscriptionSchema, {
+                    id: create(SubscriptionIdSchema, { value: "unbounded-updates" }),
+                    topic: requireValue(topic, "subscription topic"),
+                  }),
+                  update: {
+                    case: "eventUpdates",
+                    value: create(EventUpdatesSchema, {
+                      event: [
+                        create(EventSchema, {
+                          id: create(EventIdSchema, { value: `event-${String(index)}` }),
+                          message: AnyPacker.pack(
+                            ProjectCreatedSchema,
+                            create(ProjectCreatedSchema, { id: `project-${String(index)}` }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  },
+                });
+              }
+              queued = true;
+              await never<undefined>();
+            })(),
+        ),
+      },
+      { subscriptions: { updateBufferByteCapacity: 1_000_000 } },
+    );
+    const subscription = await client.asGuest().createSubscription(eventTopic(), eventSubscription);
+    const updates = subscription.updates[Symbol.asyncIterator]();
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(queued).toBe(true);
+    });
+    for (let index = 0; index < 65; index++) {
+      const delivery = await updates.next();
+      expect(delivery.done).toBe(false);
+      if (delivery.done || delivery.value.kind !== "update")
+        throw new Error("Expected a queued Event update.");
+      const event = delivery.value.update.update;
+      if (event.case !== "eventUpdates") throw new Error("Expected Event updates.");
+      expect(event.value.event[0]?.id?.value).toBe(`event-${String(index)}`);
+      expect(AnyPacker.tryUnpack(event.value.event[0]?.message, ProjectCreatedSchema)?.id).toBe(
+        `project-${String(index)}`,
+      );
+    }
+    await subscription.cancel();
+    await client.close();
+  });
+
+  it("keeps FIFO order and the count boundary across interleaved reads and writes", async () => {
+    let topic: Topic | undefined;
+    let releaseThird!: () => void;
+    const third = new Promise<void>((resolve) => {
+      releaseThird = resolve;
+    });
+    let queued = 0;
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            topic = input as Topic;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: "interleaved" }),
+              topic,
+            });
+          },
+          undefined,
+          () =>
+            (async function* () {
+              for (let index = 0; index < 3; index++) {
+                if (index === 2) await third;
+                yield create(SubscriptionUpdateSchema, {
+                  subscription: create(SubscriptionSchema, {
+                    id: create(SubscriptionIdSchema, { value: "interleaved" }),
+                    topic: requireValue(topic, "subscription topic"),
+                  }),
+                  update: {
+                    case: "eventUpdates",
+                    value: create(EventUpdatesSchema, {
+                      event: [
+                        create(EventSchema, {
+                          id: create(EventIdSchema, { value: `event-${String(index)}` }),
+                          message: AnyPacker.pack(
+                            ProjectCreatedSchema,
+                            create(ProjectCreatedSchema, { id: `project-${String(index)}` }),
+                          ),
+                        }),
+                      ],
+                    }),
+                  },
+                });
+                queued++;
+              }
+              await never<undefined>();
+            })(),
+        ),
+      },
+      { subscriptions: { updateBufferCapacity: 2 } },
+    );
+    const subscription = await client.asGuest().createSubscription(eventTopic(), eventSubscription);
+    const updates = subscription.updates[Symbol.asyncIterator]();
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(queued).toBe(2);
+    });
+    const nextId = async (): Promise<string | undefined> => {
+      const delivery = await updates.next();
+      if (delivery.done || delivery.value.kind !== "update") return undefined;
+      const update = delivery.value.update.update;
+      return update.case === "eventUpdates" ? update.value.event[0]?.id?.value : undefined;
+    };
+    expect(await nextId()).toBe("event-0");
+    releaseThird();
+    await vi.waitFor(() => {
+      expect(queued).toBe(3);
+    });
+    expect(await nextId()).toBe("event-1");
+    expect(await nextId()).toBe("event-2");
+    await subscription.cancel();
+    await client.close();
   });
 
   it("freezes the discriminated lifecycle and finite retry configuration contract", () => {
@@ -3192,6 +3336,94 @@ describe("Client", () => {
     await client.close();
   });
 
+  it.each(["queued without byte limit", "direct with byte limit"])(
+    "delivers a large reconnect snapshot %s",
+    async (deliveryMode) => {
+      const target = create(TargetSchema, {
+        type: "type.googleapis.com/entity_metadata.ProjectOverviewState",
+        criterion: { case: "includeAll", value: true },
+      });
+      const response = create(QueryResponseSchema, {
+        response: create(ResponseSchema, {
+          status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+        }),
+        message: [
+          create(EntityStateWithVersionSchema, {
+            state: AnyPacker.pack(
+              ProjectOverviewStateSchema,
+              create(ProjectOverviewStateSchema, { id: "large", name: "x".repeat(1_100_000) }),
+            ),
+          }),
+        ],
+      });
+      expect(toBinary(QueryResponseSchema, response).byteLength).toBeGreaterThan(1_048_576);
+      let active = 0;
+      let releaseRead!: () => void;
+      const pendingRead = new Promise<Message>((resolve) => {
+        releaseRead = () => {
+          resolve(response);
+        };
+      });
+      const client = Client.usingTransport(
+        {
+          transport: unaryTransport(
+            (method, input) =>
+              method.name === "Subscribe"
+                ? create(SubscriptionSchema, {
+                    id: create(SubscriptionIdSchema, { value: "large-recovery" }),
+                    topic: input as Topic,
+                  })
+                : create(ResponseSchema),
+            () => pendingRead,
+            () => {
+              active++;
+              if (active === 1) return emptyUpdates();
+              return (async function* () {
+                yield* [];
+                await never<undefined>();
+              })();
+            },
+          ),
+        },
+        {
+          subscriptions: {
+            ...(deliveryMode === "direct with byte limit"
+              ? { updateBufferByteCapacity: 1 }
+              : { updateBufferCapacity: 1 }),
+            retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+            scheduler: immediateScheduler(),
+          },
+        },
+      );
+      const subscription = await client
+        .asGuest()
+        .createSubscription(create(TopicSchema, { target: [target] }), {
+          kind: "entity",
+          queryOnReconnect: () => create(QuerySchema, { target }),
+        });
+      const updates = subscription.updates[Symbol.asyncIterator]();
+      const lifecycle = subscription.lifecycle[Symbol.asyncIterator]();
+      await subscription.activate();
+      await vi.waitFor(() => {
+        expect(active).toBe(2);
+      });
+      const waiting = deliveryMode === "direct with byte limit" ? updates.next() : undefined;
+      releaseRead();
+      await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connecting" } });
+      await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connected" } });
+      await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connecting" } });
+      await expect(lifecycle.next()).resolves.toMatchObject({
+        value: { state: "resynchronizing" },
+      });
+      await expect(lifecycle.next()).resolves.toMatchObject({ value: { state: "connected" } });
+      await expect(waiting ?? updates.next()).resolves.toMatchObject({
+        value: { kind: "resynchronization" },
+      });
+      await subscription.cancel();
+      await client.close();
+    },
+  );
+
   it("treats Entity recovery query contract failures as terminal without retrying or rereading", async () => {
     const target = create(TargetSchema, {
       type: "type.example/Entity",
@@ -3383,7 +3615,7 @@ describe("Client", () => {
     let streams = 0;
     let reads = 0;
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: { case: "includeAll", value: true },
     });
     const client = Client.usingTransport(
@@ -3647,7 +3879,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3700,6 +3932,58 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("retains more than 32 unread lifecycle notices by default", async () => {
+    const topic = create(TopicSchema, {
+      target: [
+        create(TargetSchema, {
+          type: TypeUrl.from(ProjectCreatedSchema),
+          criterion: { case: "includeAll", value: true },
+        }),
+      ],
+    });
+    let subscribes = 0;
+    let activations = 0;
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) =>
+            method.name === "Subscribe"
+              ? create(SubscriptionSchema, {
+                  id: create(SubscriptionIdSchema, { value: `retry-${String(++subscribes)}` }),
+                  topic: input as Topic,
+                })
+              : create(ResponseSchema, {
+                  status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+                }),
+          undefined,
+          () => {
+            if (++activations <= 33) throw new ConnectError("retry", Code.Unavailable);
+            return neverEndingUpdates();
+          },
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 40, maxElapsedMs: 1_000_000, delayMs: () => 1 },
+          scheduler: immediateScheduler(),
+        },
+      },
+    );
+    const subscription = await client.asGuest().createSubscription(topic, eventSubscription);
+    await subscription.activate();
+    const lifecycle = subscription.lifecycle[Symbol.asyncIterator]();
+    const notices = [];
+    for (let index = 0; index < 34; index++) {
+      const notice = await lifecycle.next();
+      if (notice.done) throw new Error("Lifecycle stream ended early.");
+      notices.push(notice.value.state);
+    }
+    expect(notices).toHaveLength(34);
+    expect(notices).not.toContain("failed");
+    await subscription.cancel();
+    await client.close();
+  });
+
   it.each([
     ["unrelated not-found", Code.NotFound],
     ["invalid request", Code.InvalidArgument],
@@ -3711,7 +3995,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "terminal-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3766,7 +4050,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "exhausted-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3825,7 +4109,7 @@ describe("Client", () => {
       },
     ]);
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: { case: "includeAll", value: true },
     });
     const topic = create(TopicSchema, {
@@ -4161,7 +4445,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "cancelled-unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ProjectCreatedSchema),
+          type: TypeUrl.from(ProjectCreatedSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -6155,7 +6439,7 @@ describe("Client", () => {
       transport: unaryTransport((method, input) => {
         if (method.name !== "Execute") return create(QueryResponseSchema);
         expect(input).toMatchObject({
-          message: { typeUrl: TypeUrls.derive(GetProjectOverview_QuerySchema) },
+          message: { typeUrl: TypeUrl.from(GetProjectOverview_QuerySchema) },
           context: { actor: { value: "reader-a" } },
         });
         return create(AppQueryResponseSchema, {
@@ -7096,7 +7380,7 @@ function eventTopic(): Topic {
   return create(TopicSchema, {
     target: [
       create(TargetSchema, {
-        type: TypeUrls.derive(ProjectCreatedSchema),
+        type: TypeUrl.from(ProjectCreatedSchema),
         criterion: { case: "includeAll", value: true },
       }),
     ],

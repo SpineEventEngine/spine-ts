@@ -13,18 +13,11 @@
  */
 
 /**
+ * Lists application builds and timing-sensitive tests that run sequentially.
+ */
+export declare const sequentialTestFiles: readonly string[];
+
+/**
  * Lists tests that require infrastructure unavailable to the default test task.
  */
-export declare const infrastructureTestFiles: readonly [
-  "packages/storage-datastore/test/datastore-cloud.test.ts",
-  "packages/storage-datastore/test/datastore-emulator.test.ts",
-  "packages/storage-postgres/test/postgresql-integration.test.ts",
-  "packages/storage-mysql/test/mysql-integration.test.ts",
-  "packages/server/test/delivery/inbox-provider-cleanup.test.ts",
-  "packages/server/test/delivery/inbox-provider-faults.integration.test.ts",
-  "packages/server/test/delivery/sql-recovery-clock.integration.test.ts",
-  "packages/server-blackbox-tests/test/project-process-matrix.integration.test.ts",
-  "packages/server-blackbox-tests/test/project-process-faults.integration.test.ts",
-  "packages/server-blackbox-tests/test/project-shared-takeover.integration.test.ts",
-  "packages/server-blackbox-tests/test/project-subscription-transports.integration.test.ts",
-];
+export declare const infrastructureTestFiles: readonly string[];

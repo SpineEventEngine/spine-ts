@@ -18,7 +18,7 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -655,7 +655,7 @@ class OrdersUserRun {
    */
   private target() {
     return create(TargetSchema, {
-      type: TypeUrls.derive(OrderSummarySchema),
+      type: TypeUrl.from(OrderSummarySchema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {

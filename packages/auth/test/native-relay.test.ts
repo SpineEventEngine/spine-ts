@@ -16,7 +16,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { AckSchema, ErrorSchema } from "@spine-event-engine/proto";
 import { ActorContextSchema } from "@spine-event-engine/proto";
-import { TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { TaskCreatedSchema } from "../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
@@ -33,6 +33,50 @@ import { describe, expect, it } from "vitest";
 import { NativeSubscriptionCreator, SubscriptionUpdateRelay } from "../src/index.js";
 
 describe("SubscriptionUpdateRelay", () => {
+  it("queues more than 64 updates when no count limit is configured", async () => {
+    const relay = new SubscriptionUpdateRelay();
+    const bytes = toBinary(SubscriptionUpdateSchema, create(SubscriptionUpdateSchema));
+    for (let index = 0; index < 65; index++)
+      await relay.push({ kind: "subscription-update", bytes });
+    const iterator = relay[Symbol.asyncIterator]();
+    for (let index = 0; index < 65; index++)
+      await expect(iterator.next()).resolves.toMatchObject({ done: false });
+  });
+
+  it("queues a batch larger than one MiB when only the update count is bounded", async () => {
+    const relay = new SubscriptionUpdateRelay({ maxMessages: 1 });
+    const event = Array.from({ length: 8_192 }, (_, index) => ({
+      id: { value: `event-${String(index)}` },
+      message: AnyPacker.pack(
+        TaskCreatedSchema,
+        create(TaskCreatedSchema, {
+          id: { value: `task-${String(index)}` },
+          title: `Complete the release documentation for the next milestone, item ${String(index)}`,
+          taskListId: { value: "release" },
+        }),
+      ),
+    }));
+    const update = create(SubscriptionUpdateSchema, {
+      update: { case: "eventUpdates", value: { event } },
+    });
+    const bytes = toBinary(SubscriptionUpdateSchema, update);
+    expect(bytes.byteLength).toBeGreaterThan(1_048_576);
+    await relay.push({ kind: "subscription-update", bytes });
+    const result = await relay[Symbol.asyncIterator]().next();
+    if (result.done || result.value.update.case !== "eventUpdates")
+      throw new Error("expected a batch of Events");
+    expect(result.value.update.value.event).toHaveLength(event.length);
+  });
+
+  it("applies a count limit without a byte limit", async () => {
+    const relay = new SubscriptionUpdateRelay({ maxMessages: 1 });
+    const bytes = toBinary(SubscriptionUpdateSchema, create(SubscriptionUpdateSchema));
+    await relay.push({ kind: "subscription-update", bytes });
+    await expect(relay.push({ kind: "subscription-update", bytes })).rejects.toMatchObject({
+      code: Code.ResourceExhausted,
+    });
+  });
+
   it.each(["proof", "trusted-network"] as const)(
     "retains reader facts on Subscribe, Cancel and disposal with %s forwarding",
     async (mode) => {
@@ -41,7 +85,7 @@ describe("SubscriptionUpdateRelay", () => {
         id: { value: "task-created-topic" },
         target: [
           {
-            type: TypeUrls.derive(TaskCreatedSchema),
+            type: TypeUrl.from(TaskCreatedSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -131,7 +175,6 @@ describe("SubscriptionUpdateRelay", () => {
     },
   );
   it("copies updates and delivers them in FIFO order", async () => {
-    const relay = new SubscriptionUpdateRelay({ maxMessages: 2, maxBytes: 100 });
     const first = toBinary(
       SubscriptionUpdateSchema,
       create(SubscriptionUpdateSchema, {
@@ -144,14 +187,27 @@ describe("SubscriptionUpdateRelay", () => {
         update: { case: "entityUpdates", value: create(EntityUpdatesSchema) },
       }),
     );
+    const relay = new SubscriptionUpdateRelay({
+      maxMessages: 2,
+      maxBytes: first.byteLength + second.byteLength,
+    });
+    const third = first.slice();
     await relay.push({ kind: "subscription-update", bytes: first });
     await relay.push({ kind: "subscription-update", bytes: second });
     first.fill(9);
-    const firstResult = await relay[Symbol.asyncIterator]().next();
-    const secondResult = await relay[Symbol.asyncIterator]().next();
-    if (firstResult.done || secondResult.done) throw new Error("expected queued updates");
-    expect(firstResult.value.update.case).toBe("eventUpdates");
-    expect(secondResult.value.update.case).toBe("entityUpdates");
+    const iterator = relay[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "eventUpdates" } },
+    });
+    await relay.push({ kind: "subscription-update", bytes: third });
+    relay.close();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "entityUpdates" } },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { update: { case: "eventUpdates" } },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
   it("delivers an update directly to a waiting consumer", async () => {

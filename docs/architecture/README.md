@@ -85,9 +85,9 @@ Clients query only for initial state, a real reconnect, a possible gap, malforme
 payload, or another explicit recovery need. One standalone Gateway dynamically
 discovers application nodes on GKE or GCE: GKE headless-Service DNS or GCE
 leased discovery provides the authoritative complete membership. It reconciles
-every discovered node with bounded connection starts; the expected count of 32
-is an operational expectation, not a hard runtime maximum. The platform, not
-Spine TS, scales identical application versions. Cloud Run and multiple
+every discovered node. By default all missing clients start concurrently.
+Set `maxConcurrentStarts` to limit parallel starts. The expected count of 32
+nodes is a sizing example. The platform scales identical application versions. Cloud Run and multiple
 Gateways are outside this deployment model.
 
 ## Proto Contract Boundary
@@ -248,7 +248,7 @@ so remaining rules still run deterministically.
 ## Core Envelope Construction
 
 `@spine-event-engine/core` provides Spine-aware `Any` packing. `AnyPacker.pack()` derives
-the canonical type URL with `TypeUrls.derive(schema)` and serializes the payload
+the canonical type URL with `TypeUrl.from(schema)` and serializes the payload
 with Protobuf-ES `toBinary()`. The implementation intentionally does not call
 Buf `anyPack()` directly for Spine domain payloads because that helper emits the
 standard `type.googleapis.com/...` prefix rather than the Spine
@@ -523,7 +523,7 @@ name validation or the builder-only build path by passing ad hoc objects.
 
 `Stand` is intentionally direct and storage-backed. It manages
 known generated state schemas, latest-state `RecordStorage`, direct
-read/update methods, versioned point reads, storage-backed queries through
+updates, queries by ID and by column through
 `Stand.queryVersioned()`, storage-order list reads through
 `Stand.readAllVersioned()`, and deterministic in-process subscription handles
 with explicit `unsubscribe()`. Its authoritative durable current records persist
@@ -536,25 +536,32 @@ provide a client query DSL. `SpineServices` adapts this direct read side and
 the context command bus to the Connect/Node `CommandService`,
 `QueryService`, and `SubscriptionService` routes. Projection-state
 `QueryService.Read` calls with `Target.include_all = true` are satisfied through
-`Stand.queryVersioned()` over the stand's `RecordStorage.queryEntries()` path.
+`Stand.queryPlanVersioned()` and the current Entity storage provider.
 ID-filter reads for any registered state route use the same path with a storage
 ID filter. Column filters support `EQUAL`, `GREATER_THAN`, `LESS_THAN`,
 `GREATER_OR_EQUAL`, and `LESS_OR_EQUAL` inside nested `ALL`/`EITHER` composites.
 Each filter path names one declared `(column)` proto field or supported system
 column, and its value must match that column's type. Range comparisons and
-ordering require a string or numeric scalar column, `Timestamp`, or `version`;
+ordering accept string, bytes and numeric scalar columns, `Timestamp`, or `version`;
 ordering accepts only `ASCENDING` or `DESCENDING`. Use proto field names such as
-`open_task_count` (the generated accessor is `openTaskCount`). At most 100 IDs, 16 simple filters, 8 composites, and 8
-ordering directives are accepted. Absent or zero wire limits use an implicit
-1,000-row cap without requiring ordering; a positive limit of at most 1,000
-requires ordering. Non-negative storage offsets are applied after sorting and
-before limits. Undeclared columns, wrong value types, unsupported operators,
+`open_task_count` (the generated accessor is `openTaskCount`). The framework
+imposes no count limit on comparisons, logical groups or ordering clauses,
+and no depth limit on nested groups.
+An absent or zero wire limit requests every match.
+A positive limit requires ordering and selects at most the requested number of rows. Normalized Entity plans do not support storage offsets or record continuations. Undeclared columns, wrong value types, unsupported operators,
 invalid ordering or limits, missing criteria, and `include_all = false` reject
 with structured `INVALID_ARGUMENT` and `INVALID_QUERY` before Stand storage reads. The
 imported `ResponseFormat.field_mask` is ignored, so reads return complete states.
 Direct list reads and `QueryService.Read` include-all calls follow the same
 tenant rules as point reads: single-tenant contexts reject tenant options, and
 multitenant contexts require `tenantId`.
+
+Entity and Event subscriptions follow the same rule for filter count and
+logical group depth. Validation checks each comparison and rejects malformed
+or cyclic filters. For example, an `EITHER` group with 17 comparisons matches
+when only the last comparison succeeds. The Protobuf codec and the storage
+provider can still constrain remote and durable operations.
+
 Service subscription delivery starts only when a client activates the opaque
 subscription ID. `Subscribe` creates one definition in the configured Stand
 registry; the default uses the application storage factory, while a builder can
@@ -570,10 +577,10 @@ fields, including nested message fields. Missing ID filters match all IDs.
 Filtered delivery compares previous and new Stand state: matching new states
 are delivered, and matched-to-unmatched transitions emit `no_longer_matching`.
 Incoming `Topic.field_mask` is ignored; delivered states contain every saved
-field. Event topics support
-`include_all = true` in this runtime implementation and stream wire-level
-`event_updates` with cloned framework `Event` envelopes for matching event
-message type URLs. Application handlers remain on generated domain event
+field. Event Topics can request all Events of the selected type, select
+Event IDs, or match supported payload fields or the immediate Origin by
+equality. They stream wire-level `event_updates` with cloned framework
+`Event` envelopes for matching Event message type URLs. Application handlers remain on generated domain event
 messages; framework envelopes stay inside service/runtime data. Client
 rejection updates redact rejected-command payload forms and throwable stack;
 internal generated handlers retain full defensive context. Single-tenant
@@ -738,9 +745,11 @@ deployment guarantee.
 schema, ID extraction, deterministic query columns, and an optional source
 type (defaulting to the record type). `RecordStorage` stores
 identified Protobuf records, clones them on write/read, deletes by ID, and
-queries by exact IDs, exact column filters, deterministic sort order on `id`,
-stored columns, or dotted record paths, stable continuations after sorted row
-keys, and non-negative offsets applied after sorting and before positive limits.
+queries by exact IDs and declared columns. A record query uses
+`byId(...ids)` to select keys and `orderBy(column, direction)` to order by
+a declared column. Ordinary reads add no key order. The caller defines the
+continuation using the same columns that determine the order. The Inbox, for
+example, selects messages received after the last timestamp on its previous page.
 Query results contain complete cloned records.
 `StorageContext` carries a diagnostic Bounded Context name plus the optional
 complete tenant selection for multitenant storage. Providers resolve direct record

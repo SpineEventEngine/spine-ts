@@ -26,7 +26,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventSchema,
@@ -64,14 +64,26 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const selected = create(ProjectOverviewIdSchema, { value: "selected" });
-    const observer = observeSubscription(
-      filteredSubscription(
-        ProjectPortfolioStateSchema,
-        AnyPacker.pack(ProjectOverviewIdSchema, selected),
+    const subscription = filteredSubscription(
+      ProjectPortfolioStateSchema,
+      AnyPacker.pack(ProjectOverviewIdSchema, selected),
+    );
+    const criterion = subscription.topic?.target[0]?.criterion;
+    if (criterion?.case !== "filters" || criterion.value.idFilter === undefined)
+      throw new Error("Expected ID filter.");
+    criterion.value.idFilter.id.unshift(
+      ...Array.from({ length: 1_000 }, (_, index) =>
+        AnyPacker.pack(
+          ProjectOverviewIdSchema,
+          create(ProjectOverviewIdSchema, { value: `unrelated-${String(index)}` }),
+        ),
       ),
+    );
+    const observer = observeSubscription(
+      subscription,
       bus,
       (typeUrl) =>
-        typeUrl === TypeUrls.derive(ProjectPortfolioStateSchema)
+        typeUrl === TypeUrl.from(ProjectPortfolioStateSchema)
           ? { schema: ProjectPortfolioStateSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
@@ -96,7 +108,7 @@ describe("SubscriptionObservers", () => {
     const bus = createBus();
     const updates: SubscriptionUpdate[] = [];
     const target = {
-      type: TypeUrls.derive(ReviewTaskAssignedSchema),
+      type: TypeUrl.from(ReviewTaskAssignedSchema),
       criterion: { case: "includeAll" as const, value: true },
     };
     const subscription = create(SubscriptionSchema, {
@@ -144,7 +156,7 @@ describe("SubscriptionObservers", () => {
   it("keeps independent state criteria and removals for two targets", async () => {
     const bus = createSystemBus();
     const updates: SubscriptionUpdate[] = [];
-    const type = TypeUrls.derive(ProjectOverviewStateSchema);
+    const type = TypeUrl.from(ProjectOverviewStateSchema);
     const subscription = create(SubscriptionSchema, {
       topic: {
         target: [
@@ -216,7 +228,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: TypeUrls.derive(ProjectDraftStateSchema),
+            type: TypeUrl.from(ProjectDraftStateSchema),
             criterion: {
               case: "filters",
               value: {
@@ -258,9 +270,9 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             EntityLog.EntityStateChangedSchema,
             create(EntityLog.EntityStateChangedSchema, {
-              entity: { id: packString(id), typeUrl: TypeUrls.derive(ProjectDraftStateSchema) },
+              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectDraftStateSchema) },
               signalId: [
-                { id: packString(`signal-${id}`), typeUrl: TypeUrls.derive(StringValueSchema) },
+                { id: packString(`signal-${id}`), typeUrl: TypeUrl.from(StringValueSchema) },
               ],
               newState: AnyPacker.pack(
                 ProjectDraftStateSchema,
@@ -328,7 +340,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: {
               case: "filters",
               value: {
@@ -360,7 +372,7 @@ describe("SubscriptionObservers", () => {
       subscription,
       bus,
       (typeUrl) =>
-        typeUrl === TypeUrls.derive(ProjectOverviewStateSchema)
+        typeUrl === TypeUrl.from(ProjectOverviewStateSchema)
           ? { schema: ProjectOverviewStateSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
@@ -398,7 +410,7 @@ describe("SubscriptionObservers", () => {
         topic: {
           target: [
             {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: {
                 case: "filters",
                 value: {
@@ -475,7 +487,7 @@ describe("SubscriptionObservers", () => {
           topic: {
             target: [
               {
-                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                type: TypeUrl.from(ProjectOverviewStateSchema),
                 criterion: {
                   case: "filters",
                   value: {
@@ -522,8 +534,7 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         subscriptionFor(schema),
         bus,
-        (typeUrl) =>
-          typeUrl === TypeUrls.derive(schema) ? { schema, idField: "value" } : undefined,
+        (typeUrl) => (typeUrl === TypeUrl.from(schema) ? { schema, idField: "value" } : undefined),
         (update) => received.push(update),
       ),
     );
@@ -569,8 +580,7 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         filteredSubscription(schema, id),
         bus,
-        (typeUrl) =>
-          typeUrl === TypeUrls.derive(schema) ? { schema, idField: "value" } : undefined,
+        (typeUrl) => (typeUrl === TypeUrl.from(schema) ? { schema, idField: "value" } : undefined),
         (update) => received.push(update),
       ),
     );
@@ -604,7 +614,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -622,11 +632,9 @@ describe("SubscriptionObservers", () => {
         message: AnyPacker.pack(
           EntityLog.EntityStateChangedSchema,
           create(EntityLog.EntityStateChangedSchema, {
-            entity: { id: packString("task-1"), typeUrl: TypeUrls.derive(StringValueSchema) },
+            entity: { id: packString("task-1"), typeUrl: TypeUrl.from(StringValueSchema) },
             newState: packString("not projection state"),
-            signalId: [
-              { id: packString("wrong-type"), typeUrl: TypeUrls.derive(StringValueSchema) },
-            ],
+            signalId: [{ id: packString("wrong-type"), typeUrl: TypeUrl.from(StringValueSchema) }],
           }),
         ),
         context: tenantContext("tenant-a"),
@@ -669,10 +677,10 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("task-archived"),
-              typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
             },
             signalId: [
-              { id: packString("archive-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+              { id: packString("archive-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
             ],
             version: { number: 1 },
             lastState: AnyPacker.pack(
@@ -692,10 +700,10 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityDeletedSchema, {
             entity: {
               id: packString("task-deleted"),
-              typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
             },
             signalId: [
-              { id: packString("delete-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+              { id: packString("delete-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
             ],
             version: { number: 1 },
             deletion: { case: "markedAsDeleted", value: true },
@@ -710,7 +718,7 @@ describe("SubscriptionObservers", () => {
 
     expect(received).toHaveLength(2);
     expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(
-      TypeUrls.derive(ProjectOverviewStateSchema),
+      TypeUrl.from(ProjectOverviewStateSchema),
     );
     expect(
       received.map(
@@ -733,10 +741,10 @@ describe("SubscriptionObservers", () => {
     );
     const entity = {
       id: packString("task-without-state"),
-      typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+      typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
     };
     const signalId = [
-      { id: packString("lifecycle-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+      { id: packString("lifecycle-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
     ];
     await bus.post(
       create(EventSchema, {
@@ -771,7 +779,7 @@ describe("SubscriptionObservers", () => {
         context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
         target: [
           {
-            type: TypeUrls.derive(ProjectOverviewStateSchema),
+            type: TypeUrl.from(ProjectOverviewStateSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -793,10 +801,10 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityRestoredSchema, {
               entity: {
                 id: packString("task-restored"),
-                typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
               },
               signalId: [
-                { id: packString("restore-signal"), typeUrl: TypeUrls.derive(StringValueSchema) },
+                { id: packString("restore-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
               ],
               state: AnyPacker.pack(
                 ProjectOverviewStateSchema,
@@ -833,9 +841,9 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
+              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
               signalId: [
-                { id: packString(`${id}-signal`), typeUrl: TypeUrls.derive(StringValueSchema) },
+                { id: packString(`${id}-signal`), typeUrl: TypeUrl.from(StringValueSchema) },
               ],
               version: { number: 2 },
               state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
@@ -864,7 +872,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrls.derive(ProjectOverviewStateSchema),
+              type: TypeUrl.from(ProjectOverviewStateSchema),
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -884,9 +892,9 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityArchivedSchema, {
               entity: {
                 id: packString(tenant),
-                typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
               },
-              signalId: [{ id: packString(tenant), typeUrl: TypeUrls.derive(StringValueSchema) }],
+              signalId: [{ id: packString(tenant), typeUrl: TypeUrl.from(StringValueSchema) }],
               version: { number: 1 },
               lastState: AnyPacker.pack(ProjectOverviewStateSchema, createState(tenant, tenant, 1)),
             }),
@@ -920,9 +928,9 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("archived-id"),
-              typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
             },
-            signalId: [{ id: packString("signal"), typeUrl: TypeUrls.derive(StringValueSchema) }],
+            signalId: [{ id: packString("signal"), typeUrl: TypeUrl.from(StringValueSchema) }],
             version: { number: 1 },
             lastState: AnyPacker.pack(
               ProjectOverviewStateSchema,
@@ -959,8 +967,8 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeUrl: TypeUrls.derive(ProjectOverviewStateSchema) },
-              signalId: [{ id: packString(id), typeUrl: TypeUrls.derive(StringValueSchema) }],
+              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
+              signalId: [{ id: packString(id), typeUrl: TypeUrl.from(StringValueSchema) }],
               version: { number: 1 },
               state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
             }),
@@ -987,7 +995,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              type: TypeUrl.from(ReviewTaskAssignedSchema),
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -1050,7 +1058,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: domain },
           target: [
             {
-              type: TypeUrls.derive(ReviewTaskAssignedSchema),
+              type: TypeUrl.from(ReviewTaskAssignedSchema),
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -1137,7 +1145,7 @@ function subscriptionFor(schema: MessageSchema) {
     topic: {
       target: [
         {
-          type: TypeUrls.derive(schema),
+          type: TypeUrl.from(schema),
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -1150,7 +1158,7 @@ function filteredSubscription(schema: MessageSchema, id: ReturnType<typeof AnyPa
     topic: {
       target: [
         {
-          type: TypeUrls.derive(schema),
+          type: TypeUrl.from(schema),
           criterion: {
             case: "filters",
             value: { idFilter: { id: [id] } },
@@ -1222,12 +1230,12 @@ async function postObservedStateChange(
       message: AnyPacker.pack(
         EntityLog.EntityStateChangedSchema,
         create(EntityLog.EntityStateChangedSchema, {
-          entity: { id, typeUrl: TypeUrls.derive(schema) },
+          entity: { id, typeUrl: TypeUrl.from(schema) },
           newState: AnyPacker.pack(schema, state),
           signalId: [
             {
               id: packString(`scalar-signal-${String(eventSequence)}`),
-              typeUrl: TypeUrls.derive(StringValueSchema),
+              typeUrl: TypeUrl.from(StringValueSchema),
             },
           ],
         }),
@@ -1251,13 +1259,13 @@ async function postStateChange(
         create(EntityLog.EntityStateChangedSchema, {
           entity: {
             id: packString(state.id),
-            typeUrl: TypeUrls.derive(ProjectOverviewStateSchema),
+            typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
           },
           newState: AnyPacker.pack(ProjectOverviewStateSchema, state),
           signalId: [
             {
               id: packString(`signal-${String(eventSequence)}`),
-              typeUrl: TypeUrls.derive(StringValueSchema),
+              typeUrl: TypeUrl.from(StringValueSchema),
             },
           ],
           ...(previousState === undefined

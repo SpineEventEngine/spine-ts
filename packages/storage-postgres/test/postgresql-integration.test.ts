@@ -43,7 +43,7 @@ import {
   eventHistorySpec,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, Ordering, StringifierRegistry } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -110,17 +110,24 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await StoragePreparations.for(factory).prepareRecord(scope, spec, physicalGroup, "create");
       await StoragePreparations.for(factory).prepareRecord(scope, spec, physicalGroup, "check");
-      await records.writeAll(
-        Array.from({ length: 300 }, (_, i) =>
-          value(`${String(i % 3)}:${String(i).padStart(4, "0")}`),
-        ),
+      const rows = Array.from({ length: 300 }, (_, i) =>
+        value(`${String(i % 3)}:${String(i).padStart(4, "0")}`),
       );
-      const equal = await records.queryEntries({
-        filters: [{ column: "lookup", value: key(value("2:0000")) }],
-        sort: [{ field: "id", direction: "asc" }],
-        limit: 2,
-      });
-      expect(equal.map(({ id }) => id)).toEqual(["2:0002", "2:0005"]);
+      await records.writeAll(rows);
+      const equal = await records.queryEntries(
+        spec
+          .queryBuilder()
+          .where(spec.column("lookup"))
+          .isEqualTo(key(value("2:0000")))
+          .limit(2)
+          .build(),
+      );
+      const matches = new Set(
+        rows.filter((row) => row.value.startsWith("2:")).map((row) => row.value),
+      );
+      expect(equal).toHaveLength(2);
+      expect(new Set(equal.map(({ id }) => id)).size).toBe(2);
+      for (const { id } of equal) expect(matches.has(id)).toBe(true);
       const skippedFactory = await postgresBuilder().setOptions({ url }).build();
       const statements: string[] = [];
       const connect = Reflect.get(Pool.prototype, "connect") as (this: Pool) => Promise<PoolClient>;
@@ -142,11 +149,9 @@ describe("PostgreSQL live storage acceptance", () => {
           const extra = value("2:9999");
           await skipped.write(extra);
           await skipped.read(extra.value);
-          await skipped.queryEntries({
-            filters: [{ column: "lookup", value: key(extra) }],
-            sort: [{ field: "id", direction: "asc" }],
-            limit: 1,
-          });
+          await skipped.queryEntries(
+            spec.queryBuilder().where(spec.column("lookup")).isEqualTo(key(extra)).limit(1).build(),
+          );
           await skipped.compareAndSet(extra.value, extra, extra);
           await skipped.delete(extra.value);
         } finally {
@@ -448,9 +453,15 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([value("b"), value("a")]);
       await expect(storage.read("a")).resolves.toEqual(value("a"));
-      await expect(storage.query({ filters: [{ column: "value", value: "a" }] })).resolves.toEqual([
-        value("a"),
-      ]);
+      await expect(
+        storage.query(
+          storage.recordSpec
+            .queryBuilder()
+            .where(storage.recordSpec.column("value"))
+            .isEqualTo("a")
+            .build(),
+        ),
+      ).resolves.toEqual([value("a")]);
       await expect(
         storage.queryPlan({
           predicate: {
@@ -511,19 +522,25 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([...events].reverse());
       await expect(storage.read("z-first")).resolves.toEqual(events[0]);
-      await expect(storage.query({ sort: [{ field: "received" }] })).resolves.toEqual([...events]);
       await expect(
-        storage.query({
-          sort: [{ field: "received" }],
-          after: { id: "z-first", values: [{ field: "received", value: first }] },
-        }),
+        storage.query(spec.queryBuilder().orderBy(spec.column("received")).build()),
+      ).resolves.toEqual([...events]);
+      await expect(
+        storage.query(
+          spec
+            .queryBuilder()
+            .orderBy(spec.column("received"))
+            .where(spec.column("received"))
+            .isGreaterThan(first)
+            .build(),
+        ),
       ).resolves.toEqual(events.slice(1));
     } finally {
       storage.close();
     }
   });
 
-  it("pages optional Task assignees after NULL and into the descending NULL tail", async () => {
+  it("filters optional Task assignees with a declared boundary", async () => {
     const task = (id: string, assignee?: string) =>
       create(TaskSchema, {
         id: create(TaskIdSchema, { value: id }),
@@ -552,28 +569,26 @@ describe("PostgreSQL live storage acceptance", () => {
     try {
       await storage.writeAll([...records].reverse());
       expect(
-        (await storage.query({ sort: [{ field: "assignee", direction: "asc" }] })).map(
+        (await storage.query(spec.queryBuilder().orderBy(spec.column("assignee")).build())).map(
           (value) => value.id?.value,
         ),
       ).toEqual(["a", "b", "c"]);
-      const afterNull = await storage.query({
-        sort: [{ field: "assignee", direction: "asc" }],
-        after: { values: [{ field: "assignee", value: null }], id: "a" },
-        limit: 2,
-      });
-      expect(afterNull.map((value) => value.id?.value)).toEqual(["b", "c"]);
-      const afterHighest = await storage.query({
-        sort: [{ field: "assignee", direction: "desc" }],
-        after: { values: [{ field: "assignee", value: "user-2" }], id: "c" },
-        limit: 2,
-      });
-      expect(afterHighest.map((value) => value.id?.value)).toEqual(["b", "a"]);
+      const assignee = spec.column("assignee");
+      const belowHighest = await storage.query(
+        spec
+          .queryBuilder()
+          .where(assignee)
+          .isLessThan("user-2")
+          .orderBy(assignee, Ordering.ascending)
+          .build(),
+      );
+      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
     } finally {
       storage.close();
     }
   });
 
-  it("reads an exhaustive late match and a large explicit ID set through live SQL", async () => {
+  it("reads more than 10,000 records and honors ordered limits through live SQL", async () => {
     const storage = factory.createRecordStorage(
       context("repository_reads"),
       stringSpec(),
@@ -587,17 +602,21 @@ describe("PostgreSQL live storage acceptance", () => {
       for (let offset = 0; offset < values.length; offset += 500) {
         await storage.writeAll(values.slice(offset, offset + 500).map(value));
       }
+      await expect(storage.queryPlan({})).resolves.toHaveLength(values.length);
+      const first = await storage.queryPlan({
+        order: [{ column: "value", direction: "asc" }],
+        limit: 10_001,
+      });
+      expect(first.map((record) => record.value)).toEqual(values.slice(0, 10_001));
       expect(
         (
           await storage.queryPlan({
-            exhaustive: true,
             order: [{ column: "value", direction: "asc" }],
           })
         ).map((record) => record.value),
       ).toEqual(values);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: {
             kind: "comparison",
             column: "value",
@@ -610,7 +629,6 @@ describe("PostgreSQL live storage acceptance", () => {
       ).resolves.toEqual([value("item-10001")]);
       await expect(
         storage.queryPlan({
-          exhaustive: true,
           predicate: { kind: "ids", ids: values.slice(0, 1_001) },
         }),
       ).resolves.toHaveLength(1_001);
@@ -618,6 +636,35 @@ describe("PostgreSQL live storage acceptance", () => {
       storage.close();
     }
   }, 120_000);
+
+  it("delegates text range selection and ordering to PostgreSQL", async () => {
+    const storage = factory.createRecordStorage(
+      context("text_ranges"),
+      stringSpec(),
+      group("text_ranges"),
+    );
+    const pool = new Pool({ connectionString: url });
+    try {
+      await storage.writeAll(["A", "😀", "\uE000"].map(value));
+      const table = (storage as unknown as { tableName: string }).tableName;
+      for (const limit of [undefined, 1]) {
+        const { rows } = await pool.query<{ value: string }>(
+          `SELECT "value" FROM ${quoted(table)} WHERE "value" < $1 ORDER BY "value" DESC` +
+            (limit === undefined ? "" : " LIMIT 1"),
+          ["\uE000"],
+        );
+        const selected = await storage.queryPlan({
+          predicate: { kind: "comparison", column: "value", operator: "lessThan", value: "\uE000" },
+          order: [{ column: "value", direction: "desc" }],
+          ...(limit === undefined ? {} : { limit }),
+        });
+        expect(selected.map((item) => item.value)).toEqual(rows.map((row) => row.value));
+      }
+    } finally {
+      await pool.end();
+      storage.close();
+    }
+  });
 
   it("creates custom DDL in an explicit non-public schema", async () => {
     const schema = `t0230_pg_${run}_custom`;
@@ -786,6 +833,24 @@ describe("PostgreSQL live storage acceptance", () => {
       await expect(entity.states.backward(truncationId, 200)).resolves.toEqual([]);
     } finally {
       await commits.close();
+      entity.close();
+    }
+  });
+
+  it.each([0, 1])("retains exactly %i states when version timestamps are absent", async (keep) => {
+    const scope = context("untimed");
+    const id = entityId("untimed-" + String(keep));
+    const entity = entityStorage(factory, entityInput(scope));
+    try {
+      for (const number of [6, 7]) {
+        const record = current(id, "untimed", number);
+        record.version = create(VersionSchema, { number });
+        await entity.states.append(record);
+      }
+      await entity.states.trim(id, keep);
+      const retained = await entity.states.backward(id, 2);
+      expect(retained.map((row) => row.version?.number)).toEqual(keep ? [7] : []);
+    } finally {
       entity.close();
     }
   });

@@ -45,13 +45,23 @@ export class MysqlAgentTransaction {
     work: (connection: PoolConnection) => Promise<T>,
   ): Promise<T> {
     const connection = await this.connections.acquire();
+    const connectionStatus = { reusable: true };
     try {
       const transactional = await this.allTransactional(connection, tables);
       if (!transactional)
         throw new Error("MySQL Agent execution requires transactional record tables.");
-      return await this.commitTransaction(connection, work);
+      return await this.commitTransaction(connection, work, () => {
+        connectionStatus.reusable = false;
+      });
     } finally {
-      this.connections.release(connection);
+      if (connectionStatus.reusable) this.connections.release(connection);
+      else {
+        try {
+          connection.destroy();
+        } catch {
+          // Keep the original operation error when the damaged connection cannot be destroyed.
+        }
+      }
     }
   }
 
@@ -95,12 +105,14 @@ export class MysqlAgentTransaction {
    *
    * @param connection Provides the transaction connection.
    * @param work Performs the connection-bound mutation.
+   * @param onRollbackFailure Marks the connection as unsafe for pool reuse.
    * @typeParam T The mutation result type.
    * @returns Resolves to the mutation result.
    */
   private async commitTransaction<T>(
     connection: PoolConnection,
     work: (connection: PoolConnection) => Promise<T>,
+    onRollbackFailure: () => void,
   ): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -109,7 +121,12 @@ export class MysqlAgentTransaction {
         await connection.commit();
         return result;
       } catch (error) {
-        await connection.rollback().catch(() => undefined);
+        try {
+          await connection.rollback();
+        } catch {
+          onRollbackFailure();
+          throw error;
+        }
         if (attempt === 0 && this.isDeadlock(error)) continue;
         throw error;
       }

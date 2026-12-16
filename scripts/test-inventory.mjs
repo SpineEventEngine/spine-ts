@@ -13,6 +13,20 @@
  */
 
 /**
+ * Application builds compete with each other for memory. Running them alongside
+ * compiler, startup and RPC timing tests can exhaust those tests' deadlines.
+ * Vitest runs these files in sequence in the same coverage run.
+ */
+export const sequentialTestFiles = Object.freeze([
+  "packages/proto-tools/test/external-consumer.test.ts",
+  "packages/proto-tools/test/proto-tools.test.ts",
+  "scripts/snapshot-artifacts.test.mjs",
+  "packages/server/test/handler/handler-decorators.test.ts",
+  "packages/delivery-client/test/e2e/multi-machine-delivery.test.ts",
+  "examples/orders/test/load-runner.test.ts",
+]);
+
+/**
  * Tests that need a separately provisioned external service or provider account.
  *
  * Ordinary CI always excludes these paths. Their package commands select them

@@ -22,12 +22,11 @@ import {
 } from "@spine-event-engine/proto/delivery";
 
 import type { RecordEntry } from "../record/record-storage.js";
-import type { RecordQuery } from "../record/record-query.js";
+import { RecordQuery } from "../record/record-query.js";
 import type { RecordSpec } from "../record/record-spec.js";
 import { RecordStorage } from "../record/record-storage.js";
 import type { StorageContext } from "../storage/storage.js";
 import type { NormalizedQueryPlan, StorageQueryCapabilities } from "../query/query-policy.js";
-import { defaultQueryCandidateLimit } from "../query/query-execution.js";
 import { TenantRecords } from "./tenant-records.js";
 import { TenantBoundary } from "../internal/tenancy.js";
 
@@ -111,12 +110,20 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
     if (!this.isOpen()) throw new Error("In-memory record storage is closed.");
     if (!this.isInboxLayout()) throw new TypeError("Inbox cleanup requires inbox record storage.");
     const records = this.records();
-    const entries = records.queryEntries(this.recordSpec, {
-      filters: [
-        { column: "shard_index", value: shard.index },
-        { column: "shard_total", value: shard.ofTotal },
-        { column: "status", value: InboxMessageStatus.DELIVERED },
-      ],
+    const entries = records.queryEntries({
+      predicate: {
+        kind: "all",
+        predicates: [
+          { kind: "comparison", operator: "equal", column: "shard_index", value: shard.index },
+          { kind: "comparison", operator: "equal", column: "shard_total", value: shard.ofTotal },
+          {
+            kind: "comparison",
+            operator: "equal",
+            column: "status",
+            value: InboxMessageStatus.DELIVERED,
+          },
+        ],
+      },
     });
     for (const entry of entries) {
       const until = (entry.record as unknown as InboxMessage).keepUntil;
@@ -168,14 +175,29 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
+   * Reads a maintenance batch after the last visited storage slot.
+   *
+   * @internal
+   * @param query Batch selection.
+   * @param after Last visited slot, even if deleted.
+   * @returns A detached batch in storage order.
+   */
+  override scan(query: RecordQuery<I>, after?: I): Promise<readonly RecordEntry<I, R>[]> {
+    return this.readBatch(query, after);
+  }
+
+  /**
    * Returns records matching a query.
-   * @param query The record query.
+   * @param selection The record query.
+   * @param traversal Optional position in an internal maintenance scan.
    * @returns The matching storage entries.
    */
   protected override queryRecordEntries(
-    query: RecordQuery<I>,
+    selection: RecordQuery<I>,
+    traversal?: { readonly after?: I },
   ): Promise<readonly RecordEntry<I, R>[]> {
-    return Promise.resolve(this.records().queryEntries(this.recordSpec, query));
+    const query = RecordQuery.resolve(selection, this.recordSpec);
+    return Promise.resolve(this.records().queryEntries(query, traversal));
   }
 
   /**
@@ -190,23 +212,14 @@ export class InMemoryRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Returns candidate records for a normalized query plan.
+   * Returns records selected by the normalized plan in memory.
    * @param plan The normalized query plan.
-   * @returns The candidate storage entries.
+   * @returns The selected storage entries.
    */
   protected override queryPlanRecordEntries(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly RecordEntry<I, R>[]> {
-    return Promise.resolve(
-      this.records().queryEntries(
-        this.recordSpec,
-        plan.exhaustive
-          ? {}
-          : {
-              limit: (plan.candidateLimit ?? defaultQueryCandidateLimit) + 1,
-            },
-      ),
-    );
+    return Promise.resolve(this.records().queryPlanEntries(plan));
   }
 
   /**

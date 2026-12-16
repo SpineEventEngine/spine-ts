@@ -13,7 +13,7 @@
  */
 
 import { create, type Message } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId } from "@spine-event-engine/proto";
 import type { EntityRecord } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -23,10 +23,10 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { RecordSpec } from "@spine-event-engine/storage";
 import {
+  EntityRecordStorage,
   eventHistorySpec,
   stateHistorySpec,
   type EntityEventHistoryPort,
-  type EntityRecordStorage,
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
@@ -170,7 +170,8 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
     try {
       if (wantStates && this.#states === undefined) {
         const layout = stateHistorySpec(this.input.stateSchema);
-        states = new States(this.input, this.open(layout.spec, layout.group), this.onAdmit);
+        const records = this.open(layout.spec, layout.group);
+        states = new States(this.input, records, layout.spec, this.onAdmit);
       }
       if (wantEvents && this.#events === undefined) {
         const layout = eventHistorySpec(this.input.stateSchema);
@@ -336,7 +337,7 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
  */
-class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
+class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   /**
    * Connects the Entity layout to its current-record handle.
    *
@@ -348,7 +349,9 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: MysqlRecordStorage<I, EntityRecord>,
     private readonly onAdmit: OnPublicOperation,
-  ) {}
+  ) {
+    super();
+  }
 
   /**
    * Returns the current-record table name.
@@ -438,7 +441,7 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * @param plan Supplies filters, ordering, and bounds.
    * @returns Matching records and mapped column values.
    */
-  async query(
+  protected async executeQuery(
     plan: NormalizedQueryPlan<I>,
   ): Promise<readonly NormalizedQueryEntry<I, EntityRecord>[]> {
     return this.onAdmit(() => this.queryAdmitted(plan));
@@ -497,11 +500,13 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param input Defines the Entity ID and state schemas.
    * @param records Stores immutable state-history records.
+   * @param spec Declares the columns for this state history.
    * @param onAdmit Admits complete public state-history operations.
    */
   constructor(
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: MysqlRecordStorage<EntityStateKey, EntityRecord>,
+    private readonly spec: ReturnType<typeof stateHistorySpec>["spec"],
     private readonly onAdmit: OnPublicOperation,
   ) {}
 
@@ -554,7 +559,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param id Identifies the Entity.
    * @param depth Limits returned states.
-   * @param startingFromVersion Includes states at or below this version.
+   * @param startingFromVersion Selects states strictly below this version.
    * @returns Matching states in descending version order.
    */
   async backward(
@@ -578,16 +583,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly EntityRecord[]> {
-    const all = await this.records.query({ sort: [{ field: "version", direction: "desc" }] });
-    return all
-      .filter(
-        (record) =>
-          record.entityId !== undefined &&
-          sameEntityId(this.input, record.entityId, id) &&
-          (startingFromVersion === undefined ||
-            BigInt(record.version?.number ?? 0) <= startingFromVersion),
-      )
-      .slice(0, depth);
+    return this.records.queryEntityHistory(this.input.id.pack(id), depth, startingFromVersion);
   }
 
   /**
@@ -609,14 +605,25 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns State at the requested time.
    */
   private async stateAtAdmitted(id: I, time: Timestamp): Promise<S | undefined> {
-    const records = await this.backwardAdmitted(id, Number.MAX_SAFE_INTEGER);
-    const found = records.find((record) => {
-      const timestamp = record.version?.timestamp;
-      return (
-        timestamp !== undefined &&
-        (timestamp.seconds < time.seconds ||
-          (timestamp.seconds === time.seconds && timestamp.nanos <= time.nanos))
-      );
+    const { entityId, created, version } = this.spec.columns;
+    const [found] = await this.records.queryPlan({
+      predicate: {
+        kind: "all",
+        predicates: [
+          {
+            kind: "comparison",
+            column: entityId.name,
+            operator: "equal",
+            value: this.input.id.pack(id),
+          },
+          { kind: "comparison", column: created.name, operator: "lessOrEqual", value: time },
+        ],
+      },
+      order: [
+        { column: created.name, direction: "desc" },
+        { column: version.name, direction: "desc" },
+      ],
+      limit: 1,
     });
     return found?.state === undefined
       ? undefined
@@ -628,7 +635,7 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    *
    * @param id Identifies the Entity.
    * @param keep Counts newest states to retain.
-   * @returns Completion after independent deletions.
+   * @returns Completion after one filtered deletion retains the latest versions.
    */
   async trim(id: I, keep: number): Promise<void> {
     return this.onAdmit(() => this.trimAdmitted(id, keep));
@@ -642,16 +649,16 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
    * @returns Completion after older states are removed.
    */
   private async trimAdmitted(id: I, keep: number): Promise<void> {
-    const records = await this.backwardAdmitted(id, Number.MAX_SAFE_INTEGER);
-    for (const record of records.slice(keep)) {
-      if (record.entityId !== undefined)
-        await this.records.delete(
-          create(EntityStateKeySchema, {
-            entityId: record.entityId,
-            version: record.version?.number ?? 0,
-          }),
-        );
-    }
+    if (!Number.isSafeInteger(keep) || keep < 0)
+      throw new RangeError("History retention must be a non-negative integer.");
+    const { entityId, version } = this.spec.columns;
+    const query = this.spec
+      .queryBuilder()
+      .where(entityId)
+      .isEqualTo(this.input.id.pack(id))
+      .orderBy(version, Ordering.descending)
+      .build();
+    await this.records.deleteAfter(query, keep);
   }
 
   /**
@@ -775,7 +782,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
    *
    * @param id Identifies the producer Entity.
    * @param depth Limits returned Events.
-   * @param startingFromVersion Includes Events at or below this version.
+   * @param startingFromVersion Selects Events strictly below this version.
    * @returns Matching Events in descending version order.
    */
   async backward(id: I, depth: number, startingFromVersion?: bigint): Promise<readonly Event[]> {
@@ -795,7 +802,7 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
     depth: number,
     startingFromVersion?: bigint,
   ): Promise<readonly Event[]> {
-    return this.records.queryEntityEvents(this.input.id.pack(id), depth, startingFromVersion);
+    return this.records.queryEntityHistory(this.input.id.pack(id), depth, startingFromVersion);
   }
 
   /**
@@ -880,23 +887,4 @@ function disabledEvents<I>(onAdmit: OnPublicOperation): EntityEventHistoryPort<I
     truncate: () => onAdmit(() => Promise.resolve()),
     close: () => undefined,
   };
-}
-
-/**
- * Compares a packed producer ID with an Entity identifier.
- *
- * @typeParam I Entity identifier type.
- * @typeParam S Entity state message type.
- * @param input Supplies the Entity ID codec.
- * @param packed Supplies the stored producer ID.
- * @param expected Supplies the requested Entity ID.
- * @returns Whether both IDs address the same Entity.
- */
-function sameEntityId<I, S extends Message>(
-  input: EntityStorageInput<I, S>,
-  packed: NonNullable<EntityRecord["entityId"]>,
-  expected: I,
-): boolean {
-  const decoded = input.id.unpack(packed);
-  return decoded !== undefined && input.id.key(decoded) === input.id.key(expected);
 }

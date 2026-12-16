@@ -16,7 +16,7 @@ import { create, equals, isMessage } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import {
   AgentAiResultAdmittedSchema,
   AgentAiOperationFailedSchema,
@@ -379,13 +379,23 @@ describe("Agent repository source integration", () => {
         message: "Agent AI calls must be sequential within one handler.",
       });
       await expect(pendingCase.invokeLater?.()).rejects.toThrow("closed");
-      expect(await context.stand().read(SupportReplyAgentStateSchema, id)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       const before = await readAgentHistoryPage(context, repository, id, { pageSize: 50 });
       release.resolve(undefined);
       await expect(pendingCase.pending).rejects.toThrow();
       await backendSettled.promise;
       expect(providerFinished).not.toHaveBeenCalled();
-      expect(await context.stand().read(SupportReplyAgentStateSchema, id)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       const after = await readAgentHistoryPage(context, repository, id, { pageSize: 50 });
       expect(after.items).toEqual(before.items);
     } finally {
@@ -485,7 +495,7 @@ describe("Agent repository source integration", () => {
     const produced: string[] = [];
     const observation = observeProducedSignals(context, {
       onEvent: (event) => {
-        if (event.message?.typeUrl === TypeUrls.derive(SupportReplyDraftedSchema))
+        if (event.message?.typeUrl === TypeUrl.from(SupportReplyDraftedSchema))
           produced.push(event.id?.value ?? "");
       },
     });
@@ -507,17 +517,22 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              entry.item.value.message?.typeUrl === TypeUrls.derive(AgentAiOperationFailedSchema),
+              entry.item.value.message?.typeUrl === TypeUrl.from(AgentAiOperationFailedSchema),
           ),
         ).toBe(true);
       });
-      expect(await context.stand().read(SupportReplyAgentStateSchema, id)).toBeUndefined();
+      expect(
+        await context
+          .stand()
+          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toBeUndefined();
       expect(produced).toEqual([]);
       expect(
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrls.derive(AgentAiOperationFailedSchema),
+            entry.item.value.message?.typeUrl === TypeUrl.from(AgentAiOperationFailedSchema),
         ),
       ).toBe(true);
       const command = SignalEnvelopes.command({
@@ -538,7 +553,12 @@ describe("Agent repository source integration", () => {
       await vi.waitFor(
         async () => {
           expect(
-            (await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply,
+            (
+              await context
+                .stand()
+                .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+                .then((rows) => rows[0]?.state)
+            )?.proposedReply,
           ).toBe("We can help.");
         },
         { timeout: 10_000 },
@@ -557,7 +577,7 @@ describe("Agent repository source integration", () => {
       expect(system.length).toBeGreaterThanOrEqual(4);
       expect(
         system.some(
-          (event) => event.message?.typeUrl === TypeUrls.derive(AgentAiResultAdmittedSchema),
+          (event) => event.message?.typeUrl === TypeUrl.from(AgentAiResultAdmittedSchema),
         ),
       ).toBe(true);
       const ids = system.map((event) => {
@@ -603,7 +623,7 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrls.derive(AgentModelSelectionChangedSchema),
+            entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
         ),
       ).toBe(true);
       await runNext("Inspect history");
@@ -613,7 +633,12 @@ describe("Agent repository source integration", () => {
       expect(DraftingAgent.historyCount).toBeGreaterThan(0);
       expect(DraftingAgent.stateHistoryCount).toBe(1);
       expect(
-        (await context.stand().readVersioned(SupportReplyAgentStateSchema, id))?.version?.number,
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0])
+        )?.version?.number,
       ).toBe(1);
       await vi.waitFor(() => {
         expect(produced).toHaveLength(3);
@@ -631,8 +656,7 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              entry.item.value.message?.typeUrl ===
-                TypeUrls.derive(AgentModelSelectionChangedSchema),
+              entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
           ).length,
         ).toBeGreaterThan(1);
       });
@@ -649,7 +673,7 @@ describe("Agent repository source integration", () => {
       ).items.filter(
         (entry) =>
           entry.item.case === "systemEvent" &&
-          entry.item.value.message?.typeUrl === TypeUrls.derive(AgentModelSelectionChangedSchema),
+          entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
       ).length;
       allowSelection = false;
       await runNext("Reset selection", "Agent model selection is unauthorized.");
@@ -665,13 +689,18 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrls.derive(AgentModelSelectionChangedSchema),
+            entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
         ),
       ).toHaveLength(selectionChanges);
       expect(physical).toHaveBeenCalledTimes(4);
       expect(alternatePhysical).toHaveBeenCalledTimes(1);
       expect(
-        (await context.stand().readVersioned(SupportReplyAgentStateSchema, id))?.version?.number,
+        (
+          await context
+            .stand()
+            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .then((rows) => rows[0])
+        )?.version?.number,
       ).toBe(1);
     } finally {
       observation.close();
@@ -683,7 +712,7 @@ describe("Agent repository source integration", () => {
     const ref = ModelRef.of("late-source-model", "v1");
     const resolved = vi.fn((kind: "generation" | "decision", scope: AiScope, source: Any) => {
       expect(kind).toBe("generation");
-      expect(scope.source.typeUrl).toBe(TypeUrls.derive(DraftSupportReplySchema));
+      expect(scope.source.typeUrl).toBe(TypeUrl.from(DraftSupportReplySchema));
       expect(AnyPacker.tryUnpack(source, DraftSupportReplySchema)?.question).toBe("Resume saved");
       return ref;
     });
@@ -770,9 +799,14 @@ describe("Agent repository source integration", () => {
         expect(physical).toHaveBeenCalledOnce();
       });
       await vi.waitFor(async () => {
-        expect((await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply).toBe(
-          "Late model worked.",
-        );
+        expect(
+          (
+            await context
+              .stand()
+              .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+              .then((rows) => rows[0]?.state)
+          )?.proposedReply,
+        ).toBe("Late model worked.");
       });
       expect(resolved).toHaveBeenCalledOnce();
       expect(authorized).toHaveBeenCalledOnce();
@@ -806,12 +840,17 @@ describe("Agent repository source integration", () => {
         }),
       );
       await vi.waitFor(async () => {
-        expect((await context.stand().read(SupportReplyAgentStateSchema, id))?.proposedReply).toBe(
-          "Reviewed",
-        );
+        expect(
+          (
+            await context
+              .stand()
+              .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+              .then((rows) => rows[0]?.state)
+          )?.proposedReply,
+        ).toBe("Reviewed");
       });
-      expect(outputs).toContain(TypeUrls.derive(ReviewSupportReplySchema));
-      expect(outputs).toContain(TypeUrls.derive(SupportReplyDraftedSchema));
+      expect(outputs).toContain(TypeUrl.from(ReviewSupportReplySchema));
+      expect(outputs).toContain(TypeUrl.from(SupportReplyDraftedSchema));
     } finally {
       observer.close();
       await context.close();
@@ -878,7 +917,7 @@ describe("Agent repository source integration", () => {
       release.resolve(undefined);
       await closing;
       expect(closed).toBe(true);
-      expect(outputs).toContain(TypeUrls.derive(SupportReplyDraftedSchema));
+      expect(outputs).toContain(TypeUrl.from(SupportReplyDraftedSchema));
     } finally {
       observer.close();
       siblingHandler.mockRestore();

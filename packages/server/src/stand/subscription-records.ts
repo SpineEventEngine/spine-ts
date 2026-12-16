@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { clone, create, fromBinary } from "@bufbuild/protobuf";
 import {
   SubscriptionRecordSchema,
   SubscriptionIdSchema,
@@ -24,8 +24,6 @@ import {
 import type { StandSubscriptionEntry } from "./subscription-registry.js";
 import { SubscriptionReaderBindings } from "./subscription-reader-binding.js";
 import type { ReaderIdentity } from "@spine-event-engine/core/spi/trusted-reader";
-
-const maximumBytes = 1_048_576;
 
 /**
  * Encodes and validates the approved durable subscription record.
@@ -49,7 +47,7 @@ export const StandSubscriptionRecords: {
    */ write(entry: StandSubscriptionEntry): SubscriptionRecord;
 
   /**
-   * Decodes a bounded wire record and validates its stored subscription fields.
+   * Decodes a wire record and validates its stored subscription fields.
    *
    * @param bytes The serialized message bytes.
    * @param expectedId Expected canonical subscription ID.
@@ -155,19 +153,16 @@ export const StandSubscriptionRecords: {
         : {}),
     });
     this.read(record, id.value);
-    if (toBinary(SubscriptionRecordSchema, record).byteLength > maximumBytes)
-      throw new RangeError("Stand subscription record exceeds 1048576 bytes.");
     return record;
   },
 
   /**
-   * Decodes a bounded wire record and validates its stored subscription fields.
+   * Decodes a wire record and validates its stored subscription fields.
    *
    * @param bytes The serialized message bytes.
    * @param expectedId Expected canonical subscription ID.
    * @returns The validated detached subscription entry.
    */ decode(bytes: Uint8Array, expectedId?: string): StandSubscriptionEntry {
-    if (bytes.byteLength > maximumBytes) throw new Error("Malformed Stand subscription record.");
     try {
       return this.read(fromBinary(SubscriptionRecordSchema, bytes), expectedId);
     } catch {

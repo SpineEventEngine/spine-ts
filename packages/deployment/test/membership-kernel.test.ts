@@ -48,6 +48,199 @@ describe("BackendMembershipKernel", () => {
       expect(() => kernel({ maxChildBytes })).toThrow("maxChildBytes");
     },
   );
+  it("accepts child envelopes larger than the former default", async () => {
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          subscribe: async () => child(member.id, new Uint8Array(1_048_577)),
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await expect(
+      owner.subscribe(definition("x"), new AbortController().signal),
+    ).resolves.toBeUndefined();
+    await owner.close();
+  });
+
+  it("starts all members when no concurrency limit is supplied", async () => {
+    const gate = deferred();
+    let started = 0;
+    const owner = kernel({
+      create: async (member) => {
+        started++;
+        await gate.promise;
+        return client(member);
+      },
+    });
+    const reconciling = owner.reconcile(
+      Array.from({ length: 10 }, (_, index) => ({ id: String(index) })),
+    );
+    await vi.waitFor(() => expect(started).toBe(10));
+    gate.resolve(undefined);
+    await reconciling;
+    await owner.close();
+  });
+
+  it("reuses an explicit start slot as soon as one member completes", async () => {
+    const first = deferred();
+    const second = deferred();
+    const started: string[] = [];
+    const owner = kernel({
+      maxConcurrentStarts: 2,
+      create: async (member) => {
+        started.push(member.id);
+        if (member.id === "a") await first.promise;
+        if (member.id === "b") await second.promise;
+        return client(member);
+      },
+    });
+    const reconciling = owner.reconcile([{ id: "a" }, { id: "b" }, { id: "c" }]);
+    await vi.waitFor(() => expect(started).toEqual(["a", "b"]));
+    second.resolve(undefined);
+    await vi.waitFor(() => expect(started).toEqual(["a", "b", "c"]));
+    first.resolve(undefined);
+    await reconciling;
+    await owner.close();
+  });
+
+  it("does not start queued children after their definition is cancelled", async () => {
+    const first = deferred<Child>();
+    const started: string[] = [];
+    const owner = kernel({
+      maxConcurrentStarts: 1,
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            started.push(member.id);
+            return member.id === "a" ? first.promise : child(member.id, wire);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }, { id: "b" }, { id: "c" }]);
+    const subscribing = owner.subscribe(definition("x"), new AbortController().signal);
+    await vi.waitFor(() => expect(started).toEqual(["a"]));
+    await owner.cancel(definition("x"), new AbortController().signal);
+    first.resolve(child("a", definition("x")));
+    await expect(subscribing).rejects.toThrow("cancelled");
+    expect(started).toEqual(["a"]);
+    await owner.close();
+  });
+
+  it("stops waiting for child disposal when cancellation is aborted", async () => {
+    const pending = deferred();
+    const entered = deferred();
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          dispose: async () => {
+            entered.resolve(undefined);
+            await pending.promise;
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("x"), new AbortController().signal);
+    const controller = new AbortController();
+    const cancelling = owner.cancel(definition("x"), controller.signal);
+    await entered.promise;
+    controller.abort();
+    await expect(cancelling).rejects.toThrow("cleanup remains incomplete");
+    pending.resolve(undefined);
+    await owner.close();
+  });
+
+  it("creates an independent subscription while an earlier disposal ignores abort", async () => {
+    const entered = deferred();
+    const release = deferred();
+    const started: string[] = [];
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            started.push(decoder.decode(wire));
+            return child(member.id, wire);
+          },
+          dispose: async () => {
+            entered.resolve(undefined);
+            await release.promise;
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("A"), new AbortController().signal);
+    const controller = new AbortController();
+    const cancelling = owner.cancel(definition("A"), controller.signal);
+    await entered.promise;
+    controller.abort();
+    await expect(cancelling).rejects.toThrow("cleanup remains incomplete");
+    const second = owner.subscribe(definition("B"), new AbortController().signal);
+    await vi.waitFor(() => expect(started).toContain("B/a"));
+    await second;
+    release.resolve(undefined);
+    await owner.close();
+  });
+
+  it("does not wait for a detached stream after successful disposal with a timeout", async () => {
+    const owner = kernel({
+      childCleanupTimeoutMs: 1_000,
+      create: async (member) =>
+        client(member, {
+          activate: async () => new Promise<void>(() => undefined),
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("x"), new AbortController().signal);
+    const active = owner.activate(definition("x"), async () => {}, new AbortController().signal);
+    await Promise.resolve();
+    await expect(
+      owner.cancel(definition("x"), new AbortController().signal),
+    ).resolves.toBeUndefined();
+    await active;
+    await owner.close();
+  });
+
+  it("does not enter native disposal for an already aborted cancellation", async () => {
+    let disposals = 0;
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          dispose: async () => {
+            disposals++;
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("x"), new AbortController().signal);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(owner.cancel(definition("x"), controller.signal)).rejects.toThrow(
+      "cleanup remains incomplete",
+    );
+    expect(disposals).toBe(0);
+    await owner.close();
+    expect(disposals).toBe(1);
+  });
+
+  it("isolates failed cleanup from another logical cancellation", async () => {
+    const owner = kernel({
+      create: async (member) =>
+        client(member, {
+          dispose: async (value) => {
+            if (decoder.decode(value.bytes).startsWith("a/")) throw new Error("failed A");
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "one" }]);
+    await owner.subscribe(definition("a"), new AbortController().signal);
+    await owner.subscribe(definition("b"), new AbortController().signal);
+    await expect(owner.cancel(definition("a"), new AbortController().signal)).rejects.toThrow(
+      "cleanup remains incomplete",
+    );
+    await expect(
+      owner.cancel(definition("b"), new AbortController().signal),
+    ).resolves.toBeUndefined();
+  });
+
   it("rewrites only the immediate child definition for each member", async () => {
     const received: string[] = [];
     const owner = kernel({
@@ -91,6 +284,80 @@ describe("BackendMembershipKernel", () => {
       decoder.decode(await owner.forward("after-sync-first")),
       decoder.decode(await owner.forward("after-sync-second")),
     ]).toEqual(["current", "joining"]);
+    await owner.close();
+  });
+  it.each([undefined, 2])(
+    "starts separate retained definitions on a joining member with limit %s",
+    async (maxConcurrentStarts) => {
+      const release = deferred();
+      const started: string[] = [];
+      const delivered: string[] = [];
+      const owner = kernel({
+        ...(maxConcurrentStarts === undefined ? {} : { maxConcurrentStarts }),
+        create: async (member) =>
+          client(member, {
+            activate: async (value, updates, signal) => {
+              await updates(decoder.decode(value.bytes));
+              await waitForAbort(signal);
+            },
+            subscribe: async (wire) => {
+              if (member.id === "b") {
+                started.push(decoder.decode(wire));
+                if (decoder.decode(wire) === "one/b") await release.promise;
+              }
+              return child(member.id, wire);
+            },
+          }),
+      });
+      await owner.reconcile([{ id: "a" }]);
+      await owner.subscribe(definition("one"), new AbortController().signal);
+      await owner.subscribe(definition("two"), new AbortController().signal);
+      const controller = new AbortController();
+      const active = owner.activate(
+        definition("two"),
+        async (update) => {
+          delivered.push(update);
+        },
+        controller.signal,
+      );
+      await vi.waitFor(() => expect(delivered).toEqual(["two/a"]));
+      const joining = owner.reconcile([{ id: "a" }, { id: "b" }]);
+      try {
+        await vi.waitFor(() => expect(delivered).toEqual(["two/a", "two/b"]));
+        expect(started).toEqual(["one/b", "two/b"]);
+      } finally {
+        release.resolve(undefined);
+        controller.abort();
+        await Promise.all([joining, active]);
+      }
+      await owner.close();
+    },
+  );
+  it("skips a cancelled definition queued behind another joining child", async () => {
+    const release = deferred();
+    const started: string[] = [];
+    const owner = kernel({
+      maxConcurrentStarts: 1,
+      create: async (member) =>
+        client(member, {
+          subscribe: async (wire) => {
+            if (member.id === "b") {
+              started.push(decoder.decode(wire));
+              if (decoder.decode(wire) === "one/b") await release.promise;
+            }
+            return child(member.id, wire);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("one"), new AbortController().signal);
+    await owner.subscribe(definition("two"), new AbortController().signal);
+    const joining = owner.reconcile([{ id: "a" }, { id: "b" }]);
+    await vi.waitFor(() => expect(started).toEqual(["one/b"]));
+    await owner.cancel(definition("two"), new AbortController().signal);
+    release.resolve(undefined);
+    await joining;
+    expect(started).toEqual(["one/b"]);
     await owner.close();
   });
   it("keeps a joining member out of unary selection when retained child creation fails", async () => {
@@ -212,11 +479,13 @@ describe("BackendMembershipKernel", () => {
   });
   it("aborts a delayed subscription when its definition is cancelled", async () => {
     let aborted = false;
+    const entered = deferred();
     const owner = kernel({
       create: async (member) =>
         client(member, {
           subscribe: (_wire, signal) =>
             new Promise((_, reject) => {
+              entered.resolve(undefined);
               signal.addEventListener("abort", () => {
                 aborted = true;
                 reject(new Error("cancelled"));
@@ -226,7 +495,7 @@ describe("BackendMembershipKernel", () => {
     });
     await owner.reconcile([{ id: "a" }]);
     const creating = owner.subscribe(definition("x"), new AbortController().signal);
-    await Promise.resolve();
+    await entered.promise;
     await owner.cancel(definition("x"), new AbortController().signal);
     await expect(creating).rejects.toThrow("cancelled");
     expect(aborted).toBe(true);
@@ -610,6 +879,31 @@ describe("BackendMembershipKernel", () => {
       controller.abort();
       await owner.close();
     }
+  });
+  it("settles strict activation when a separate cancellation removes its definition", async () => {
+    const entered = deferred();
+    const owner = kernel({
+      isActivationAck: (update) => update.startsWith("ack:"),
+      create: async (member) =>
+        client(member, {
+          activate: async (_child, _updates, signal) => {
+            entered.resolve(undefined);
+            await waitForAbort(signal);
+          },
+        }),
+    });
+    await owner.reconcile([{ id: "a" }]);
+    await owner.subscribe(definition("x"), new AbortController().signal);
+    const activation = owner.activate(
+      definition("x"),
+      async () => {},
+      new AbortController().signal,
+    );
+    await entered.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await owner.cancel(definition("x"), new AbortController().signal);
+    await expect(activation).resolves.toBeUndefined();
+    await owner.close();
   });
   it.each([
     { first: "event:before-ack", failure: "activation ACK is missing or invalid" },
@@ -1228,6 +1522,7 @@ describe("BackendMembershipKernel", () => {
   it("bounds cancellation when a native activation ignores abort", async () => {
     vi.useFakeTimers();
     const owner = kernel({
+      childCleanupTimeoutMs: 1_000,
       create: async (member) =>
         client(member, { activate: async () => new Promise<void>(() => undefined) }),
     });
@@ -1248,6 +1543,7 @@ describe("BackendMembershipKernel", () => {
   it("bounds member removal when a native activation ignores abort", async () => {
     vi.useFakeTimers();
     const owner = kernel({
+      childCleanupTimeoutMs: 1_000,
       create: async (member) =>
         client(member, { activate: async () => new Promise<void>(() => undefined) }),
     });
@@ -1502,7 +1798,7 @@ describe("BackendMembershipKernel", () => {
     ).rejects.toThrow("too-large");
     await owner.reconcile([{ id: "slow" }]);
     const starting = owner.subscribe(definition("slow"), new AbortController().signal);
-    await Promise.resolve();
+    await vi.waitFor(() => expect(release).toBeDefined());
     const changed = owner.reconcile([{ id: "next" }]);
     release?.();
     await Promise.all([starting.catch(() => undefined), changed]);
@@ -1625,12 +1921,15 @@ describe("BackendMembershipKernel", () => {
   });
   it("retries a failed stale-child compensation on later reconciliation", async () => {
     const created = deferred<Child>();
+    const entered = deferred();
     let disposals = 0;
     const owner = kernel({
       create: async (member) =>
         client(member, {
           subscribe: (wire) =>
-            member.id === "a" ? created.promise : Promise.resolve(child(member.id, wire)),
+            member.id === "a"
+              ? (entered.resolve(undefined), created.promise)
+              : Promise.resolve(child(member.id, wire)),
           dispose: async () => {
             disposals++;
             if (disposals === 1) throw new Error("dispose");
@@ -1640,7 +1939,7 @@ describe("BackendMembershipKernel", () => {
     await owner.reconcile([{ id: "a" }]);
 
     const subscribing = owner.subscribe(definition("x"), new AbortController().signal);
-    await Promise.resolve();
+    await entered.promise;
     const replacing = owner.reconcile([]);
     created.resolve(child("a", definition("x/a")));
     await Promise.all([subscribing.catch(() => undefined), replacing]);
@@ -1746,6 +2045,7 @@ describe("BackendMembershipKernel", () => {
     const settled = deferred();
     const underlyingSettled = deferred();
     const owner = kernel({
+      childCleanupTimeoutMs: 1_000,
       create: async (member) =>
         client(member, {
           dispose: async () => {
@@ -1781,7 +2081,7 @@ describe("BackendMembershipKernel", () => {
       await expect(
         owner.cancel(definition("x"), new AbortController().signal),
       ).resolves.toBeUndefined();
-      expect(attempts).toBe(2);
+      expect(attempts).toBe(1);
       await owner.close();
     } finally {
       vi.useRealTimers();
@@ -1793,6 +2093,7 @@ describe("BackendMembershipKernel", () => {
     const rejected = deferred();
     const underlyingSettled = deferred();
     const owner = kernel({
+      childCleanupTimeoutMs: 1_000,
       create: async (member) =>
         client(member, {
           dispose: async () => {

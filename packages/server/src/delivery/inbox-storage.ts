@@ -15,6 +15,7 @@
 import { Time } from "@spine-event-engine/core/time";
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
+import { Ordering } from "@spine-event-engine/core";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import type {
   InboxMessage as WireInboxMessage,
@@ -38,10 +39,10 @@ import {
   type InboxReadOptions,
 } from "./inbox.js";
 import { InboxRecords, inboxRecordSpec } from "./inbox-records.js";
+import { InboxPage } from "./inbox-page.js";
 import { InboxRetention } from "./inbox-retention.js";
 import { ShardIndex } from "./shard-index.js";
 
-const defaultReadLimit = 100;
 const storageClocks = new WeakMap<InboxStorage, () => Date>();
 
 /**
@@ -106,29 +107,24 @@ export class InboxStorage {
    */
   async read(shard: ShardIndex, options: InboxReadOptions = {}): Promise<readonly InboxMessage[]> {
     const requested = Values.shard(shard);
-    const limit = Values.limit(options.limit ?? defaultReadLimit);
-    const offset = Values.offset(options.offset);
-    const after = Values.after(options.after, requested);
+    const limit = options.limit === undefined ? undefined : Values.limit(options.limit);
+    const sinceWhen = Values.sinceWhen(options.sinceWhen);
     const storage = this.#storage();
     try {
-      const rows = await this.#queryEntries(storage, {
-        filters: [
-          { column: "shard_index", value: requested.index },
-          { column: "shard_total", value: requested.ofTotal },
-          ...(options.statuses === undefined
-            ? []
-            : [{ column: "status", value: options.statuses.map(Values.status) }]),
-        ],
-        sort: [
-          { field: "when_received_seconds" },
-          { field: "when_received_nanos" },
-          { field: "version" },
-          { field: "message_id" },
-        ],
-        limit,
-        ...(offset === undefined ? {} : { offset }),
-        ...(after === undefined ? {} : { after }),
-      });
+      const columns = inboxRecordSpec.columns;
+      const query = inboxRecordSpec
+        .queryBuilder()
+        .where(columns.shardIndex)
+        .isEqualTo(requested.index)
+        .where(columns.shardTotal)
+        .isEqualTo(requested.ofTotal)
+        .orderBy(columns.whenReceived, Ordering.ascending)
+        .orderBy(columns.version, Ordering.ascending);
+      if (options.statuses !== undefined)
+        query.where(columns.status).isIn(options.statuses.map(Values.status));
+      if (sinceWhen !== undefined) query.where(columns.whenReceived).isGreaterThan(sinceWhen);
+      if (limit !== undefined) query.limit(limit);
+      const rows = await this.#queryEntries(storage, query.build());
       return Object.freeze(rows.map((row) => this.#decodeEntry(row)));
     } finally {
       this.#finish();
@@ -136,7 +132,20 @@ export class InboxStorage {
   }
 
   /**
-   * Reads the last pending row by receive time, version, and message ID.
+   * Reads the first page of one shard and prepares receive-time navigation.
+   * @param shard Selects the shard.
+   * @param pageSize Maximum messages per page.
+   * @returns The first page, including an empty page when the shard has no rows.
+   */
+  async readAll(shard: ShardIndex, pageSize: number): Promise<InboxPage> {
+    const limit = Values.limit(pageSize);
+    const lookup = (sinceWhen?: Timestamp) =>
+      this.read(shard, { limit, ...(sinceWhen === undefined ? {} : { sinceWhen }) });
+    return new InboxPage(await this.read(shard, { limit }), lookup);
+  }
+
+  /**
+   * Reads the last pending row by receive time.
    *
    * @param shard Selects the shard to inspect.
    * @returns The newest durable pending row, when present.
@@ -145,20 +154,18 @@ export class InboxStorage {
     const requested = Values.shard(shard);
     const storage = this.#storage();
     try {
-      const rows = await this.#queryEntries(storage, {
-        filters: [
-          { column: "shard_index", value: requested.index },
-          { column: "shard_total", value: requested.ofTotal },
-          { column: "status", value: Values.status("TO_DELIVER") },
-        ],
-        sort: [
-          { field: "when_received_seconds", direction: "desc" },
-          { field: "when_received_nanos", direction: "desc" },
-          { field: "version", direction: "desc" },
-          { field: "message_id", direction: "desc" },
-        ],
-        limit: 1,
-      });
+      const columns = inboxRecordSpec.columns;
+      const query = inboxRecordSpec
+        .queryBuilder()
+        .where(columns.shardIndex)
+        .isEqualTo(requested.index)
+        .where(columns.shardTotal)
+        .isEqualTo(requested.ofTotal)
+        .where(columns.status)
+        .isEqualTo(Values.status("TO_DELIVER"))
+        .orderBy(columns.whenReceived, Ordering.descending)
+        .limit(1);
+      const rows = await this.#queryEntries(storage, query.build());
       const row = rows[0];
       return row === undefined ? undefined : this.#decodeEntry(row);
     } finally {
@@ -479,45 +486,15 @@ const Values = Object.freeze({
   },
 
   /**
-   * Checks an optional inbox page offset.
-   *
-   * @param value Supplies the requested offset.
-   * @returns The valid offset, or undefined when omitted.
-   */
-  offset(value: unknown): number | undefined {
-    if (value === undefined) return undefined;
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
-      throw new InboxMessageError("Inbox read offset must be a non-negative safe integer.");
-    return value;
-  },
-
-  /**
-   * Converts and checks a continuation for one shard query.
-   *
+   * Checks the exclusive receive-time continuation.
    * @param value Supplies the continuation, when present.
-   * @param shard Identifies the shard being queried.
-   * @returns The normalized record-query continuation.
+   * @returns The validated timestamp.
    */
-  after(value: InboxReadOptions["after"], shard: ShardIndex) {
+  sinceWhen(value: InboxReadOptions["sinceWhen"]): Timestamp | undefined {
     if (value === undefined) return undefined;
-    if (
-      typeof value.messageId !== "string" ||
-      value.messageId.trim().length === 0 ||
-      !Values.validReceiveTime(value.whenReceived) ||
-      typeof value.version !== "bigint" ||
-      value.version < 0n ||
-      value.version > BigInt(0x7fffffff)
-    )
-      throw new InboxMessageError("Inbox read continuation is invalid.");
-    return {
-      values: [
-        { field: "when_received_seconds", value: value.whenReceived.seconds },
-        { field: "when_received_nanos", value: value.whenReceived.nanos },
-        { field: "version", value: Number(value.version) },
-        { field: "message_id", value: value.messageId },
-      ],
-      id: Values.id({ value: value.messageId, shard }),
-    };
+    if (!Values.validReceiveTime(value))
+      throw new InboxMessageError("Inbox receive-time continuation is invalid.");
+    return Values.receiveTime(value);
   },
 
   /**

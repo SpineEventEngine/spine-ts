@@ -15,7 +15,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
   ActorContextSchema,
@@ -606,7 +606,7 @@ describe("SubscriptionGateway", () => {
         id: { value: "task-created-topic" },
         target: [
           {
-            type: TypeUrls.derive(TaskCreatedSchema),
+            type: TypeUrl.from(TaskCreatedSchema),
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -1094,32 +1094,42 @@ describe("SubscriptionGateway", () => {
   });
 
   it("expires a live activation without another gateway request", async () => {
-    let aborted = false;
-    const fixture = setup();
-    fixture.options.sessions.resolve = () =>
-      Promise.resolve({
-        principal: { id: "owner-a" },
-        expiresAt: create(TimestampSchema, { seconds: 10n, nanos: 20_000_000 }),
-      });
-    fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n }) };
-    fixture.options.creator.activate = async (_request, signal) => {
-      await new Promise<void>((resolve) => {
-        signal.addEventListener(
-          "abort",
-          () => {
-            aborted = true;
-            resolve();
-          },
-          { once: true },
-        );
-      });
-    };
-    const subscriptionGateway = gateway(fixture);
-    const wire = await subscribe(subscriptionGateway);
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nanos = 0;
+      const started = Promise.withResolvers<undefined>();
+      fixture.options.sessions.resolve = () =>
+        Promise.resolve({
+          principal: { id: "owner-a" },
+          expiresAt: create(TimestampSchema, { seconds: 10n, nanos: 20_000_000 }),
+        });
+      fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n, nanos }) };
+      fixture.options.creator.activate = async (_request, signal) => {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              resolve();
+            },
+            { once: true },
+          );
+          started.resolve(undefined);
+        });
+      };
+      const subscriptionGateway = gateway(fixture);
+      const wire = await subscribe(subscriptionGateway);
+      const active = subscriptionGateway.handle(request("Activate", wire));
+      const cancelled = expect(active).rejects.toThrow("aborted");
+      await started.promise;
 
-    await expect(subscriptionGateway.handle(request("Activate", wire))).rejects.toThrow("aborted");
-    expect(aborted).toBe(true);
-    expect(fixture.bindings.size).toBe(0);
+      nanos = 20_000_000;
+      await vi.advanceTimersByTimeAsync(20);
+      await cancelled;
+      expect(fixture.bindings.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aborts B3 work and retains the binding when its update sink rejects malformed bytes", async () => {
@@ -1322,28 +1332,21 @@ describe("SubscriptionGateway", () => {
     await subscriptionGateway.close();
   });
 
-  it("rejects a request aborted while expiry maintenance is pending", async () => {
+  it("does not run global expiry maintenance for a request", async () => {
     const fixture = setup();
-    const entered = Promise.withResolvers<undefined>();
-    const release = Promise.withResolvers<undefined>();
-    const purge = fixture.bindings.purgeExpired.bind(fixture.bindings);
-    fixture.bindings.purgeExpired = async (cutoff) => {
-      entered.resolve(undefined);
-      await release.promise;
-      return purge(cutoff);
+    const original = fixture.bindings;
+    fixture.options.bindings = {
+      create: original.create.bind(original),
+      activate: original.activate.bind(original),
+      cancel: original.cancel.bind(original),
+      purgeExpired: () => {
+        throw new Error("unexpected purge");
+      },
+      close: original.close.bind(original),
     };
-    const subscriptionGateway = gateway(fixture);
-    const requestAbort = new AbortController();
-    const pending = subscriptionGateway.handle({
-      ...request("Subscribe", topic),
-      signal: requestAbort.signal,
+    await expect(gateway(fixture).handle(request("Subscribe", topic))).resolves.toMatchObject({
+      kind: "subscribed",
     });
-    await entered.promise;
-    requestAbort.abort();
-    release.resolve(undefined);
-    await expect(pending).resolves.toEqual({ kind: "rejected", reason: "denied" });
-    expect(fixture.calls).toEqual([]);
-    await subscriptionGateway.close();
   });
 
   it("refuses an empty Topic before consulting the reader policy or opening a stream", async () => {
@@ -1883,7 +1886,7 @@ describe("SubscriptionGateway", () => {
     });
   });
 
-  it("maps maintenance contention before cancellation instead of leaking an internal failure", async () => {
+  it("does not block cancellation on maintenance contention", async () => {
     const fixture = setup();
     const subscriptionGateway = gateway(fixture);
     const wire = await subscribe(subscriptionGateway);
@@ -1897,13 +1900,10 @@ describe("SubscriptionGateway", () => {
     };
     const guarded = gateway(fixture);
 
-    await expect(guarded.handle(request("Cancel", wire))).resolves.toEqual({
-      kind: "rejected",
-      reason: "binding-busy",
-    });
+    await expect(guarded.handle(request("Cancel", wire))).resolves.toEqual({ kind: "cancelled" });
   });
 
-  it("propagates a non-contention binding maintenance failure", async () => {
+  it("does not block subscription on a maintenance failure", async () => {
     const failure = new Error("binding maintenance failed");
     const fixture = setup();
     const original = fixture.bindings;
@@ -1915,7 +1915,9 @@ describe("SubscriptionGateway", () => {
       close: original.close.bind(original),
     };
 
-    await expect(gateway(fixture).handle(request("Subscribe", topic))).rejects.toBe(failure);
+    await expect(gateway(fixture).handle(request("Subscribe", topic))).resolves.toMatchObject({
+      kind: "subscribed",
+    });
   });
 
   it("runs mandatory cancellation cleanup after an activation callback rejects", async () => {
@@ -2018,6 +2020,155 @@ describe("SubscriptionGateway", () => {
     await closing;
     expect(disposeCalls).toBe(1);
     expect(bindings.size).toBe(0);
+  });
+
+  it("retries failed in-memory expiry cleanup without another request", async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const bindings = new InMemorySubscriptionBindings({
+        nextId: () => "one",
+        dispose: () => {
+          attempts++;
+          return attempts === 1 ? Promise.reject(new Error("cleanup failed")) : Promise.resolve();
+        },
+      });
+      await bindings.create(canonicalBinding("one", 1));
+      await bindings.purgeExpired(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bindings.size).toBe(1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(bindings.size).toBe(0);
+      expect(attempts).toBe(2);
+      await bindings.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a failed in-memory expiry retry on close", async () => {
+    vi.useFakeTimers();
+    try {
+      let attempts = 0;
+      const bindings = new InMemorySubscriptionBindings({
+        nextId: () => "one",
+        dispose: () => {
+          attempts++;
+          return Promise.reject(new Error("cleanup failed"));
+        },
+      });
+      await bindings.create(canonicalBinding("one", 1));
+      await bindings.purgeExpired(1);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      await expect(bindings.close()).rejects.toBeInstanceOf(AggregateError);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(attempts).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a failed scheduled gateway purge without another request", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let attempts = 0;
+      let nowMs = 10_000;
+      fixture.options.clock = {
+        now: () =>
+          create(TimestampSchema, {
+            seconds: 10n,
+            nanos: (nowMs - 10_000) * 1_000_000,
+          }),
+      };
+      const original = fixture.bindings;
+      fixture.options.bindings = {
+        create: original.create.bind(original),
+        activate: original.activate.bind(original),
+        cancel: original.cancel.bind(original),
+        purgeExpired: async (cutoff) => {
+          attempts++;
+          if (attempts === 1) throw new Error("transient purge failure");
+          await original.purgeExpired(cutoff);
+        },
+        close: original.close.bind(original),
+      };
+      const guarded = gateway(fixture);
+      guarded.scheduleExpiry(10_001);
+      nowMs = 10_001;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(attempts).toBe(2);
+      await guarded.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for a valid clock before removing a retained subscription", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nanos = 0;
+      fixture.options.clock = { now: () => create(TimestampSchema, { seconds: 10n, nanos }) };
+      const purge = vi.spyOn(fixture.bindings, "purgeExpired");
+      const guarded = gateway(fixture);
+      guarded.scheduleExpiry(10_001);
+      nanos = -1;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(purge).not.toHaveBeenCalled();
+
+      nanos = 1_000_000;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(purge).toHaveBeenCalledExactlyOnceWith(10_001);
+      await guarded.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a long session expiry pending across platform timer intervals", async () => {
+    vi.useFakeTimers();
+    try {
+      const fixture = setup();
+      let nowMs = 10_000;
+      fixture.options.clock = {
+        now: () =>
+          create(TimestampSchema, {
+            seconds: BigInt(Math.floor(nowMs / 1_000)),
+            nanos: (nowMs % 1_000) * 1_000_000,
+          }),
+      };
+      const purges: number[] = [];
+      const original = fixture.bindings;
+      fixture.options.bindings = {
+        create: original.create.bind(original),
+        activate: original.activate.bind(original),
+        cancel: original.cancel.bind(original),
+        purgeExpired: (cutoff) => {
+          purges.push(cutoff);
+          return Promise.resolve();
+        },
+        close: original.close.bind(original),
+      };
+      const guarded = gateway(fixture);
+      const deadline = nowMs + 30 * 24 * 60 * 60 * 1_000;
+      guarded.scheduleExpiry(deadline);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(purges).toEqual([]);
+      nowMs = deadline;
+      await vi.advanceTimersByTimeAsync(2_147_483_646);
+      expect(purges).toEqual([deadline]);
+      await guarded.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tracks a synchronous callback failure and releases its subscription definition", async () => {
@@ -2225,7 +2376,9 @@ describe("SubscriptionGateway", () => {
     expect(calls).toEqual(["dispose", "activate"]);
     defined(release, "expected release")();
     await purging;
-    expect(bindings.size).toBe(1);
+    await vi.waitFor(() => {
+      expect(bindings.size).toBe(1);
+    });
     expect(
       defined(fromBinary(SubscriptionSchema, first.bytes).id, "expected subscription id").value,
     ).toBe("1");
@@ -2247,7 +2400,7 @@ describe("SubscriptionGateway", () => {
     for (let id = 0; id < 2; id++) await bindings.create(canonicalBinding(String(id + 1), 100));
     await expect(bindings.close()).rejects.toBeInstanceOf(AggregateError);
     expect(started).toEqual(["live", "live"]);
-    expect(bindings.size).toBe(0);
+    expect(bindings.size).toBe(2);
   });
 
   it("admits copied wire and transport facts synchronously before awaiting session security", async () => {
@@ -2669,6 +2822,6 @@ describe("SubscriptionGateway", () => {
     await activeSettled;
     expect(activeAborted).toBe(true);
     expect(cleanupAborted).toBe(false);
-    expect(bindings.size).toBe(0);
+    expect(bindings.size).toBe(1);
   });
 });

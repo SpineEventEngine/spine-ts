@@ -13,13 +13,13 @@
  */
 
 import { clone, create, equals, ScalarType } from "@bufbuild/protobuf";
-import { TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId, TenantId } from "@spine-event-engine/proto";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 
 import { RecordColumn } from "../record/record-column.js";
 import { ColumnTypes } from "../record/column-type.js";
-import type { RecordQuery } from "../record/record-query.js";
+import type { RecordQuery, RecordQueryBuilder } from "../record/record-query.js";
 import { RecordSpec } from "../record/record-spec.js";
 import type { RecordStorage } from "../record/record-storage.js";
 import { StorageGroup } from "../record/storage-group.js";
@@ -271,7 +271,23 @@ export class EventStore {
   }
 
   /**
-   * Reads persisted events through the underlying record-storage query seam.
+   * Returns the complete type URL and creation timestamp columns for Event queries.
+   * @returns The same column objects used to store each Event.
+   */
+  get columns(): EventStoreColumns {
+    return eventStoreRecordSpec.columns;
+  }
+
+  /**
+   * Creates a query for the stored Event envelopes.
+   * @returns A builder that accepts this store's columns and Event IDs.
+   */
+  queryBuilder(): RecordQueryBuilder<EventId, Event> {
+    return eventStoreRecordSpec.queryBuilder();
+  }
+
+  /**
+   * Reads the complete stored Events matching a record query.
    *
    * @param query Specifies the record query.
    * @returns Resolves to matching events.
@@ -650,20 +666,33 @@ const EventContexts = {
  *
  * @internal
  */
-export const eventStoreRecordSpec: RecordSpec<EventId, Event> = new RecordSpec<EventId, Event>({
+export const eventStoreRecordSpec: RecordSpec<EventId, Event, EventStoreColumns> = new RecordSpec<
+  EventId,
+  Event,
+  EventStoreColumns
+>({
   recordType: EventSchema,
   idSchema: EventIdSchema,
   extractId: (event) => EventIds.require(event),
-  columns: [
-    new RecordColumn(
+  namedColumns: {
+    created: new RecordColumn(
       "created",
       ColumnTypes.message(TimestampSchema),
       (event) => event.context?.timestamp ?? create(TimestampSchema),
     ),
-    new RecordColumn(
+    type: new RecordColumn(
       "type",
       ColumnTypes.scalar(ScalarType.STRING),
       (event) => event.message?.typeUrl,
     ),
-  ],
+  },
 });
+
+/**
+ * Searchable metadata from the stored Event envelope.
+ */
+interface EventStoreColumns {
+  readonly created: RecordColumn<Event, Timestamp>;
+
+  readonly type: RecordColumn<Event, string | undefined>;
+}

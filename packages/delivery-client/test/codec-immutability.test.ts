@@ -21,7 +21,7 @@ import {
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import { ShardIndex } from "@spine-event-engine/server";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
 import {
   EventContextSchema,
@@ -42,7 +42,7 @@ import {
   ShardIndexSchema,
 } from "@spine-event-engine/proto/delivery";
 import { describe, expect, it } from "vitest";
-import { DeliveryClient, DeliveryPagingError, DeliveryProtocolError } from "../src/index.js";
+import { DeliveryClient, DeliveryProtocolError } from "../src/index.js";
 import { RemoteInbox } from "../src/remote/adapters.js";
 import {
   DeliveryMessageCodec,
@@ -97,9 +97,6 @@ describe("delivery codec and immutable snapshots", () => {
     await expect(inbox.receive(source)).resolves.toMatchObject({ signalId: source.signalId });
     fake.reply(create(PageOfMessagesSchema, { message: [DeliveryMessageCodec.encode(source)] }));
     await expect(inbox.read(ShardIndex.single())).resolves.toHaveLength(1);
-    await expect(inbox.read(ShardIndex.single(), { offset: 1 })).rejects.toBeInstanceOf(
-      DeliveryPagingError,
-    );
 
     const currentWire = DeliveryMessageCodec.encode({
       ...source,
@@ -113,6 +110,18 @@ describe("delivery codec and immutable snapshots", () => {
     expect(fake.unary.mock.calls.at(-1)?.[0]).toMatchObject({ name: "RemoveOne" });
   });
 
+  it("rejects a repeated full page when collecting the entire remote Inbox", async () => {
+    const fake = transport();
+    const inbox = new RemoteInbox(DeliveryClient.usingTransport(fake.transport, { pageSize: 1 }));
+    const response = create(PageOfMessagesSchema, {
+      message: [DeliveryMessageCodec.encode(domainMessage())],
+    });
+    fake.reply(response);
+    fake.reply(response);
+    await expect(inbox.read(ShardIndex.single())).rejects.toThrow(DeliveryProtocolError);
+    expect(fake.unary).toHaveBeenCalledTimes(2);
+  });
+
   it("validates an empty-filter read cursor and caller cancellation before remote I/O", async () => {
     const fake = transport();
     const inbox = new RemoteInbox(DeliveryClient.usingTransport(fake.transport));
@@ -120,13 +129,9 @@ describe("delivery codec and immutable snapshots", () => {
     await expect(
       inbox.read(ShardIndex.single(), {
         statuses: [],
-        after: {
-          messageId: " ",
-          whenReceived: create(TimestampSchema, { seconds: 1n }),
-          version: 1n,
-        },
+        sinceWhen: create(TimestampSchema, { nanos: -1 }),
       }),
-    ).rejects.toThrow("cursor is invalid");
+    ).rejects.toThrow("timestamp");
     const cancelled = new AbortController();
     cancelled.abort(new Error("caller stopped"));
     await expect(inbox.read(ShardIndex.single(), { signal: cancelled.signal })).rejects.toThrow(
@@ -227,7 +232,7 @@ describe("delivery codec and immutable snapshots", () => {
                   targetId: subscriber
                     ? AnyPacker.pack(TaskListIdSchema, taskListId)
                     : AnyPacker.pack(TaskIdSchema, taskId),
-                  targetTypeUrl: TypeUrls.derive(subscriber ? TaskListSchema : TaskSchema),
+                  targetTypeUrl: TypeUrl.from(subscriber ? TaskListSchema : TaskSchema),
                 },
               };
         const encoded = DeliveryMessageCodec.encode(row);

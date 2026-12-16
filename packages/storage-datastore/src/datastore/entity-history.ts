@@ -22,7 +22,7 @@ import {
   type AgentCommitInput,
   type AgentCurrentData,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { type Timestamp } from "@bufbuild/protobuf/wkt";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
@@ -36,14 +36,18 @@ import {
   eventHistorySpec,
   stateHistorySpec,
   EntityCommitSnapshots,
+  EntityRecordStorage,
   type EntityCommitInput,
   type EntityCommitStorage,
   type EntityEventHistoryPort,
-  type EntityRecordStorage,
   type EntityStateHistoryPort,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { RecordSpec, type RecordStorage } from "@spine-event-engine/storage";
+import {
+  RecordSpec,
+  type NormalizedQueryPlan,
+  type RecordStorage,
+} from "@spine-event-engine/storage";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 
 import { DatastoreRecordStorage, type DatastorePageCursor } from "./record-storage.js";
@@ -420,7 +424,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       this.#history ??
       this.openAgentRecord(
         AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.group,
+        AgentHistoryRecords.groupFor(TypeUrl.from(this.input.stateSchema)),
         acquired,
       );
     const attributes =
@@ -954,7 +958,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
  * @typeParam I Entity identifier type.
  * @typeParam S Entity state message type.
  */
-class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
+class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   /**
    * Creates current-record access for one Entity storage contract.
    *
@@ -964,7 +968,9 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
   constructor(
     private readonly input: EntityStorageInput<I, S>,
     private readonly records: RecordStorage<I, EntityRecord>,
-  ) {}
+  ) {
+    super();
+  }
 
   /**
    * Reads one current Entity record.
@@ -995,8 +1001,9 @@ class CurrentStorage<I, S extends Message> implements EntityRecordStorage<I> {
    * @param plan Specifies the normalized query.
    * @returns Matching Entity records and column values.
    */
-  async query(plan: import("@spine-event-engine/storage").NormalizedQueryPlan<I>) {
-    return (await this.records.queryPlanEntries(plan)).map((entry) => ({
+  protected async executeQuery(plan: NormalizedQueryPlan<I>) {
+    const selected = await this.records.queryPlanEntries(plan);
+    return selected.map((entry) => ({
       ...entry,
       columns: new Map(
         this.input.columns.map((column) => [column.name, column.valueIn(entry.record)]),
@@ -1042,7 +1049,7 @@ class StateHistory<I, S extends Message> implements EntityStateHistoryPort<I, S>
    *
    * @param id Identifies the Entity.
    * @param depth Sets the maximum number of records to read.
-   * @param from Sets an optional upper version bound.
+   * @param from Sets an exclusive upper version bound.
    * @returns Matching records from newest to oldest.
    */
   async backward(id: I, depth: number, from?: bigint): Promise<readonly EntityRecord[]> {
@@ -1051,7 +1058,7 @@ class StateHistory<I, S extends Message> implements EntityStateHistoryPort<I, S>
     return this.pages(
       [
         entityFilter(this.input, id),
-        ...(from === undefined ? [] : [numberFilter("version", "<=", from)]),
+        ...(from === undefined ? [] : [numberFilter("version", "<", from)]),
       ],
       [
         { property: "version", direction: "desc" },
@@ -1230,7 +1237,7 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
    *
    * @param id Identifies the Entity.
    * @param depth Sets the maximum number of Events to read.
-   * @param from Sets an optional upper version bound.
+   * @param from Sets an exclusive upper version bound.
    * @returns Matching Events from newest to oldest.
    */
   async backward(id: I, depth: number, from?: bigint): Promise<readonly Event[]> {
@@ -1242,7 +1249,7 @@ class EventHistory<I, S extends Message> implements EntityEventHistoryPort<I> {
       const page = await this.provider().queryProviderPage({
         filters: [
           entityFilter(this.input, id),
-          ...(from === undefined ? [] : [numberFilter("version", "<=", from)]),
+          ...(from === undefined ? [] : [numberFilter("version", "<", from)]),
         ],
         order: [
           { property: "version", direction: "desc" },

@@ -76,6 +76,11 @@ export interface DynamicUnaryOptions {
   readonly maxBackendEnvelopeBytes?: number;
 
   /**
+   * Limits child cleanup time when supplied.
+   */
+  readonly childCleanupTimeoutMs?: number;
+
+  /**
    * Receives adapter-local diagnostic records when supplied.
    */
   readonly logger?: ILogLayer;
@@ -146,6 +151,9 @@ export class DynamicUnaryForwarder implements UnaryForwarder {
       ...(options.maxBackendEnvelopeBytes === undefined
         ? {}
         : { maxChildBytes: options.maxBackendEnvelopeBytes }),
+      ...(options.childCleanupTimeoutMs === undefined
+        ? {}
+        : { childCleanupTimeoutMs: options.childCleanupTimeoutMs }),
     });
   }
 
@@ -442,7 +450,7 @@ export class DynamicUnaryForwarder implements UnaryForwarder {
    * @param wire Supplies the public subscription wire.
    * @param updates Receives relayed subscription updates.
    * @param signal Cancels update relay.
-   * @returns Completion after cancellation; rejects on unexpected child or bounded cleanup failure.
+   * @returns Completion after cancellation; rejects on incomplete child cleanup.
    */
   activateDefinition(
     wire: PublicSubscriptionWire,

@@ -35,7 +35,7 @@ import {
   ProjectAnyEnvelopeSchema,
   ProjectTier,
 } from "../test-fixtures/generated/project_types_pb.js";
-import { AnyPacker, TypeRegistry, TypeUrls, Validate } from "../src/index.js";
+import { AnyPacker, TypeRegistry, TypeUrl, Validate } from "../src/index.js";
 
 const registry = new TypeRegistry([ProjectCriteriaSchema]);
 
@@ -240,7 +240,7 @@ describe("shared validation with application types", () => {
   it("rejects malformed known descriptor payloads without an application registry", () => {
     const query = create(FindProjectsSchema, {
       criteria: create(AnySchema, {
-        typeUrl: TypeUrls.derive(FindProjectsSchema),
+        typeUrl: TypeUrl.from(FindProjectsSchema),
         value: new Uint8Array([255]),
       }),
       projectId: ["p1"],

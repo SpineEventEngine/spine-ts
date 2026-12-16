@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { type MessageSchema, TypeUrls } from "@spine-event-engine/core";
+import { type MessageSchema, TypeUrl } from "@spine-event-engine/core";
 
 import type { CommandDispatcher } from "./command-dispatcher.js";
 
@@ -26,6 +26,7 @@ interface RegisteredCommandDispatcher {
  */
 export class CommandDispatcherRegistry {
   readonly #dispatchers = new Set<CommandDispatcher>();
+
   readonly #byTypeUrl = new Map<string, RegisteredCommandDispatcher>();
 
   /**
@@ -76,6 +77,13 @@ export class CommandDispatcherRegistry {
   acceptedTypeUrls(): readonly string[] {
     return Object.freeze([...this.#byTypeUrl.keys()]);
   }
+
+  /**
+   * Builds one registration per Command type accepted by the dispatcher.
+   *
+   * @param dispatcher Dispatcher supplying the Command schemas.
+   * @returns Schemas and their type URLs.
+   */
   static #registrations(
     dispatcher: CommandDispatcher,
   ): readonly { readonly typeUrl: string; readonly schema: MessageSchema }[] {
@@ -83,7 +91,7 @@ export class CommandDispatcherRegistry {
     const seen = new Set<string>();
 
     for (const schema of dispatcher.messageSchemas()) {
-      const typeUrl = TypeUrls.derive(schema);
+      const typeUrl = TypeUrl.from(schema);
 
       if (!seen.has(typeUrl)) {
         seen.add(typeUrl);

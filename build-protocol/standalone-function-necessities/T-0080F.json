@@ -624,15 +624,6 @@
     "rule": "standalone-function",
     "file": "packages/server/src/services/spine-services.ts",
     "kind": "function-declaration",
-    "identity": "enqueueSubscriptionFilterChildren()#1",
-    "name": "enqueueSubscriptionFilterChildren",
-    "disposition": "migration-debt",
-    "reason": "Pre-T-0080 observed standalone declaration enqueueSubscriptionFilterChildren()#1 requires remediation by the assigned slice."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/services/spine-services.ts",
-    "kind": "function-declaration",
     "identity": "errorStatus()#1",
     "name": "errorStatus",
     "disposition": "migration-debt",

@@ -15,7 +15,7 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TypeUrls, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventContextSchema,
@@ -221,12 +221,10 @@ describe("EventBus", () => {
       }),
     );
     expect(seen).toEqual(["unrelated"]);
-    expect(eventBusAccess.schema(bus, TypeUrls.derive(ReviewTaskAssignedSchema))).toBe(
+    expect(eventBusAccess.schema(bus, TypeUrl.from(ReviewTaskAssignedSchema))).toBe(
       ReviewTaskAssignedSchema,
     );
-    expect(eventBusAccess.schema(bus, TypeUrls.derive(ReviewStartedSchema))).toBe(
-      ReviewStartedSchema,
-    );
+    expect(eventBusAccess.schema(bus, TypeUrl.from(ReviewStartedSchema))).toBe(ReviewStartedSchema);
   });
 
   it("keeps local-only and cross-Bounded-Context receivers independent on one Event type", async () => {
@@ -318,7 +316,7 @@ describe("EventBus", () => {
         },
       },
     ]);
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewFollowUpScheduledSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewFollowUpScheduledSchema), {
       onEvent: (event) => {
         observed.push(`subscriber:${event.id?.value ?? "missing"}`);
       },
@@ -350,7 +348,7 @@ describe("EventBus", () => {
         observed.push("dispatch");
       }),
     ]);
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewFollowUpScheduledSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewFollowUpScheduledSchema), {
       onEvent: () => {
         observed.push("subscriber");
       },
@@ -383,7 +381,7 @@ describe("EventBus", () => {
         },
       },
     ]);
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewFollowUpScheduledSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewFollowUpScheduledSchema), {
       onEvent: () => {
         observed.push("subscriber");
       },
@@ -581,7 +579,7 @@ describe("EventBus", () => {
         },
       },
     ]);
-    const typeUrl = TypeUrls.derive(ReviewFollowUpScheduledSchema);
+    const typeUrl = TypeUrl.from(ReviewFollowUpScheduledSchema);
     eventBusAccess.subscribe(bus, typeUrl, {
       onEvent: () => {
         observed.push("subscriber");
@@ -834,7 +832,7 @@ describe("EventBus", () => {
         observed.push(`dispatch:${event.id?.value ?? "missing"}`);
       }),
     ]);
-    const subscription = eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+    const subscription = eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
       onEvent: (event) => {
         observed.push(`event:${event.id?.value ?? "missing"}`);
       },
@@ -867,7 +865,7 @@ describe("EventBus", () => {
         observed.push(`dispatch:${event.id?.value ?? "missing"}`);
       }),
     ]);
-    const typeUrl = TypeUrls.derive(ReviewTaskAssignedSchema);
+    const typeUrl = TypeUrl.from(ReviewTaskAssignedSchema);
     const errors: { readonly message: string; readonly facts: Record<string, unknown> }[] = [];
     const logger = {
       withMetadata: (facts: Record<string, unknown>) => ({
@@ -919,7 +917,7 @@ describe("EventBus", () => {
       new EventStore({ name: "Tasks", multitenant: false }, new InMemoryStorageFactory()),
       [createEventDispatcher([ReviewTaskAssignedSchema], () => undefined)],
     );
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
       onEvent() {
         throw new Error("contained without logging");
       },
@@ -943,11 +941,11 @@ describe("EventBus", () => {
       }),
     } as unknown as ILogLayer);
     const later = vi.fn();
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
       // eslint-disable-next-line @typescript-eslint/no-misused-promises
       onEvent: () => Promise.reject(new Error("async subscriber failure")),
     });
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), { onEvent: later });
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), { onEvent: later });
 
     await bus.post(createReviewTaskAssigned("event-async"));
     expect(later).toHaveBeenCalledTimes(1);
@@ -956,7 +954,7 @@ describe("EventBus", () => {
       {
         message: "Event subscriber failed.",
         facts: {
-          eventType: TypeUrls.derive(ReviewTaskAssignedSchema),
+          eventType: TypeUrl.from(ReviewTaskAssignedSchema),
           operation: "event.subscriber",
           reasonCode: "subscriber_failed",
         },
@@ -974,7 +972,7 @@ describe("EventBus", () => {
       withMetadata: () => ({ error: (message: string) => errors.push(message) }),
     } as unknown as ILogLayer);
     let reject!: (reason: unknown) => void;
-    eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+    eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
       // eslint-disable-next-line @typescript-eslint/no-misused-promises
       onEvent: () =>
         new Promise<void>((_resolve, rejected) => {
@@ -1000,7 +998,7 @@ describe("EventBus", () => {
         observed.push(`dispatch:${event.id?.value ?? "missing"}`);
       }),
     ]);
-    const subscription = eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+    const subscription = eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
       onEvent: (event) => {
         observed.push(`event:${event.id?.value ?? "missing"}`);
       },
@@ -1022,7 +1020,7 @@ describe("EventBus", () => {
     const closing = bus.close();
 
     expect(() =>
-      eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+      eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
         onEvent: () => undefined,
       }),
     ).toThrow(/closed/i);
@@ -1030,7 +1028,7 @@ describe("EventBus", () => {
     await closing;
 
     expect(() =>
-      eventBusAccess.subscribe(bus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+      eventBusAccess.subscribe(bus, TypeUrl.from(ReviewTaskAssignedSchema), {
         onEvent: () => undefined,
       }),
     ).toThrow(/closed/i);
@@ -1040,7 +1038,7 @@ describe("EventBus", () => {
     const notBus = {} as EventBus;
 
     expect(() =>
-      eventBusAccess.subscribe(notBus, TypeUrls.derive(ReviewTaskAssignedSchema), {
+      eventBusAccess.subscribe(notBus, TypeUrl.from(ReviewTaskAssignedSchema), {
         onEvent: () => undefined,
       }),
     ).toThrow("Event subscription requires an EventBus instance.");

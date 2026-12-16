@@ -170,7 +170,12 @@ async function measure(count: number, label: string): Promise<number> {
       if (stopCpuProfile) await stopCpuProfile(start, end);
     }
     for (const id of ids) {
-      expect(await context.stand().read(ProjectQueueStateSchema, id)).toMatchObject({
+      expect(
+        await context
+          .stand()
+          .queryVersioned(ProjectQueueStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state),
+      ).toMatchObject({
         id,
         queue: "routed",
       });

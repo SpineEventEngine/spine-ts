@@ -1294,8 +1294,6 @@ class DeliveryDrain {
 
   readonly #blockedTargets = new Set<string>();
 
-  readonly #removedInPage = new Set<InboxMessage>();
-
   readonly #settledInPage: InboxMessage[] = [];
 
   readonly #deliveredInPage: { original: InboxMessage; completed: InboxMessage }[] = [];
@@ -1462,20 +1460,20 @@ class DeliveryDrain {
    */
   async #readPages(): Promise<DeliveryRun> {
     await this.#cleanupExpired();
-    let after: import("./inbox.js").InboxReadContinuation | undefined;
+    let sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined;
     let deliveredInScan = false;
     let sawPending = false;
     let scanGeneration = this.#wakeGeneration;
     for (;;) {
       if (this.#stopped || this.#ownershipLost || this.input.options.operation?.signal?.aborted)
         return this.#complete("STOPPED");
-      const messages = await this.#readPage(after);
+      const messages = await this.#readPage(sinceWhen);
+      this.#requirePageAdvance(messages, sinceWhen);
       sawPending ||= messages.some((message) => message.status === "TO_DELIVER");
-      this.#removedInPage.clear();
       if (messages.length === 0) {
         if (this.#emptyPageDrained(deliveredInScan, scanGeneration))
           return this.#complete(this.#drainedStatus(sawPending));
-        after = undefined;
+        sinceWhen = undefined;
         deliveredInScan = false;
         scanGeneration = this.#wakeGeneration;
         continue;
@@ -1486,14 +1484,33 @@ class DeliveryDrain {
       if (messages.length < this.input.pageSize) {
         if (this.#shortPageDrained(deliveredInScan, scanGeneration))
           return this.#complete(this.#drainedStatus(sawPending));
-        after = undefined;
+        sinceWhen = undefined;
         deliveredInScan = false;
         scanGeneration = this.#wakeGeneration;
         continue;
       }
-      const survivor = messages.findLast((message) => !this.#removedInPage.has(message));
-      if (survivor !== undefined) after = this.#continuation([survivor]);
+      sinceWhen = messages.at(-1)?.whenReceived;
     }
+  }
+
+  /**
+   * Checks that the next page starts after the previous receive time.
+   *
+   * @param messages Page returned by the inbox.
+   * @param sinceWhen Previous page boundary, when present.
+   */
+  #requirePageAdvance(
+    messages: readonly InboxMessage[],
+    sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined,
+  ): void {
+    const first = messages[0]?.whenReceived;
+    if (
+      sinceWhen !== undefined &&
+      first !== undefined &&
+      (first.seconds < sinceWhen.seconds ||
+        (first.seconds === sinceWhen.seconds && first.nanos <= sinceWhen.nanos))
+    )
+      throw new Error("Delivery Inbox page did not advance beyond the receive time.");
   }
 
   /**
@@ -1545,15 +1562,15 @@ class DeliveryDrain {
   }
 
   /**
-   * Reads the next inbox page after an optional continuation.
+   * Reads the next inbox page after an optional receive time.
    *
-   * @param after Supplies the prior page position, when present.
+   * @param sinceWhen Supplies the prior page's last receive time, when present.
    * @returns The ordered inbox messages in the next page.
    */
-  #readPage(after: import("./inbox.js").InboxReadContinuation | undefined) {
+  #readPage(sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined) {
     return this.input.inbox.read(this.input.shard, {
       limit: this.input.pageSize,
-      ...(after === undefined ? {} : { after }),
+      ...(sinceWhen === undefined ? {} : { sinceWhen }),
       ...(this.input.options.operation ?? {}),
     });
   }
@@ -1830,7 +1847,6 @@ class DeliveryDrain {
         ))
       )
         throw new Error("Inbox duplicate was not removed.");
-      this.#removedInPage.add(message);
       this.#messageOutcomes.set(message, { kind: "acknowledged", agent: false });
       if (!this.#usesRemotePage()) this.input.options.onDuplicateRemoved?.(message);
       else this.#duplicatesInPage.push(message);
@@ -2090,18 +2106,6 @@ class DeliveryDrain {
       this.input.options.operation,
       this.#current,
     );
-  }
-
-  /**
-   * Creates the continuation following the last message in a page.
-   *
-   * @param messages Supplies the non-empty inbox page.
-   * @returns The continuation identifying its last message.
-   */
-  #continuation(messages: readonly InboxMessage[]): import("./inbox.js").InboxReadContinuation {
-    const last = messages.at(-1);
-    if (last === undefined) throw new Error("Inbox page has no continuation.");
-    return { messageId: last.id.value, whenReceived: last.whenReceived, version: last.version };
   }
 
   /**

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
@@ -20,7 +20,7 @@ import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { RecordSpec } from "@spine-event-engine/storage";
+import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,7 +37,7 @@ import {
 import { entityStorage } from "./postgres-entity-seam.js";
 
 function trimPage(sql: string): boolean {
-  return sql.startsWith('SELECT "version", "created", "ID"') && !sql.includes("OFFSET");
+  return sql.startsWith('SELECT "version", "ID"') && !sql.includes("OFFSET");
 }
 
 const driver = vi.hoisted(() => {
@@ -95,6 +95,20 @@ const driver = vi.hoisted(() => {
               is_nullable: "NO",
               column_default: null,
             },
+            {
+              column_name: "archived",
+              data_type: "boolean",
+              character_maximum_length: null,
+              is_nullable: "NO",
+              column_default: "false",
+            },
+            {
+              column_name: "deleted",
+              data_type: "boolean",
+              character_maximum_length: null,
+              is_nullable: "NO",
+              column_default: "false",
+            },
           ],
         });
       return Promise.resolve({
@@ -143,25 +157,18 @@ const driver = vi.hoisted(() => {
     if (sql.startsWith('SELECT "ID", "bytes"')) return Promise.resolve({ rows: historyRecords });
     if (sql.startsWith('SELECT "created"'))
       return Promise.resolve({ rows: highWater === undefined ? [] : [highWater] });
-    if (
-      sql.startsWith('SELECT "version", "created", "ID"') &&
-      sql.includes("OFFSET") &&
-      stateRows !== undefined
-    ) {
-      const offset = values[1] as number;
-      const row = orderedStates()[offset];
+    if (sql.startsWith('SELECT "version" FROM') && sql.includes("OFFSET")) {
+      const row = stateRows === undefined ? { version: 1 } : orderedStates()[values[1] as number];
       return Promise.resolve({ rows: row === undefined ? [] : [row] });
     }
-    if (sql.startsWith('SELECT "version", "created", "ID"') && sql.includes("OFFSET"))
-      return Promise.resolve({ rows: [{ version: 1, created: 1n, ID: "retained-key" }] });
-    if (sql.startsWith('SELECT "version", "created", "ID"') && stateRows !== undefined) {
-      const boundary = [values[1] as number, values[2] as bigint, values[3] as string] as const;
+    if (trimPage(sql) && stateRows !== undefined) {
+      const boundary = values[1] as number;
       const rows = orderedStates()
-        .filter((row) => compareState(row, boundary) <= (sql.includes("<=") ? 0 : -1))
-        .slice(0, values[4] as number);
+        .filter(({ version }) => (sql.includes("<=") ? version <= boundary : version < boundary))
+        .slice(0, values[2] as number);
       return Promise.resolve({ rows });
     }
-    if (sql.startsWith('SELECT "version", "created", "ID"')) {
+    if (trimPage(sql)) {
       const keys = keyPages.shift() ?? ["retained-key"];
       return Promise.resolve({ rows: keys.map((ID) => ({ version: 1, created: 1n, ID })) });
     }
@@ -237,23 +244,7 @@ const driver = vi.hoisted(() => {
   }
 
   function orderedStates() {
-    return [...(stateRows ?? [])].sort(
-      (left, right) =>
-        right.version - left.version ||
-        Number(right.created - left.created) ||
-        right.ID.localeCompare(left.ID),
-    );
-  }
-
-  function compareState(
-    row: { ID: string; version: number; created: bigint },
-    boundary: readonly [number, bigint, string],
-  ): number {
-    return (
-      row.version - boundary[0] ||
-      Number(row.created - boundary[1]) ||
-      row.ID.localeCompare(boundary[2])
-    );
+    return [...(stateRows ?? [])].sort((left, right) => right.version - left.version);
   }
 
   function unlockRequest(sql: string, values: readonly unknown[], client: number) {
@@ -442,7 +433,7 @@ describe("PostgreSQL Entity history", () => {
       ),
     ).toBe(true);
     expect(
-      calls.some(({ sql }) => sql.includes('"version" <= $2') && sql.includes("LIMIT $3")),
+      calls.some(({ sql }) => sql.includes('"version" < $2') && sql.includes("LIMIT $3")),
     ).toBe(true);
   });
 
@@ -490,6 +481,20 @@ describe("PostgreSQL Entity history", () => {
         columns: new Map(),
       },
     ]);
+    await expect(
+      current.query({
+        predicate: {
+          kind: "ids",
+          ids: [
+            taskId("task"),
+            ...Array.from({ length: 998 }, (_, index) => taskId(`other-${String(index)}`)),
+          ],
+        },
+      }),
+    ).resolves.toHaveLength(1);
+    const bounded = driver.calls.at(-1);
+    expect(bounded?.sql).not.toContain('"deleted"');
+    expect(bounded?.values).toHaveLength(999);
     driver.calls.splice(0);
     driver.setHistoryRecords([]);
   });
@@ -551,7 +556,7 @@ describe("PostgreSQL Entity history", () => {
     await expect(entity.states.trim(taskId("task"), 0)).resolves.toBeUndefined();
 
     expect(driver.calls.filter(({ sql }) => trimPage(sql)).map(({ sql }) => sql)).toEqual([
-      expect.stringContaining('("version", "created", "ID") <= ($2, $3, $4)'),
+      expect.stringContaining('"version" <= $2'),
     ]);
     expect(
       driver.calls.some(({ sql }) => sql.startsWith("DELETE") && sql.includes('"ID" IN ($1)')),
@@ -601,8 +606,7 @@ describe("PostgreSQL Entity history", () => {
       const calls = driver.calls.slice(before);
       expect(
         calls.filter(
-          ({ sql }) =>
-            sql.startsWith('SELECT "version", "created", "ID"') && sql.includes("OFFSET"),
+          ({ sql }) => sql.startsWith('SELECT "version" FROM') && sql.includes("OFFSET"),
         ),
       ).toHaveLength(1);
       const pages = calls.filter(({ sql }) => trimPage(sql));
@@ -611,8 +615,8 @@ describe("PostgreSQL Entity history", () => {
         const [firstPage, secondPage] = pages;
         if (firstPage === undefined || secondPage === undefined)
           throw new Error("Expected multiple state-trim keyset pages.");
-        expect(secondPage.values.slice(1, 4)).not.toEqual(firstPage.values.slice(1, 4));
-        expect(secondPage.sql).toContain('("version", "created", "ID") < ($2, $3, $4)');
+        expect(secondPage.values[1]).not.toEqual(firstPage.values[1]);
+        expect(secondPage.sql).toContain('"version" < $2');
       }
     } finally {
       driver.clearStateRows();
@@ -838,6 +842,18 @@ function entityInput(stateHistory = false, eventHistory = false): EntityStorageI
         if (id === undefined) throw new Error("Expected a TaskId in the Entity record.");
         return id;
       },
+      columns: [
+        new RecordColumn(
+          "archived",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.archived ?? false,
+        ),
+        new RecordColumn(
+          "deleted",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (record: EntityRecord) => record.lifecycleFlags?.deleted ?? false,
+        ),
+      ],
     }),
     sourceType: TaskSchema,
     stateSchema: TaskSchema,

@@ -49,7 +49,8 @@ describe("EntityQueryGenerator", () => {
 
     expect(generated).toEqual(["entity-metadata/project_states_query.ts"]);
     const source = printed.join("\n");
-    expect(source).toContain("export const ProjectOverviewStateQuery");
+    expect(source).toContain("export const ProjectOverviewStateQuery:");
+    expect(source).toContain("export const ProjectOverviewStateQueryColumns:");
     expect(source).toContain("export const ProjectStateQuery");
     expect(source).toContain("export const ProjectWorkflowStateQuery");
     expect(source).toContain("GeneratedEntityColumns.define");

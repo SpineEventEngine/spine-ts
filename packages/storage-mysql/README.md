@@ -15,7 +15,8 @@ For database requirements, query limits, lifecycle, and error details, see
 [REFERENCE documentation for agents](REFERENCE.md).
 
 For an application using Agents, this provider retains Entity state, complete
-attributes, and recorded interactions across restarts. Saved pending calls do
+attributes, and recorded interactions across restarts. Each registered Agent
+state type has its own history table within the selected tenant database. Saved pending calls do
 not restart model execution; an original pending Inbox input may redeliver and
 create a new call. Use InnoDB for Agent repositories;
 see the [coding-agent reference](REFERENCE.md) for database requirements.
@@ -24,8 +25,7 @@ see the [coding-agent reference](REFERENCE.md) for database requirements.
 
 - ✅ Stores Spine records durably in a MySQL database.
 - ✅ Manages a bounded `mysql2` connection pool and atomic single-record conditions.
-- ✅ Supports declared-column filters, sorting, offsets, limits, and
-  continuations.
+- ✅ Supports declared-column comparisons, logical groups, sorting, and limits.
 - ✅ Keeps adapter tables private behind the common `RecordStorage` API.
 
 ## 🚀 First snapshot success
@@ -134,7 +134,7 @@ pnpm typecheck:build
 ## ✨ Supported records and queries
 
 The adapter performs record CRUD, payload-based compare-and-set, named-column
-queries, sort order, offsets, limits, and keyset continuations. Batches and
+queries, sort order, and explicit limits. Batches and
 Entity commits use independent ordered records on InnoDB, MyISAM, and Aria.
 A failed operation can leave its completed prefix; an identical Entity retry
 reuses prepared versions and Event IDs. It supports primitive and structured
@@ -158,10 +158,16 @@ table can keep the database's Unicode character set.
 Each record source uses a separate private table. An ungrouped family defaults to
 its Proto full name with dots replaced by underscores. A grouped family uses
 the group name with dots replaced by underscores, followed by the record type's
-short name. Tables include native declared columns, but the adapter never adds
-user-column indexes automatically.
+short name. Agent history uses `agent_history_` followed by the qualified
+Agent state name with dots replaced by underscores. For `example.support.ReplyAssistant`,
+the MySQL adapter generates `agent_history_example_support_ReplyAssistant`.
+The PostgreSQL adapter generates `agent_history_example_support_replyassistant`.
+The MySQL server's table-name case settings can affect the name visible on disk.
 
-The table contains exactly `ID`, the serialized `bytes`, the framework columns
+Tables include native
+declared columns, but the adapter never adds user-column indexes automatically.
+
+An ordinary record-family table contains exactly `ID`, the serialized `bytes`, the framework columns
 for that record family, and fields explicitly marked `(column)` in the Proto
 model. It does not get a separate SQL column for every Proto field. `ID` is the
 primary key. A Bounded Context name is useful in diagnostics, but it is never
@@ -171,9 +177,10 @@ For generated records, start by marking the few Proto fields that a query needs
 with `(column)`. Those declarations, not a field-name convention, select the
 native MySQL columns. `Identifiers` determine the storage ID, and `Stringifiers`
 turn message-valued IDs and declared message columns into the same stable text
-for a write, lookup, filter, sort continuation, and read. `RecordQuery<I>`
-statically types IDs only: MySQL validates filter names and values at runtime
-against the record descriptor and its declared column mappings.
+for a write, lookup, comparison, and read. Build filters and
+ordering with the `RecordColumn` objects declared by a `RecordSpec`.
+`RecordSpec.queryBuilder()` checks those columns before MySQL receives the
+resolved query.
 
 ## 🧭 See a Proto model become a table
 
@@ -195,12 +202,12 @@ The default current-state table is conceptually:
 ```sql
 CREATE TABLE spine_examples_messageboard_MessageView (
   ID VARCHAR(512) NOT NULL,
-  bytes BLOB NOT NULL,
+  bytes LONGBLOB NOT NULL,
   archived BOOLEAN NOT NULL DEFAULT false,
   deleted BOOLEAN NOT NULL DEFAULT false,
   version INT NOT NULL DEFAULT 0,
-  board TEXT NULL,
-  author TEXT NULL,
+  board LONGTEXT NULL,
+  author LONGTEXT NULL,
   PRIMARY KEY (ID)
 );
 ```
@@ -212,25 +219,36 @@ CREATE TABLE spine_examples_messageboard_MessageView (
 revision. The `board` and `author` columns exist only because those Proto fields
 use `(column)`; `text` stays inside `bytes` because it is not a query column.
 
-For `board == BoardId("board-7")`, Spine uses the same reversible stringifier
-as the write and sends parameterized SQL equivalent to:
+A query for all active messages on board `board-7` supplies the board as its
+only condition. The adapter binds the same text used for the stored BoardId.
+Without an explicit ID or lifecycle predicate the query also requires active
+messages. The following SQL shows the selection with those defaults.
 
 ```sql
 SELECT ID, bytes
 FROM spine_examples_messageboard_MessageView
-WHERE board = ?
-ORDER BY ID ASC;
+WHERE board = ? AND archived = FALSE AND deleted = FALSE;
 -- bound value: {"value":"board-7"}
 ```
 
-MySQL compares the materialized column, then Spine decodes each matching
+The query requests no order. MySQL selects the rows and Spine decodes each matching
 authoritative `bytes` payload. The adapter does not create an index for
 `board`; add application indexes for production query patterns.
 
-An unrestricted `BLOB` byte column can have a MySQL sort-prefix limit. For a bounded normalized
-query ordered by that column, Spine fetches through its existing record-evaluation budget and applies
-full byte ordering after decoding. An oversized set of matching records returns the normal budget error;
-fixed-width `VARBINARY` ordering keeps its usual limited SQL query.
+Record tables and Agent history tables store the complete serialized Proto in
+`LONGBLOB`. The column can hold up to 4,294,967,295 bytes, including the
+envelope. A message containing 1 MiB of text fits the column. The server and
+client packet limits can be lower. Size `max_allowed_packet` for the largest
+statement or result row.
+
+A string field materialized for queries can be as large as the text in the
+message. A 100 KiB string fits `LONGTEXT` but exceeds the capacity of `TEXT`.
+The adapter rejects a table with `bytes BLOB` or a `TEXT` column where the
+record specification requires `LONGTEXT`.
+
+MySQL executes ordering and limits on materialized columns. For an ordered
+`limit(1)` query, the adapter returns the row MySQL selects under its column
+comparison and sort settings.
 
 ## 🧪 Verify with a disposable database
 

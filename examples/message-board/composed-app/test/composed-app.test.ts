@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, Time, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -213,7 +213,10 @@ describe("multi-package Message Board", () => {
       await expect(
         application.announcements
           .stand()
-          .read(AnnouncementBoardViewSchema, create(BoardIdSchema, { value: "announcements" })),
+          .queryVersioned(AnnouncementBoardViewSchema, {
+            ids: [create(BoardIdSchema, { value: "announcements" })],
+          })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ text: "last" });
     } finally {
       Time.setProvider(previousTime);
@@ -278,7 +281,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "statistics-directory" }),
           target: create(TargetSchema, {
-            type: TypeUrls.derive(BoardStatisticsViewSchema),
+            type: TypeUrl.from(BoardStatisticsViewSchema),
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -331,7 +334,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "public-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrls.derive(BoardMessageSchema),
+            type: TypeUrl.from(BoardMessageSchema),
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -353,7 +356,7 @@ describe("multi-package Message Board", () => {
     const running = await application.server.start();
     const client = Client.connectTo(running.baseUrl);
     const target = create(TargetSchema, {
-      type: TypeUrls.derive(BoardMessageViewSchema),
+      type: TypeUrl.from(BoardMessageViewSchema),
       criterion: { case: "includeAll", value: true },
     });
     const entity = await client.asGuest().createSubscription(
@@ -421,7 +424,10 @@ describe("multi-package Message Board", () => {
         expect(
           await application.announcements
             .stand()
-            .read(AnnouncementBoardViewSchema, create(BoardIdSchema, { value: "announcements" })),
+            .queryVersioned(AnnouncementBoardViewSchema, {
+              ids: [create(BoardIdSchema, { value: "announcements" })],
+            })
+            .then((rows) => rows[0]?.state),
         ).toMatchObject({ text: "A real event", message: { value: "subscription-message" } });
       });
     } finally {
@@ -469,7 +475,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "restricted-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrls.derive(BoardMessageSchema),
+            type: TypeUrl.from(BoardMessageSchema),
             criterion: { case: "includeAll", value: true },
           }),
         }),

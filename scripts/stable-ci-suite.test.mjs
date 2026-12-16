@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { infrastructureTestFiles } from "./test-inventory.mjs";
+import { infrastructureTestFiles, sequentialTestFiles } from "./test-inventory.mjs";
 import infrastructureConfig from "../vitest.infrastructure.config.ts";
 import ordinaryConfig from "../vitest.config.ts";
 
@@ -52,6 +52,20 @@ const expectedInfrastructureFiles = [
 ];
 
 describe("stable CI test inventory", () => {
+  it("runs packed builds and timing-sensitive tests once, apart from parallel files", () => {
+    const sequential = ordinaryConfig.test.projects.find(
+      (project) => project.test?.name === "sequential",
+    ).test;
+    expect(sequential.fileParallelism).toBe(false);
+    expect(sequential.include).toEqual(sequentialTestFiles);
+    expect(sequential.env).toEqual(applicationSuite.env);
+    expect(applicationSuite.exclude).toEqual(expect.arrayContaining(sequentialTestFiles));
+    for (const file of sequentialTestFiles) {
+      expect(existsSync(join(root, file))).toBe(true);
+      expect(infrastructureTestFiles).not.toContain(file);
+    }
+  });
+
   it("runs dependency compatibility in the native Node suite only", () => {
     const nativeTest = "scripts/dependency-compatibility.test.mjs";
     const rootPackage = JSON.parse(readFileSync(join(root, "package.json")));

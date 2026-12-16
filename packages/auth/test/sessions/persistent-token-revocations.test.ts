@@ -299,12 +299,12 @@ describe("persistent signed-token revocations", () => {
     });
     await store.revoke("token", deadline(100n));
     const handle = opened.mock.results[0]?.value as RecordStorage<string, Message>;
-    const query = handle.queryEntries.bind(handle);
+    const query = handle.scan.bind(handle);
     let entered!: () => void;
     let release!: () => void;
     const waiting = new Promise<void>((resolve) => (entered = resolve));
     const pending = new Promise<void>((resolve) => (release = resolve));
-    vi.spyOn(handle, "queryEntries").mockImplementation(async (plan) => {
+    vi.spyOn(handle, "scan").mockImplementation(async (plan) => {
       entered();
       await pending;
       return query(plan);

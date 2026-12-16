@@ -66,6 +66,10 @@ describe.skipIf(!providerEnabled(inboxProvider, "mysql", mysqlUrl !== undefined)
       await secondFactory.close();
     });
 
+    it("orders adjacent nanosecond receipts in one shard", async () => {
+      await adjacentReceipts(factory, `mysql_nanos_${randomUUID()}`);
+    });
+
     it("deletes expired delivered messages with one shard predicate", async () => {
       const context = {
         name: `t0191_mysql_${randomUUID()}`,
@@ -227,6 +231,10 @@ describe.skipIf(!providerEnabled(inboxProvider, "postgresql", postgresqlUrl !== 
       await secondFactory.close();
     });
 
+    it("orders adjacent nanosecond receipts in one shard", async () => {
+      await adjacentReceipts(factory, `postgres_nanos_${randomUUID()}`);
+    });
+
     it("deletes expired delivered messages with one shard predicate", async () => {
       const context = {
         name: `t0230_postgresql_${randomUUID()}`,
@@ -280,7 +288,12 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
         .build();
       const context = { name: "DeliveryInboxPaging", multitenant: false } as const;
       const rows = Array.from({ length: 1_002 }, (_, i) =>
-        createMessage(`task-${String(i)}`, `signal-${String(i)}`, BigInt(i)),
+        createMessage(
+          `task-${String(i)}`,
+          `signal-${String(i)}`,
+          BigInt(i),
+          new Date(Date.UTC(2026, 6, 2, 8, 0, 0, i)),
+        ),
       );
       const records = factory.createRecordStorage(context, inboxRecordSpec);
       const inbox = open(factory, context);
@@ -309,7 +322,7 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
       }
     }, 30_000);
 
-    it("orders one-microsecond inbox receipts before opposing versions and IDs", async () => {
+    it("orders adjacent nanosecond inbox receipts before opposing versions and IDs", async () => {
       const stringifiers = new StringifierRegistry();
       const factory = DatastoreStorageFactory.newBuilder()
         .setClient(new Datastore({ projectId: datastoreProject, namespace: randomUUID() }))
@@ -322,16 +335,20 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
       const inbox = open(factory, context);
       const earlier = {
         ...createMessage(`${context.name}-zeta`, "earlier-event", 100n),
-        whenReceived: create(TimestampSchema, { seconds: 100n, nanos: 100_000 }),
+        whenReceived: create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 100_000_001 }),
       };
       const later = {
         ...createMessage(`${context.name}-alpha`, "later-event", 1n),
-        whenReceived: create(TimestampSchema, { seconds: 100n, nanos: 101_000 }),
+        whenReceived: create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 100_000_002 }),
       };
       const shard = ShardIndex.single();
       try {
         await inbox.storage.write(earlier);
         await inbox.storage.write(later);
+        // An unchecked Int32Value would wrap this request to a limit of one.
+        expect(
+          (await inbox.read(shard, { limit: 0x1_0000_0001 })).map((row) => row.id.value),
+        ).toEqual([earlier.id.value, later.id.value]);
         expect((await inbox.read(shard, { limit: 1 })).map((row) => row.id.value)).toEqual([
           earlier.id.value,
         ]);
@@ -339,11 +356,7 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
           (
             await inbox.read(shard, {
               limit: 1,
-              after: {
-                messageId: earlier.id.value,
-                whenReceived: earlier.whenReceived,
-                version: earlier.version,
-              },
+              sinceWhen: earlier.whenReceived,
             })
           ).map((row) => row.id.value),
         ).toEqual([later.id.value]);
@@ -519,10 +532,46 @@ async function datastoreCount(
   try {
     const [entities] = (await client.get(
       storage.transactionEntity(InboxRecords.write(message)).key as never,
+      { wrapNumbers: true },
     )) as [unknown];
     return entities === undefined ? 0 : 1;
   } finally {
     storage.close();
+  }
+}
+
+/**
+ * Checks precise receive ordering and exclusive continuation on a live SQL provider.
+ * @param factory Opens the provider storage.
+ * @param name Isolates the test records.
+ */
+async function adjacentReceipts(
+  factory: MysqlStorageFactory | PostgresStorageFactory,
+  name: string,
+): Promise<void> {
+  const inbox = open(factory, { name, multitenant: false });
+  const earlier = {
+    ...createMessage(`${name}-zeta`, "earlier-event", 100n),
+    whenReceived: create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 100_000_001 }),
+  };
+  const later = {
+    ...createMessage(`${name}-alpha`, "later-event", 1n),
+    whenReceived: create(TimestampSchema, { seconds: 1_789_000_000n, nanos: 100_000_002 }),
+  };
+  try {
+    await inbox.storage.write(earlier);
+    await inbox.storage.write(later);
+    const shard = ShardIndex.single();
+    expect((await inbox.read(shard, { limit: 2 })).map((row) => row.id.value)).toEqual([
+      earlier.id.value,
+      later.id.value,
+    ]);
+    expect(
+      (await inbox.read(shard, { sinceWhen: earlier.whenReceived })).map((row) => row.id.value),
+    ).toEqual([later.id.value]);
+    expect((await inbox.newestPending(shard))?.id.value).toBe(later.id.value);
+  } finally {
+    await inbox.storage.close();
   }
 }
 

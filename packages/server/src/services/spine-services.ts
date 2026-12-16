@@ -12,6 +12,8 @@
  * the License.
  */
 
+import { connectMessageMaxBytes } from "../server/message-size.js";
+import { SubscriptionBacklog } from "../stand/subscription-backlog.js";
 import { randomUUID } from "node:crypto";
 import type { ILogLayer } from "loglayer";
 
@@ -46,13 +48,7 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import {
-  TypeUrls,
-  AnyPacker,
-  Validate,
-  KnownTypes,
-  QUERY_SERVICE_MAX_RESULTS,
-} from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -104,6 +100,7 @@ import {
   type Status,
 } from "@spine-event-engine/proto";
 import {
+  StorageQueryPolicy,
   type NormalizedComparisonOperator,
   type NormalizedQueryPlan,
   type NormalizedQueryPredicate,
@@ -208,12 +205,10 @@ interface SpineServicesAccess {
  * `EQUAL`, `GREATER_THAN`, `LESS_THAN`, `GREATER_OR_EQUAL`, or `LESS_OR_EQUAL`
  * comparisons inside nested `ALL`/`EITHER` composites. Filter paths name one
  * declared `(column)` proto field or supported system column, and values must
- * match its type. Range comparisons and ordering require a string or numeric
- * scalar column, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
- * or `DESCENDING`. An absent response format or zero
- * wire limit receives an implicit 1,000-row cap without requiring ordering; a
- * positive limit of at most 1,000 requires at least one ordering directive.
- * Queries allow at most 100 IDs, 16 simple filters, 8 composites, and 8 orderings.
+ * match its type. Range comparisons and ordering accept string, bytes and
+ * numeric scalar columns, `Timestamp`, or `version`; ordering accepts only `ASCENDING`
+ * or `DESCENDING`. An absent response format or zero limit leaves the result
+ * unbounded. A positive wire limit requires at least one ordering directive.
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
  * reject with structured `INVALID_ARGUMENT` and `INVALID_QUERY` details before
@@ -236,8 +231,9 @@ interface SpineServicesAccess {
  * dispatch. Unknown or expired activation IDs fail with `NOT_FOUND` and
  * `UNKNOWN_SUBSCRIPTION` details. A duplicate active activation completes
  * without another update stream.
- * Cancellation of unknown or already-cleaned IDs returns OK after admission to
- * the bounded unknown-removal pool.
+ * Cancellation returns OK when neither local state nor the registry contains
+ * the ID. The optional subscriptionLimit applies to concurrent internal
+ * removal operations for distinct IDs missing from local state.
  */
 export class SpineServices {
   readonly #contexts: readonly BoundedContext[];
@@ -254,11 +250,9 @@ export class SpineServices {
 
   readonly #removals = new Map<string, SubscriptionRemoval>();
 
-  readonly #unknownRemovals = new Set<string>();
+  readonly #unknownCleanup: { readonly limit: number; readonly ids: Set<string> } | undefined;
 
-  readonly #queueCapacity: number;
-
-  readonly #subscriptionLimit: number;
+  readonly #queueCapacity: number | undefined;
 
   readonly #readerAdmission: SpineServicesOptions["readerAdmission"];
 
@@ -293,11 +287,12 @@ export class SpineServices {
     this.#queueCapacity = applicationAccess.environment(
       options.application,
     ).subscriptionQueueCapacity;
-    this.#subscriptionLimit = ServiceValues.subscriptionLimit(
-      options.subscriptionLimit ?? ServiceValues.defaultSubscriptionLimit,
-    );
+    this.#unknownCleanup =
+      options.subscriptionLimit === undefined
+        ? undefined
+        : { limit: ServiceValues.subscriptionLimit(options.subscriptionLimit), ids: new Set() };
     this.#readerAdmission = options.readerAdmission;
-    this.#readMaxBytes = options.readMaxBytes ?? 4_194_304;
+    this.#readMaxBytes = options.readMaxBytes ?? connectMessageMaxBytes;
     this.#registerSignalRoutes();
     this.#registerStateRoutes(applicationAccess.targets(options.application));
   }
@@ -983,7 +978,6 @@ export class SpineServices {
       route.schema,
       plan,
       tenantId,
-      ServiceValues.queryResultLimit,
       query,
       facts,
     );
@@ -1604,7 +1598,11 @@ export class SpineServices {
     const record = this.#subscriptions.get(id);
     const unknown = record === undefined;
     if (reader !== undefined && unknown) return Promise.resolve();
-    if (unknown && this.#unknownRemovals.size >= this.#subscriptionLimit) {
+    if (
+      unknown &&
+      this.#unknownCleanup !== undefined &&
+      this.#unknownCleanup.ids.size >= this.#unknownCleanup.limit
+    ) {
       return Promise.reject(
         new ConnectError(
           "Subscription cancellation capacity is exhausted.",
@@ -1613,7 +1611,7 @@ export class SpineServices {
       );
     }
     if (unknown) {
-      this.#unknownRemovals.add(id);
+      this.#unknownCleanup?.ids.add(id);
     } else if (reader === undefined) {
       record.delivery.close();
       this.#subscriptions.delete(id);
@@ -1708,7 +1706,7 @@ export class SpineServices {
       removal.reject(error);
     } finally {
       if (unknown) {
-        this.#unknownRemovals.delete(id);
+        this.#unknownCleanup?.ids.delete(id);
       }
       if (this.#removals.get(id) === removal) {
         this.#removals.delete(id);
@@ -1764,15 +1762,19 @@ export class SpineServices {
    * @returns Completion after the operation settles.
    */
   async #deleteUnknownSubscription(id: string): Promise<void> {
-    await Promise.all(
-      ServiceValues.uniqueContexts(this.#contexts).map((context) =>
-        this.#registryOperation(context, async () => {
-          await boundedContextAccess
-            .subscriptionRegistry(context)
-            .delete(create(SubscriptionIdSchema, { value: id }));
-        }),
-      ),
+    const operations = ServiceValues.uniqueContexts(this.#contexts).map((context) =>
+      this.#registryOperation(context, async () => {
+        await boundedContextAccess
+          .subscriptionRegistry(context)
+          .delete(create(SubscriptionIdSchema, { value: id }));
+      }),
     );
+    try {
+      await Promise.all(operations);
+    } catch (error) {
+      await Promise.allSettled(operations);
+      throw error;
+    }
   }
 
   /**
@@ -2042,12 +2044,12 @@ export interface SpineServicesOptions {
       }>;
 
   /**
-   * Maximum concurrent unknown-ID cancellation operations for this
-   * `SpineServices` instance.
+   * Maximum concurrent cleanup operations for subscription IDs missing from
+   * this `SpineServices` instance.
    *
-   * It defaults to 100 and must be a positive safe integer. Each instance has an
-   * independent limit; this is neither a registry, process-wide, nor distributed
-   * quota.
+   * Omit this option to leave that cleanup work uncapped. An explicit limit must
+   * be a positive safe integer. Each instance has an independent limit; this is
+   * neither a registry, process-wide, nor distributed quota.
    */
   readonly subscriptionLimit?: number;
 }
@@ -2172,13 +2174,13 @@ type SubscriptionShape =
 class SubscriptionDelivery {
   #active: SubscriptionReadWork | undefined;
 
-  readonly #queue: SubscriptionReadWork[] = [];
+  readonly #queue = new SubscriptionBacklog<SubscriptionReadWork>();
 
   readonly #waiters: ((update: SubscriptionReadWork | undefined) => void)[] = [];
 
   readonly #controller = new AbortController();
 
-  readonly #queueCapacity: number;
+  readonly #queueCapacity: number | undefined;
 
   #activationSignal: AbortSignal | undefined;
 
@@ -2191,11 +2193,11 @@ class SubscriptionDelivery {
   #invalidated = false;
 
   /**
-   * Sets the bounded update queue capacity.
+   * Sets an optional update queue capacity.
    *
-   * @param queueCapacity Maximum waiting updates beyond the active update.
+   * @param queueCapacity Maximum waiting updates beyond the active update, when configured.
    */
-  constructor(queueCapacity: number) {
+  constructor(queueCapacity: number | undefined) {
     this.#queueCapacity = queueCapacity;
   }
 
@@ -2318,7 +2320,7 @@ class SubscriptionDelivery {
       this.#waiters.shift()?.(update);
       return;
     }
-    if (this.#queue.length >= this.#queueCapacity) {
+    if (this.#queueCapacity !== undefined && this.#queue.length >= this.#queueCapacity) {
       this.close();
       return;
     }
@@ -2357,7 +2359,7 @@ class SubscriptionDelivery {
     this.#controller.abort();
     if (this.#activationSignal !== undefined && this.#onActivationAbort !== undefined)
       this.#activationSignal.removeEventListener("abort", this.#onActivationAbort);
-    this.#queue.length = 0;
+    this.#queue.clear();
     this.#active = undefined;
     this.#subscription?.unsubscribe();
     this.#subscription = undefined;
@@ -2462,9 +2464,6 @@ function okStatus(): Status {
  * @returns The validated target filters.
  */ function validateFilters(filters: TargetFilters, route: StateRoute): ContractError | undefined {
   const idCount = filters.idFilter?.id.length ?? 0;
-  if (idCount > QueryLimits.idCount) {
-    return invalidQueryError("QueryService.Read id_filter may contain at most 100 IDs.");
-  }
   const idEntries = filters.idFilter?.id as readonly (Any | undefined)[] | undefined;
   if (idEntries?.some((id) => id === undefined) === true) {
     return invalidQueryError("QueryService.Read id_filter entries are required.");
@@ -2473,10 +2472,6 @@ function okStatus(): Status {
   if (idError !== undefined) {
     return idError;
   }
-  if (filters.filter.length > QueryLimits.compositeCount) {
-    return invalidQueryError("QueryService.Read may contain at most 8 composite filters.");
-  }
-
   const filterError = validateCompositeFilters(filters.filter, route);
   if (filterError !== undefined) {
     return filterError;
@@ -2491,7 +2486,7 @@ function okStatus(): Status {
 }
 
 /**
- * Checks nested composite filters and their traversal bounds.
+ * Checks nested composite filters and their operators.
  *
  * @param filters Target or subscription filter collection.
  * @param route Registered target route with schema and tenancy.
@@ -2500,31 +2495,22 @@ function okStatus(): Status {
   filters: readonly CompositeFilter[],
   route: StateRoute,
 ): ContractError | undefined {
-  const pending = filters.map((filter) => ({ filter, depth: 0 }));
-  const seen = new WeakSet<object>();
-  let compositeCount = 0;
-  let simpleCount = 0;
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (current === undefined) break;
-    const filter = current.filter;
-    if (seen.has(filter))
-      return unsupportedFilterError("QueryService.Read filters must not contain cycles.");
-    seen.add(filter);
-    compositeCount += 1;
-    simpleCount += filter.filter.length;
-    const error = ServiceValues.validateCompositeNode(
-      filter,
-      current.depth,
-      compositeCount,
-      simpleCount,
-      pending.length,
-      route,
-    );
-    if (error !== undefined) return error;
-    for (const child of filter.compositeFilter) {
-      pending.push({ filter: child, depth: current.depth + 1 });
+  const pending: ({ filter: CompositeFilter } | { leave: CompositeFilter })[] = [];
+  for (const filter of filters.slice().reverse()) pending.push({ filter });
+  const active = new WeakSet<object>();
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if ("leave" in current) {
+      active.delete(current.leave);
+      continue;
     }
+    const filter = current.filter;
+    if (active.has(filter))
+      return unsupportedFilterError("QueryService.Read filters must not contain cycles.");
+    active.add(filter);
+    const error = ServiceValues.validateCompositeNode(filter, route);
+    if (error !== undefined) return error;
+    pending.push({ leave: filter });
+    for (const child of filter.compositeFilter.slice().reverse()) pending.push({ filter: child });
   }
 
   return undefined;
@@ -2570,7 +2556,7 @@ function okStatus(): Status {
     const filter = pending.pop();
     if (filter === undefined) break;
     count += filter.filter.length;
-    pending.push(...filter.compositeFilter);
+    for (const child of filter.compositeFilter) pending.push(child);
   }
   return count;
 }
@@ -2638,15 +2624,6 @@ function formatReadError(format: Query["format"], route: StateRoute): ContractEr
   if (format === undefined) {
     return undefined;
   }
-  if (format.orderBy.length > QueryLimits.orderCount) {
-    return unsupportedFormatError("QueryService.Read order_by may contain at most 8 entries.");
-  }
-  if (format.limit > QUERY_SERVICE_MAX_RESULTS) {
-    return {
-      type: "INVALID_QUERY",
-      message: `QueryService.Read limit may be at most ${String(QUERY_SERVICE_MAX_RESULTS)}.`,
-    };
-  }
   if (format.limit > 0 && format.orderBy.length === 0) {
     return {
       type: "INVALID_QUERY",
@@ -2708,11 +2685,13 @@ function createReadPlan(
       ids: filters.idFilter.id.map((id) => decodeQueryIdValue(id, route)),
     });
   }
-  predicates.push(...filters.filter.map((filter) => normalizedComposite(filter, route)));
+  for (const filter of filters.filter) predicates.push(normalizedComposite(filter, route));
   const onlyPredicate = predicates[0];
-  return predicates.length === 1 && onlyPredicate !== undefined
-    ? onlyPredicate
-    : { kind: "all", predicates };
+  const combined: NormalizedQueryPredicate<unknown> =
+    predicates.length === 1 && onlyPredicate !== undefined
+      ? onlyPredicate
+      : { kind: "all", predicates };
+  return StorageQueryPolicy.flattenConjunctions(combined);
 }
 
 /**
@@ -2736,19 +2715,22 @@ function createReadPlan(
   filter: CompositeFilter,
   route: StateRoute,
 ): NormalizedQueryPredicate<unknown> {
-  const predicates: NormalizedQueryPredicate<unknown>[] = [
-    ...filter.filter.map((child) => ({
-      kind: "comparison" as const,
-      column: requiredFilterColumn(child),
-      operator: requiredComparison(child),
-      value: decodeColumnValue(child, route),
-    })),
-    ...filter.compositeFilter.map((child) => normalizedComposite(child, route)),
+  const mapped = new WeakMap<object, NormalizedQueryPredicate<unknown>>();
+  const pending: { node: CompositeFilter; expanded: boolean }[] = [
+    { node: filter, expanded: false },
   ];
-  return {
-    kind: filter.operator === CompositeFilter_CompositeOperator.EITHER ? "either" : "all",
-    predicates,
-  };
+  for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+    if (frame.expanded) {
+      mapped.set(frame.node, ServiceValues.normalizedFilterNode(frame.node, mapped, route));
+    } else {
+      pending.push({ node: frame.node, expanded: true });
+      for (const child of frame.node.compositeFilter.slice().reverse())
+        pending.push({ node: child, expanded: false });
+    }
+  }
+  const result = mapped.get(filter);
+  if (result === undefined) throw new TypeError("Query filter is incomplete.");
+  return result;
 }
 
 /**
@@ -2808,7 +2790,7 @@ function createReadPlan(
   const schema = filterValueSchema(field);
   if (
     schema === undefined ||
-    (schema.typeName !== AnySchema.typeName && value.typeUrl !== TypeUrls.derive(schema))
+    (schema.typeName !== AnySchema.typeName && value.typeUrl !== TypeUrl.from(schema))
   )
     return false;
   const decoded =
@@ -2872,13 +2854,13 @@ function createReadPlan(
  */ function systemValueMatches(column: string, value: Any): boolean {
   if (column === "version") {
     return (
-      value.typeUrl === TypeUrls.derive(VersionSchema) &&
+      value.typeUrl === TypeUrl.from(VersionSchema) &&
       AnyPacker.tryUnpack(value, VersionSchema) !== undefined
     );
   }
   if (column === "archived" || column === "deleted") {
     return (
-      value.typeUrl === TypeUrls.derive(BoolValueSchema) &&
+      value.typeUrl === TypeUrl.from(BoolValueSchema) &&
       AnyPacker.tryUnpack(value, BoolValueSchema) !== undefined
     );
   }
@@ -2955,30 +2937,6 @@ function createReadPlan(
   };
 }
 
-const DEFAULT_SUBSCRIPTION_LIMIT = 100;
-
-/**
- * Holds bounded request limits for QueryService.
- */
-const QueryLimits = Object.freeze({
-  idCount: 100,
-  filterCount: 16,
-  compositeCount: 8,
-  orderCount: 8,
-});
-
-/**
- * Holds bounded request limits for SubscriptionService.
- */
-const SubscriptionLimits = Object.freeze({
-  idCount: QueryLimits.idCount,
-  compositeCount: 8,
-  filterCount: 16,
-  compositeDepth: 8,
-  pathComponentCount: 16,
-  pathSegmentLength: 128,
-});
-
 /**
  * Validates the configured maximum concurrent subscriptions.
  *
@@ -3003,7 +2961,7 @@ const SubscriptionLimits = Object.freeze({
   readonly shape: SubscriptionShape;
   readonly routes: readonly TargetRoute[];
   readonly tenantId: TenantId | undefined;
-  readonly queueCapacity: number;
+  readonly queueCapacity: number | undefined;
   readonly reader?: ReaderIdentity;
 }): SubscriptionRecord {
   return {
@@ -3125,50 +3083,32 @@ function validateEventSubscriptionTopic(target: Target, schema?: MessageSchema):
  *
  * @param filters Target or subscription filter collection.
  */ function validateSubscriptionFilterTree(filters: readonly CompositeFilter[]): void {
-  if (filters.length > SubscriptionLimits.compositeCount) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe may contain at most 8 composite filters.",
-      Code.InvalidArgument,
-    );
-  }
-
-  const stack: SubscriptionFilterFrame[] = [];
-  for (const filter of filters) {
-    stack.push({ filter, depth: 0 });
-  }
-  const counts = {
-    compositeCount: 0,
-    simpleCount: 0,
-  };
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (current === undefined) {
+  const stack: ({ filter: CompositeFilter } | { leave: CompositeFilter })[] = [];
+  const active = new WeakSet<object>();
+  for (const filter of filters.slice().reverse()) stack.push({ filter });
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) {
+    if ("leave" in current) {
+      active.delete(current.leave);
       continue;
     }
-
-    validateSubscriptionFilterNode(current.filter, current.depth, counts);
-    enqueueSubscriptionFilterChildren(current.filter, current.depth, stack);
+    const filter = current.filter;
+    if (active.has(filter))
+      throw new ConnectError(
+        "SubscriptionService.Subscribe filters must not contain cycles.",
+        Code.InvalidArgument,
+      );
+    active.add(filter);
+    validateSubscriptionFilterNode(filter);
+    stack.push({ leave: filter });
+    for (const child of filter.compositeFilter.slice().reverse()) stack.push({ filter: child });
   }
 }
 
 /**
- * Checks one nested subscription filter node and its bounds.
+ * Checks one nested subscription filter operator.
  *
  * @param filter One target or subscription filter.
- * @param depth Current composite-filter nesting depth.
- * @param counts Current filter traversal counts.
- */ function validateSubscriptionFilterNode(
-  filter: CompositeFilter,
-  depth: number,
-  counts: SubscriptionFilterCounts,
-): void {
-  if (depth > SubscriptionLimits.compositeDepth) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe composite filters may nest at most 8 levels.",
-      Code.InvalidArgument,
-    );
-  }
+ */ function validateSubscriptionFilterNode(filter: CompositeFilter): void {
   switch (filter.operator) {
     case CompositeFilter_CompositeOperator.ALL:
     case CompositeFilter_CompositeOperator.EITHER:
@@ -3179,75 +3119,6 @@ function validateEventSubscriptionTopic(target: Target, schema?: MessageSchema):
         Code.InvalidArgument,
       );
   }
-  if (depth === SubscriptionLimits.compositeDepth && filter.compositeFilter.length > 0) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe composite filters may nest at most 8 levels.",
-      Code.InvalidArgument,
-    );
-  }
-
-  counts.compositeCount += 1;
-  if (counts.compositeCount > SubscriptionLimits.compositeCount) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe may contain at most 8 composite filters.",
-      Code.InvalidArgument,
-    );
-  }
-
-  counts.simpleCount += filter.filter.length;
-  if (counts.simpleCount > SubscriptionLimits.filterCount) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe may contain at most 16 simple field filters.",
-      Code.InvalidArgument,
-    );
-  }
-  if (
-    (filter.compositeFilter.length > 1 || depth + 1 < SubscriptionLimits.compositeDepth) &&
-    counts.compositeCount + filter.compositeFilter.length > SubscriptionLimits.compositeCount
-  ) {
-    throw new ConnectError(
-      "SubscriptionService.Subscribe may contain at most 8 composite filters.",
-      Code.InvalidArgument,
-    );
-  }
-}
-
-/**
- * Queues nested filter children for bounded traversal.
- *
- * @param filter One target or subscription filter.
- * @param depth Current composite-filter nesting depth.
- * @param stack Pending filter traversal stack.
- */ function enqueueSubscriptionFilterChildren(
-  filter: CompositeFilter,
-  depth: number,
-  stack: SubscriptionFilterFrame[],
-): void {
-  for (const nested of filter.compositeFilter) {
-    if (depth + 1 > SubscriptionLimits.compositeDepth) {
-      throw new ConnectError(
-        "SubscriptionService.Subscribe composite filters may nest at most 8 levels.",
-        Code.InvalidArgument,
-      );
-    }
-    stack.push({ filter: nested, depth: depth + 1 });
-  }
-}
-
-/**
- * One nested composite filter and its current traversal depth.
- */
-interface SubscriptionFilterFrame {
-  readonly filter: CompositeFilter;
-  readonly depth: number;
-}
-
-/**
- * Running totals checked against the subscription filter complexity budget.
- */
-interface SubscriptionFilterCounts {
-  compositeCount: number;
-  simpleCount: number;
 }
 
 /**
@@ -3260,18 +3131,6 @@ function validateSubscriptionPath(fieldPath: readonly string[], label: "field fi
   if (fieldPath.length === 0 || fieldPath.some((field) => field.trim().length === 0)) {
     throw new ConnectError(
       `SubscriptionService.Subscribe ${label} path is required.`,
-      Code.InvalidArgument,
-    );
-  }
-  if (fieldPath.length > SubscriptionLimits.pathComponentCount) {
-    throw new ConnectError(
-      `SubscriptionService.Subscribe ${label} path may contain at most 16 components.`,
-      Code.InvalidArgument,
-    );
-  }
-  if (fieldPath.some((field) => field.length > SubscriptionLimits.pathSegmentLength)) {
-    throw new ConnectError(
-      `SubscriptionService.Subscribe ${label} path components may contain at most 128 characters.`,
       Code.InvalidArgument,
     );
   }
@@ -3756,34 +3615,45 @@ const ServiceValues = Object.freeze({
   },
 
   /**
-   * Checks one composite query filter and its current traversal bounds.
+   * Maps one validated composite after its children.
+   *
+   * @param node Composite filter.
+   * @param mapped Mapped child predicates.
+   * @param route Registered state route.
+   * @returns Normalized predicate.
+   */
+  normalizedFilterNode(
+    node: CompositeFilter,
+    mapped: WeakMap<object, NormalizedQueryPredicate<unknown>>,
+    route: StateRoute,
+  ): NormalizedQueryPredicate<unknown> {
+    const predicates: NormalizedQueryPredicate<unknown>[] = node.filter.map((child) => ({
+      kind: "comparison" as const,
+      column: requiredFilterColumn(child),
+      operator: requiredComparison(child),
+      value: decodeColumnValue(child, route),
+    }));
+    for (const child of node.compositeFilter) {
+      const result = mapped.get(child);
+      if (result === undefined) throw new TypeError("Query filter is incomplete.");
+      predicates.push(result);
+    }
+    return {
+      kind: node.operator === CompositeFilter_CompositeOperator.EITHER ? "either" : "all",
+      predicates,
+    };
+  },
+
+  /**
+   * Checks one composite query filter.
    *
    * @param filter The composite filter being traversed.
-   * @param depth The nesting level of this filter.
-   * @param compositeCount The number of composites visited so far.
-   * @param simpleCount The number of simple filters visited so far.
-   * @param pendingCount The number of composites waiting to be checked.
    * @param route The registered state type and columns used to validate filters.
    * @returns The first invalid-query error, if the filter is invalid.
    */
-  validateCompositeNode(
-    filter: CompositeFilter,
-    depth: number,
-    compositeCount: number,
-    simpleCount: number,
-    pendingCount: number,
-    route: StateRoute,
-  ): ContractError | undefined {
+  validateCompositeNode(filter: CompositeFilter, route: StateRoute): ContractError | undefined {
     if (filter.filter.length === 0 && filter.compositeFilter.length === 0)
       return invalidQueryError("QueryService.Read composite filter must not be empty.");
-    if (compositeCount > QueryLimits.compositeCount || depth > 8)
-      return invalidQueryError("QueryService.Read may contain at most 8 composite filters.");
-    if (simpleCount > QueryLimits.filterCount)
-      return invalidQueryError("QueryService.Read may contain at most 16 simple column filters.");
-    if (compositeCount + pendingCount + filter.compositeFilter.length > QueryLimits.compositeCount)
-      return invalidQueryError("QueryService.Read may contain at most 8 composite filters.");
-    if (depth >= 8 && filter.compositeFilter.length > 0)
-      return invalidQueryError("QueryService.Read may contain at most 8 composite filters.");
     if (
       filter.operator !== CompositeFilter_CompositeOperator.ALL &&
       filter.operator !== CompositeFilter_CompositeOperator.EITHER
@@ -3847,8 +3717,13 @@ const ServiceValues = Object.freeze({
    */
   validateCompositeFilter(filter: CompositeFilter, route: StateRoute): void {
     for (const simple of filter.filter) ServiceValues.validateSimpleFilter(simple, route);
-    for (const nested of filter.compositeFilter)
-      ServiceValues.validateCompositeFilter(nested, route);
+    const pending = [...filter.compositeFilter];
+    while (pending.length > 0) {
+      const nested = pending.pop();
+      if (nested === undefined) break;
+      for (const simple of nested.filter) ServiceValues.validateSimpleFilter(simple, route);
+      for (const child of nested.compositeFilter) pending.push(child);
+    }
   },
 
   /**
@@ -3888,12 +3763,6 @@ const ServiceValues = Object.freeze({
     if (filters.idFilter?.id.length === 0) {
       throw new ConnectError(
         "SubscriptionService.Subscribe id_filter requires at least one ID.",
-        Code.InvalidArgument,
-      );
-    }
-    if (filters.idFilter !== undefined && filters.idFilter.id.length > SubscriptionLimits.idCount) {
-      throw new ConnectError(
-        "SubscriptionService.Subscribe id_filter may contain at most 100 IDs.",
         Code.InvalidArgument,
       );
     }
@@ -3970,12 +3839,10 @@ const ServiceValues = Object.freeze({
   },
   createSubscriptionRemoval,
   createSubscriptionShape,
-  defaultSubscriptionLimit: DEFAULT_SUBSCRIPTION_LIMIT,
   errorStatus,
   okResponse,
   okStatus,
   packVersionedState,
-  queryResultLimit: QUERY_SERVICE_MAX_RESULTS,
   stateRouteIdField,
   subscriptionLimit,
   tenantMismatch,

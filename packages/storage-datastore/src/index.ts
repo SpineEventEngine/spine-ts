@@ -12,7 +12,6 @@
  * the License.
  */
 
-export { DatastoreQueryLimitError } from "./datastore/record-storage.js";
 export { DatastoreColumnMapping } from "./datastore/column-mapping.js";
 export { DatastoreIdColumn } from "./datastore/id-column.js";
 export { DefaultNamespaceConverter, type NamespaceConverter } from "./datastore/namespace.js";

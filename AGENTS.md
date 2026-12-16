@@ -120,6 +120,9 @@ according to CODE_QUALITY.md, including multi-line TSDoc, declaration spacing,
 readable line lengths, and short methods. In PR examples, use four-space code
 indentation and a blank TSDoc line before the parameter/tag section.
 
+PR reviewers must assess the [significance of each change](build-protocol/BUILD_PROTOCOL.md#significance-in-pull-request-descriptions)
+during the critic pass, including its prominence in the summary and headings.
+
 Do not add a Verification section, test counts, coverage totals, audit results,
 or agent review records to a pull request description unless the human explicitly
 asks for them. Keep any useful verification summary short and in the task file.

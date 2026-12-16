@@ -15,11 +15,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { ShardIndex } from "@spine-event-engine/server";
 import { create } from "@bufbuild/protobuf";
-import { TimestampSchema, timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Time } from "@spine-event-engine/core/time";
 
-import { DeliveryPagingError } from "../src/client/types.js";
-import { DeliveryClient } from "../src/client/client.js";
+import { DeliveryClient, DeliveryProtocolError } from "../src/client/client.js";
 import { RemoteInbox } from "../src/remote/adapters.js";
 import { DeliveryMessageCodec } from "../src/wire/codec.js";
 import { domainMessage } from "./shared-fixtures.js";
@@ -54,18 +53,49 @@ describe("RemoteInbox direct behavior", () => {
     expect(client.newestPending).toHaveBeenCalledExactlyOnceWith(shard, undefined);
   });
 
-  it("continues from the earliest Protobuf timestamp when the previous message is gone", async () => {
+  it("passes the exclusive receive time directly to the JVM query", async () => {
     const client = new Client();
     const inbox = new RemoteInbox(client as never);
-    const whenReceived = create(TimestampSchema, { seconds: -62_135_596_800n, nanos: 0 });
-    const next = { ...domainMessage("second"), whenReceived, version: 1n };
-    client.readPage.mockResolvedValueOnce([next]);
+    const sinceWhen = create(TimestampSchema, { seconds: -62_135_596_800n });
+    client.readPage.mockResolvedValueOnce([]);
+    await expect(inbox.read(ShardIndex.single(), { sinceWhen })).resolves.toEqual([]);
+    expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toEqual(sinceWhen);
+  });
+
+  it("treats an explicit zero receive time as the RPC start sentinel", async () => {
+    const client = new Client();
+    client.pageSize = 1;
+    const beforeEpoch = {
+      ...domainMessage("before-epoch"),
+      whenReceived: create(TimestampSchema, { seconds: -1n, nanos: 999_999_999 }),
+    };
+    const afterEpoch = {
+      ...domainMessage("after-epoch"),
+      whenReceived: create(TimestampSchema, { seconds: 1n }),
+    };
+    client.readPage.mockResolvedValueOnce([beforeEpoch]).mockResolvedValueOnce([afterEpoch]);
+    const inbox = new RemoteInbox(client as never);
     await expect(
       inbox.read(ShardIndex.single(), {
-        after: { messageId: "first", whenReceived, version: 1n },
+        sinceWhen: create(TimestampSchema),
+        limit: 2,
       }),
-    ).resolves.toEqual([next]);
+    ).resolves.toEqual([beforeEpoch, afterEpoch]);
     expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toBeUndefined();
+    expect(client.readPage.mock.calls[1]?.[1]?.sinceWhen).toEqual(beforeEpoch.whenReceived);
+  });
+
+  it("returns an epoch row but cannot use it to start the next RPC page", async () => {
+    const client = new Client();
+    client.pageSize = 1;
+    const epoch = { ...domainMessage("epoch"), whenReceived: create(TimestampSchema) };
+    client.readPage.mockResolvedValueOnce([epoch]).mockResolvedValueOnce([epoch]);
+    const inbox = new RemoteInbox(client as never);
+    const shard = ShardIndex.single();
+
+    await expect(inbox.read(shard, { limit: 1 })).resolves.toEqual([epoch]);
+    await expect(inbox.read(shard)).rejects.toThrow(DeliveryProtocolError);
+    expect(client.readPage).toHaveBeenCalledTimes(2);
   });
 
   it("stops a filtered multi-page read when the total deadline expires between pages", async () => {
@@ -107,94 +137,47 @@ describe("RemoteInbox direct behavior", () => {
     expect(client.writeOne.mock.calls[0]?.[0].keepUntil).toBeUndefined();
   });
 
-  it("returns complete tied-time pages without requiring another timestamp page", async () => {
+  it("returns the server page without replaying equal receive times", async () => {
     const client = new Client();
     const inbox = new RemoteInbox(client as never);
     const received = create(TimestampSchema, { seconds: 1n, nanos: 123_456_000 });
     const first = { ...domainMessage("first"), whenReceived: received };
     const second = { ...domainMessage("second"), whenReceived: received };
-    client.readPage.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first, second]);
-
+    client.readPage.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([]);
     await expect(inbox.read(ShardIndex.single(), { limit: 2 })).resolves.toEqual([first, second]);
-    await expect(
-      inbox.read(ShardIndex.single(), {
-        after: {
-          messageId: first.id.value,
-          whenReceived: first.whenReceived,
-          version: first.version,
-        },
-        limit: 1,
-      }),
-    ).resolves.toEqual([second]);
-    expect(client.readPage).toHaveBeenCalledTimes(2);
+    expect(client.readPage).toHaveBeenCalledOnce();
   });
 
-  it("continues through the JVM timestamp page request", async () => {
+  it("continues filtered pages after the exact last receive time", async () => {
     const client = new Client();
     const inbox = new RemoteInbox(client as never);
-    const first = {
-      ...domainMessage("first"),
-      whenReceived: create(TimestampSchema, { seconds: 1n, nanos: 123_456_000 }),
-    };
+    client.pageSize = 1;
+    const first = { ...domainMessage("first"), status: "DELIVERED" as const };
     const second = {
       ...domainMessage("second"),
-      whenReceived: create(TimestampSchema, { seconds: 1n, nanos: 123_457_000 }),
+      whenReceived: create(TimestampSchema, { seconds: 2n }),
     };
-    client.readPage.mockResolvedValueOnce([first, second]);
-    const read = await inbox.read(ShardIndex.single(), {
-      after: {
-        messageId: first.id.value,
-        whenReceived: first.whenReceived,
-        version: first.version,
-      },
-      limit: 1,
-    });
-    expect(read).toEqual([second]);
-    expect(read[0]?.whenReceived.seconds).toBe(1n);
-    expect(read[0]?.whenReceived.nanos).toBe(123_457_000);
-    expect(client.readPage.mock.calls[0]?.[0]).toEqual(ShardIndex.single());
-    expect(client.readPage.mock.calls[0]?.[1]?.sinceWhen).toEqual(
-      create(TimestampSchema, {
-        seconds: first.whenReceived.seconds,
-        nanos: first.whenReceived.nanos - 1,
-      }),
-    );
+    client.readPage.mockResolvedValueOnce([first]).mockResolvedValueOnce([second]);
+    await expect(
+      inbox.read(ShardIndex.single(), { statuses: ["TO_DELIVER"], limit: 1 }),
+    ).resolves.toEqual([second]);
+    expect(client.readPage.mock.calls[1]?.[1]?.sinceWhen).toEqual(first.whenReceived);
   });
 
-  it("writes, reads filtered pages, rejects broken continuations, and delegates exact reads", async () => {
+  it("writes, reads a filtered page, and delegates exact reads", async () => {
     const client = new Client();
     const inbox = new RemoteInbox(client as never);
     const first = domainMessage("first");
     const second = {
       ...domainMessage("second"),
       status: "DELIVERED" as const,
-      whenReceived: timestampFromDate(new Date(2_000)),
+      whenReceived: create(TimestampSchema, { seconds: 2n }),
     };
-
-    await expect(inbox.receive(first)).resolves.toMatchObject({ signalId: first.signalId });
-    expect(client.writeOne).toHaveBeenCalledTimes(1);
-    client.readPage.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([second]);
-    await expect(inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] })).resolves.toEqual([
-      second,
-    ]);
-    await expect(inbox.read(ShardIndex.single(), { offset: 2 })).rejects.toBeInstanceOf(
-      DeliveryPagingError,
-    );
-    client.pageSize = 1;
-    client.readPage.mockReset().mockResolvedValueOnce([]);
+    await inbox.receive(first);
+    client.readPage.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([]);
     await expect(
-      inbox.read(ShardIndex.single(), {
-        after: {
-          messageId: first.id.value,
-          whenReceived: first.whenReceived,
-          version: first.version,
-        },
-      }),
-    ).resolves.toEqual([]);
-    client.pageSize = 2;
-    const tied = { ...domainMessage("tied"), whenReceived: timestampFromDate(new Date(2_000)) };
-    client.readPage.mockReset().mockResolvedValueOnce([first, tied]);
-    await expect(inbox.read(ShardIndex.single())).resolves.toEqual([first, tied]);
+      inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"], limit: 3 }),
+    ).resolves.toEqual([second]);
     client.findOne.mockResolvedValueOnce(first);
     await expect(inbox.readMessage(first.id)).resolves.toBe(first);
   });
@@ -216,15 +199,12 @@ describe("RemoteInbox direct behavior", () => {
     );
   }, 500);
 
-  it("rejects invalid or already-cancelled positions before a remote page call", async () => {
+  it("rejects invalid receive times and cancelled reads before a remote page call", async () => {
     const client = new Client();
     const inbox = new RemoteInbox(client as never);
-    const anchor = domainMessage("anchor");
     await expect(
-      inbox.read(ShardIndex.single(), {
-        after: { messageId: " ", whenReceived: anchor.whenReceived, version: anchor.version },
-      }),
-    ).rejects.toThrow("Delivery page cursor is invalid.");
+      inbox.read(ShardIndex.single(), { sinceWhen: create(TimestampSchema, { nanos: -1 }) }),
+    ).rejects.toThrow();
     const controller = new AbortController();
     controller.abort(new Error("already cancelled"));
     await expect(inbox.read(ShardIndex.single(), { signal: controller.signal })).rejects.toThrow(

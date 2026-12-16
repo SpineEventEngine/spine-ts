@@ -121,6 +121,7 @@ columns. Its source type defaults to the record type. Pass it to an
 ```ts
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import { Ordering } from "@spine-event-engine/core";
 import {
   ColumnTypes,
   InMemoryStorageFactory,
@@ -128,26 +129,59 @@ import {
   RecordSpec,
 } from "@spine-event-engine/storage";
 
-const records = new InMemoryStorageFactory().createRecordStorage(
-  { name: "Users", multitenant: false },
-  new RecordSpec<string, StringValue>({
-    recordType: StringValueSchema,
-    idKind: "string",
-    extractId: (user) => user.value,
-    columns: [
-      new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (user) => user.value),
-    ],
-  }),
+const value = new RecordColumn<StringValue, string>(
+  "value",
+  ColumnTypes.scalar(ScalarType.STRING),
+  (record) => record.value,
 );
 
-await records.write(create(StringValueSchema, { value: "ava" }));
-const user = await records.read("ava");
-const users = await records.query({
-  filters: [{ column: "value", value: "ava" }],
-  sort: [{ field: "value", direction: "asc" }],
-  limit: 20,
+const spec = new RecordSpec<string, StringValue, { value: typeof value }>({
+  recordType: StringValueSchema,
+  idKind: "string",
+  extractId: (record) => record.value,
+  namedColumns: { value },
 });
+
+const records = new InMemoryStorageFactory().createRecordStorage(
+  { name: "Labels", multitenant: false },
+  spec,
+);
+
+await records.write(create(StringValueSchema, { value: "urgent" }));
+await records.write(create(StringValueSchema, { value: "draft" }));
+
+const query = spec
+  .queryBuilder()
+  .where(spec.columns.value)
+  .isIn(["urgent", "draft"])
+  .orderBy(spec.columns.value, Ordering.ascending)
+  .limit(1);
+
+const first = await records.query(query.build());
+const selected = await records.query(spec.queryBuilder().byId("urgent").build());
+
+const afterDraft = spec
+  .queryBuilder()
+  .where(spec.columns.value)
+  .isGreaterThan("draft")
+  .orderBy(spec.columns.value, Ordering.ascending)
+  .build();
+const remaining = await records.query(afterDraft);
 ```
+
+Here the wrapper stores a single string label. Both labels match the filter.
+Ascending order puts `draft` first, so the first query returns just that label.
+Omit `limit(1)` to read both. The second query selects the storage key
+`urgent` directly. A storage key is separate from the sortable columns.
+
+The final query selects labels after `draft` in ascending value order. The
+caller supplies that boundary with `isGreaterThan()`. A plain `limit(1)`
+does not add ID ordering. Without `orderBy()`, the storage provider decides
+which matching row comes first.
+
+A column supplies the comparison type. For example,
+`where(spec.columns.value).isEqualTo(42)` fails to compile because the label
+is a string. The provider converts accepted values to its storage format.
 
 `RecordSpec.indexes` can require ordered, non-unique physical lookup indexes;
 `id` names the storage slot ID in an index. Use
@@ -159,12 +193,9 @@ validation still applies.
 
 `InMemoryStorageFactory` creates a fresh backend by default. Pass the same
 `InMemoryStorageBackend` to separate factories only when they intentionally
-need to share rows. Query named columns, sort them, and limit the result; the
-column names come from the declared `RecordSpec`/Proto mapping. `RecordQuery<I>`
-types its IDs. Providers apply their documented runtime mapping and validation
-to filter names and values: MySQL checks declared columns, while other adapters
-can support different query shapes. A provider can push down supported ID and
-declared-column query parts while preserving the common result semantics.
+need to share rows. Each provider checks which query shapes it can execute.
+Use the column objects from the specification passed to the storage handle.
+A column from another specification cannot substitute for one with the same name.
 
 `await factory.checkConnection()` checks the configured shared destination. The
 in-memory factory validates this locally without admitting a tenant or creating
@@ -178,6 +209,61 @@ handle's later operations. Other adapters can close live handles; see their
 [Datastore reference](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/storage-datastore/REFERENCE.md) and
 [MySQL reference](https://github.com/SpineEventEngine/spine-ts/blob/master/packages/storage-mysql/REFERENCE.md) before choosing shutdown
 behavior.
+
+## Event Store queries by message type and creation time
+
+The Todo example defines `TaskCreated` in
+[task_events.proto](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/todo/proto/spine/examples/todo/task_events.proto).
+The following code runs from `examples/todo/src`. It appends a Task creation
+Event to the store, then reads Events of that type in creation order.
+
+<!-- docs-snippet-path: examples/todo/src/index.ts -->
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { AnyPacker, Ordering, TypeUrl } from "@spine-event-engine/core";
+import { EventSchema } from "@spine-event-engine/proto";
+import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
+import { TaskCreatedSchema } from "../generated/spine/examples/todo/task_events_pb.js";
+
+const factory = new InMemoryStorageFactory();
+const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
+
+try {
+  const taskCreated = create(TaskCreatedSchema, {
+    id: { value: "task-1" },
+    title: "Check the invoice",
+    taskListId: { value: "list-1" },
+  });
+
+  await store.append(
+    create(EventSchema, {
+      id: { value: "event-1" },
+      message: AnyPacker.pack(TaskCreatedSchema, taskCreated),
+      context: { timestamp: { seconds: 1_800_000_000n, nanos: 300 } },
+    }),
+  );
+
+  const query = store
+    .queryBuilder()
+    .where(store.columns.type)
+    .isEqualTo(TypeUrl.from(TaskCreatedSchema))
+    .orderBy(store.columns.created, Ordering.ascending)
+    .build();
+
+  const events = await store.read(query);
+} finally {
+  await store.close();
+  await factory.close();
+}
+```
+
+The query returns the envelope with ID `event-1`. Both `AnyPacker.pack()`
+and `TypeUrl.from()` use the prefix declared in the Todo Proto. The
+`type` column therefore contains
+`type.spine.examples.todo/spine.examples.todo.TaskCreated`. A comparison
+with only `spine.examples.todo.TaskCreated` would miss this Event.
+The `created` column retains the Event timestamp including its 300 nanoseconds.
 
 ## 🧩 Keep compatible record families separate
 
@@ -209,8 +295,10 @@ const auditStates = factory.createRecordStorage(
 await auditStates.write(create(StringValueSchema, { value: "first" }));
 ```
 
-Use a group only when otherwise compatible records must not share rows. The
-ordinary Event Store is intentionally ungrouped.
+Use a group only when otherwise compatible records must not share rows. By
+default, the Event Store selects a group using the Bounded Context name
+and the store's role. For example, the `Tasks` store above uses the domain
+Event group for `Tasks`. The System Event Store uses a separate group.
 
 ## 🗄️ Choose a durable adapter
 
@@ -230,7 +318,7 @@ server; this package does not choose a database.
 ## ⚠️ Lifecycle differences
 
 The common API defines record behavior, not deployment policy. Provider
-adapters may close live handles, impose query budgets, or require indexes and
+adapters may close live handles or require indexes and
 credentials. Read the selected adapter guide before configuring production
 shutdown and queries.
 

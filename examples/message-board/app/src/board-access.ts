@@ -34,7 +34,7 @@ import {
   BoardStatisticsViewSchema,
   AnnouncementBoardViewSchema,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import type { CompositeFilter, Filter, Target } from "@spine-event-engine/proto/client";
 import {
   CompositeFilter_CompositeOperator,
@@ -47,9 +47,6 @@ import {
 import { MessagePostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 import { MessageAlreadyPostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/rejections_pb.js";
 import { ReadBoardStats } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/board_queries_app_query.js";
-
-const MAX_AUTHORIZATION_COMPOSITE_FILTERS = 8;
-const MAX_AUTHORIZATION_SIMPLE_FILTERS = 16;
 
 /**
  * Authorizes public-demo requests against their declared board and actor facts.
@@ -118,11 +115,11 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
       )
     )
       return true;
-    if (target.type === TypeUrls.derive(MessagePostedSchema))
+    if (target.type === TypeUrl.from(MessagePostedSchema))
       return request.kind === "subscribe" && target.criterion.case === "includeAll";
     if (
-      target.type === TypeUrls.derive(AnnouncementBoardViewSchema) ||
-      target.type === TypeUrls.derive(BoardStatisticsViewSchema)
+      target.type === TypeUrl.from(AnnouncementBoardViewSchema) ||
+      target.type === TypeUrl.from(BoardStatisticsViewSchema)
     )
       return true;
     return this.authorizesBoard(target, boards);
@@ -177,8 +174,8 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
     actor: string | undefined,
   ): boolean {
     if (
-      target.type !== TypeUrls.derive(MessagePostedSchema) &&
-      target.type !== TypeUrls.derive(MessageAlreadyPostedSchema)
+      target.type !== TypeUrl.from(MessagePostedSchema) &&
+      target.type !== TypeUrl.from(MessageAlreadyPostedSchema)
     )
       return false;
     if (actor === undefined || target.criterion.case !== "filters") return false;
@@ -217,7 +214,7 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
     return (
       id !== undefined &&
       id.uuid.trim().length > 0 &&
-      origin?.message?.typeUrl === TypeUrls.derive(PostMessageSchema) &&
+      origin?.message?.typeUrl === TypeUrl.from(PostMessageSchema) &&
       origin.actorContext?.actor?.value === actor &&
       context.actor?.value === actor &&
       ((origin.actorContext.tenantId === undefined && context.tenantId === undefined) ||
@@ -234,17 +231,11 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
    * @returns Whether every visible result is confined to an allowed board.
    */
   private authorizesBoard(target: Target, boards: readonly string[]): boolean {
-    if (target.type !== TypeUrls.derive(BoardMessageViewSchema)) return false;
+    if (target.type !== TypeUrl.from(BoardMessageViewSchema)) return false;
     if (target.criterion.case !== "filters") return false;
-    const budget = {
-      compositeFilters: MAX_AUTHORIZATION_COMPOSITE_FILTERS,
-      simpleFilters: MAX_AUTHORIZATION_SIMPLE_FILTERS,
-    };
     let authorized = false;
-    for (const filter of target.criterion.value.filter) {
-      authorized = this.guaranteesAuthorizedBoard(filter, boards, budget) || authorized;
-      if (budget.compositeFilters < 0 || budget.simpleFilters < 0) return false;
-    }
+    for (const filter of target.criterion.value.filter)
+      authorized = this.guaranteesAuthorizedBoard(filter, boards) || authorized;
     return authorized;
   }
 
@@ -252,29 +243,54 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
    * Checks whether a composite filter guarantees an authorized board.
    * @param composite The filter subtree.
    * @param boards The allowed board names.
-   * @param budget The remaining bounded traversal count.
    * @returns Whether the subtree confines results to an allowed board.
    */
   private guaranteesAuthorizedBoard(
     composite: CompositeFilter,
     boards: readonly string[],
-    budget: { compositeFilters: number; simpleFilters: number },
   ): boolean {
-    budget.compositeFilters -= 1;
-    budget.simpleFilters -= composite.filter.length;
-    if (budget.compositeFilters < 0 || budget.simpleFilters < 0) return false;
-    const guaranteed = composite.filter.map((filter) =>
-      this.matchesAuthorizedBoard(filter, boards),
-    );
-    for (const child of composite.compositeFilter) {
-      guaranteed.push(this.guaranteesAuthorizedBoard(child, boards, budget));
-      if (budget.compositeFilters < 0 || budget.simpleFilters < 0) return false;
+    const results = new WeakMap<object, boolean>();
+    const active = new WeakSet<object>();
+    const pending: ({ node: CompositeFilter } | { leave: CompositeFilter })[] = [
+      { node: composite },
+    ];
+    for (let frame = pending.pop(); frame !== undefined; frame = pending.pop()) {
+      if ("leave" in frame) {
+        const node = frame.leave;
+        results.set(node, this.authorizedGroup(node, boards, results));
+        active.delete(node);
+      } else {
+        const node = frame.node;
+        if (active.has(node)) throw new TypeError("Board filter must not contain cycles.");
+        active.add(node);
+        pending.push({ leave: node });
+        for (const child of node.compositeFilter.slice().reverse()) pending.push({ node: child });
+      }
     }
-    if (guaranteed.length === 0) return false;
-    return composite.operator === CompositeFilter_CompositeOperator.ALL
-      ? guaranteed.some(Boolean)
-      : composite.operator === CompositeFilter_CompositeOperator.EITHER &&
-          guaranteed.every(Boolean);
+    return results.get(composite) ?? false;
+  }
+
+  /**
+   * Returns the authorization result of one group.
+   *
+   * @param node Composite filter.
+   * @param boards Allowed board names.
+   * @param results Authorization results for child groups.
+   * @returns Whether this group confines results to an allowed board.
+   */
+  private authorizedGroup(
+    node: CompositeFilter,
+    boards: readonly string[],
+    results: WeakMap<object, boolean>,
+  ): boolean {
+    const guaranteed = node.filter.map((filter) => this.matchesAuthorizedBoard(filter, boards));
+    for (const child of node.compositeFilter) guaranteed.push(results.get(child) ?? false);
+    return (
+      guaranteed.length > 0 &&
+      (node.operator === CompositeFilter_CompositeOperator.ALL
+        ? guaranteed.some(Boolean)
+        : node.operator === CompositeFilter_CompositeOperator.EITHER && guaranteed.every(Boolean))
+    );
   }
 
   /**

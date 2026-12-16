@@ -104,6 +104,11 @@ describe("InMemoryEntityHistory", () => {
           ColumnTypes.scalar(ScalarType.BOOL),
           (entry) => entry.lifecycleFlags?.archived ?? false,
         ),
+        new RecordColumn(
+          "deleted",
+          ColumnTypes.scalar(ScalarType.BOOL),
+          (entry) => entry.lifecycleFlags?.deleted ?? false,
+        ),
       ],
     });
     const active = currentRecord("active", "active", 1);
@@ -123,16 +128,13 @@ describe("InMemoryEntityHistory", () => {
           order: [{ column: "value", direction: "asc" }],
         })
       ).map((entry) => entry.id),
-    ).toEqual(["active"]);
-    expect((await current.query({ candidateLimit: 4 })).map((entry) => entry.id)).toEqual([
-      "active",
-      "archived",
-    ]);
-    expect((await current.query({ exhaustive: true })).map((entry) => entry.id)).toEqual([
-      "active",
-      "archived",
-      "deleted",
-    ]);
+    ).toEqual(["active", "deleted"]);
+    expect((await current.query({})).map((entry) => entry.id)).toEqual(["active"]);
+    expect(
+      (
+        await current.query({ predicate: { kind: "ids", ids: ["active", "archived", "deleted"] } })
+      ).map((entry) => entry.id),
+    ).toEqual(["active", "archived", "deleted"]);
     await expect(
       current.write(create(EntityRecordSchema, { entityId: create(AnySchema) })),
     ).rejects.toThrow(/ID schema/);
@@ -244,7 +246,7 @@ describe("InMemoryEntityHistory", () => {
     await expect(history.append(record("task", "changed", 1))).rejects.toThrow(/divergent/);
   });
 
-  it("uses version as the time-tie breaker and preserves exclusive continuations", async () => {
+  it("uses version to break time ties and excludes the starting version", async () => {
     const history = createHistory();
     await history.append(record("task", "one", 1, 5));
     await history.append(record("task", "two", 2, 5));
@@ -296,7 +298,7 @@ describe("InMemoryEntityHistory", () => {
     expect(chunks).toBe(4);
   });
 
-  it("uses bounded record-storage windows for history reads and maintenance", async () => {
+  it("limits reads by depth and selects identifiers for retention", async () => {
     const factory = new InMemoryStorageFactory();
     const entity = input(true);
     const layout = stateHistorySpec(ProjectStateSchema);
@@ -311,20 +313,42 @@ describe("InMemoryEntityHistory", () => {
       await history.append(record("task", String(version), version));
     }
     const query = vi.spyOn(records, "query");
-    const queryEntries = vi.spyOn(records, "queryEntries");
+    const index = vi.spyOn(records, "index");
 
     await history.backward("task", 1);
+    expect(query.mock.calls[0]?.[0]?.sort).toHaveLength(2);
     await history.stateAt("task", create(TimestampSchema, { seconds: 2n }));
     await history.trim("task", 1);
     await history.truncate(create(TimestampSchema, { seconds: 5n }));
 
-    for (const call of [...query.mock.calls, ...queryEntries.mock.calls]) {
-      expect(call[0]?.limit).toBeDefined();
-    }
+    expect(query.mock.calls.map(([request]) => request?.limit)).toEqual([1, 1]);
+    expect(index).toHaveBeenCalledOnce();
   });
 
-  it("continues state-history reads and maintenance across bounded pages", async () => {
-    const history = createHistory({ batchSize: 2, pageSize: 2 });
+  it("uses a single version predicate to select an older state", async () => {
+    const factory = new InMemoryStorageFactory();
+    const entity = input(true);
+    const layout = stateHistorySpec(ProjectStateSchema);
+    const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
+    const history = new InMemoryEntityHistory({
+      id: entity.id,
+      records,
+      stateSchema: ProjectStateSchema,
+    });
+    for (let version = 1; version <= 100; version++) {
+      await history.append(record("task", String(version), version));
+    }
+    const queries = vi.spyOn(records, "query");
+
+    expect((await history.backward("task", 1, 2n)).map((entry) => state(entry).title)).toEqual([
+      "1",
+    ]);
+    expect(queries).toHaveBeenCalledTimes(1);
+    expect(queries.mock.calls.every(([query]) => query?.limit === 1)).toBe(true);
+  });
+
+  it("selects older states and retains the newest state", async () => {
+    const history = createHistory({ batchSize: 2 });
     for (let version = 1; version <= 5; version++) {
       await history.append(record("task", String(version), version));
     }
@@ -340,7 +364,7 @@ describe("InMemoryEntityHistory", () => {
     await history.trim("task", 1);
     expect((await history.backward("task", 5)).map((entry) => state(entry).title)).toEqual(["5"]);
 
-    const truncation = createHistory({ batchSize: 2, pageSize: 2 });
+    const truncation = createHistory({ batchSize: 2 });
     for (let version = 1; version <= 5; version++) {
       await truncation.append(record("task", String(version), version));
     }
@@ -350,8 +374,8 @@ describe("InMemoryEntityHistory", () => {
     ]);
   });
 
-  it("continues equal-created state versions across keyset page boundaries", async () => {
-    const history = createHistory({ batchSize: 2, pageSize: 2 });
+  it("orders states created at the same time by version", async () => {
+    const history = createHistory({ batchSize: 2 });
     for (let version = 1; version <= 5; version++) {
       await history.append(record("task", String(version), version, 7));
     }
@@ -428,18 +452,11 @@ describe("InMemoryEntityHistory", () => {
       await storage.events.append(event(id, "task", 2, 2));
     }
     await storage.events.append(event("old", "task", 1, 1));
-    expect((await storage.events.backward("task", 5)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
-      "old",
-    ]);
+    const expected = ["a", "é", "\uE000", "\u{10000}", "old"];
+    expect((await storage.events.backward("task", 5)).map((entry) => entry.id?.value)).toEqual(
+      expected,
+    );
     expect((await storage.events.backward("task", 5, 2n)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
       "old",
     ]);
 
@@ -448,6 +465,35 @@ describe("InMemoryEntityHistory", () => {
     expect((await raw.query()).map((entry) => entry.id?.value).sort()).toEqual(
       ["a", "old", "é", "\uE000", "\u{10000}"].sort(),
     );
+  });
+
+  it("orders a single backward Event by version and creation time", async () => {
+    const factory = new InMemoryStorageFactory();
+    const entity = input(false);
+    const layout = eventHistorySpec(ProjectStateSchema);
+    const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
+    const storage = new MemoryEntityEventHistory({ id: entity.id, records });
+    const queries = vi.spyOn(records, "query");
+    await storage.append(event("older", "task", 2, 1));
+    await storage.append(event("newer", "task", 2, 2));
+
+    expect((await storage.backward("task", 1)).map((entry) => entry.id?.value)).toEqual(["newer"]);
+    expect(queries.mock.calls[0]?.[0]?.sort?.map((order) => order.column.name)).toEqual([
+      "version",
+      "created",
+    ]);
+    expect(queries.mock.calls[0]?.[0]?.limit).toBe(1);
+  });
+
+  it("reads one Event strictly below the supplied version", async () => {
+    const history = createEventHistory();
+    await history.append(event("first", "task", 1, 1));
+    await history.append(event("second", "task", 2, 2));
+    await history.append(event("third", "task", 3, 3));
+
+    expect((await history.backward("task", 1, 2n)).map((entry) => entry.id?.value)).toEqual([
+      "first",
+    ]);
   });
 
   it("validates event IDs and producer IDs, clones reads, and detects divergent retries", async () => {
@@ -517,16 +563,16 @@ describe("InMemoryEntityHistory", () => {
     await expect(history.backward("task", 1)).rejects.toThrow(/closed/);
   });
 
-  it("continues event-history reads and truncation across bounded pages", async () => {
-    const history = createEventHistory({ batchSize: 2, pageSize: 2 });
+  it("selects older Events and truncates by time", async () => {
+    const history = createEventHistory({ batchSize: 2 });
     for (let version = 1; version <= 5; version++) {
       await history.append(event(`event-${String(version)}`, "task", version, version));
     }
 
     expect((await history.backward("task", 3, 5n)).map((entry) => entry.id?.value)).toEqual([
-      "event-5",
       "event-4",
       "event-3",
+      "event-2",
     ]);
     await history.truncate(create(TimestampSchema, { seconds: 5n }));
     expect((await history.backward("task", 5)).map((entry) => entry.id?.value)).toEqual([
@@ -534,31 +580,24 @@ describe("InMemoryEntityHistory", () => {
     ]);
   });
 
-  it("continues equal event ordering ties with non-BMP IDs across pages", async () => {
-    const history = createEventHistory({ batchSize: 2, pageSize: 2 });
-    for (const id of ["a", "é", "\uE000", "\u{10000}", "\u{10001}"]) {
-      await history.append(event(id, "task", 7, 7));
-    }
-    expect((await history.backward("task", 5)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10001}",
-      "\u{10000}",
-      "\uE000",
-      "é",
-      "a",
-    ]);
+  it("continues equal Event ordering ties across pages", async () => {
+    const history = createEventHistory({ batchSize: 2 });
+    const ids = ["one", "two", "three", "four", "five"];
+    for (const id of ids) await history.append(event(id, "task", 7, 7));
+    const page = await history.backward("task", ids.length);
+    expect(page).toHaveLength(ids.length);
+    expect(new Set(page.map((entry) => entry.id?.value))).toEqual(new Set(ids));
     await history.truncate(create(TimestampSchema, { seconds: 8n }));
     expect(await history.backward("task", 5)).toEqual([]);
   });
 
-  it("selects the canonical UTF-8 event ID from the first tied page", async () => {
-    const history = createEventHistory({ batchSize: 2, pageSize: 2 });
-    for (const id of ["\uE000", "\u{10000}", "\u{10001}"]) {
-      await history.append(event(id, "task", 7, 7));
-    }
-
-    expect((await history.backward("task", 1)).map((entry) => entry.id?.value)).toEqual([
-      "\u{10001}",
-    ]);
+  it("selects one Event from the first tied page", async () => {
+    const history = createEventHistory({ batchSize: 2 });
+    const ids = ["first", "second", "third"];
+    for (const id of ids) await history.append(event(id, "task", 7, 7));
+    const page = await history.backward("task", 1);
+    expect(page).toHaveLength(1);
+    expect(ids).toContain(page[0]?.id?.value);
   });
 
   it("resumes event truncation after a chunk failure and preserves an event appended after selection", async () => {

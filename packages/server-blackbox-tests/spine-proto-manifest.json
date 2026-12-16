@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "generationId": "777f670c-88c8-4100-b1db-b247f41f4574",
   "packageName": "@spine-event-engine/server-blackbox-tests",
-  "packageVersion": "2.0.0-snapshot.36",
+  "packageVersion": "2.0.0-snapshot.37",
   "protoFiles": [
     "example/support/storage_layout.proto",
     "spine/server/testing/project_commands.proto",

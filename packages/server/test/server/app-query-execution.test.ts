@@ -16,7 +16,7 @@ import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity
 import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
 import { create } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
@@ -64,7 +64,10 @@ import {
   ProjectQueueStateSchema,
   type ProjectOverviewState,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
+import {
+  ProjectOverviewStateQuery,
+  ProjectOverviewStateQueryColumns,
+} from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
@@ -182,7 +185,7 @@ function entityQuery(project: string) {
     id: create(QueryIdSchema, { value: "q-public" }),
     context: actorContext(),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(ProjectOverviewStateSchema),
+      type: TypeUrl.from(ProjectOverviewStateSchema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -334,12 +337,22 @@ describe("Server App Query execution", () => {
             queue: "Private",
           }),
         );
-        expect((await first.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-          "FirstProjects",
-        );
-        expect((await second.stand().read(ProjectQueueStateSchema, "queue-1"))?.queue).toBe(
-          "SecondProjects",
-        );
+        expect(
+          (
+            await first
+              .stand()
+              .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+              .then((rows) => rows[0]?.state)
+          )?.name,
+        ).toBe("FirstProjects");
+        expect(
+          (
+            await second
+              .stand()
+              .queryVersioned(ProjectQueueStateSchema, { ids: ["queue-1"] })
+              .then((rows) => rows[0]?.state)
+          )?.queue,
+        ).toBe("SecondProjects");
       } finally {
         await second.close();
       }
@@ -452,9 +465,14 @@ describe("Server App Query execution", () => {
         "Stored visible visible",
       );
       expect(calls).toEqual(["query", "query"]);
-      expect((await projects.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-        "Stored visible",
-      );
+      expect(
+        (
+          await projects
+            .stand()
+            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .then((rows) => rows[0]?.state)
+        )?.name,
+      ).toBe("Stored visible");
     } finally {
       await running.close();
     }
@@ -658,9 +676,14 @@ describe("Server App Query execution", () => {
       const packed = response.message[0]?.state;
       if (packed === undefined) throw new Error("Expected Entity state result.");
       expect(AnyPacker.unpack(packed, ProjectOverviewStateSchema).name).toBe("Server visible");
-      expect((await projects.stand().read(ProjectOverviewStateSchema, "project-1"))?.name).toBe(
-        "Stored private",
-      );
+      expect(
+        (
+          await projects
+            .stand()
+            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .then((rows) => rows[0]?.state)
+        )?.name,
+      ).toBe("Stored private");
     } finally {
       await running.close();
     }
@@ -1021,6 +1044,73 @@ describe("Server App Query execution", () => {
       expect((failure as ConnectError).findDetails(ErrorSchema)).toMatchObject([
         { type: "TENANT_INAPPLICABLE" },
       ]);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("returns more than 10,000 states through an App Query handler read", async () => {
+    const observedLengths: number[] = [];
+    class ReadManyOverviewHandler extends AppQueryHandler<
+      GetProjectOverview_Query,
+      GetProjectOverview_Response
+    > {
+      async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
+        const states = await context.select(ProjectOverviewStateQuery.create().build()).read();
+        const explicit = await context
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(10_001)
+              .build(),
+          )
+          .read();
+        const smaller = await context
+          .select(
+            ProjectOverviewStateQuery.create()
+              .orderBy(ProjectOverviewStateQueryColumns.priority)
+              .limit(3)
+              .build(),
+          )
+          .read();
+        observedLengths.push(states.length, explicit.length, smaller.length);
+        return create(GetProjectOverview_ResponseSchema, {
+          project: states.find((state) => state.id === query.project?.value),
+        });
+      }
+    }
+    const setup = createTestSetup();
+    registerOverview(ReadManyOverviewHandler);
+    const projects = await buildContext(
+      BoundedContext.singleTenant("ManyOverviewProjects").add(
+        new Repository({
+          entityType: OverviewProjection,
+          schema: ProjectOverviewStateSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+        }),
+      ),
+      setup,
+    );
+    await Promise.all(
+      Array.from({ length: 10_001 }, (_, index) =>
+        projects.stand().update(
+          ProjectOverviewStateSchema,
+          create(ProjectOverviewStateSchema, {
+            id: `project-${String(index)}`,
+            name: "Stored",
+            priority: index,
+          }),
+        ),
+      ),
+    );
+    const server = await attachApplication(
+      new Server({ appQueries: [new ReadManyOverviewHandler()] }),
+      setup,
+    );
+    const running = await server.start();
+    try {
+      expect((await directQuery(server, appQuery())).project?.name).toBe("Stored");
+      expect(observedLengths).toEqual([10_001, 10_001, 3]);
     } finally {
       await running.close();
     }

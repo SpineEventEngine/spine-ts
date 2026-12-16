@@ -52,11 +52,10 @@ snapshots it so later caller changes do not alter stored or queried values.
 table for the exact bounded-context name and domain or system role.
 `Identifiers` choose the storage ID representation; the configured
 `StringifierRegistry` supplies the matching reversible representation for
-message-valued IDs and declared message columns. `RecordQuery<I>` statically
-types IDs only. Filter names and values are runtime inputs: MySQL checks the
-name against the declared columns and maps each value through the corresponding
-descriptor/column mapping, rather than accepting an application-constructed
-provider string.
+message-valued IDs and declared message columns. A record specification's
+`queryBuilder()` accepts its declared `RecordColumn` objects for filters and
+ordering. MySQL receives their resolved names and values after the storage
+boundary checks them against that specification.
 Without explicit preparation, per-family tables are created and verified lazily
 on first use. Options support
 `connectionLimit`, `connectTimeoutMs`, and TLS material. Failure to validate
@@ -108,9 +107,16 @@ primitive `string`, `int32`, and `int64` kinds. Primitive IDs use native MySQL
 values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
-Every family table has `ID`, serialized `bytes`, and only the columns declared
-by its framework record and Proto model, with primary key `(ID)`. Current Entity
-tables declare `archived`, `deleted`, and Entity `version` in addition to model
+Ordinary record tables use `ID` as the primary key and store serialized Protos in
+`bytes LONGBLOB`. Agent history uses the same primary-key column and a 32-byte
+binary ID. See [Agent history](#agent-history) for the full layout.
+
+The default mapping uses `LONGTEXT` for strings and `LONGBLOB` for unbounded
+byte fields. An existing `bytes BLOB` column fails the schema check. Grouped
+Entity state and Event history tables also require `entity_id LONGBLOB` so
+that identifiers differing only in case remain distinct.
+
+Current Entity tables declare `archived`, `deleted`, and Entity `version` in addition to model
 `(column)` fields. Those three framework columns are non-null and default to
 `false`, `false`, and `0`, respectively; Entity `version` is not a provider
 revision. Proto fields without `(column)` exist only inside the authoritative
@@ -123,46 +129,63 @@ fit that range (approximately 1677–2262 UTC); Protobuf's wider `Timestamp`
 range does not expand the SQL range. `Version` uses its number. Floating-point
 record columns are not supported by Spine JVM JDBC and are rejected here.
 
-Queries execute ID filters, ANDed column filters, materialized-column sorts,
-keyset continuations, offsets, and limits in MySQL. Before executing, MySQL
-validates each ID encoding, requires every filter and sort name to be `ID` or a
-declared materialized column, and maps each filter/continuation value through
-that column's descriptor. Missing materialized columns do not match; dotted
-payload paths are rejected. Large offsets can be expensive.
+Queries execute ID selections, typed column comparisons, nested `all` and
+`either` groups, declared-column ordering, and positive limits in MySQL.
+Build comparisons and orders from declared columns. MySQL validates each ID
+encoding and maps each comparison value through its column descriptor.
+Ordinary queries use only the requested order. Without one, MySQL receives no
+`ORDER BY`, even for a limited query. A caller that continues a read defines
+its boundary with a column comparison and matching order.
 
-Normalized projection plans compile IDs, equality, all five comparisons, nested
-`all` / `either`, ordering, and limits to one parameterized SQL statement.
-Normalized plans have no offset; `RecordQuery.offset` remains separate. The selected
-tenant pool is acquired before the resolved family table is accessed; only that
-validated table and declared columns are interpolated, while IDs, operands, and
-limits are bound. Ordering ends with `ID` for a stable tie-break. An omitted
-query budget accepts at most 10,000 rows; an explicit value cannot exceed
-10,000. The provider fetches only the
-smaller safe bound from the exact limit and query budget plus one, so it may
-read one overflow-lookahead row (10,001 raw rows at the default) before
-rejecting an oversized result. The primary
-key serves ID queries; operators must add indexes for workload equality, range,
-and composite filter/order patterns. Without them MySQL may scan or sort despite
-the runtime materialization bound. To keep one normalized statement finite,
-MySQL accepts at most 1,000 bound parameters including its provider limit;
-oversized ID sets or composite predicate bind work reject before a connection is
-acquired.
+For an application-defined `LONGBLOB` or `LONGTEXT` sort column, the server
+can sort only a prefix, depending on the column's collation and the server's
+`max_sort_length` setting. Values sharing that prefix can appear in either order.
+The adapter maps a declared string to `LONGTEXT`. It has no option to map
+that string to a length-limited `VARCHAR`. For example, two descriptions
+that first differ beyond the sorted prefix cannot reliably define a page
+boundary. If the application pages by a unique numeric sequence, order by
+that sequence and compare it with the last sequence on the previous page.
+This gives sequence order. It does not provide full description order.
+Serialized record bytes are separate from query columns.
 
-For a limited non-exhaustive plan ordered by an unrestricted `BLOB` byte column, MySQL may sort
-only a configured byte prefix. The adapter therefore fetches through the existing record-evaluation
-budget plus one before applying full unsigned byte order and the requested result limit in the
-shared evaluator. If the set of matching records exceeds that budget, the existing record-evaluation budget error
-is returned instead of an inaccurate prefix. Fixed-width `VARBINARY` columns and exhaustive reads
-retain their prior planning behavior.
+Normalized projection plans compile IDs, equality, all five comparisons,
+nested `all` / `either`, ordering, and limits into one parameterized SQL
+statement. The selected tenant pool is acquired before the resolved family
+table is accessed. Only the validated table and declared columns are
+interpolated; IDs, operands, and limits are bound. MySQL executes the complete
+query and returns rows in its order, including for case-insensitive text and
+`BLOB` columns. A normalized plan without an order leaves SQL row order
+unspecified. An omitted result limit requests all matching rows.
+The primary key serves ID queries; applications can add indexes for their
+filter and ordering patterns.
 
-## Entity history seam
+## Entity history
 
-The provider/framework Entity handle returns current records plus immutable
-state and event history. It is not a remote application history API. State and
-diagnostic append use immutable per-record insertion. Trim and truncate use
-fixed-size chunks. A failed chunk can leave earlier chunks durable, so callers
-retry maintenance. Current-record and history actions are separate calls, not
-one cross-storage transaction.
+The Entity storage handle reads current records and retained history.
+Both history tables store the stringified packed Entity ID as bytes in
+`entity_id LONGBLOB`. The database compares the full identifier, including
+case, when selecting an Entity's history. For example, pruning `TaskA` leaves
+`Taska` intact. Application text columns still use their MySQL collation.
+
+Both state and Event history use the same backward query. For example,
+`states.backward(id, 1, 7n)` asks MySQL for one state of this Entity before
+version 7. The physical table name here illustrates a Task.
+
+```sql
+SELECT bytes FROM task_states
+WHERE entity_id = ? AND version < ?
+ORDER BY version DESC, created DESC LIMIT 1
+```
+
+`stateAt(id, time)` selects the latest state at or before the timestamp.
+`trim(id, keep)` runs one filtered `DELETE`. Its inner query selects the newest
+`keep` state IDs of that Entity by descending version. The statement deletes
+only that Entity's other states. For versions 1, 2 and 3, `trim(id, 1)`
+retains version 3. A count of zero retains no states for that Entity.
+
+Timestamp truncation reads the history family to identify expired records
+and deletes them individually. If a deletion fails, earlier deletions can
+remain in effect. Current state and history use separate writes.
 
 The internal Entity commit port writes state history, diagnostic Events,
 framework delivery Events, then current state as independent records. A failure
@@ -189,13 +212,13 @@ LIMIT 3;
 
 Suppose the saved state of Order `order-17` is at version 7. A previous
 attempt might have written an Event for version 8 before its state write
-failed. The guard ignores that Event. If newer entries filled the page and
-the guard still needs older evidence, it can ask MySQL directly for the two
-Events through the saved version.
+failed. The guard excludes that Event because the state at version 8 was not
+committed. When the history reader continues to older version groups, its
+starting version is exclusive:
 
 ```sql
 SELECT bytes FROM order_events
-WHERE entity_id = ? AND version <= 7
+WHERE entity_id = ? AND version < ?
 ORDER BY version DESC, created DESC
 LIMIT 2;
 ```
@@ -206,20 +229,32 @@ applies. The Bounded Context-wide Event Store serves a separate purpose.
 
 ## Agent history
 
-The provider-only Agent history handle stores original complete
-`AgentHistoryEntry` bytes and full repository scope in one `agent_history`
-record family per tenant database. SHA-256 digests provide bounded physical
-record IDs and indexed scope/conversation keys; reads also compare the full
-state type, Agent key, and selected conversation key with binary equality.
-Three validated InnoDB B-tree indexes cover scope plus full order, scope plus
-category plus full order, and scope plus conversation digest plus full order.
-The `VARBINARY(2944)` order column fits the 3,072-byte InnoDB composite-index
-budget with two 64-byte digests; category uses 12 bytes. Its value encodes the
-complete Timestamp, category, and unsigned UTF-8 record ID. Longer values
-reject before storage rather than using a prefix index. Existing prefix,
-misordered, or otherwise incompatible same-name indexes reject when the handle
-opens. Pages use bounded native SQL chunks and sum serialized entry bytes; a
-fetched chunk can be larger than the returned byte budget.
+Each registered Agent state type has a separate history table in the selected
+tenant database. The default table name is `agent_history_` followed by the
+qualified Proto state name with dots replaced by underscores. For example,
+`example.support.ReplyAssistant` uses `agent_history_example_support_ReplyAssistant`.
+A name above the provider identifier limit fails before table creation. A configured
+`setTableName(StateSchema, AgentHistoryEntrySchema, name)` selects that type's
+table. The first argument is the Agent state schema. Passing `AgentHistoryEntrySchema`
+as the first argument does not configure any Agent state type. Reads use only
+the selected table. They never consult the former shared table.
+
+The InnoDB table stores `agent_id`, `entry_kind`, `record_id`, nullable
+`conversation_id`, `when_seconds`, `when_nanos`, Spine-computed 32-byte
+`ID`, and the complete serialized entry in `bytes LONGBLOB`. RecordStorage binds the serialized
+entry as a binary parameter to a prepared insert. A retry compares the original Agent ID,
+kind, record ID, conversation ID, timestamp, and payload. Three per-table
+indexes support full, kind-filtered, and conversation pages. Schema preparation
+rejects a required index marked `INVISIBLE` on MySQL or `IGNORED` on MariaDB.
+Restore its visibility to make it available to the optimizer. Selector indexes
+use a 128-byte prefix and SQL compares the complete original bytes before
+applying `LIMIT`. The prefix affects index selectivity, not accepted ID length.
+
+SQL orders by seconds and nanos descending, then kind and unsigned UTF-8
+record ID ascending. The statement reserves 65,535 bytes for sorting each
+native `BLOB` ID. MariaDB needs two more bytes for its length, so the
+statement uses 65,537 there. The setting does not persist on the pooled connection.
+A page continuation compares those original fields.
 
 ## Agent live persistence
 

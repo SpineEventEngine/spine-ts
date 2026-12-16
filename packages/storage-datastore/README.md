@@ -17,15 +17,16 @@ For exact query limits, entity-storage behavior, and failure handling, see
 For an application using Agents, this provider keeps Entity state, complete
 attributes, and recorded interactions across restarts. Saved pending calls do
 not restart model execution; an original pending Inbox input may redeliver and
-create a new call. Deploy the supplied `index.yaml` for Agent history and Inbox queries;
-see the [coding-agent reference](REFERENCE.md) for provider requirements.
+create a new call. Deploy `index.yaml` for Inbox queries and add three history indexes for each
+registered Agent state type. See the [provider reference](REFERENCE.md) for the
+kind mapping and required history indexes.
 
 ## 💡 Why use it?
 
 - ✅ Stores Spine records in Google Cloud Datastore or Firestore in Datastore mode.
 - ✅ Pushes supported filters and ordering to Datastore.
 - ✅ Preserves atomic compare-and-set writes through provider transactions.
-- ✅ Reads provider cursor pages until legacy filters and ordering have a complete result.
+- ✅ Follows Datastore continuations until the result is complete or reaches the requested limit.
 
 ## 🚀 First snapshot success
 
@@ -153,15 +154,16 @@ payload remains authoritative.
 The same identity and value mapping is used at each step: `Identifiers` turn
 the record ID into the key name, while the configured `StringifierRegistry`
 turns message-valued IDs and `(column)` values into reversible text. Do not
-pre-stringify a query value in application code. `RecordQuery<I>` statically
-types IDs only; Datastore checks the string filter name and `unknown` value
-against the record descriptor and column mapping, then applies the registry
-mapping used on write.
+pre-stringify a query value in application code. Build a query with
+`spec.queryBuilder().where(column).isEqualTo(value)`. Use a declared
+`RecordColumn` for both filtering and ordering. The column determines the
+comparison type. Datastore maps that value through the same conversion used
+when writing the record.
 
 Message-valued IDs and columns use compact Proto JSON by default. The generated
 application catalog lets Proto JSON expand packed application types in `Any`.
 Applications can also register one reversible custom `Stringifier`. The same
-mapping is used for writes, key lookups, filters, ordering continuations, and
+mapping is used for writes, key lookups, filters, ordering, and
 reads. Primitive values use their native Datastore representation. There is no
 `_scope`, copied ID, storage revision, fingerprint, marker, or compatibility
 entity. The runnable configuration is in the
@@ -226,11 +228,15 @@ them automatically.
 
 ## 📏 Understand query limits
 
-For an inbox page, the query orders messages by receive seconds, nanoseconds,
-inbox version and UUID. Datastore applies the continuation and page size.
-The newest-pending query asks Datastore for one matching message. A custom record provider can
-set a limit on the number of rows it examines. Normalized queries use the
-scan policy described in the package reference.
+Inbox pages use a single integer `when_received` property for the number of
+nanoseconds since the Unix epoch. Datastore orders messages by that property
+and then by version. It applies the continuation and page size.
+The newest-pending query asks Datastore for one matching message.
+
+For an ordinary Entity query, Datastore applies the requested filters,
+ordering and limit. With no limit, the adapter follows Datastore cursors
+until it has read every match. If Datastore cannot execute the query, the
+adapter reports the unsupported query. See the [native query restrictions](REFERENCE.md#native-reads-and-writes).
 
 Ordinary `write()` and `writeAll()` calls are independent provider writes. Use
 compare-and-set for an atomic conditional record update. An Entity commit
@@ -260,8 +266,8 @@ Deploy every composite index used by the application, select quotas and retry
 policy for its workload, and keep Google credentials outside source control.
 Pending inbox delivery works with Datastore. Expired delivered messages remain stored
 because Datastore cannot delete by shard, status and deadline in a single database
-operation. A general record query that requires local sorting can use memory
-proportional to its matching data.
+operation. An unlimited read holds its result in memory. When only the newest
+records are needed, request the order and limit together.
 
 ## 🔗 Learn more
 

@@ -13,9 +13,7 @@
  */
 
 /**
- * Maximum QueryService results and candidate budget for one native read request.
- *
- * Provider query plans must still satisfy their storage-specific constraints.
- * This is a per-request capacity, not a total collection size.
+ * Connect uses an unsigned 32-bit message length when the listener has no lower limit.
+ * Reader forwarding and HTTP response handling need the same numeric boundary.
  */
-export const QUERY_SERVICE_MAX_RESULTS = 1_000;
+export const connectMessageMaxBytes = 0xffff_ffff;

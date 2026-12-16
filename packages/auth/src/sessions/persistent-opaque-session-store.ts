@@ -20,10 +20,8 @@ import {
 } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,
-  defaultQueryCandidateLimit,
   RecordColumn,
   RecordSpec,
-  type RecordContinuation,
   type RecordStorage,
   type StorageContext,
   type StorageFactory,
@@ -33,6 +31,8 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 
 import type { OpaqueSessionStore } from "./opaque-session-store.js";
 import { SessionRecords } from "./session-record.js";
+
+const sessionCleanupBatchSize = 10_000;
 
 /**
  * Construction policy and placement for a durable opaque-session store.
@@ -352,17 +352,18 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
     cutoff: Timestamp,
     signal?: AbortSignal,
   ): Promise<[number, boolean]> {
-    let after: RecordContinuation<string> | undefined;
+    let after: string | undefined;
     let removed = 0;
     let raced = false;
     for (;;) {
       signal?.throwIfAborted();
-      const entries = await this.#storage.queryEntries({
-        filters: [{ column: "expires_order", value: key }],
-        sort: [{ field: "id" }],
-        limit: defaultQueryCandidateLimit,
-        ...(after === undefined ? {} : { after }),
-      });
+      const layout = this.#storage.recordSpec;
+      const builder = layout
+        .queryBuilder()
+        .where(expiresOrder)
+        .isEqualTo(key)
+        .limit(sessionCleanupBatchSize);
+      const entries = await this.#storage.scan(builder.build(), after);
       signal?.throwIfAborted();
       if (entries.length === 0) return [removed, raced];
       for (const entry of entries) {
@@ -372,7 +373,7 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = last.id;
     }
   }
 
@@ -397,15 +398,17 @@ export class PersistentOpaqueSessionStore implements OpaqueSessionStore {
   }
 }
 
+const expiresOrder = new RecordColumn<OpaqueSessionRecord, Uint8Array>(
+  "expires_order",
+  ColumnTypes.fixedBytes(12),
+  (record) => SessionRecords.orderKey(SessionRecords.expiry(record)),
+);
+
 const context: StorageContext = { name: "__AUTH_OPAQUE_SESSIONS__", multitenant: false };
 const spec = new RecordSpec<string, OpaqueSessionRecord>({
   recordType: OpaqueSessionRecordSchema,
   idKind: "string",
   extractId: (record) => record.id,
-  columns: [
-    new RecordColumn("expires_order", ColumnTypes.fixedBytes(12), (record: OpaqueSessionRecord) =>
-      SessionRecords.orderKey(SessionRecords.expiry(record)),
-    ),
-  ],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });

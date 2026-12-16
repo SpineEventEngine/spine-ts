@@ -14,7 +14,7 @@
 
 import { expect, test } from "@playwright/test";
 import { fromBinary } from "@bufbuild/protobuf";
-import { TypeUrls } from "@spine-event-engine/core";
+import { TypeUrl } from "@spine-event-engine/core";
 import { SubscriptionSchema } from "@spine-event-engine/proto/client";
 import { MessagePostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/events_pb.js";
 import { MessageAlreadyPostedSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/rejections_pb.js";
@@ -121,8 +121,8 @@ test("keeps two stock browser tabs live through alternating posts after the form
   }
   const failures: string[] = [];
   const cancellationTargets: { readonly id: string; readonly types: readonly string[] }[] = [];
-  const postedType = TypeUrls.derive(MessagePostedSchema);
-  const rejectedType = TypeUrls.derive(MessageAlreadyPostedSchema);
+  const postedType = TypeUrl.from(MessagePostedSchema);
+  const rejectedType = TypeUrl.from(MessageAlreadyPostedSchema);
   const expectPostCancellation = async (prior: ReadonlySet<string>): Promise<void> => {
     await expect
       .poll(() => {

@@ -748,36 +748,31 @@ describe("DatastoreStorageFactory", () => {
     ).toBe(true);
   });
 
-  it("uses the last record-only creator without a default scan bound", () => {
-    const calls: (number | undefined)[] = [];
+  it("passes context, spec, and client to the last record-only creator", () => {
+    const calls: unknown[][] = [];
+    const client = {};
+    const context = { name: "test", multitenant: false } as const;
+    const spec = new RecordSpec({
+      sourceType: StringValueSchema,
+      recordType: StringValueSchema,
+      idKind: "string",
+      extractId: (record) => record.value,
+    });
     const first = () => {
       throw new Error("first creator must be replaced");
     };
-    const second = (
-      _context: unknown,
-      _spec: unknown,
-      _client: unknown,
-      limit: number | undefined,
-    ) => {
-      calls.push(limit);
+    const second = (...args: unknown[]) => {
+      calls.push(args);
       return { close: () => undefined, isOpen: () => true };
     };
     const factory = DatastoreStorageFactory.newBuilder()
-      .setClient({} as never)
+      .setClient(client as never)
       .useRecordStorage(StringValueSchema, first as never)
       .useRecordStorage(StringValueSchema, second as never)
       .build();
 
-    factory.createRecordStorage(
-      { name: "test", multitenant: false },
-      new RecordSpec({
-        sourceType: StringValueSchema,
-        recordType: StringValueSchema,
-        idKind: "string",
-        extractId: (record) => record.value,
-      }),
-    );
-    expect(calls).toEqual([undefined]);
+    factory.createRecordStorage(context, spec);
+    expect(calls).toEqual([[context, spec, client]]);
   });
 
   it("writes one flat record with scope, bytes, and declared native columns", async () => {
@@ -812,7 +807,7 @@ describe("DatastoreStorageFactory", () => {
     expect(saved.data.value).toBe("one");
   });
 
-  it("requests provider cursor pages for default reconciliation", async () => {
+  it("requests an unbounded native provider query by default", async () => {
     const client = new QueryClient();
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
@@ -829,7 +824,7 @@ describe("DatastoreStorageFactory", () => {
 
     await expect(storage.query()).resolves.toEqual([]);
     expect(client.query.filters).toEqual([]);
-    expect(client.query.limitValue).toBe(128);
+    expect(client.query.limitValue).toBeUndefined();
   });
 
   it("selects one coherent custom Entity handle", () => {

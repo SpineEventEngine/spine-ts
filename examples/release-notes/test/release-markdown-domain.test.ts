@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes, TypeUrls, Validate } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, TypeUrl, Validate } from "@spine-event-engine/core";
 import { EventContextSchema, UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import { TargetSchema, TopicIdSchema, TopicSchema } from "@spine-event-engine/proto/client";
 import { SignalMetadata } from "@spine-event-engine/server";
@@ -110,7 +110,10 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
       () => box.assertEvents(),
       (events) => events.length === 1,
     );
-    const opened = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const opened = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     expect(opened?.state.markdown?.utf8).toEqual(new Uint8Array());
     const markdown = encoder.encode("# Café 🐈\n\n```js\nconst x = 1;\n```\n\n  trailing  \n");
     await scope.post(
@@ -122,10 +125,19 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
       }),
     );
     await box.eventually(
-      async () => (await context.stand().read(ReleaseDraftStateSchema, id))?.markdown?.utf8,
+      async () =>
+        (
+          await context
+            .stand()
+            .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.markdown?.utf8,
       (bytes) => bytes?.length === markdown.length,
     );
-    const edited = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const edited = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     expect(edited?.state.markdown?.utf8).toEqual(markdown);
     expect(
       Validate.message(
@@ -168,7 +180,7 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
       id: create(TopicIdSchema, { value: randomUUID() }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ReleaseExportUnavailableSchema),
+          type: TypeUrl.from(ReleaseExportUnavailableSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -214,7 +226,10 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
             event.message && AnyPacker.tryUnpack(event.message, ReleaseNotesExportPreparedSchema),
         ),
     ).toHaveLength(1);
-    const afterExport = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const afterExport = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     await scope.post(
       EditReleaseNotesSchema,
       create(EditReleaseNotesSchema, {
@@ -224,10 +239,19 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
       }),
     );
     await box.eventually(
-      async () => (await context.stand().read(ReleaseDraftStateSchema, id))?.markdown?.utf8,
+      async () =>
+        (
+          await context
+            .stand()
+            .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.markdown?.utf8,
       (bytes) => bytes?.length === 0,
     );
-    const emptied = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const emptied = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     expect(emptied?.state.markdown?.utf8).toEqual(new Uint8Array());
   } finally {
     await box.close();
@@ -253,7 +277,11 @@ test("audience changes preserve edited notes while comparison changes invalidate
       ).kind,
     ).toBe("ok");
     const opened = await box.eventually(
-      () => context.stand().readVersioned(ReleaseDraftStateSchema, id),
+      () =>
+        context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]),
       (value) => value?.version?.number === 1,
     );
     const markdown = encoder.encode("# Reviewed release notes\n");
@@ -270,7 +298,11 @@ test("audience changes preserve edited notes while comparison changes invalidate
       ).kind,
     ).toBe("ok");
     const edited = await box.eventually(
-      () => context.stand().readVersioned(ReleaseDraftStateSchema, id),
+      () =>
+        context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]),
       (value) => value?.version?.number === 2,
     );
     expect(
@@ -287,7 +319,11 @@ test("audience changes preserve edited notes while comparison changes invalidate
       ).kind,
     ).toBe("ok");
     const audienceChanged = await box.eventually(
-      () => context.stand().readVersioned(ReleaseDraftStateSchema, id),
+      () =>
+        context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]),
       (value) => value?.version?.number === 3,
     );
     expect(audienceChanged?.state.audience).toBe("Operators");
@@ -310,7 +346,11 @@ test("audience changes preserve edited notes while comparison changes invalidate
       ).kind,
     ).toBe("ok");
     const comparisonChanged = await box.eventually(
-      () => context.stand().readVersioned(ReleaseDraftStateSchema, id),
+      () =>
+        context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]),
       (value) => value?.version?.number === 4,
     );
     expect(comparisonChanged?.state.comparison).toEqual(nextComparison);
@@ -323,7 +363,7 @@ test("audience changes preserve edited notes while comparison changes invalidate
       id: create(TopicIdSchema, { value: randomUUID() }),
       target: [
         create(TargetSchema, {
-          type: TypeUrls.derive(ReleaseInputsConflictSchema),
+          type: TypeUrl.from(ReleaseInputsConflictSchema),
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -369,7 +409,10 @@ test("audience changes preserve edited notes while comparison changes invalidate
       ).toEqual([id]);
     }
     await subscription.cancel();
-    const retained = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const retained = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     expect(retained?.version).toEqual(comparisonChanged?.version);
     expect(retained?.state.audience).toBe("Operators");
     expect(retained?.state.comparison).toEqual(nextComparison);
@@ -397,7 +440,10 @@ test("canceling the matching generation preserves Markdown and discards a late p
       () => box.assertEvents(),
       (events) => events.length === 1,
     );
-    const opened = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const opened = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     const requested = await scope.post(
       RequestReleaseGenerationSchema,
       create(RequestReleaseGenerationSchema, {
@@ -432,14 +478,25 @@ test("canceling the matching generation preserves Markdown and discards a late p
     })[0];
     expect(requestedEvent?.currentMarkdownText).toBe("");
     expect(
-      (await context.stand().read(ReleaseDraftStateSchema, id))?.pendingGeneration?.value,
+      (
+        await context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state)
+      )?.pendingGeneration?.value,
     ).toBe(generation.value);
     await scope.post(
       CancelReleaseGenerationSchema,
       create(CancelReleaseGenerationSchema, { id, generation }),
     );
     await box.eventually(
-      async () => (await context.stand().read(ReleaseDraftStateSchema, id))?.generationStatus,
+      async () =>
+        (
+          await context
+            .stand()
+            .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state)
+        )?.generationStatus,
       (value) => value === "canceled",
     );
     const at = new SignalMetadata().timestamp();
@@ -477,7 +534,10 @@ test("canceling the matching generation preserves Markdown and discards a late p
           ),
       (events) => events.length === 1,
     );
-    const saved = await context.stand().read(ReleaseDraftStateSchema, id);
+    const saved = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]?.state);
     expect(saved?.markdown?.utf8).toEqual(new Uint8Array());
     expect(saved?.generationStatus).toBe("canceled");
   } finally {
@@ -504,7 +564,10 @@ test("generation sees readable edited Markdown and invalid UTF-8 cannot replace 
       () => box.assertEvents(),
       (events) => events.length === 1,
     );
-    const opened = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const opened = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     const markdown = "# Café 🐈\n\nExisting notes.\n";
     await scope.post(
       EditReleaseNotesSchema,
@@ -518,7 +581,10 @@ test("generation sees readable edited Markdown and invalid UTF-8 cannot replace 
       () => box.assertEvents(),
       (events) => events.length === 2,
     );
-    const edited = await context.stand().readVersioned(ReleaseDraftStateSchema, id);
+    const edited = await context
+      .stand()
+      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .then((rows) => rows[0]);
     await scope.post(
       EditReleaseNotesSchema,
       create(EditReleaseNotesSchema, {
@@ -553,9 +619,14 @@ test("generation sees readable edited Markdown and invalid UTF-8 cannot replace 
       (events) => events.length === 1,
     );
     expect(accepted[0]?.currentMarkdownText).toBe(markdown);
-    expect((await context.stand().read(ReleaseDraftStateSchema, id))?.markdown?.utf8).toEqual(
-      encoder.encode(markdown),
-    );
+    expect(
+      (
+        await context
+          .stand()
+          .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+          .then((rows) => rows[0]?.state)
+      )?.markdown?.utf8,
+    ).toEqual(encoder.encode(markdown));
     expect(
       box
         .assertEvents()

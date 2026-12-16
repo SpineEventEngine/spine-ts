@@ -95,64 +95,93 @@ export const InboxRecords: Readonly<{
 });
 
 /**
+ * Declares the comparison type of each durable inbox column.
+ */
+interface InboxColumns {
+  readonly shardIndex: RecordColumn<WireInboxMessage, number>;
+
+  readonly shardTotal: RecordColumn<WireInboxMessage, number>;
+
+  readonly status: RecordColumn<WireInboxMessage, InboxMessageStatus>;
+
+  readonly whenKeepUntil: RecordColumn<WireInboxMessage, WireInboxMessage["keepUntil"]>;
+
+  readonly whenReceived: RecordColumn<WireInboxMessage, bigint, Timestamp>;
+
+  readonly version: RecordColumn<WireInboxMessage, number>;
+
+  readonly messageId: RecordColumn<WireInboxMessage, string>;
+}
+
+/**
  * Defines the direct generated record specification for durable inbox rows.
  */
-export const inboxRecordSpec: RecordSpec<WireInboxMessageId, WireInboxMessage> = new RecordSpec<
-  WireInboxMessageId,
-  WireInboxMessage
->({
-  sourceType: InboxMessageSchema,
-  recordType: InboxMessageSchema,
-  idSchema: InboxMessageIdSchema,
-  extractId: (record) => Values.id(record),
-  columns: [
-    new RecordColumn(
-      "shard_index",
-      ColumnTypes.scalar(ScalarType.INT32),
-      (record) => Values.shard(record).index,
-    ),
-    new RecordColumn(
-      "shard_total",
-      ColumnTypes.scalar(ScalarType.INT32),
-      (record) => Values.shard(record).ofTotal,
-    ),
-    new RecordColumn(
-      "status",
-      ColumnTypes.fromField(InboxMessageSchema.field.status),
-      (record) => record.status,
-    ),
-    new RecordColumn(
-      "when_keep_until",
-      ColumnTypes.fromField(InboxMessageSchema.field.keepUntil),
-      (record) => record.keepUntil,
-    ),
-    new RecordColumn(
-      "when_received",
-      ColumnTypes.fromField(InboxMessageSchema.field.whenReceived),
-      (record) => record.whenReceived,
-    ),
-    new RecordColumn(
-      "when_received_seconds",
-      ColumnTypes.scalar(ScalarType.INT64),
-      (record) => record.whenReceived?.seconds ?? 0n,
-    ),
-    new RecordColumn(
-      "when_received_nanos",
-      ColumnTypes.scalar(ScalarType.INT32),
-      (record) => record.whenReceived?.nanos ?? 0,
-    ),
-    new RecordColumn(
-      "version",
-      ColumnTypes.fromField(InboxMessageSchema.field.version),
-      (record) => record.version,
-    ),
-    new RecordColumn("message_id", ColumnTypes.scalar(ScalarType.STRING), (record) =>
-      Values.text(record.id?.uuid, "Inbox message ID"),
-    ),
-  ],
-});
+export const inboxRecordSpec: RecordSpec<WireInboxMessageId, WireInboxMessage, InboxColumns> =
+  new RecordSpec<WireInboxMessageId, WireInboxMessage, InboxColumns>({
+    sourceType: InboxMessageSchema,
+    recordType: InboxMessageSchema,
+    idSchema: InboxMessageIdSchema,
+    extractId: (record) => Values.id(record),
+    namedColumns: {
+      shardIndex: new RecordColumn(
+        "shard_index",
+        ColumnTypes.scalar(ScalarType.INT32),
+        (record) => Values.shard(record).index,
+      ),
+      shardTotal: new RecordColumn(
+        "shard_total",
+        ColumnTypes.scalar(ScalarType.INT32),
+        (record) => Values.shard(record).ofTotal,
+      ),
+      status: new RecordColumn(
+        "status",
+        ColumnTypes.fromField(InboxMessageSchema.field.status),
+        (record) => record.status,
+      ),
+      whenKeepUntil: new RecordColumn(
+        "when_keep_until",
+        ColumnTypes.fromField(InboxMessageSchema.field.keepUntil),
+        (record) => record.keepUntil,
+      ),
+      whenReceived: new RecordColumn(
+        "when_received",
+        ColumnTypes.scalar(ScalarType.INT64),
+        (record) => Values.receivedEpochNanos(record.whenReceived),
+        (timestamp) => Values.receivedEpochNanos(timestamp),
+      ),
+      version: new RecordColumn(
+        "version",
+        ColumnTypes.fromField(InboxMessageSchema.field.version),
+        (record) => record.version,
+      ),
+      messageId: new RecordColumn("message_id", ColumnTypes.scalar(ScalarType.STRING), (record) =>
+        Values.text(record.id?.uuid, "Inbox message ID"),
+      ),
+    },
+  });
 
 const Values = Object.freeze({
+  /**
+   * Encodes a receive timestamp as a signed epoch nanosecond count.
+   *
+   * @param timestamp The complete receive timestamp.
+   * @returns Nanoseconds since the Unix epoch.
+   * @throws RangeError when the count cannot fit in a signed 64-bit column.
+   */
+  receivedEpochNanos(timestamp: Timestamp | undefined): bigint {
+    if (timestamp === undefined) throw new TypeError("Inbox receive timestamp is required.");
+    if (
+      !Number.isInteger(timestamp.nanos) ||
+      timestamp.nanos < 0 ||
+      timestamp.nanos >= 1_000_000_000
+    )
+      throw new RangeError("Inbox receive timestamp nanoseconds are invalid.");
+    const value = timestamp.seconds * 1_000_000_000n + BigInt(timestamp.nanos);
+    if (value < -(1n << 63n) || value > (1n << 63n) - 1n)
+      throw new RangeError("Inbox receive timestamp exceeds signed 64-bit epoch nanoseconds.");
+    return value;
+  },
+
   /**
    * Validates and serializes an inbox message into the generated durable record.
    *

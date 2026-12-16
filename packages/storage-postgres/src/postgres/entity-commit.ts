@@ -68,7 +68,7 @@ class PostgresCommitRecords<I, S extends Message> {
 
   events: PostgresRecordStorage<EventId, Event> | undefined;
 
-  history: PostgresRecordStorage<string, AgentHistoryEntry> | undefined;
+  history: PostgresRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
 
   attributes: PostgresRecordStorage<string, ActiveAgentRecord> | undefined;
 
@@ -85,7 +85,10 @@ class PostgresCommitRecords<I, S extends Message> {
    * @param open Opens one record family.
    * @param entity The Entity persistence contract.
    */
-  constructor(entity: EntityStorageInput<I, S>, open: OpenRecords) {
+  constructor(
+    private readonly entity: EntityStorageInput<I, S>,
+    open: OpenRecords,
+  ) {
     this.current = open(entity.recordSpec);
     this.#handles = [this.current as never];
   }
@@ -123,16 +126,15 @@ class PostgresCommitRecords<I, S extends Message> {
   /**
    * Stores the two Agent record families, rolling back only failed acquisition.
    * @param open Opens a private record family.
+   * @param openHistory Opens the explicit native Agent history family.
    */
-  ensureAgent(open: OpenRecords): void {
+  ensureAgent(
+    open: OpenRecords,
+    openHistory: () => PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
+  ): void {
     const acquired: PostgresRecordStorage<unknown, Message>[] = [];
     try {
-      const history =
-        this.history ??
-        open(
-          AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-          AgentHistoryRecords.group,
-        );
+      const history = this.history ?? openHistory();
       if (this.history === undefined) acquired.push(history as never);
       const attributes =
         this.attributes ??
@@ -304,12 +306,16 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
    *
    * @param entity Defines the captured Entity source, state, and tenant scope.
    * @param open Opens current and optional history record-family handles.
+   * @param openHistory Opens the explicit native Agent history layout.
    * @param onClose Removes this handle from the factory's live-handle set.
+   * @param prepareHistory Uses factory readiness for the per-type Agent table.
    */
   constructor(
     private readonly entity: EntityStorageInput<I, S>,
     private readonly open: OpenRecords,
+    private readonly openHistory: () => PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly onClose: () => void,
+    private readonly prepareHistory: () => Promise<void>,
   ) {}
 
   /**
@@ -406,6 +412,9 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
       const records = this.agentRecords();
       if (mutation !== undefined) records.ensure(mutation as never, this.open);
       await records.prepare();
+      const historyStorage = records.history;
+      if (historyStorage === undefined) throw new Error("Agent history storage is unavailable.");
+      await this.prepareHistory();
       await this.commitAgentPrepared(
         records,
         id,
@@ -426,7 +435,7 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
   private agentRecords(): PostgresCommitRecords<I, S> {
     const records = this.#records ?? new PostgresCommitRecords(this.entity, this.open);
     try {
-      records.ensureAgent(this.open);
+      records.ensureAgent(this.open, this.openHistory);
       this.#records ??= records;
       return records;
     } catch (error) {
@@ -521,11 +530,13 @@ export class PostgresEntityCommitStorage<I, S extends Message> implements Entity
    */
   private async appendAgentHistory(
     client: PoolClient,
-    storage: PostgresRecordStorage<string, AgentHistoryEntry>,
+    storage: PostgresRecordStorage<Uint8Array, AgentHistoryEntry>,
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
-    const executor = storage.historyExecutor();
-    for (const entry of history) await executor.appendImmutable(client, entry);
+    for (const entry of history) {
+      const row = storage.recordSpec.materialize(entry);
+      await storage.appendImmutableRow(client, row);
+    }
   }
 
   /**

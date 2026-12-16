@@ -161,7 +161,7 @@ it("reads the current completion deadline when an ordered query spans native rep
         expect(request).toMatchObject({
           databaseId: "orders",
           partitionId: { namespaceId: "orders" },
-          query: { offset: 1, limit: { value: 1 } },
+          query: { limit: { value: 1 } },
         });
         return Promise.resolve([
           { batch: { moreResults: "NOT_FINISHED", endCursor: "gA==", skippedResults: 1 } },
@@ -180,19 +180,14 @@ it("reads the current completion deadline when an ordered query spans native rep
       ] as never);
     const page = await inbox.read(ShardIndex.single(), {
       limit: 1,
-      offset: 1,
       statuses: ["DELIVERED"],
-      after: {
-        messageId: first.id.value,
-        whenReceived: first.whenReceived,
-        version: first.version,
-      },
+      sinceWhen: first.whenReceived,
     });
     expect(page).toMatchObject([
       { id: second.id, status: "DELIVERED", keepUntil: new Date(123_000) },
     ]);
     expect(query.mock.lastCall?.[0]).toMatchObject({
-      query: { offset: 0, startCursor: "gQ==", limit: { value: 1 } },
+      query: { startCursor: "gQ==", limit: { value: 1 } },
     });
 
     const lookups = vi.spyOn(DatastoreClient.prototype, "lookup");
@@ -210,13 +205,7 @@ it("reads the current completion deadline when an ordered query spans native rep
     expect(query.mock.lastCall?.[0]).toMatchObject({
       query: {
         limit: { value: 1 },
-        order: [
-          { property: { name: "when_received_seconds" }, direction: "DESCENDING" },
-          { property: { name: "when_received_nanos" }, direction: "DESCENDING" },
-          { property: { name: "version" }, direction: "DESCENDING" },
-          { property: { name: "message_id" }, direction: "DESCENDING" },
-          { property: { name: "__key__" }, direction: "ASCENDING" },
-        ],
+        order: [{ property: { name: "when_received" }, direction: "DESCENDING" }],
       },
     });
 

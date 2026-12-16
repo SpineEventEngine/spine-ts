@@ -15,7 +15,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 import { testApplicationProto, testNodeEnvironment } from "./scripts/test-application-proto.mjs";
-import { infrastructureTestFiles } from "./scripts/test-inventory.mjs";
+import { infrastructureTestFiles, sequentialTestFiles } from "./scripts/test-inventory.mjs";
 import { typescriptVitestPlugin } from "./scripts/vitest-typescript.mjs";
 
 export default defineConfig({
@@ -24,6 +24,8 @@ export default defineConfig({
   esbuild: false,
   plugins: [typescriptVitestPlugin()],
   test: {
+    globalSetup: ["./scripts/test-temporary-global-setup.mjs"],
+    setupFiles: ["./scripts/test-temporary-setup.mjs"],
     server: {
       deps: { inline: ["@uiw/react-md-editor", "@uiw/react-markdown-preview"] },
     },
@@ -51,6 +53,7 @@ export default defineConfig({
           // environment variables never broaden the release suite.
           exclude: [
             ...configDefaults.exclude,
+            ...sequentialTestFiles,
             "packages/core/test/**",
             ...infrastructureTestFiles,
             "packages/testing/test/black-box.node.test.mjs",
@@ -60,6 +63,15 @@ export default defineConfig({
             "compatibility-tests/jvm/wire-compatibility.test.mjs",
             "examples/release-notes/test/e2e/**",
           ],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "sequential",
+          env: testNodeEnvironment(),
+          include: [...sequentialTestFiles],
+          fileParallelism: false,
         },
       },
       {

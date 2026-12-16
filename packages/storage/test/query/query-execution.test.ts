@@ -16,8 +16,8 @@ import { describe, expect, it } from "vitest";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 
-import { StorageQueryEvaluator, type NormalizedQueryEntry } from "../../src/index.js";
-import { StorageQueryValues } from "../../src/query/query-execution.js";
+import type { NormalizedQueryEntry } from "../../src/index.js";
+import { StorageQueryEvaluator } from "../../src/memory/query-evaluator.js";
 
 interface Row {
   readonly id: string;
@@ -31,23 +31,27 @@ const rows: readonly NormalizedQueryEntry<string, Row>[] = [
 ];
 
 describe("StorageQueryEvaluator", () => {
-  it("compares Timestamp seconds before nanos through the stable provider entrypoint", () => {
+  it("uses the record ordering comparator for boolean range boundaries", () => {
+    const entries = [entry("true", { flag: true }), entry("false", { flag: false })];
+    expect(
+      StorageQueryEvaluator.evaluate(
+        entries,
+        {
+          predicate: { kind: "comparison", column: "flag", operator: "greaterThan", value: false },
+          order: [{ column: "flag", direction: "asc" }],
+        },
+        (left, right) => Number(left) - Number(right),
+      ).map(({ id }) => id),
+    ).toEqual(["true"]);
+  });
+  it("orders timestamps by seconds before comparing nanos", () => {
     const earlier = create(TimestampSchema, { seconds: 100n, nanos: 900_000_000 });
     const later = create(TimestampSchema, { seconds: 101n, nanos: 100_000_000 });
-    expect(StorageQueryValues.compare(earlier, later)).toBeLessThan(0);
-    expect(StorageQueryValues.compare(later, earlier)).toBeGreaterThan(0);
-    expect(StorageQueryValues.compare(earlier, earlier)).toBe(0);
-  });
-
-  it("compares byte values in unsigned order through the stable provider entrypoint", () => {
-    expect(StorageQueryValues.compare(new Uint8Array([0xff]), new Uint8Array([0x01]))).toBe(1);
-    expect(StorageQueryValues.compare(new Uint8Array([0x01]), new Uint8Array([0xff]))).toBe(-1);
-    expect(StorageQueryValues.compare(new Uint8Array([0x01]), new Uint8Array([0x01, 0x00]))).toBe(
-      -1,
-    );
-    expect(
-      StorageQueryValues.compare(new Uint8Array([0x01, 0x00]), new Uint8Array([0x01, 0x00])),
-    ).toBe(0);
+    const entries = [entry("later", { created: later }), entry("earlier", { created: earlier })];
+    const ordered = StorageQueryEvaluator.evaluate(entries, {
+      order: [{ column: "created", direction: "asc" }],
+    });
+    expect(ordered.map(({ id }) => id)).toEqual(["earlier", "later"]);
   });
 
   it("orders bytes by unsigned lexicographic value and prefix length", () => {
@@ -61,7 +65,7 @@ describe("StorageQueryEvaluator", () => {
       StorageQueryEvaluator.evaluate(entries, {
         order: [{ column: "key", direction: "asc" }],
       }).map(({ id }) => id),
-    ).toEqual(["same", "two", "long", "ten"]);
+    ).toEqual(["two", "same", "long", "ten"]);
   });
   it("compares literal arrays as values in normalized plans", () => {
     const entries = [entry("array", { tags: ["red", "blue"] }), entry("scalar", { tags: "red" })];
@@ -92,7 +96,7 @@ describe("StorageQueryEvaluator", () => {
     expect(result.map(({ id }) => id)).toEqual(["b", "c"]);
   });
 
-  it("preserves repeated ordering, places missing first ascending, and breaks ties by ID", () => {
+  it("preserves repeated ordering and places missing first ascending", () => {
     const ascending = StorageQueryEvaluator.evaluate(rows, {
       order: [
         { column: "owner", direction: "asc" },
@@ -129,6 +133,41 @@ describe("StorageQueryEvaluator", () => {
       });
       expect(result.map(({ id }) => id)).toEqual(expected);
     }
+  });
+
+  it("distinguishes composite IDs containing the same delimiters in different fields", () => {
+    const selected = { number: "x", queue: 'y,"queue":string:z' };
+    const other = { number: 'x,"queue":string:y', queue: "z" };
+    const result = StorageQueryEvaluator.evaluate([entry(selected, {}), entry(other, {})], {
+      predicate: { kind: "ids", ids: [{ ...selected }] },
+    });
+    expect(result.map(({ id }) => id)).toEqual([selected]);
+  });
+
+  it("matches canonical IDs in nested predicates", () => {
+    const result = StorageQueryEvaluator.evaluate(
+      [
+        entry({ value: "a" }, { priority: 1 }),
+        entry({ value: "b" }, { priority: 2 }),
+        entry({ value: "c" }, { priority: 3 }),
+      ],
+      {
+        predicate: {
+          kind: "all",
+          predicates: [
+            {
+              kind: "either",
+              predicates: [
+                { kind: "ids", ids: [{ value: "b" }] },
+                { kind: "ids", ids: [{ value: "c" }] },
+              ],
+            },
+            { kind: "comparison", column: "priority", operator: "lessThan", value: 3 },
+          ],
+        },
+      },
+    );
+    expect(result.map(({ id }) => id)).toEqual([{ value: "b" }]);
   });
 
   it("compares ordered protobuf values, bigints, and stable structured values", () => {
@@ -217,19 +256,34 @@ describe("StorageQueryEvaluator", () => {
     ).toThrow("must be finite");
   });
 
-  it("uses stable ordering for numeric, bigint, and structured IDs", () => {
+  it("preserves input order without requested ordering", () => {
     expect(
       StorageQueryEvaluator.evaluate([entry(2, {}), entry(1, {})], {}).map(({ id }) => id),
-    ).toEqual([1, 2]);
+    ).toEqual([2, 1]);
     expect(
       StorageQueryEvaluator.evaluate([entry(2n, {}), entry(1n, {})], {}).map(({ id }) => id),
-    ).toEqual([1n, 2n]);
+    ).toEqual([2n, 1n]);
     expect(
       StorageQueryEvaluator.evaluate(
         [entry({ value: "b" }, {}), entry({ value: "a" }, {})],
         {},
       ).map(({ id }) => id),
-    ).toEqual([{ value: "a" }, { value: "b" }]);
+    ).toEqual([{ value: "b" }, { value: "a" }]);
+    expect(
+      StorageQueryEvaluator.evaluate([entry("z", {}), entry("a", {})], { order: [] }).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["z", "a"]);
+  });
+
+  it("keeps tied ordered rows in input order before applying a limit", () => {
+    const entries = [entry("z", { priority: 1 }), entry("a", { priority: 1 })];
+    expect(
+      StorageQueryEvaluator.evaluate(entries, {
+        order: [{ column: "priority", direction: "asc" }],
+        limit: 1,
+      }).map(({ id }) => id),
+    ).toEqual(["z"]);
   });
 });
 

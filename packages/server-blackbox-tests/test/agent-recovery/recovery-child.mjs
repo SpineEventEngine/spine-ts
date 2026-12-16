@@ -250,7 +250,10 @@ async function run() {
     return;
   }
   try {
-    const stateBefore = await context.stand().read(SupportRecoveryStateSchema, id);
+    const stateBefore = await context
+      .stand()
+      .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+      .then((rows) => rows[0]?.state);
     const before = await box.readAgentHistory(repository, id, { pageSize: 40 });
     await send({
       kind: "reopened",
@@ -270,7 +273,11 @@ async function run() {
     let state;
     try {
       state = await box.eventually(
-        () => context.stand().read(SupportRecoveryStateSchema, id),
+        () =>
+          context
+            .stand()
+            .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+            .then((rows) => rows[0]?.state),
         (value) => value?.proposedReply === "A reviewer can help.",
       );
     } catch (error) {

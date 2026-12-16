@@ -15,7 +15,7 @@
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { clone, create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrls, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
 import {
   BoundedContextOnlineSchema,
   EventIdSchema,
@@ -132,5 +132,5 @@ function wrapControl(
 type WrappedExternalMessage = ExternalMessage & { readonly id: Any };
 
 function spineTypeUrl(schema: MessageSchema): string {
-  return TypeUrls.derive(schema);
+  return TypeUrl.from(schema);
 }

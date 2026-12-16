@@ -22,10 +22,8 @@ import {
 } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,
-  defaultQueryCandidateLimit,
   RecordColumn,
   RecordSpec,
-  type RecordContinuation,
   type RecordStorage,
   type StorageContext,
   type StorageFactory,
@@ -36,6 +34,8 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 import type { OidcFlowStore } from "./flow-store.js";
 import { OidcFlowKeys } from "./records.js";
 import { SessionRecords } from "../sessions/session-record.js";
+
+const flowCleanupBatchSize = 10_000;
 
 /**
  * One of the two distinct persisted component login record families.
@@ -439,17 +439,18 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
     cutoff: Timestamp,
     signal?: AbortSignal,
   ): Promise<[number, boolean]> {
-    let after: RecordContinuation<string> | undefined;
+    let after: string | undefined;
     let removed = 0;
     let raced = false;
     for (;;) {
       signal?.throwIfAborted();
-      const entries = await storage.queryEntries({
-        filters: [{ column: "expires_order", value: key }],
-        sort: [{ field: "id" }],
-        limit: defaultQueryCandidateLimit,
-        ...(after === undefined ? {} : { after }),
-      });
+      const layout = storage.recordSpec;
+      const builder = layout
+        .queryBuilder()
+        .where(expiresOrder)
+        .isEqualTo(key)
+        .limit(flowCleanupBatchSize);
+      const entries = await storage.scan(builder.build(), after);
       signal?.throwIfAborted();
       if (entries.length === 0) return [removed, raced];
       for (const entry of entries) {
@@ -459,7 +460,7 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
       }
       const last = entries.at(-1);
       if (last === undefined) return [removed, raced];
-      after = { id: last.id, values: [{ field: "id", value: last.id }] };
+      after = last.id;
     }
   }
 
@@ -522,18 +523,24 @@ export class PersistentOidcFlowStore implements OidcFlowStore {
   }
 }
 
+const expiresOrder = new RecordColumn<FlowRecord, Uint8Array>(
+  "expires_order",
+  ColumnTypes.fixedBytes(44),
+  OidcFlowKeys.orderKey,
+);
+
 const context: StorageContext = { name: "__AUTH_OIDC_FLOW__", multitenant: false };
 const transactionSpec = new RecordSpec<string, OidcLoginTransaction>({
   recordType: OidcLoginTransactionSchema,
   idKind: "string",
   extractId: (record) => record.lookupDigest,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), OidcFlowKeys.orderKey)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });
 const grantSpec = new RecordSpec<string, OidcLoginGrant>({
   recordType: OidcLoginGrantSchema,
   idKind: "string",
   extractId: (record) => record.lookupDigest,
-  columns: [new RecordColumn("expires_order", ColumnTypes.fixedBytes(44), OidcFlowKeys.orderKey)],
+  columns: [expiresOrder],
   indexes: [{ name: "expiry", columns: ["expires_order", "id"] }],
 });

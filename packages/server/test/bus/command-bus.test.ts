@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TypeUrls, AnyPacker } from "@spine-event-engine/core";
+import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -67,7 +67,7 @@ describe("CommandBus", () => {
     bus.register(first);
 
     expect(() => bus.register(second)).toThrow(
-      `Duplicate command dispatcher for "${TypeUrls.derive(AssignReviewTaskSchema)}".`,
+      `Duplicate command dispatcher for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
     );
   });
 
@@ -107,7 +107,7 @@ describe("CommandBus", () => {
     );
     const bus = new CommandBus([dispatcher]);
 
-    expect(bus.acceptedCommandTypes()).toEqual([TypeUrls.derive(AssignReviewTaskSchema)]);
+    expect(bus.acceptedCommandTypes()).toEqual([TypeUrl.from(AssignReviewTaskSchema)]);
 
     await bus.post(createAssignReviewTask("command-deduplicated"));
 
@@ -156,7 +156,7 @@ describe("CommandBus", () => {
     const bus = new CommandBus();
 
     await expect(bus.post(createAssignReviewTask("command-2"))).rejects.toThrow(
-      `No command dispatcher registered for "${TypeUrls.derive(AssignReviewTaskSchema)}".`,
+      `No command dispatcher registered for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
     );
   });
 

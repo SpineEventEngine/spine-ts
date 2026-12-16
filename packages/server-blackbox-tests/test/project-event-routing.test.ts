@@ -15,7 +15,7 @@
 import { create, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, RejectionThrowable, SignalEnvelopes, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, RejectionThrowable, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -296,7 +296,7 @@ function query<Id extends Message>(schema: GenMessage<Message>, idSchema: GenMes
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: crypto.randomUUID() }),
     target: create(TargetSchema, {
-      type: TypeUrls.derive(schema),
+      type: TypeUrl.from(schema),
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, { idFilter: { id: [AnyPacker.pack(idSchema, id)] } }),
@@ -443,12 +443,30 @@ async function awaitProjectWorkflowStates(
       portfolioState,
       projectionState,
     ] = await Promise.all([
-      boundedContext.stand().read(ProjectStateSchema, project),
-      boundedContext.stand().read(PlanningStateSchema, planning),
-      boundedContext.stand().read(StaffingStateSchema, staffing),
-      boundedContext.stand().read(CoordinationStateSchema, project),
-      boundedContext.stand().read(PortfolioStateSchema, portfolio),
-      boundedContext.stand().read(ProjectProjectionStateSchema, project),
+      boundedContext
+        .stand()
+        .queryVersioned(ProjectStateSchema, { ids: [project] })
+        .then((rows) => rows[0]?.state),
+      boundedContext
+        .stand()
+        .queryVersioned(PlanningStateSchema, { ids: [planning] })
+        .then((rows) => rows[0]?.state),
+      boundedContext
+        .stand()
+        .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+        .then((rows) => rows[0]?.state),
+      boundedContext
+        .stand()
+        .queryVersioned(CoordinationStateSchema, { ids: [project] })
+        .then((rows) => rows[0]?.state),
+      boundedContext
+        .stand()
+        .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+        .then((rows) => rows[0]?.state),
+      boundedContext
+        .stand()
+        .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+        .then((rows) => rows[0]?.state),
     ]);
     if (
       projectState?.name === "roadmap" &&
@@ -539,15 +557,21 @@ describe("project workflow Event routing", () => {
         portfolioExpected: true,
         projectStatus: "approved",
       });
-      await expect(boundedContext.stand().read(ProjectStateSchema, project)).resolves.toMatchObject(
-        {
-          id: project,
-          name: "roadmap",
-          status: "approved",
-        },
-      );
       await expect(
-        boundedContext.stand().read(CoordinationStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
+        id: project,
+        name: "roadmap",
+        status: "approved",
+      });
+      await expect(
+        boundedContext
+          .stand()
+          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
         projectName: "approved",
@@ -591,7 +615,10 @@ describe("project workflow Event routing", () => {
       await posting;
       expect(Project.scheduledStatuses).not.toContain("scheduled");
       await expect(
-        boundedContext.stand().read(CoordinationStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ projectName: "roadmap" });
       const closing = boundedContext.close();
       release.resolve(undefined);
@@ -614,39 +641,57 @@ describe("project workflow Event routing", () => {
     try {
       await createProject(boundedContext, project);
       await awaitProjectWorkflowStates(boundedContext, project, planning, staffing, portfolio);
-      await expect(boundedContext.stand().read(ProjectStateSchema, project)).resolves.toMatchObject(
-        {
-          id: project,
-          name: "roadmap",
-          status: "scheduled",
-        },
-      );
       await expect(
-        boundedContext.stand().read(PlanningStateSchema, planning),
+        boundedContext
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
+        id: project,
+        name: "roadmap",
+        status: "scheduled",
+      });
+      await expect(
+        boundedContext
+          .stand()
+          .queryVersioned(PlanningStateSchema, { ids: [planning] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: planning,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(StaffingStateSchema, staffing),
+        boundedContext
+          .stand()
+          .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: staffing,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(CoordinationStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(PortfolioStateSchema, portfolio),
+        boundedContext
+          .stand()
+          .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: portfolio,
         name: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(ProjectProjectionStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: project, name: "roadmap" });
     } finally {
       await session.close();
@@ -664,35 +709,53 @@ describe("project workflow Event routing", () => {
         portfolioExpected: false,
       });
       await expect(
-        boundedContext.stand().read(PortfolioStateSchema, portfolio),
+        boundedContext
+          .stand()
+          .queryVersioned(PortfolioStateSchema, { ids: [portfolio] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
-      await expect(boundedContext.stand().read(ProjectStateSchema, project)).resolves.toMatchObject(
-        {
-          id: project,
-          name: "roadmap",
-          status: "scheduled",
-        },
-      );
       await expect(
-        boundedContext.stand().read(PlanningStateSchema, planning),
+        boundedContext
+          .stand()
+          .queryVersioned(ProjectStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
+      ).resolves.toMatchObject({
+        id: project,
+        name: "roadmap",
+        status: "scheduled",
+      });
+      await expect(
+        boundedContext
+          .stand()
+          .queryVersioned(PlanningStateSchema, { ids: [planning] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: planning,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(StaffingStateSchema, staffing),
+        boundedContext
+          .stand()
+          .queryVersioned(StaffingStateSchema, { ids: [staffing] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: staffing,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(CoordinationStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(CoordinationStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: project,
         projectName: "roadmap",
       });
       await expect(
-        boundedContext.stand().read(ProjectProjectionStateSchema, project),
+        boundedContext
+          .stand()
+          .queryVersioned(ProjectProjectionStateSchema, { ids: [project] })
+          .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: project, name: "roadmap" });
     } finally {
       await session.close();

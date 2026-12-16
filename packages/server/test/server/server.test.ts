@@ -32,7 +32,7 @@ import {
   SubscriptionGateway,
 } from "@spine-event-engine/auth";
 import type { RequestCredential, SessionResolver } from "@spine-event-engine/auth";
-import { AnyPacker, TypeUrls } from "@spine-event-engine/core";
+import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { AuthenticationService, ResolveContextRequestSchema } from "@spine-event-engine/proto/auth";
@@ -685,9 +685,12 @@ describe("Server", () => {
     expect(native.close).toHaveBeenCalledOnce();
   });
 
-  it("aborts owned dynamic session managers on removal and browser close", async () => {
+  it("aborts dynamic session managers on removal and browser close", async () => {
     let publish: ((nodes: readonly ApplicationNode[]) => void) | undefined;
     const aborted: string[] = [];
+    const firstStarted = Promise.withResolvers<undefined>();
+    const firstStopped = Promise.withResolvers<undefined>();
+    const secondStarted = Promise.withResolvers<undefined>();
     const running = await BrowserServer.open("http://127.0.0.1:65534", {
       ...browserGateway(),
       bindings: inMemoryBindings(),
@@ -697,12 +700,15 @@ describe("Server", () => {
           return async () => {};
         },
       },
-      dynamicManagerFactory: (node) =>
-        ({
+      dynamicManagerFactory: (node) => {
+        (node.id === "a" ? firstStarted : secondStarted).resolve(undefined);
+        return {
           abort: () => {
             aborted.push(node.id);
+            if (node.id === "a") firstStopped.resolve(undefined);
           },
-        }) as never,
+        } as never;
+      },
       host: "127.0.0.1",
       port: 0,
       readMaxBytes: 1_048_576,
@@ -712,13 +718,13 @@ describe("Server", () => {
     publish?.([
       new ApplicationNode({ id: "a", endpoint: "https://10.0.0.1", tlsServerName: "a.test" }),
     ]);
-    await Promise.resolve();
+    await firstStarted.promise;
     publish?.([]);
-    await Promise.resolve();
+    await firstStopped.promise;
     publish?.([
       new ApplicationNode({ id: "b", endpoint: "https://10.0.0.2", tlsServerName: "b.test" }),
     ]);
-    await Promise.resolve();
+    await secondStarted.promise;
     await running.close();
     expect(aborted.sort()).toEqual(["a", "b"]);
   });
@@ -1246,7 +1252,7 @@ describe("Server", () => {
     const query = create(QuerySchema, {
       id: create(QueryIdSchema, { value: "read-1" }),
       target: create(TargetSchema, {
-        type: TypeUrls.derive(ProjectOverviewStateSchema),
+        type: TypeUrl.from(ProjectOverviewStateSchema),
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -1396,7 +1402,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                type: TypeUrl.from(ProjectOverviewStateSchema),
                 criterion: { case: "includeAll", value: true },
               },
             ],
@@ -1545,7 +1551,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: TypeUrls.derive(ProjectOverviewStateSchema),
+                type: TypeUrl.from(ProjectOverviewStateSchema),
                 criterion: { case: "includeAll", value: true },
               },
             ],
