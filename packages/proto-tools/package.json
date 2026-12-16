@@ -48,7 +48,7 @@
     "@bufbuild/protoplugin": "2.12.1",
     "esbuild": "0.28.2",
     "file-entry-cache": "11.1.5",
-    "semver": "7.8.5",
+    "semver": "7.8.6",
     "typescript": "6.0.3"
   },
   "devDependencies": {
