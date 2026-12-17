@@ -26,7 +26,31 @@ An unchanged registration triggers no callbacks. Keep removal on the index.
 An imported Event is an independent input to the receiving application.
 Reuse server subscription cancellation. Delayed cancellation on other nodes
 is acceptable. Avoid broadcasts and cross-node acknowledgements.
-The handling of observers outside the shared registry is under review.
+
+On 17 December 2026 the project lead accepted periodic reconciliation on
+condition that it reads the tenant index once per pass. Include direct Stand
+observers and pending and active subscriptions. Collect the distinct complete
+tenant IDs before one bulk lookup. Skip empty passes. Do not call `contains()`
+in a loop or run this scan for each activation or update. A failed read does
+not establish removal. A provider may need multiple requests for one logical
+lookup. A removal followed by registration between passes may go unseen on
+another node.
+
+## Protobuf type identity
+
+On 17 December 2026 the project lead put this work ahead of the processing
+optimizations. Use the fully qualified Protobuf name, including enclosing
+message names, throughout the framework. Ignore the prefix when reading an
+Any. New packing writes `p/` followed by the name. No other code should choose
+or depend on a prefix. This supersedes the earlier decision to store full
+URLs in the Event Store type column.
+
+Cover generated contracts, the type registry, validation, APIs, routing,
+subscriptions, integration, delivery, storage keys and columns. Check the
+same type with different prefixes across TS and JVM. Follow
+[the JVM series](https://github.com/SpineEventEngine/core-jvm/pull/1820)
+and [Base](https://github.com/SpineEventEngine/base-libraries/pull/981).
+Update pinned sources from upstream. No data migration.
 
 ## Protobuf processing
 
@@ -37,9 +61,14 @@ Do not cache packing or validation results. Preserve
 the API boundaries between the broker, buses, validation and handlers. Keep the
 existing QueryService response serialization and the common local and remote
 App Query execution path. Reusing an unpacked message by reference requires
-the comparison of model requests to leave both messages intact. Type identity
-by fully qualified Proto name and reuse of the descriptor registry for each
-Proto file are under review.
+the comparison of model requests to leave both messages intact. Reuse of static descriptor dependencies per Proto file
+is under review.
+
+On 17 December 2026 the project lead directed removal of
+`when_submission_attempted` from `CallModel`. The start of a posting attempt
+is a fact recorded before the Command is posted. It proves neither admission
+by the Command Bus nor a request to the model provider. Keep the prepared
+Command unchanged. The Event representation is under review.
 
 Reuse prepared SQL records and history column values during writes.
 Compute the requested Agent identity once per history page.
