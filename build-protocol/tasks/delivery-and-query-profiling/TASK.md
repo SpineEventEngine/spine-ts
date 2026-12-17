@@ -15,15 +15,40 @@ entry and no additional membership cache. Finish accepted signals and queries
 after removal. Cancel subscriptions on the server. Use the complete tenant ID
 for removal and the existing `keep()` for registration. A separate registration
 ID and protection against late retries of a previous removal are out of scope.
-The proposed asynchronous notifications for additions and removals, their
-cross-process delivery and the direct Stand API are under review.
+
+The project lead approved asynchronous direct Stand subscriptions and
+admission for App Queries even when the handler performs no storage reads.
+Allow any number of asynchronous callbacks for additions and removals, each
+with independent unsubscription. After changing a registration, invoke every
+applicable callback without waiting for completion. Callback failures may be
+logged and must not affect the result. Storage failures still reach the caller.
+An unchanged registration triggers no callbacks. Keep removal on the index.
+An imported Event is an independent input to the receiving application.
+Reuse server subscription cancellation. Delayed cancellation on other nodes
+is acceptable. Avoid broadcasts and cross-node acknowledgements.
+The handling of observers outside the shared registry is under review.
 
 ## Protobuf processing
 
-On 17 December 2026, the project lead requested an always-on cache in
-`AnyPacker`. Preserve the API boundaries between the broker, buses, validation
-and handlers. Keep the existing QueryService response serialization and the
-common local and remote App Query execution path. Reuse prepared bytes for
-size checks and storage where possible. The incorrect Agent history size
-estimate is approved for correction at low priority. The cache design and
-storage changes are proposals pending review. No runtime changes in this step.
+On 17 December 2026, the project lead requested an always-on cache of unpacked
+messages in `AnyPacker`. Key the proposed cache by the `Any` instance and
+treat the envelope and unpacked message as read-only after unpacking.
+Do not cache packing or validation results. Preserve
+the API boundaries between the broker, buses, validation and handlers. Keep the
+existing QueryService response serialization and the common local and remote
+App Query execution path. Reusing an unpacked message by reference requires
+the comparison of model requests to leave both messages intact. Type identity
+by fully qualified Proto name and reuse of the descriptor registry for each
+Proto file are under review.
+
+Reuse prepared SQL records and history column values during writes.
+Compute the requested Agent identity once per history page.
+Move size checks from the server to storage.
+Use the final serialized bytes for both storage and any applicable size check.
+Remove the MySQL size preflight for serialized history entries.
+Use Google's documented Datastore mode limits by default and allow adapter
+settings to override or disable local checks. The group-count check is under
+review because it depends on the database concurrency mode.
+Correct the history size discrepancy at low priority.
+
+These are design decisions. Runtime implementation is deferred.

@@ -660,6 +660,9 @@ evidence that the supported pagination path loses records.
 
 ## Human-facing review documents
 
+Reserve the term `Aggregate` for the Entity kind. When discussing results,
+errors or measurements, name the collection or calculation directly.
+
 Order proposals and findings by their importance to the human’s stated goal.
 Lead with the requested behavior and its practical impact. Put incidental
 findings and approved low-priority fixes at the end of the substantive discussion,
