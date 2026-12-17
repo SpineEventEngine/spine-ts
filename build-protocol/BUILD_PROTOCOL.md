@@ -109,6 +109,14 @@ the human asked for that mechanism or whether the requested behavior requires
 it. Prefer an existing operation when it can do the job. A reviewer can identify
 a real defect without establishing that their proposed fix is necessary.
 
+Prefer shared code, data representations and execution paths. Specialize only
+when a concrete requirement cannot be met cleanly by the common implementation.
+Keep responsibilities at their existing boundaries. For example, local and
+remote queries should share the same execution path. Before passing a decoded
+message through several layers to save a second decode, check whether the
+existing codec can remove the repetition for every caller. If a separate path
+is necessary, explain the constraint and which behavior must remain shared.
+
 Change a public API only when the requested behavior requires it. This applies
 to exported TypeScript APIs and to gRPC services, methods, and messages. If
 the specific contract change lacks prior approval, prefer to ask the human
@@ -651,6 +659,13 @@ omit the workaround. For example, an extra query after every full page needs
 evidence that the supported pagination path loses records.
 
 ## Human-facing review documents
+
+Order proposals and findings by their importance to the human’s stated goal.
+Lead with the requested behavior and its practical impact. Put incidental
+findings and approved low-priority fixes at the end of the substantive discussion,
+before Questions. For example, a review of repeated Protobuf decoding should
+explain the common unpacking path before an unrelated error in the estimated
+size of a history record. Reviewers must check this ordering in the critic pass.
 
 Write each issue as a numbered section with subsections. Every section and
 subsection, including each rejected alternative, must make sense on its own.
