@@ -40,15 +40,10 @@ export class EventDispatcherRegistry {
    * @param dispatcher the dispatcher to register.
    */
   register(dispatcher: EventDispatcher): void {
-    if (this.#dispatchers.has(dispatcher)) {
-      return;
-    }
+    if (this.#dispatchers.has(dispatcher)) return;
 
     const snapshot = EventDispatcherRegistry.#snapshot(dispatcher);
-
-    if (this.#dispatchers.has(dispatcher)) {
-      return;
-    }
+    if (this.#dispatchers.has(dispatcher)) return;
 
     this.#dispatchers.add(dispatcher);
     this.#snapshots.set(dispatcher, snapshot);

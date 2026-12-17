@@ -565,9 +565,9 @@ describe("Agent registration readiness", () => {
       remove: (tenant: import("@spine-event-engine/proto").TenantId) => base.remove(tenant),
       registeredAmong: (ids: readonly import("@spine-event-engine/proto").TenantId[]) =>
         base.registeredAmong(ids),
-      onAdded: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+      onAdded: (callback: import("../../src/context/tenant-index.js").OnTenantChange) =>
         base.onAdded(callback),
-      onRemoved: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+      onRemoved: (callback: import("../../src/context/tenant-index.js").OnTenantChange) =>
         base.onRemoved(callback),
       close: () => base.close(),
     };
@@ -678,9 +678,9 @@ describe("Agent registration readiness", () => {
       remove: (tenant: import("@spine-event-engine/proto").TenantId) => baseIndex.remove(tenant),
       registeredAmong: (ids: readonly import("@spine-event-engine/proto").TenantId[]) =>
         baseIndex.registeredAmong(ids),
-      onAdded: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+      onAdded: (callback: import("../../src/context/tenant-index.js").OnTenantChange) =>
         baseIndex.onAdded(callback),
-      onRemoved: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+      onRemoved: (callback: import("../../src/context/tenant-index.js").OnTenantChange) =>
         baseIndex.onRemoved(callback),
       close: () => baseIndex.close(),
     };

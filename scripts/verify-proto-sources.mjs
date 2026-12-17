@@ -112,7 +112,8 @@ const typeNameContractEdits = Object.freeze({
       before:
         "// Type URL of the domain event (e.g. `io.spine.examples.TaskCreated`).\n    string type_url = 1",
       after:
-        "// Full Protobuf type name of the domain event (e.g. `io.spine.examples.TaskCreated`).\n    string type_name = 1",
+        "// Full Protobuf type name of the domain event (e.g. `io.spine.examples.TaskCreated`).\n" +
+        "    string type_name = 1",
     },
   ],
   "packages/proto/proto/spine/client/filters.proto": [

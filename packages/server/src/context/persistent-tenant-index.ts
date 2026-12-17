@@ -39,7 +39,7 @@ import { TenantIndexCallbacks } from "./tenant-index.js";
 import type {
   TenantIndex,
   TenantIndexAttachment,
-  TenantIndexCallback,
+  OnTenantChange,
   TenantIndexCursor,
   TenantIndexPage,
   TenantIndexRead,
@@ -233,7 +233,7 @@ export class PersistentTenantIndex implements TenantIndex {
    * @param callback Receives complete added IDs.
    * @returns Independent attachment.
    */
-  onAdded(callback: TenantIndexCallback): TenantIndexAttachment {
+  onAdded(callback: OnTenantChange): TenantIndexAttachment {
     if (this.#closed) throw new Error("PersistentTenantIndex is closed.");
     return this.#added.attach(callback);
   }
@@ -244,7 +244,7 @@ export class PersistentTenantIndex implements TenantIndex {
    * @param callback Receives complete removed IDs.
    * @returns Independent attachment.
    */
-  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment {
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment {
     if (this.#closed) throw new Error("PersistentTenantIndex is closed.");
     return this.#removed.attach(callback);
   }

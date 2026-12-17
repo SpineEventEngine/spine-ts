@@ -384,10 +384,10 @@ export class Delivery {
   /**
    * Connects late work to the built-in remote observer after a shard is released.
    *
-   * @param offer Starts another managed attempt under the usual concurrency policy.
+   * @param onReleasedWork Starts another managed attempt under the usual concurrency policy.
    */
-  setReleasedWorkObserver(offer: (shard: ShardIndex) => void): void {
-    this.#releasedWork = offer;
+  setReleasedWorkObserver(onReleasedWork: (shard: ShardIndex) => void): void {
+    this.#releasedWork = onReleasedWork;
   }
 
   /**

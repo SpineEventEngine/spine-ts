@@ -728,21 +728,27 @@ class DomesticPublisher implements Closeable {
           InternalEntityEvents.contains(event, registered, schema)
         )
           return;
-        if (stateType !== undefined) {
-          const changed =
-            event.message === undefined
-              ? undefined
-              : AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
-          if (
-            AnyPacker.typeName(changed?.newState) !== stateType ||
-            AnyPacker.typeNameFrom(changed?.entity?.typeName) !== stateType
-          )
-            return;
-        }
+        if (stateType !== undefined && !DomesticPublisher.#matchesState(event, stateType)) return;
         const frame = wrapExternalEvent(event, origin);
         await publisher.publish(frame.id, frame);
       },
     };
+  }
+
+  /**
+   * Checks that both the Entity reference and its updated state match the channel.
+   *
+   * @param event Event offered to the publisher.
+   * @param stateType Full type name selected by the channel.
+   * @returns Whether this change updates the selected Entity type.
+   */
+  static #matchesState(event: Event, stateType: string): boolean {
+    if (event.message === undefined) return false;
+    const changed = AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
+    return (
+      AnyPacker.typeName(changed?.newState) === stateType &&
+      AnyPacker.typeNameFrom(changed?.entity?.typeName) === stateType
+    );
   }
 
   /**

@@ -408,8 +408,7 @@ export class SubscriptionObservers {
       lifecycle.entity.id === undefined
     )
       return;
-    const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    const id = SubscriptionObservers.#unpackValue(lifecycle.entity.id, idSchema);
+    const id = SubscriptionObservers.#entityId(state, lifecycle.entity.id);
     if (id === undefined) return;
     const lastState =
       lifecycle.lastState === undefined
@@ -447,8 +446,7 @@ export class SubscriptionObservers {
       lifecycle.state === undefined
     )
       return;
-    const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    const id = SubscriptionObservers.#unpackValue(lifecycle.entity.id, idSchema);
+    const id = SubscriptionObservers.#entityId(state, lifecycle.entity.id);
     const entityState = AnyPacker.tryUnpack(lifecycle.state, state.schema);
     if (id === undefined || entityState === undefined) return;
     const rendered = render(
@@ -574,11 +572,7 @@ export class SubscriptionObservers {
     )
       return undefined;
     const newState = AnyPacker.tryUnpack(change.newState, state.schema);
-    const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
-    const id =
-      change.entity.id === undefined
-        ? undefined
-        : SubscriptionObservers.#unpackValue(change.entity.id, idSchema);
+    const id = SubscriptionObservers.#entityId(state, change.entity.id);
     if (newState === undefined || id === undefined) return undefined;
     const oldState =
       change.oldState === undefined
@@ -784,6 +778,19 @@ export class SubscriptionObservers {
       : schema.typeName === AnySchema.typeName
         ? value
         : AnyPacker.tryUnpack(value, schema);
+  }
+
+  /**
+   * Decodes the ID from a lifecycle or state change using the observed Entity schema.
+   *
+   * @param state Observed Entity metadata.
+   * @param packed Identifier carried by the Event.
+   * @returns The decoded identifier when available.
+   */
+  static #entityId(state: StandObservedState, packed: Any | undefined): unknown {
+    if (packed === undefined) return undefined;
+    const schema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
+    return SubscriptionObservers.#unpackValue(packed, schema);
   }
 
   /**

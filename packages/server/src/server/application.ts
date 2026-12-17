@@ -29,7 +29,7 @@ import {
 import {
   SINGLE_TENANT,
   TenantIndexCallbacks,
-  type TenantIndexCallback,
+  type OnTenantChange,
   type TenantIndexAttachment,
   type TenantIndex,
   type TenantIndexPage,
@@ -924,7 +924,7 @@ class LazyTenantIndex implements TenantIndex {
    * @param callback Receives additions.
    * @returns Independent attachment.
    */
-  onAdded(callback: TenantIndexCallback): TenantIndexAttachment {
+  onAdded(callback: OnTenantChange): TenantIndexAttachment {
     if (this.#closed) throw new Error("Tenant index is closed.");
     return this.#added.attach(callback);
   }
@@ -935,7 +935,7 @@ class LazyTenantIndex implements TenantIndex {
    * @param callback Receives removals.
    * @returns Independent attachment.
    */
-  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment {
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment {
     if (this.#closed) throw new Error("Tenant index is closed.");
     return this.#removed.attach(callback);
   }

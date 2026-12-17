@@ -203,17 +203,7 @@ export class AppQueryExecution {
     const { context, release } = this.#scope(query, reader, signal);
     try {
       const tenantId = query.context?.tenantId;
-      if (this.#requiresTenant && tenantId === undefined)
-        throw this.#readStatus(
-          ReadRequestStatus.tenant("TENANT_REQUIRED", "Tenant is required for this query."),
-        );
-      if (!this.#multitenant && tenantId !== undefined)
-        throw this.#readStatus(
-          ReadRequestStatus.tenant(
-            "TENANT_INAPPLICABLE",
-            "Tenant is not applicable for this query.",
-          ),
-        );
+      this.#checkTenantScope(tenantId, this.#requiresTenant, this.#multitenant);
       try {
         if (this.#multitenant && tenantId !== undefined)
           await TenantAdmissions.require(this.#tenantIndex, "Application", true, tenantId);
@@ -233,6 +223,24 @@ export class AppQueryExecution {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Validates tenant presence for an application or a single query target.
+   *
+   * @param tenantId Tenant supplied with the query.
+   * @param required Whether every available target requires a tenant.
+   * @param allowed Whether any available target accepts a tenant.
+   */
+  #checkTenantScope(tenantId: TenantId | undefined, required: boolean, allowed: boolean): void {
+    if (required && tenantId === undefined)
+      throw this.#readStatus(
+        ReadRequestStatus.tenant("TENANT_REQUIRED", "Tenant is required for this query."),
+      );
+    if (!allowed && tenantId !== undefined)
+      throw this.#readStatus(
+        ReadRequestStatus.tenant("TENANT_INAPPLICABLE", "Tenant is not applicable for this query."),
+      );
   }
 
   /**
@@ -526,14 +534,8 @@ export class AppQueryExecution {
    */
   async #admitTenant(target: RegisteredTarget, wire: Query, enclosing: AppQuery) {
     const tenantId = wire.context?.tenantId;
-    if (target.context.isMultitenant && tenantId === undefined)
-      throw this.#readStatus(
-        ReadRequestStatus.tenant("TENANT_REQUIRED", "Tenant is required for this query."),
-      );
-    if (!target.context.isMultitenant && tenantId !== undefined)
-      throw this.#readStatus(
-        ReadRequestStatus.tenant("TENANT_INAPPLICABLE", "Tenant is not applicable for this query."),
-      );
+    const multitenant = target.context.isMultitenant;
+    this.#checkTenantScope(tenantId, multitenant, multitenant);
     const effective = EffectiveTenants.current(target.context.isMultitenant, tenantId);
     const acceptedId = enclosing.context?.tenantId;
     const inherited =

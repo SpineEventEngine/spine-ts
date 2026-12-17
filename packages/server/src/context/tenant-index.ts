@@ -94,7 +94,7 @@ export interface TenantIndex {
    * @param callback Receives the complete added identity.
    * @returns A handle that detaches this callback.
    */
-  onAdded(callback: TenantIndexCallback): TenantIndexAttachment;
+  onAdded(callback: OnTenantChange): TenantIndexAttachment;
 
   /**
    * Attaches an independently detachable callback for actual removals.
@@ -102,7 +102,7 @@ export interface TenantIndex {
    * @param callback Receives the complete removed identity.
    * @returns A handle that detaches this callback.
    */
-  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment;
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment;
 
   /**
    * Closes registration after admitted index operations settle.
@@ -118,7 +118,7 @@ export interface TenantIndex {
  * @param tenantId Complete changed identity.
  * @returns Optional asynchronous callback completion.
  */
-export type TenantIndexCallback = (tenantId: TenantId) => void | Promise<void>;
+export type OnTenantChange = (tenantId: TenantId) => void | Promise<void>;
 
 /**
  * Independent registration-change callback attachment.
@@ -165,15 +165,15 @@ export type TenantIndexSetting = typeof SINGLE_TENANT | TenantIndex;
  * @internal
  */
 export class TenantIndexCallbacks {
-  readonly #callbacks = new Set<TenantIndexCallback>();
+  readonly #callbacks = new Set<OnTenantChange>();
 
   /**
    * Registers a separate attachment even when the callback is already in use.
    * @param callback Receives the complete tenant identity.
    * @returns A handle for this registration.
    */
-  attach(callback: TenantIndexCallback): TenantIndexAttachment {
-    const attached: TenantIndexCallback = (id) => callback(id);
+  attach(callback: OnTenantChange): TenantIndexAttachment {
+    const attached: OnTenantChange = (id) => callback(id);
     this.#callbacks.add(attached);
     return {
       unsubscribe: () => {

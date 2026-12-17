@@ -24,7 +24,7 @@ import {
   SINGLE_TENANT,
   type TenantIndex,
   type TenantIndexAttachment,
-  type TenantIndexCallback,
+  type OnTenantChange,
   type TenantIndexPage,
   type TenantIndexRead,
   type TenantIndexSetting,
@@ -47,9 +47,9 @@ export function requireTenantDirectory(setting: TenantIndexSetting): TenantIndex
 export class TestTenantIndex implements TenantIndex {
   readonly #removedIds = new Set<string>();
 
-  readonly #added = new Set<TenantIndexCallback>();
+  readonly #added = new Set<OnTenantChange>();
 
-  readonly #removed = new Set<TenantIndexCallback>();
+  readonly #removed = new Set<OnTenantChange>();
 
   /**
    * Selects a dedicated catalog unless a test supplies one explicitly.
@@ -142,25 +142,22 @@ export class TestTenantIndex implements TenantIndex {
   /**
    * Attaches an independent addition callback.
    */
-  onAdded(callback: TenantIndexCallback): TenantIndexAttachment {
+  onAdded(callback: OnTenantChange): TenantIndexAttachment {
     return this.#attach(this.#added, callback);
   }
 
   /**
    * Attaches an independent removal callback.
    */
-  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment {
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment {
     return this.#attach(this.#removed, callback);
   }
 
   /**
    * Attaches one callback with independent detachment.
    */
-  #attach(
-    callbacks: Set<TenantIndexCallback>,
-    callback: TenantIndexCallback,
-  ): TenantIndexAttachment {
-    const attached: TenantIndexCallback = (id) => callback(id);
+  #attach(callbacks: Set<OnTenantChange>, callback: OnTenantChange): TenantIndexAttachment {
+    const attached: OnTenantChange = (id) => callback(id);
     callbacks.add(attached);
     return {
       unsubscribe: () => {
@@ -172,7 +169,7 @@ export class TestTenantIndex implements TenantIndex {
   /**
    * Starts callbacks without waiting or propagating failures.
    */
-  #notify(callbacks: Set<TenantIndexCallback>, id: TenantId): void {
+  #notify(callbacks: Set<OnTenantChange>, id: TenantId): void {
     for (const callback of [...callbacks]) {
       void Promise.resolve()
         .then(() => callback(id))

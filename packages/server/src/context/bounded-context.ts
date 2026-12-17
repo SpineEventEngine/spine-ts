@@ -1591,30 +1591,35 @@ export class BoundedContext {
         });
         preparedRepository.commit();
         this.#registeredRepositories.push(preparedRepository.snapshot);
-        if (preparedRepository.entityInboxTarget !== undefined) {
-          const target = preparedRepository.entityInboxTarget;
-          this.#entityInbox.register({
-            ...target,
-            deliver: (message, id) =>
-              TenantAdmissions.withAccepted(this.tenantIndex, id, () =>
-                target.deliver(message, id),
-              ),
-          });
-        }
-        if (preparedRepository.projectionInboxTarget !== undefined) {
-          const target = preparedRepository.projectionInboxTarget;
-          this.#projectionInbox.register({
-            ...target,
-            deliver: (message, id) =>
-              TenantAdmissions.withAccepted(this.tenantIndex, id, () =>
-                target.deliver(message, id),
-              ),
-          });
-        }
+        this.#registerInboxTargets(preparedRepository);
         this.#repositoryViews.add(preparedRepository.repository);
       }
     } catch (error) {
       this.#failRegistration(error, preparedRepositories);
+    }
+  }
+
+  /**
+   * Continues accepted Inbox work in the tenant scope recorded at admission.
+   *
+   * @param preparedRepository Registration with its optional delivery targets.
+   */
+  #registerInboxTargets(preparedRepository: PreparedRepository): void {
+    if (preparedRepository.entityInboxTarget !== undefined) {
+      const target = preparedRepository.entityInboxTarget;
+      this.#entityInbox.register({
+        ...target,
+        deliver: (message, id) =>
+          TenantAdmissions.withAccepted(this.tenantIndex, id, () => target.deliver(message, id)),
+      });
+    }
+    if (preparedRepository.projectionInboxTarget !== undefined) {
+      const target = preparedRepository.projectionInboxTarget;
+      this.#projectionInbox.register({
+        ...target,
+        deliver: (message, id) =>
+          TenantAdmissions.withAccepted(this.tenantIndex, id, () => target.deliver(message, id)),
+      });
     }
   }
 

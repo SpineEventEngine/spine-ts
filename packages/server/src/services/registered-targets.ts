@@ -67,7 +67,8 @@ export class RegisteredTargets {
         const prior = this.#targets.get(typeName);
         if (prior !== undefined) {
           throw new Error(
-            `Entity type "${typeName}" is registered in both "${prior.context.name.value}" and "${context.name.value}".`,
+            `Entity type "${typeName}" is registered in both ` +
+              `"${prior.context.name.value}" and "${context.name.value}".`,
           );
         }
         this.#targets.set(typeName, { context, repository, typeName });

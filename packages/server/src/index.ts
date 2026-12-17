@@ -42,7 +42,7 @@ export type {
   TenantIndexPage,
   TenantIndexRead,
   TenantIndexSignal,
-  TenantIndexCallback,
+  OnTenantChange,
   TenantIndexAttachment,
 } from "./context/tenant-index.js";
 export { SINGLE_TENANT } from "./context/tenant-index.js";

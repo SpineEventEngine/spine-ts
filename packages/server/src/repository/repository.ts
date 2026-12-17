@@ -10301,13 +10301,10 @@ const RepositoryRoutes = {
     reads: RepositoryReadQueries<RepositoryEntityType>,
   ): Promise<RepositoryEventRoute<Id>> {
     const message = event.message;
-    if (message === undefined || AnyPacker.typeName(message) === "")
+    const typeName = AnyPacker.typeName(message);
+    if (message === undefined || !typeName)
       throw new Error("Repository event routing requires a valid event.message.typeUrl.");
-    const schema = RepositoryRoutes.schemaForTypeName(
-      schemas,
-      AnyPacker.typeName(message),
-      "event",
-    );
+    const schema = RepositoryRoutes.schemaForTypeName(schemas, typeName, "event");
     if (!RepositoryRoutes.hasEventReceiver(schema.typeName, commandReactions, readiness))
       throw new Error(`Repository event routing has no receiver for "${schema.typeName}".`);
     const route = eventRoutes.get(schema);

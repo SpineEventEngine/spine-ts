@@ -860,7 +860,7 @@ const expectedServerExports = [
   "TransactionalEntityScopeOperation",
   "TenantMode",
   "TenantIndex",
-  "TenantIndexCallback",
+  "OnTenantChange",
   "TenantIndexAttachment",
   "TenantIndexSetting",
   "SINGLE_TENANT",
