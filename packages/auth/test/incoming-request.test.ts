@@ -84,7 +84,7 @@ describe("IncomingRequests.decode", () => {
     expect(requests[0]).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: "type.example.test/Start",
+      messageType: "Start",
     });
     expect(transport).toEqual({
       service: "spine.client.CommandService",
@@ -139,7 +139,7 @@ describe("packed command decoding", () => {
     ).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: "type.example.test/Unknown",
+      messageType: "Unknown",
     });
     expect(
       IncomingRequests.decode({
@@ -150,7 +150,7 @@ describe("packed command decoding", () => {
     ).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: registered.message?.typeUrl,
+      messageType: CreateProjectSchema.typeName,
     });
   });
 });

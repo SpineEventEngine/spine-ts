@@ -19,8 +19,6 @@ import "spine/agent/model.proto";
 import "spine/examples/support/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.support";
-
 // Records that a warehouse incident entered the support queue.
 message SupportTicketOpened {
   // Ticket created for the incident.

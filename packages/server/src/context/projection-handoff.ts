@@ -44,7 +44,7 @@ export class LocalProjectionInbox implements ProjectionInbox {
 
   readonly #readiness: DeliveryReadiness;
 
-  readonly #onAdmit: (tenantId?: TenantId) => Promise<void>;
+  readonly #prepare: (tenantId?: TenantId) => Promise<void>;
 
   /**
    * Selects a shard for each routed Projection target.
@@ -61,19 +61,19 @@ export class LocalProjectionInbox implements ProjectionInbox {
    * Creates a local projection inbox.
    * @param contextName Names the Bounded Context using this inbox.
    * @param readiness Coordinates delivery readiness after persistence.
-   * @param onAdmit Checks current tenant membership before persistence or delivery.
+   * @param prepare Prepares storage for previously accepted work.
    * @param strategy Selects a shard for each routed Projection target.
    */
   constructor(
     contextName: string,
     readiness: DeliveryReadiness | OnDeliveryReady = new DeliveryReadiness(),
-    onAdmit: (tenantId?: TenantId) => Promise<void> = () => Promise.resolve(),
+    prepare: (tenantId?: TenantId) => Promise<void> = () => Promise.resolve(),
     strategy: DeliveryStrategy = UniformAcrossAllShards.singleShard(),
   ) {
     this.#contextName = contextName;
     this.#readiness =
       readiness instanceof DeliveryReadiness ? readiness : new DeliveryReadiness(readiness);
-    this.#onAdmit = onAdmit;
+    this.#prepare = prepare;
     this.#strategy = strategy;
   }
 
@@ -82,14 +82,14 @@ export class LocalProjectionInbox implements ProjectionInbox {
    * @param target Handles messages for one projection type.
    */
   register(target: ProjectionInboxTarget): void {
-    this.#targets.set(target.targetTypeUrl, target);
+    this.#targets.set(target.targetTypeName, target);
     this.#endpoints.set(
-      target.targetTypeUrl,
+      target.targetTypeName,
       Object.freeze(
         Array.from({ length: this.#strategy.shardCount }, (_, index) =>
           InboxHandoff.endpoint({
             label: projectionLabels[0],
-            inboxId: { targetTypeUrl: target.targetTypeUrl },
+            inboxId: { targetTypeName: target.targetTypeName },
             shard: new ShardIndex(index, this.#strategy.shardCount),
           }),
         ),
@@ -145,7 +145,7 @@ export class LocalProjectionInbox implements ProjectionInbox {
     input: RoutedProjectionInput,
     deliveryTenantId?: TenantId,
   ): Promise<InboxMessage> {
-    await this.#onAdmit(deliveryTenantId);
+    await this.#prepare(deliveryTenantId);
     const written = await this.#writeInboxRow(delivery, input);
     this.#trackMessage(written);
     const processing = this.#drainWritten(delivery, written, deliveryTenantId);
@@ -191,7 +191,7 @@ export class LocalProjectionInbox implements ProjectionInbox {
   ): Promise<void> {
     const endpoint = InboxHandoff.configuredEndpoint(
       message,
-      this.#endpoints.get(message.inboxId.targetTypeUrl) ?? [],
+      this.#endpoints.get(message.inboxId.targetTypeName) ?? [],
     );
     await this.#readiness
       .claim(
@@ -218,7 +218,7 @@ export class LocalProjectionInbox implements ProjectionInbox {
       acceptMessage: (next) =>
         deliveryTenantKey(next) === deliveryTenantKey(message) &&
         (InboxHandoff.sameMessageId(next.id, message.id) ||
-          (next.label === "UPDATE_SUBSCRIBER" && this.#targets.has(next.inboxId.targetTypeUrl))),
+          (next.label === "UPDATE_SUBSCRIBER" && this.#targets.has(next.inboxId.targetTypeName))),
       onResolved: (next) => {
         this.#recordAcknowledgement(next);
       },
@@ -262,7 +262,7 @@ export class LocalProjectionInbox implements ProjectionInbox {
   #route(input: ProjectionInput): RoutedProjectionInput {
     return Object.freeze({
       ...input,
-      shard: this.#strategy.shardFor(input.inboxId.targetId, input.inboxId.targetTypeUrl),
+      shard: this.#strategy.shardFor(input.inboxId.targetId, input.inboxId.targetTypeName),
     });
   }
 
@@ -275,19 +275,19 @@ export class LocalProjectionInbox implements ProjectionInbox {
   async #deliver(message: InboxMessage, deliveryTenantId?: TenantId): Promise<void> {
     receptionObservation.markManaged();
     LocalProjectionInbox.#assert(message);
-    await this.#onAdmit(deliveryTenantId);
+    await this.#prepare(deliveryTenantId);
 
-    const target = this.#targets.get(message.inboxId.targetTypeUrl);
+    const target = this.#targets.get(message.inboxId.targetTypeName);
 
     if (target === undefined) {
       throw new Error(
-        `BoundedContext delivery has no projection subscriber target for "${message.inboxId.targetTypeUrl}".`,
+        `BoundedContext delivery has no projection subscriber target for "${message.inboxId.targetTypeName}".`,
       );
     }
 
     const expectedShard = this.#strategy.shardFor(
       message.inboxId.targetId,
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
     );
     if (
       message.shard.index !== expectedShard.index ||

@@ -103,7 +103,7 @@ function hasResponse(entries) {
   return entries.some(
     (entry) =>
       entry.item.case === "conversationRecord" &&
-      entry.item.value.content?.typeUrl === `type.spine.io/${GenerationResponseSchema.typeName}`,
+      AnyPacker.typeName(entry.item.value.content) === GenerationResponseSchema.typeName,
   );
 }
 

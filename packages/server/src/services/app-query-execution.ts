@@ -15,7 +15,7 @@
 import { clone, create, fromBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrl, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Validate } from "@spine-event-engine/core";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   snapshotTrustedReader,
@@ -53,6 +53,8 @@ import { QueryReader } from "./query-reader.js";
 import { EffectiveTenants } from "../context/effective-tenant.js";
 import { TenantAdmissions, TenantUnknownError } from "../context/tenant-unknown-error.js";
 import { boundedContextAccess } from "../context/bounded-context.js";
+import { SINGLE_TENANT, type TenantIndexSetting } from "../context/tenant-index.js";
+import { TenantBoundary } from "@spine-event-engine/storage/provider";
 import { ReadSideFilterEngine } from "../stand/read-side-filter-engine.js";
 import type { ReadSideContext } from "../stand/read-side-filter.js";
 
@@ -74,13 +76,17 @@ export class AppQueryExecution {
 
   readonly #routes = new Map<string, QueryRoute>();
 
-  readonly #typedRoutes = new Map<string, QueryRoute>();
-
   readonly #targets: RegisteredTargets;
 
   readonly #serverFilters: ReadSideFilterEngine | undefined;
 
   readonly #readStatuses = new WeakSet<ConnectError>();
+
+  readonly #tenantIndex: TenantIndexSetting;
+
+  readonly #multitenant: boolean;
+
+  readonly #requiresTenant: boolean;
 
   /**
    * Resolves exact-class generated metadata before the Server listener opens.
@@ -88,14 +94,23 @@ export class AppQueryExecution {
    * @param handlers Explicit handler instances selected by this Server.
    * @param targets Entity state routes installed in this Server.
    * @param serverFilters Policies applied only when the result crosses gRPC.
+   * @param tenantIndex Shared Application registration index, when configured.
+   * @param multitenant Whether any Bounded Context accepts named tenants.
+   * @param requiresTenant Whether every Bounded Context requires a tenant.
    */
   constructor(
     handlers: readonly AppQueryHandler<never, Message>[],
     targets: RegisteredTargets,
     serverFilters?: ReadSideFilterEngine,
+    tenantIndex: TenantIndexSetting = SINGLE_TENANT,
+    multitenant = false,
+    requiresTenant = false,
   ) {
     this.#targets = targets;
     this.#serverFilters = serverFilters;
+    this.#tenantIndex = tenantIndex;
+    this.#multitenant = multitenant;
+    this.#requiresTenant = requiresTenant;
     const descriptions = SpineMetadataInventory.selectQueries(
       handlers.map((handler) => handler.constructor as AppQueryDescription["handlerType"]),
     );
@@ -103,11 +118,10 @@ export class AppQueryExecution {
       const handler = handlers[index];
       const description = descriptions[index];
       if (handler === undefined || description === undefined) continue;
-      const typeUrl = TypeUrl.from(description.querySchema);
-      if (this.#routes.has(typeUrl))
-        throw new Error(`Two App Query handlers are registered for ${typeUrl}.`);
-      this.#routes.set(typeUrl, { handler, description });
-      this.#typedRoutes.set(description.querySchema.typeName, { handler, description });
+      const typeName = description.querySchema.typeName;
+      if (this.#routes.has(typeName))
+        throw new Error(`Two App Query handlers are registered for ${typeName}.`);
+      this.#routes.set(typeName, { handler, description });
     }
   }
 
@@ -188,9 +202,34 @@ export class AppQueryExecution {
     const { query, route, request } = this.#validated(input);
     const { context, release } = this.#scope(query, reader, signal);
     try {
-      const result = await this.#invoke(route, request, context);
-      this.#checkCanceled(signal);
-      return await this.#response(route, result, query, reader, signal, outward);
+      const tenantId = query.context?.tenantId;
+      if (this.#requiresTenant && tenantId === undefined)
+        throw this.#readStatus(
+          ReadRequestStatus.tenant("TENANT_REQUIRED", "Tenant is required for this query."),
+        );
+      if (!this.#multitenant && tenantId !== undefined)
+        throw this.#readStatus(
+          ReadRequestStatus.tenant(
+            "TENANT_INAPPLICABLE",
+            "Tenant is not applicable for this query.",
+          ),
+        );
+      try {
+        if (this.#multitenant && tenantId !== undefined)
+          await TenantAdmissions.require(this.#tenantIndex, "Application", true, tenantId);
+      } catch (error) {
+        if (error instanceof TenantUnknownError)
+          throw this.#readStatus(ReadRequestStatus.unknownTenant(error));
+        throw error;
+      }
+      const execute = async () => {
+        const result = await this.#invoke(route, request, context);
+        this.#checkCanceled(signal);
+        return this.#response(route, result, query, reader, signal, outward);
+      };
+      return this.#tenantIndex === SINGLE_TENANT
+        ? await execute()
+        : await TenantAdmissions.withAccepted(this.#tenantIndex, tenantId, execute);
     } finally {
       release();
     }
@@ -213,7 +252,7 @@ export class AppQueryExecution {
     signal?: AbortSignal,
   ): Promise<AppQueryResponseFor<Q>> {
     this.#checkCanceled(signal);
-    const route = this.#typedRoutes.get(request.$typeName);
+    const route = this.#routes.get(request.$typeName);
     if (route === undefined)
       throw ReadRequestStatus.invalid("query", true, "App Query target is unsupported.");
     let message;
@@ -243,7 +282,7 @@ export class AppQueryExecution {
   #validated(input: AppQuery): { query: AppQuery; route: QueryRoute; request: Message } {
     const query = clone(AppQuerySchema, input);
     ReadRequestStatus.check("query", () => Validate.check(AppQuerySchema, query));
-    const route = this.#routes.get(query.message?.typeUrl ?? "");
+    const route = this.#routes.get(AnyPacker.typeName(query.message));
     if (route === undefined)
       throw ReadRequestStatus.invalid("query", true, "App Query target is unsupported.");
     const request = this.#decode(route, query);
@@ -318,7 +357,7 @@ export class AppQueryExecution {
   /**
    * Calls one selected handler while mapping private failures to safe statuses.
    *
-   * @param route Handler selected by exact Q type URL.
+   * @param route Handler selected by exact Q type name.
    * @param request Validated generated Q message.
    * @param context Current read and authority scope.
    * @returns Handler-produced paired response message.
@@ -423,7 +462,7 @@ export class AppQueryExecution {
     signal?: AbortSignal,
   ): Promise<readonly MessageShape<Schema>[]> {
     this.#checkCanceled(signal);
-    const target = this.#targets.find(TypeUrl.from(schema));
+    const target = this.#targets.find(schema.typeName);
     if (target === undefined)
       throw this.#readStatus(
         ReadRequestStatus.invalid("query", true, "Entity query target is unsupported."),
@@ -433,7 +472,7 @@ export class AppQueryExecution {
         new ConnectError("Entity query target is not visible.", Code.PermissionDenied),
       );
     this.#targets.validate(target, plan);
-    const effective = await this.#admitTenant(target, wire);
+    const effective = await this.#admitTenant(target, wire, enclosing);
     const destination = EffectiveTenants.destination(effective, target.context.isMultitenant);
     const result = await QueryReader.read(
       target.context.stand(),
@@ -482,9 +521,10 @@ export class AppQueryExecution {
    *
    * @param target Registered target selected by state schema.
    * @param wire Query carrying the effective actor and tenant.
+   * @param enclosing App Query that already passed entry admission.
    * @returns The resolved tenant scope for destination lookup.
    */
-  async #admitTenant(target: RegisteredTarget, wire: Query) {
+  async #admitTenant(target: RegisteredTarget, wire: Query, enclosing: AppQuery) {
     const tenantId = wire.context?.tenantId;
     if (target.context.isMultitenant && tenantId === undefined)
       throw this.#readStatus(
@@ -495,14 +535,23 @@ export class AppQueryExecution {
         ReadRequestStatus.tenant("TENANT_INAPPLICABLE", "Tenant is not applicable for this query."),
       );
     const effective = EffectiveTenants.current(target.context.isMultitenant, tenantId);
+    const acceptedId = enclosing.context?.tenantId;
+    const inherited =
+      target.context.tenantIndex === this.#tenantIndex &&
+      ((tenantId === undefined && acceptedId === undefined) ||
+        (tenantId !== undefined &&
+          acceptedId !== undefined &&
+          TenantBoundary.from(tenantId).key === TenantBoundary.from(acceptedId).key));
     try {
       await boundedContextAccess.admitServiceInput(target.context, tenantId, () =>
-        TenantAdmissions.require(
-          target.context.tenantIndex,
-          target.context.name.value,
-          target.context.isMultitenant,
-          tenantId,
-        ),
+        inherited
+          ? Promise.resolve()
+          : TenantAdmissions.require(
+              target.context.tenantIndex,
+              target.context.name.value,
+              target.context.isMultitenant,
+              tenantId,
+            ),
       );
     } catch (error) {
       if (error instanceof TenantUnknownError)

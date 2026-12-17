@@ -29,7 +29,7 @@ import {
   PostMessageSchema,
   type PostMessage,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/commands_pb.js";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ConstraintViolationSchema,
   ErrorSchema,
@@ -1194,9 +1194,9 @@ function requestFixture(
     ),
     send: vi.fn<FixtureSend>((query, options) => {
       const built = "build" in query ? query.build() : query;
-      return built.target?.type === TypeUrl.from(BoardMessageViewSchema)
+      return built.target?.type === BoardMessageViewSchema.typeName
         ? messageSend(built, options)
-        : built.target?.type === TypeUrl.from(AnnouncementBoardViewSchema)
+        : built.target?.type === AnnouncementBoardViewSchema.typeName
           ? announcementSend(built, options)
           : Promise.resolve({ message: [] } as never);
     }),
@@ -1219,9 +1219,9 @@ function requestFixture(
     createSubscription: vi.fn(async (topic, subscriptionOptions) => {
       const kind: FixtureSubscription["kind"] = Array.isArray(topic)
         ? "event"
-        : topic.target[0]?.type === TypeUrl.from(BoardMessageViewSchema)
+        : topic.target[0]?.type === BoardMessageViewSchema.typeName
           ? "message"
-          : topic.target[0]?.type === TypeUrl.from(AnnouncementBoardViewSchema)
+          : topic.target[0]?.type === AnnouncementBoardViewSchema.typeName
             ? "announcement"
             : "other";
       const subscription = Object.assign(

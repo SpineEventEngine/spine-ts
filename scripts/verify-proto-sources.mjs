@@ -91,6 +91,55 @@ export const deliveryObservationMessageField = Object.freeze({
 });
 
 /**
+ * Reversible contract edits for copied JVM Proto sources.
+ */
+const typeNameContractEdits = Object.freeze({
+  "packages/proto/proto/spine/core/diagnostics.proto": [
+    {
+      before: "// The type of the message.\n    string type_url = 2",
+      after: "// The fully qualified Protobuf type name of the message.\n    string type_name = 2",
+    },
+  ],
+  "packages/proto/proto/spine/server/delivery/inbox.proto": [
+    {
+      before: "// The type URL of the entity state.\n    string type_url = 2",
+      after:
+        "// The fully qualified Protobuf type name of the entity state.\n    string type_name = 2",
+    },
+  ],
+  "packages/proto/proto/spine/server/integration/broker.proto": [
+    {
+      before:
+        "// Type URL of the domain event (e.g. `io.spine.examples.TaskCreated`).\n    string type_url = 1",
+      after:
+        "// Full Protobuf type name of the domain event (e.g. `io.spine.examples.TaskCreated`).\n    string type_name = 1",
+    },
+  ],
+  "packages/proto/proto/spine/client/filters.proto": [
+    {
+      before: "// The type of the entity or event of interest.",
+      after: "// The full Protobuf type name of the entity state or event of interest.",
+    },
+  ],
+  "packages/proto/proto/spine/server/transport/transport.proto": [
+    {
+      before: "// The type URL of the messages transmitted through the channel.",
+      after: "// The full Protobuf type name of the messages transmitted through the channel.",
+    },
+  ],
+  "packages/proto/proto/spine/server/catchup/catch_up.proto": [
+    {
+      before: "// The type URLs of events to read from the Event Store.",
+      after: "// The full Protobuf type names of events to read from the Event Store.",
+    },
+    {
+      before: "// A type URL of the projection under catch-up.",
+      after: "// The full Protobuf type name of the projection under catch-up.",
+    },
+  ],
+});
+
+/**
  * Restores upstream bytes from the exact approved TargetFilters delta.
  *
  * @param source Manifest entry with optional local adaptation.
@@ -107,21 +156,36 @@ export function restoreUpstreamSource(source, contents) {
     (candidate) =>
       source.localPath === candidate.path && source.localAdaptation.kind === candidate.kind,
   );
-  if (adaptation === undefined) {
-    throw new Error("unapproved local Proto adaptation");
-  }
+  const contractEdits =
+    source.localAdaptation.removedTypeUrlPrefix === true
+      ? (typeNameContractEdits[source.localPath] ?? [])
+      : [];
   let text = contents.toString("utf8");
-  const edits =
-    adaptation === targetFiltersAdaptation
+  const edits = [
+    ...contractEdits,
+    ...(adaptation === targetFiltersAdaptation
       ? [targetFiltersAdaptation]
       : adaptation === queryServiceAdaptation
         ? [queryServiceAdaptation.method, queryServiceAdaptation.imports]
-        : [deliveryObservationAdaptation, deliveryObservationMessageField];
+        : adaptation === deliveryObservationAdaptation
+          ? [deliveryObservationAdaptation, deliveryObservationMessageField]
+          : []),
+  ];
   for (const { before, after } of edits) {
     if (text.split(after).length !== 2) {
-      throw new Error(`${adaptation.kind} adaptation must occur exactly once`);
+      throw new Error(`${source.localPath}: adaptation must occur exactly once`);
     }
     text = text.replace(after, before);
+  }
+  if (source.localAdaptation.removedTypeUrlPrefix === true) {
+    const marker = 'option (type_url_prefix) = "type.spine.io";\n';
+    const insertion = source.localPath.endsWith("/client/command_service.proto")
+      ? /^\/\/ We put gRPC-based classes/m
+      : /^option /m;
+    if (!insertion.test(text)) {
+      throw new Error(`${source.localPath}: no insertion point for removed prefix`);
+    }
+    text = text.replace(insertion, (match) => marker + match);
   }
   return Buffer.from(text, "utf8");
 }
@@ -270,11 +334,18 @@ function validateSource(source, repoRoot, protoRoot, seenLocalPaths, failures) {
     (adaptation === null ||
       typeof adaptation !== "object" ||
       Array.isArray(adaptation) ||
-      ![targetFiltersAdaptation, queryServiceAdaptation, deliveryObservationAdaptation].some(
-        (candidate) => localPath === candidate.path && adaptation.kind === candidate.kind,
+      !(
+        [targetFiltersAdaptation, queryServiceAdaptation, deliveryObservationAdaptation].some(
+          (candidate) => localPath === candidate.path && adaptation.kind === candidate.kind,
+        ) ||
+        (adaptation.kind === "type-name-contract" && localPath in typeNameContractEdits) ||
+        adaptation.kind === "prefix-removal"
       ) ||
       !/^[0-9a-f]{64}$/.test(adaptation.sha256) ||
-      Object.keys(adaptation).sort().join(",") !== "kind,sha256")
+      !["kind,sha256", "kind,removedTypeUrlPrefix,sha256"].includes(
+        Object.keys(adaptation).sort().join(","),
+      ) ||
+      ("removedTypeUrlPrefix" in adaptation && adaptation.removedTypeUrlPrefix !== true))
   ) {
     failures.push(`${localPath}: unapproved local Proto adaptation`);
   }

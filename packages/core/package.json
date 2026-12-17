@@ -30,6 +30,10 @@
       "types": "./dist/codegen/index.d.ts",
       "default": "./dist/codegen/index.js"
     },
+    "./spi/packed-identity": {
+      "types": "./dist/spi/packed-identity.d.ts",
+      "default": "./dist/spi/packed-identity.js"
+    },
     "./spi/entity-query-plan": {
       "types": "./dist/spi/entity-query-plan.d.ts",
       "default": "./dist/spi/entity-query-plan.js"

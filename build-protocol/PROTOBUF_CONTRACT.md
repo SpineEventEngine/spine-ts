@@ -43,7 +43,7 @@ The TS framework preserves Spine conventions:
 
 The framework needs a metadata layer over Protobuf-ES schemas. This layer may be generated, registered by decorators, or both. It must expose:
 
-- full type name and type URL;
+- fully qualified Protobuf type name, including enclosing messages;
 - file name and declaration order;
 - custom options for files, messages, fields, oneofs, and services;
 - entity kind and visibility;
@@ -56,16 +56,19 @@ The framework needs a metadata layer over Protobuf-ES schemas. This layer may be
 
 This is not a compiler specification. It is a runtime contract. The implementation phase must investigate whether Protobuf-ES descriptors alone are sufficient or whether an additional custom generation step is required.
 
-## Type URL and Any Registry
+## Type names and Any packing
 
 The framework must provide a registry that maps:
 
 - fully qualified Protobuf type name to schema;
-- type URL to schema;
-- schema to type URL;
 - semantic tags to schemas.
 
-All command, event, query, subscription, enrichment, validation, and storage paths must use the registry rather than ad hoc string parsing.
+For a new `Any`, write `p/` followed by the full name. For a received
+`Any`, use the name after the last slash. Preserve the received envelope.
+All command, event, query, subscription, enrichment, validation and storage
+paths use the same name for routing, lookup, comparison and indexing.
+For example, `p/acme.Orders.Placed` and `example.org/v1/acme.Orders.Placed`
+both identify `acme.Orders.Placed`.
 
 ## Validation Contract
 

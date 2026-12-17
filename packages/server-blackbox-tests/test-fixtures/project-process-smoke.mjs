@@ -24,7 +24,6 @@ import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { toBinary } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import {
   PlanningIdSchema,
   PortfolioIdSchema,
@@ -479,7 +478,7 @@ function assertMethodEntries(entries, number, organization, methods) {
     );
     assert.equal(matched.length, 1, `${method} must enter exactly once for Project ${number}.`);
     const [schema, id] = recipients[method];
-    assert.equal(matched[0].recipientTypeUrl, TypeUrl.from(schema));
+    assert.equal(matched[0].recipientTypeName, schema.typeName);
     assert.equal(
       matched[0].recipientIdBase64,
       Buffer.from(toBinary(schema, id)).toString("base64"),

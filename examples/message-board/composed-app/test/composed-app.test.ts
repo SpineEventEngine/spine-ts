@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -281,7 +281,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "statistics-directory" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardStatisticsViewSchema),
+            type: BoardStatisticsViewSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -334,7 +334,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "public-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardMessageSchema),
+            type: BoardMessageSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -356,7 +356,7 @@ describe("multi-package Message Board", () => {
     const running = await application.server.start();
     const client = Client.connectTo(running.baseUrl);
     const target = create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const entity = await client.asGuest().createSubscription(
@@ -475,7 +475,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "restricted-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardMessageSchema),
+            type: BoardMessageSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),

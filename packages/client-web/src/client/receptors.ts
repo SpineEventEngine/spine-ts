@@ -37,7 +37,7 @@ import {
   UInt64ValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers } from "@spine-event-engine/core";
 import {
   EventIdSchema,
   column,
@@ -485,7 +485,7 @@ export const ReceptorWire: Readonly<{
         ? [...new Set(receptor.schemas)].map((schema) => this.eventTarget(schema, receptor, origin))
         : [
             create(TargetSchema, {
-              type: TypeUrl.from(receptor.schema),
+              type: receptor.schema.typeName,
               criterion: this.filters(receptor),
             }),
           ],
@@ -522,7 +522,7 @@ export const ReceptorWire: Readonly<{
               filter,
             }),
           };
-    return create(TargetSchema, { type: TypeUrl.from(schema), criterion });
+    return create(TargetSchema, { type: schema.typeName, criterion });
   },
 
   /**
@@ -574,7 +574,7 @@ export const ReceptorWire: Readonly<{
     return create(QuerySchema, {
       id: create(QueryIdSchema, { value: crypto.randomUUID() }),
       target: create(TargetSchema, {
-        type: TypeUrl.from(receptor.schema),
+        type: receptor.schema.typeName,
         criterion: this.filters(receptor),
       }),
     });

@@ -12,7 +12,8 @@
  * the License.
  */
 
-import { clone, create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { clone, create, ScalarType, type Message } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import {
   AnySchema,
@@ -26,7 +27,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventSchema,
   ResponseSchema,
@@ -111,7 +112,7 @@ interface ResolvedPath {
  * Represents decoded entity lifecycle payload fields used to construct state subscription updates.
  */
 interface LifecycleMessage extends Message {
-  readonly entity?: { readonly id?: Any; readonly typeUrl: string };
+  readonly entity?: { readonly id?: Any; readonly typeName: string };
   readonly state?: Any;
   readonly lastState?: Any;
   readonly version?: import("@spine-event-engine/proto").Version;
@@ -155,15 +156,15 @@ export class SubscriptionObservers {
     targetIndex = 0,
   ): EventSubscription | undefined {
     const target = subscription.topic?.target[targetIndex];
-    const typeUrl = target?.type;
-    if (typeUrl === undefined || typeUrl.length === 0 || domainEventBus === undefined)
+    const typeName = target?.type;
+    if (typeName === undefined || typeName.length === 0 || domainEventBus === undefined)
       return undefined;
     const criterion = target?.criterion;
     const matches = criterion?.case === "filters"
-      ? EventOriginFilters.compile(criterion.value, eventBusAccess.schema(domainEventBus, typeUrl))
+      ? EventOriginFilters.compile(criterion.value, eventBusAccess.schema(domainEventBus, typeName))
       : undefined;
     const tenantId = SubscriptionObservers.#tenantValue(subscription.topic?.context?.tenantId);
-    return eventBusAccess.subscribe(domainEventBus, typeUrl, {
+    return eventBusAccess.subscribe(domainEventBus, typeName, {
       /**
        * Applies tenant and origin filters to a domain Event, then forwards its rendered subscription update.
        */
@@ -239,7 +240,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrl.from(EntityLog.EntityStateChangedSchema), {
+    return eventBusAccess.subscribe(bus, EntityLog.EntityStateChangedSchema.typeName, {
       /**
        * Converts a matching state change into one target update.
        */
@@ -274,7 +275,7 @@ export class SubscriptionObservers {
     targetIndex: number,
     matcher: StateMatcher,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
+    return eventBusAccess.subscribe(bus, schema.typeName, {
       /**
        * Emits a removal when the previous state matched this target.
        */
@@ -311,7 +312,7 @@ export class SubscriptionObservers {
     render: (update: StandUpdate) => SubscriptionUpdate | undefined,
     onUpdate: (update: SubscriptionUpdate) => void,
   ): EventSubscription {
-    return eventBusAccess.subscribe(bus, TypeUrl.from(schema), {
+    return eventBusAccess.subscribe(bus, schema.typeName, {
       /**
        * Renders the restored state when it matches this target.
        */
@@ -402,7 +403,8 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
+      !lifecycle?.entity ||
+      AnyPacker.typeNameFrom(lifecycle.entity.typeName) !== state.schema.typeName ||
       lifecycle.entity.id === undefined
     )
       return;
@@ -416,7 +418,7 @@ export class SubscriptionObservers {
     if (
       lastState === undefined ||
       matcher.match({
-        typeUrl: TypeUrl.from(state.schema),
+        typeName: state.schema.typeName,
         id,
         state: lastState,
       }) === undefined
@@ -439,7 +441,8 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return;
     const lifecycle = SubscriptionObservers.#lifecycle(event, schema);
     if (
-      lifecycle?.entity?.typeUrl !== TypeUrl.from(state.schema) ||
+      !lifecycle?.entity ||
+      AnyPacker.typeNameFrom(lifecycle.entity.typeName) !== state.schema.typeName ||
       lifecycle.entity.id === undefined ||
       lifecycle.state === undefined
     )
@@ -450,7 +453,7 @@ export class SubscriptionObservers {
     if (id === undefined || entityState === undefined) return;
     const rendered = render(
       Object.freeze({
-        typeUrl: TypeUrl.from(state.schema),
+        typeName: state.schema.typeName,
         id,
         state: entityState,
         ...(lifecycle.version === undefined
@@ -564,7 +567,11 @@ export class SubscriptionObservers {
     if (!SubscriptionObservers.#matchesTenant(event, tenantId)) return undefined;
     const change =
       event.message && AnyPacker.tryUnpack(event.message, EntityLog.EntityStateChangedSchema);
-    if (change?.entity?.typeUrl !== TypeUrl.from(state.schema) || change.newState === undefined)
+    if (
+      !change?.entity ||
+      AnyPacker.typeNameFrom(change.entity.typeName) !== state.schema.typeName ||
+      change.newState === undefined
+    )
       return undefined;
     const newState = AnyPacker.tryUnpack(change.newState, state.schema);
     const idSchema = SubscriptionObservers.#findField(state.schema, state.idField)?.message;
@@ -578,7 +585,7 @@ export class SubscriptionObservers {
         ? undefined
         : AnyPacker.tryUnpack(change.oldState, state.schema);
     return Object.freeze({
-      typeUrl: TypeUrl.from(state.schema),
+      typeName: state.schema.typeName,
       id,
       ...(oldState === undefined ? {} : { previousState: oldState }),
       state: newState,
@@ -817,9 +824,8 @@ export class SubscriptionObservers {
    */
   static #idKey(value: unknown, schema?: MessageSchema): unknown {
     if (schema !== undefined && SubscriptionObservers.#isMessage(value))
-      return `message:${Buffer.from(toBinary(schema, value)).toString("hex")}`;
-    if (SubscriptionObservers.#isAny(value))
-      return `any:${Buffer.from(toBinary(AnySchema, value)).toString("hex")}`;
+      return `message:${PackedIdentity.key(AnyPacker.pack(schema, value))}`;
+    if (SubscriptionObservers.#isAny(value)) return `any:${PackedIdentity.key(value)}`;
     if (value instanceof Uint8Array) return `bytes:${Buffer.from(value).toString("hex")}`;
     if (typeof value === "string") return `string:${value}`;
     if (typeof value === "number" && Object.is(value, -0)) return "number:-0";
@@ -835,13 +841,10 @@ export class SubscriptionObservers {
       SubscriptionObservers.#isMessage(left) &&
       SubscriptionObservers.#isMessage(right)
     ) {
-      return SubscriptionObservers.#sameBytes(toBinary(schema, left), toBinary(schema, right));
+      return PackedIdentity.equal(AnyPacker.pack(schema, left), AnyPacker.pack(schema, right));
     }
     if (SubscriptionObservers.#isAny(left) && SubscriptionObservers.#isAny(right)) {
-      return SubscriptionObservers.#sameBytes(
-        toBinary(AnySchema, left),
-        toBinary(AnySchema, right),
-      );
+      return PackedIdentity.equal(left, right);
     }
     if (left instanceof Uint8Array && right instanceof Uint8Array) {
       return SubscriptionObservers.#sameBytes(left, right);

@@ -42,7 +42,9 @@ describe("MysqlIdColumn", () => {
   it("uses a generated application Any for default ID and query-column text", () => {
     const task = create(TaskIdSchema, { value: "task-1" });
     const packed = AnyPacker.pack(TaskIdSchema, task);
-    expect(KnownTypes.instance().getByTypeUrl(packed.typeUrl).schema).toBe(TaskIdSchema);
+    expect(KnownTypes.instance().getByFullName(AnyPacker.typeName(packed)).schema).toBe(
+      TaskIdSchema,
+    );
     const id = create(EntityStateKeySchema, {
       entityId: packed,
       version: 1,

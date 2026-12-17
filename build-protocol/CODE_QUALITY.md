@@ -195,8 +195,7 @@ contracts before changing them; neither a silent exemption nor an unapproved
 external-contract rewrite is acceptable.
 
 Authored example Proto follows these rules. Its
-package is `spine.examples.<domain>` and its type URL prefix is
-`type.spine.examples.<domain>`, where `<domain>` is exactly `messageboard`, `projects`,
+package is `spine.examples.<domain>`, where `<domain>` is exactly `messageboard`, `projects`,
 `orders`, `fieldnotes`, `todo`, or `releasenotes`. Authored example paths, packages, and imports contain no
 `v1` component. Manifest-declared frozen copied Proto sources remain exempt and
 unchanged. `check-owned-proto-style` covers tracked authored framework, example,

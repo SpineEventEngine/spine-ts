@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { AgentAiOperationStartedSchema } from "@spine-event-engine/proto/agent";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { EventSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   CommandDispatchedToHandlerSchema,
@@ -32,8 +32,8 @@ import {
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import { InternalEntityEvents } from "../../src/integration/internal-entity-events.js";
 
-const internalUrl = TypeUrl.from(InternalProjectQueueSchema);
-const publicUrl = TypeUrl.from(PublicQueueStatsSchema);
+const internalUrl = InternalProjectQueueSchema.typeName;
+const publicUrl = PublicQueueStatsSchema.typeName;
 const registered = (url: string) =>
   url === internalUrl
     ? InternalProjectQueueSchema
@@ -41,17 +41,18 @@ const registered = (url: string) =>
       ? PublicQueueStatsSchema
       : undefined;
 
-function stateChange(typeUrl: string) {
-  const stateSchema = typeUrl === internalUrl ? InternalProjectQueueSchema : PublicQueueStatsSchema;
+function stateChange(typeName: string) {
+  const stateSchema =
+    typeName === internalUrl ? InternalProjectQueueSchema : PublicQueueStatsSchema;
   const state =
-    typeUrl === internalUrl
+    typeName === internalUrl
       ? create(InternalProjectQueueSchema, { id: "queue-1", queue: "ready" })
       : create(PublicQueueStatsSchema, { id: "queue-1" });
   return create(EventSchema, {
     message: AnyPacker.pack(
       EntityStateChangedSchema,
       create(EntityStateChangedSchema, {
-        entity: create(MessageIdSchema, { typeUrl }),
+        entity: create(MessageIdSchema, { typeName }),
         newState: AnyPacker.pack(stateSchema, state),
       }),
     ),
@@ -63,7 +64,7 @@ describe("internal Entity System Events", () => {
     const started = create(AgentAiOperationStartedSchema, {
       operation: {
         agent: {
-          typeUrl: TypeUrl.from(QueueMonitorSchema),
+          typeName: QueueMonitorSchema.typeName,
           id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "inbound" })),
         },
       },
@@ -90,7 +91,7 @@ describe("internal Entity System Events", () => {
       message: AnyPacker.pack(
         EventDispatchedToReactorSchema,
         create(EventDispatchedToReactorSchema, {
-          receiver: create(MessageIdSchema, { typeUrl: internalUrl }),
+          receiver: create(MessageIdSchema, { typeName: internalUrl }),
           payload: domain,
         }),
       ),
@@ -101,7 +102,7 @@ describe("internal Entity System Events", () => {
       message: AnyPacker.pack(
         EventDispatchedToReactorSchema,
         create(EventDispatchedToReactorSchema, {
-          receiver: create(MessageIdSchema, { typeUrl: publicUrl }),
+          receiver: create(MessageIdSchema, { typeName: publicUrl }),
           payload: domain,
         }),
       ),
@@ -115,7 +116,7 @@ describe("internal Entity System Events", () => {
       message: AnyPacker.pack(
         EventDispatchedToReactorSchema,
         create(EventDispatchedToReactorSchema, {
-          receiver: create(MessageIdSchema, { typeUrl: publicUrl }),
+          receiver: create(MessageIdSchema, { typeName: publicUrl }),
           payload: nested,
         }),
       ),
@@ -128,7 +129,7 @@ describe("internal Entity System Events", () => {
       message: AnyPacker.pack(
         CommandDispatchedToHandlerSchema,
         create(CommandDispatchedToHandlerSchema, {
-          receiver: create(MessageIdSchema, { typeUrl: internalUrl }),
+          receiver: create(MessageIdSchema, { typeName: internalUrl }),
         }),
       ),
     });

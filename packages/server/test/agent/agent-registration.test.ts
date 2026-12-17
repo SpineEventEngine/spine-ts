@@ -16,7 +16,7 @@ import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
 // prettier-ignore
 import {
@@ -562,6 +562,13 @@ describe("Agent registration readiness", () => {
       page: (request: import("../../src/context/tenant-index.js").TenantIndexRead) =>
         base.page(request),
       keep: (tenant: import("@spine-event-engine/proto").TenantId) => base.keep(tenant),
+      remove: (tenant: import("@spine-event-engine/proto").TenantId) => base.remove(tenant),
+      registeredAmong: (ids: readonly import("@spine-event-engine/proto").TenantId[]) =>
+        base.registeredAmong(ids),
+      onAdded: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+        base.onAdded(callback),
+      onRemoved: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+        base.onRemoved(callback),
       close: () => base.close(),
     };
     const configured = waitingRepository();
@@ -668,6 +675,13 @@ describe("Agent registration readiness", () => {
       page: (request: import("../../src/context/tenant-index.js").TenantIndexRead) =>
         baseIndex.page(request),
       keep: (tenant: import("@spine-event-engine/proto").TenantId) => baseIndex.keep(tenant),
+      remove: (tenant: import("@spine-event-engine/proto").TenantId) => baseIndex.remove(tenant),
+      registeredAmong: (ids: readonly import("@spine-event-engine/proto").TenantId[]) =>
+        baseIndex.registeredAmong(ids),
+      onAdded: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+        baseIndex.onAdded(callback),
+      onRemoved: (callback: import("../../src/context/tenant-index.js").TenantIndexCallback) =>
+        baseIndex.onRemoved(callback),
       close: () => baseIndex.close(),
     };
     const configured = waitingRepository();
@@ -704,14 +718,14 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -880,14 +894,14 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -899,7 +913,7 @@ describe("Agent registration readiness", () => {
         EntityStateChangedSchema,
         create(EntityStateChangedSchema, {
           entity: create(MessageIdSchema, {
-            typeUrl: TypeUrl.from(InternalProjectQueueSchema),
+            typeName: InternalProjectQueueSchema.typeName,
           }),
           newState: AnyPacker.pack(
             InternalProjectQueueSchema,
@@ -993,14 +1007,14 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1050,7 +1064,7 @@ describe("Agent registration readiness", () => {
             create(CommandDispatchedToHandlerSchema, {
               receiver: create(MessageIdSchema, {
                 id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-                typeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+                typeName: SupportReplyAgentStateSchema.typeName,
               }),
               payload: command,
               whenDispatched: systemAt,

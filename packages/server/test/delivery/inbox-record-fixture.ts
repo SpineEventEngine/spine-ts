@@ -74,11 +74,11 @@ export function storedInboxJson(fields: PendingGuardFields): Record<string, unkn
     inbox: testInboxKey,
     inboxId: {
       targetId: "projection-1",
-      targetTypeUrl: "type.example.dev/tasks.Projection",
+      targetTypeName: "type.example.dev/tasks.Projection",
     },
     signalId: fields.signalId,
     signal: {
-      typeUrl: "type.example.dev/tasks.LargeSignal",
+      typeName: "type.example.dev/tasks.LargeSignal",
       valueBase64: fields.valueBase64,
     },
     label: "UPDATE_SUBSCRIBER",
@@ -118,5 +118,5 @@ export function testDedupKey(signalId: string): string {
 
 export const testInboxKey = JSON.stringify({
   targetId: "projection-1",
-  targetTypeUrl: "type.example.dev/tasks.Projection",
+  targetTypeName: "type.example.dev/tasks.Projection",
 });

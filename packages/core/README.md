@@ -3,7 +3,8 @@
 `@spine-event-engine/core` provides the small Protobuf utilities shared by a
 Spine TS application. Use it when application code needs to validate a message,
 pack it into `google.protobuf.Any`, create a command or event envelope, or look
-up a generated message schema by its Spine type URL. It also supplies the shared
+up a generated message schema by its full Protobuf type name. It also supplies
+the shared
 `Time` API used by the framework and its applications.
 
 This is an experimental snapshot package. Use Node 24 or newer and generated
@@ -72,7 +73,7 @@ scope of timestamp ordering.
 ## 💡 Why use it?
 
 - ✅ Reads validation rules directly from generated Protobuf schemas.
-- ✅ Packs and unpacks `google.protobuf.Any` with Spine type URLs.
+- ✅ Packs and unpacks `google.protobuf.Any` using `p/` for new values.
 - ✅ Builds registries that understand framework and application messages.
 - ✅ Creates the common envelopes used by commands, events, and rejections.
 - ✅ Supplies one time API for Node, browser, framework and application code.
@@ -112,10 +113,10 @@ constraints, including inside known annotated `Any` payloads.
 
 ## 📦 Pack and unpack a message
 
-`AnyPacker.pack()` derives the type URL from the schema's Protobuf file and
+`AnyPacker.pack()` writes `p/` followed by the schema’s full Protobuf name and
 preserves unknown fields. It does not validate domain constraints; call
 `Validate.check()` at an input boundary when needed. `unpack()` requires the
-exact derived type URL and throws on a mismatch or malformed bytes;
+matching full type name and throws on a mismatch or malformed bytes;
 `tryUnpack()` returns `undefined` in those cases.
 
 ```ts
@@ -146,11 +147,11 @@ import { KnownTypes } from "@spine-event-engine/core";
 
 const types = KnownTypes.instance();
 const user = types.getByFullName("spine.core.UserId");
-console.log(user.typeUrl);
+console.log(user.fullTypeName);
 ```
 
-Use `getByTypeUrl(packed.typeUrl)` when the input is a Protobuf `Any`. To read
-its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
+Use `getByFullName(AnyPacker.typeName(packed))` when the input is a Protobuf `Any`.
+To read its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
 The reference describes `TypeRegistry` for code that explicitly constructs a
 separate set of schemas.
 

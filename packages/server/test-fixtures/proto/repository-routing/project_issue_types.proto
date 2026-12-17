@@ -19,8 +19,6 @@ package repository_routing;
 import "google/protobuf/any.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // One issue included in an application-level project read view.
 message ProjectIssueView {
   // Identifier of this issue.

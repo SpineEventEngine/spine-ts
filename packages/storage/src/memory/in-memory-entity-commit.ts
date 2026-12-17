@@ -13,7 +13,6 @@
  */
 
 import { clone, toBinary, type Message } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import { EventSchema, type Event, type EventId } from "@spine-event-engine/proto";
 import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { EntityStateKey } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
@@ -158,7 +157,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
         this.backend,
         "entity",
         tenant,
-        `agent-history:${AgentHistoryRecords.groupFor(TypeUrl.from(this.input.stateSchema)).name}`,
+        `agent-history:${AgentHistoryRecords.groupFor(this.input.stateSchema.typeName).name}`,
         () => new Map<string, AgentHistoryIndex>(),
       ),
       queue: AgentHistoryMutationQueue.bind(this.backend, tenant),

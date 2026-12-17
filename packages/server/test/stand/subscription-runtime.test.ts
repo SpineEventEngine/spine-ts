@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { EventContextSchema, EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -32,6 +32,8 @@ import {
   subscriptionRuntimeAccess,
 } from "../../src/stand/subscription-runtime.js";
 import { InMemorySubscriptionRegistry } from "../../src/stand/subscription-registry.js";
+import { TestTenantIndex } from "../tenant-index-fixture.js";
+import { tenant } from "../tenant-fixture.js";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
   TaskIdSchema,
@@ -39,6 +41,106 @@ import {
 } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 
 describe("SubscriptionRuntime", () => {
+  it("uses one bulk membership lookup on a nonempty periodic pass", async () => {
+    vi.useFakeTimers();
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({
+      context: { name: "TenantReconciliation", multitenant: true },
+      storageFactory,
+    });
+    const bus = new EventBus(
+      new EventStore({ name: "TenantReconciliation", multitenant: true }, storageFactory),
+    );
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const ids = [
+      create(SubscriptionIdSchema, { value: "first" }),
+      create(SubscriptionIdSchema, { value: "second" }),
+    ] as const;
+    for (const id of ids)
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+    const lookup = vi.spyOn(index, "registeredAmong");
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    try {
+      await runtime.start();
+      expect(lookup).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0]?.[0]).toHaveLength(1);
+      expect(await registry.get(ids[0])).toBeDefined();
+      expect(await registry.get(ids[1])).toBeDefined();
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+  it("removes pending and active definitions after tenant withdrawal", async () => {
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({
+      context: { name: "TenantSubscriptions", multitenant: true },
+      storageFactory,
+    });
+    const bus = new EventBus(
+      new EventStore({ name: "TenantSubscriptions", multitenant: true }, storageFactory),
+    );
+    eventBusAccess.registerSchemas(bus, [TaskCreatedSchema]);
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const ids = [
+      create(SubscriptionIdSchema, { value: "pending" }),
+      create(SubscriptionIdSchema, { value: "active" }),
+    ] as const;
+    for (const id of ids)
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+    await registry.activate(ids[1]);
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    try {
+      await runtime.start();
+      await index.remove(tenantId);
+      await vi.waitFor(async () => {
+        expect(await registry.get(ids[0])).toBeUndefined();
+        expect(await registry.get(ids[1])).toBeUndefined();
+      });
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+    }
+  });
   it("attaches every matching target under one durable subscription", async () => {
     const storageFactory = new InMemoryStorageFactory();
     const stand = new Stand({
@@ -52,7 +154,7 @@ describe("SubscriptionRuntime", () => {
     const registry = new InMemorySubscriptionRegistry();
     const id = create(SubscriptionIdSchema, { value: "two-event-targets" });
     const target = create(TargetSchema, {
-      type: TypeUrl.from(TaskCreatedSchema),
+      type: TaskCreatedSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     await registry.create(
@@ -272,7 +374,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "race-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -337,7 +439,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "reader-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -395,7 +497,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "monitor-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],

@@ -18,15 +18,19 @@ package spine.server.testing;
 import "spine/options.proto";
 import "spine/server/testing/project_workflow.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Records creation of a project.
 message ProjectCreated {
   // Identifies the organization in which the project was created.
-  OrganizationId organization = 1 [(required) = true, (validate) = true];
+  OrganizationId organization = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Identifies the created project.
-  ProjectId project = 2 [(required) = true, (validate) = true];
+  ProjectId project = 2 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Stores the project name.
   string name = 3 [(required) = true];
@@ -35,7 +39,10 @@ message ProjectCreated {
 // Records a change to the project schedule.
 message ProjectScheduled {
   // Identifies the scheduled project.
-  ProjectId project = 1 [(required) = true, (validate) = true];
+  ProjectId project = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Stores the new scheduling status.
   string status = 2 [(required) = true];

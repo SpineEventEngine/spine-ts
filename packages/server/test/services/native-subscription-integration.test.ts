@@ -14,7 +14,7 @@
 
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   type CommandContext,
@@ -460,7 +460,7 @@ function createEntityTopic(schema: MessageSchema, id: string): Topic {
     context: createActorContext(),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(schema),
+        type: schema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

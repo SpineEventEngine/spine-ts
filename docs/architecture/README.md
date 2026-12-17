@@ -129,23 +129,22 @@ handler and routing contract.
 ## Core Metadata Registry
 
 `@spine-event-engine/core` provides runtime lookup over generated schemas.
-`KnownTypes.instance()` reads the generated application catalog, derives type
-URLs from descriptor file options, and exposes immutable metadata by full type
-name, type URL, and schema identity.
+`KnownTypes.instance()` reads the generated application catalog. It uses full
+Protobuf names and exposes immutable metadata by name and schema identity.
 
 The shared `spineCoreRegistry` export is a read-only lookup view over the
 curated schemas, including the core signal envelope/context closure. Mutable
 registration stays on `TypeRegistry` instances created by the caller, including those
 returned by `TypeRegistry.spineCore()`, to avoid process-wide state mutation.
 
-The registry fails fast on duplicate full names, duplicate type URLs, and
-conflicting descriptor identities. This intentionally differs from the JVM
+The registry fails fast on duplicate full names and conflicting descriptor
+identities. This intentionally differs from the JVM
 `TypeDictionary.Builder` overwrite behavior because silent replacement would
 corrupt later routing and validation decisions.
 
 Descriptor-backed metadata includes:
 
-- full Protobuf type name and canonical type URL;
+- full Protobuf type name;
 - generated schema/message descriptor;
 - declaring file descriptor and file name;
 - first declared field, preserving descriptor declaration order; and
@@ -247,20 +246,18 @@ so remaining rules still run deterministically.
 
 ## Core Envelope Construction
 
-`@spine-event-engine/core` provides Spine-aware `Any` packing. `AnyPacker.pack()` derives
-the canonical type URL with `TypeUrl.from(schema)` and serializes the payload
-with Protobuf-ES `toBinary()`. The implementation intentionally does not call
-Buf `anyPack()` directly for Spine domain payloads because that helper emits the
-standard `type.googleapis.com/...` prefix rather than the Spine
-`type.spine.io/...` prefix required for routing.
+`@spine-event-engine/core` provides `Any` packing. `AnyPacker.pack()`
+writes `p/` followed by the schema’s full Protobuf name and serializes the
+payload with Protobuf-ES `toBinary()`. Input `Any` values may
+use another prefix; routing reads their full type name after the final slash.
 
 Framework-packed payloads preserve retained unknown binary fields. Protobuf-ES 2.12.1 does not expose deterministic
 map-key ordering. It does not claim fully canonical map ordering.
 
-`AnyPacker.unpack()` requires the exact full type URL and throws for a mismatch or malformed
-payload. `AnyPacker.tryUnpack()` returns `undefined` for an absent, mismatched, or malformed
+`AnyPacker.unpack()` compares the full Protobuf name and throws for a
+mismatch or malformed payload. `AnyPacker.tryUnpack()` returns `undefined` for an absent, mismatched, or malformed
 payload. The registry variants apply the same strict and optional behavior to exact registered
-URLs. Packing does not validate domain constraints; signal entry points validate explicitly.
+names. Packing does not validate domain constraints; signal entry points validate explicitly.
 Callers should not parse or concatenate type URL strings directly.
 
 `SignalEnvelopes.command()` and `SignalEnvelopes.event()` construct generated
@@ -580,8 +577,8 @@ Incoming `Topic.field_mask` is ignored; delivered states contain every saved
 field. Event Topics can request all Events of the selected type, select
 Event IDs, or match supported payload fields or the immediate Origin by
 equality. They stream wire-level `event_updates` with cloned framework
-`Event` envelopes for matching Event message type URLs. Application handlers remain on generated domain event
-messages; framework envelopes stay inside service/runtime data. Client
+`Event` envelopes for matching Event message full type names. Application
+handlers remain on generated domain event messages; framework envelopes stay inside service/runtime data. Client
 rejection updates redact rejected-command payload forms and throwable stack;
 internal generated handlers retain full defensive context. Single-tenant
 subscriptions reject tenant options; multitenant subscriptions require
@@ -819,9 +816,9 @@ before projection or user handler code runs, and the posting path resolves only
 after that row reaches `DELIVERED`. Live
 process-manager event routing writes `REACT_UPON_EVENT` rows carrying the
 original `Event` payload, original event ID as `signalId`, the
-process-manager state type URL, and the routed process-manager ID target, then
+process-manager state type name, and the routed process-manager ID target, then
 replays that exact row. Process-manager replay validates the row label, pending
-`TO_DELIVER` status, tenant context, payload/schema, target type URL, and routed
+`TO_DELIVER` status, tenant context, payload/schema, target state type name, and routed
 target ID before handler code.
 
 Inbox delivery reads bounded raw pages and removes pending duplicates by signal
@@ -833,12 +830,17 @@ without attempting cleanup, and retained-row duplicate checks use the same
 applicable clock as cleanup. A delivered row becomes eligible for removal five seconds
 after acknowledgement. A quiet shard can retain the row until a later drain. A different target or a newly created signal with a
 different ID is not suppressed because its payload happens to be equal.
-Bounded contexts create internal system-pairing metadata and a tenant index.
-Single-tenant indexes are constant and reject tenant recording. Multitenant
-indexes are catalog views: MySQL enumerates configured tenant/database entries,
-Datastore enumerates native namespaces, and memory enumerates tenant slices. No
-generic `TenantId` row is persisted. Raw system contexts and tenant indexes
-remain internal framework details.
+An Application shares a TenantIndex across its multitenant Bounded Contexts.
+Single-tenant Bounded Contexts skip registration checks. The default persistent
+index records registrations separately from provider catalogs. Configuring a
+tenant database alone does not register that tenant.
+
+A multitenant request checks registration at entry. An accepted signal can
+finish after removal, including delivery from its Inbox. An imported Event
+is a separate entry at the receiving application. Removing a registration
+starts subscription cancellation locally. Other nodes check registration
+periodically for tenants with subscriptions.
+
 The Datastore package and the MySQL and PostgreSQL RDBMS packages provide durable
 storage adapters. PostgreSQL uses one physical database per tenant rather than
 schemas as a tenant boundary. These packages do not by themselves establish
@@ -855,8 +857,8 @@ attempt history, quarantine, or exactly-once side-effect guarantee.
 used by IntegrationBroker: `TransportFactory`, `MessageChannel`,
 `Publisher`, `Subscriber`, `ConsumerHandle`, and
 `InMemoryTransportFactory`. A factory creates channels for exact generated
-`ExternalMessage` frames keyed by canonical generated type URLs and owns their
-asynchronous close. This boundary does not choose delivery policy, retries,
+`ExternalMessage` frames keyed by full generated Protobuf type names and
+closes their channels asynchronously. This boundary does not choose delivery policy, retries,
 process supervision, repository dispatch, or generated service behavior.
 An in-memory publication completes after queue acceptance. Closing a channel
 waits for its accepted receiver work, and closing the factory waits for all

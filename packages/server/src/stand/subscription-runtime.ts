@@ -12,7 +12,14 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, equals, toBinary } from "@bufbuild/protobuf";
+import type { TenantId } from "@spine-event-engine/proto";
+import { TenantBoundary } from "@spine-event-engine/storage/provider";
+import {
+  SINGLE_TENANT,
+  type TenantIndexSetting,
+  type TenantIndexAttachment,
+} from "../context/tenant-index.js";
 import { SUBSCRIPTION_RECONCILIATION_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import { ReaderIdentities } from "@spine-event-engine/core/spi/trusted-reader";
 import type { ILogLayer } from "loglayer";
@@ -112,6 +119,10 @@ export class SubscriptionRuntime {
 
   #closed: Promise<void> | undefined;
 
+  readonly #tenantIndex: TenantIndexSetting;
+
+  readonly #tenantRemoval: TenantIndexAttachment | undefined;
+
   /**
    * Creates an unstarted runtime for a paired domain and System Stand.
    *
@@ -120,6 +131,7 @@ export class SubscriptionRuntime {
    * @param domainEventBus Delivers domain-event subscription targets.
    * @param systemEventBus Delivers Entity state and lifecycle subscription targets.
    * @param registry Stores canonical subscription definitions in the domain namespace.
+   * @param tenantIndex Shared registration index for withdrawal checks.
    */
   constructor(
     domainStand: Stand,
@@ -127,6 +139,7 @@ export class SubscriptionRuntime {
     domainEventBus: EventBus,
     systemEventBus: EventBus,
     registry: StandSubscriptionRegistry,
+    tenantIndex: TenantIndexSetting = SINGLE_TENANT,
   ) {
     subscriptionRuntimes.add(this);
     this.#domainStand = domainStand;
@@ -134,6 +147,9 @@ export class SubscriptionRuntime {
     this.#domainEventBus = domainEventBus;
     this.#systemEventBus = systemEventBus;
     this.#registry = registry;
+    this.#tenantIndex = tenantIndex;
+    if (tenantIndex !== SINGLE_TENANT)
+      this.#tenantRemoval = tenantIndex.onRemoved((id) => this.#withdrawTenant(id));
   }
 
   /**
@@ -236,15 +252,79 @@ export class SubscriptionRuntime {
    */
   #reconcileTimer(): Promise<void> {
     if (this.#timerReconciliation !== undefined) return this.#timerReconciliation;
-    const reconciliation = this.reconcile().finally(() => {
-      this.#timerReconciliation = undefined;
-    });
+    const reconciliation = this.#reconcileTenants()
+      .then(() => this.reconcile())
+      .finally(() => {
+        this.#timerReconciliation = undefined;
+      });
     this.#timerReconciliation = reconciliation;
     // spine-log-boundary: server.subscription_timer_reconcile
     void reconciliation.catch((error: unknown) => {
       this.#warnReconciliationFailure(error);
     });
     return reconciliation;
+  }
+
+  /**
+   * Cancels local and durable subscriptions after a known removal.
+   */
+  async #withdrawTenant(id: TenantId): Promise<void> {
+    this.#domainStand.cancelTenant(id);
+    const entries = await this.#registry.snapshot();
+    await this.#removeTenantEntries(entries, id);
+    await this.reconcile();
+  }
+
+  /**
+   * Removes only definitions captured before a tenant lookup.
+   */
+  async #removeTenantEntries(
+    entries: readonly StandSubscriptionEntry[],
+    id: TenantId,
+  ): Promise<void> {
+    const key = String(TenantBoundary.from(id).key);
+    for (const entry of entries) {
+      const selected = entry.subscription.topic?.context?.tenantId;
+      const subscriptionId = entry.subscription.id;
+      if (
+        selected === undefined ||
+        subscriptionId === undefined ||
+        String(TenantBoundary.from(selected).key) !== key
+      )
+        continue;
+      const current = await this.#registry.get(subscriptionId);
+      if (
+        current !== undefined &&
+        equals(SubscriptionSchema, current.subscription, entry.subscription)
+      )
+        await this.#registry.delete(subscriptionId);
+    }
+  }
+
+  /**
+   * Checks one bulk index snapshot per nonempty periodic pass.
+   */
+  async #reconcileTenants(): Promise<void> {
+    if (this.#tenantIndex === SINGLE_TENANT || this.#closing) return;
+    const entries = await this.#registry.snapshot();
+    const ids = new Map<string, TenantId>();
+    for (const entry of entries) {
+      const id = entry.subscription.topic?.context?.tenantId;
+      if (id !== undefined) ids.set(String(TenantBoundary.from(id).key), id);
+    }
+    for (const id of this.#domainStand.observedTenantIds())
+      ids.set(String(TenantBoundary.from(id).key), id);
+    if (ids.size === 0) return;
+    const present = new Set(
+      (await this.#tenantIndex.registeredAmong([...ids.values()])).map((id) =>
+        String(TenantBoundary.from(id).key),
+      ),
+    );
+    for (const [key, id] of ids)
+      if (!present.has(key)) {
+        this.#domainStand.cancelTenant(id);
+        await this.#removeTenantEntries(entries, id);
+      }
   }
 
   /**
@@ -335,6 +415,7 @@ export class SubscriptionRuntime {
    */
   beginClose(): void {
     this.#closing = true;
+    this.#tenantRemoval?.unsubscribe();
     if (this.#timer !== undefined) clearInterval(this.#timer);
     for (const [id, consumers] of this.#consumers)
       for (const consumer of [...consumers]) this.#invalidateConsumer(id, consumer);
@@ -514,21 +595,21 @@ export class SubscriptionRuntime {
    * Attaches one target to its local Event or state bus.
    * @param id Canonical subscription ID.
    * @param subscription Canonical definition.
-   * @param typeUrl Target type URL.
+   * @param typeName Target type name.
    * @param index Target index in the Topic.
    * @returns Local observer when this target can be attached.
    */
   #observeTarget(
     id: string,
     subscription: Subscription,
-    typeUrl: string,
+    typeName: string,
     index: number,
   ): StandSubscription | undefined {
-    const state = standAccess.observedState(this.#domainStand, typeUrl);
+    const state = standAccess.observedState(this.#domainStand, typeName);
     const onUpdate = (update: SubscriptionUpdate) => {
       this.#notify(id, update);
     };
-    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeUrl) === undefined)
+    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeName) === undefined)
       return undefined;
     return state === undefined
       ? SubscriptionObservers.observeEvent(subscription, this.#domainEventBus, onUpdate, index)

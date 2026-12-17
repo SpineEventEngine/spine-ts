@@ -12,7 +12,8 @@
  * the License.
  */
 
-import type { TenantId } from "@spine-event-engine/proto";
+import { clone } from "@bufbuild/protobuf";
+import { TenantIdSchema, type TenantId } from "@spine-event-engine/proto";
 import type {
   TenantCatalogCursor,
   TenantCatalogRead,
@@ -49,6 +50,14 @@ export interface TenantIndex {
   contains(tenantId: TenantId): Promise<boolean>;
 
   /**
+   * Finds registered identities among the supplied complete tenant IDs in one logical lookup.
+   *
+   * @param ids Complete identities to inspect.
+   * @returns Supplied identities that are currently registered.
+   */
+  registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]>;
+
+  /**
    * Lists complete currently registered tenant identities.
    *
    * @returns Complete currently registered tenant identities.
@@ -72,11 +81,53 @@ export interface TenantIndex {
   keep(tenantId: TenantId): Promise<void>;
 
   /**
+   * Removes registration by complete tenant identity.
+   *
+   * @param tenantId Complete identity to remove.
+   * @returns Completion after the change becomes visible.
+   */
+  remove(tenantId: TenantId): Promise<void>;
+
+  /**
+   * Attaches an independently detachable callback for actual additions.
+   *
+   * @param callback Receives the complete added identity.
+   * @returns A handle that detaches this callback.
+   */
+  onAdded(callback: TenantIndexCallback): TenantIndexAttachment;
+
+  /**
+   * Attaches an independently detachable callback for actual removals.
+   *
+   * @param callback Receives the complete removed identity.
+   * @returns A handle that detaches this callback.
+   */
+  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment;
+
+  /**
    * Closes registration after admitted index operations settle.
    *
    * @returns Completion after the index releases its storage handles.
    */
   close(): Promise<void>;
+}
+
+/**
+ * Observes one complete tenant identity after registration changes.
+ *
+ * @param tenantId Complete changed identity.
+ * @returns Optional asynchronous callback completion.
+ */
+export type TenantIndexCallback = (tenantId: TenantId) => void | Promise<void>;
+
+/**
+ * Independent registration-change callback attachment.
+ */
+export interface TenantIndexAttachment {
+  /**
+   * Removes this callback from future changes.
+   */
+  unsubscribe(): void;
 }
 
 /**
@@ -108,3 +159,47 @@ export const SINGLE_TENANT: unique symbol = Symbol("SINGLE_TENANT");
  * Selects single-tenant execution or an application-supplied directory.
  */
 export type TenantIndexSetting = typeof SINGLE_TENANT | TenantIndex;
+
+/**
+ * Independent listeners for one kind of local registration change.
+ * @internal
+ */
+export class TenantIndexCallbacks {
+  readonly #callbacks = new Set<TenantIndexCallback>();
+
+  /**
+   * Registers a separate attachment even when the callback is already in use.
+   * @param callback Receives the complete tenant identity.
+   * @returns A handle for this registration.
+   */
+  attach(callback: TenantIndexCallback): TenantIndexAttachment {
+    const attached: TenantIndexCallback = (id) => callback(id);
+    this.#callbacks.add(attached);
+    return {
+      unsubscribe: () => {
+        this.#callbacks.delete(attached);
+      },
+    };
+  }
+
+  /**
+   * Starts each callback independently after a successful change.
+   * @param id Identity that was registered or removed.
+   */
+  notify(id: TenantId): void {
+    for (const callback of this.#callbacks) {
+      const selected = clone(TenantIdSchema, id);
+      // spine-log-boundary: server.tenant_change_listener
+      void Promise.resolve()
+        .then(() => callback(selected))
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * Removes all callbacks when the index closes.
+   */
+  clear(): void {
+    this.#callbacks.clear();
+  }
+}

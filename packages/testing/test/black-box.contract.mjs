@@ -5,7 +5,7 @@ import { Time } from "@spine-event-engine/core/time";
 import { BoundedContext } from "@spine-event-engine/server";
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { TenantIdSchema, ZoneIdSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -1098,7 +1098,7 @@ function query(id) {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `q-${id}` }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewSchema),
+      type: ProjectOverviewSchema.typeName,
       criterion:
         id === undefined
           ? { case: "includeAll", value: true }
@@ -1121,7 +1121,7 @@ function topic(schema) {
     id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(schema),
+        type: schema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

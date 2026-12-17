@@ -12,9 +12,9 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
-import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { type MessageSchema, KnownTypes, TypeUrl } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { clone, create, type Message, type MessageShape } from "@bufbuild/protobuf";
+import { type MessageSchema, KnownTypes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventSchema,
@@ -212,9 +212,9 @@ export class StandStateTypeError extends Error {
   // prettier-ignore
 
   /**
-   * Rejected state type URL.
+   * Rejected state type name.
    */
-  readonly typeUrl: string;
+  readonly typeName: string;
 
   /**
    * Stand operation that required a known state type.
@@ -224,13 +224,13 @@ export class StandStateTypeError extends Error {
   /**
    * Creates an error for an operation targeting an unknown state type.
    *
-   * @param typeUrl The rejected state type URL.
+   * @param typeName The rejected state type name.
    * @param operation The operation requiring a registered state type.
    */
-  constructor(typeUrl: string, operation: string) {
-    super(`Stand cannot ${operation} unknown entity state type "${typeUrl}".`);
+  constructor(typeName: string, operation: string) {
+    super(`Stand cannot ${operation} unknown entity state type "${typeName}".`);
     this.name = "StandStateTypeError";
-    this.typeUrl = typeUrl;
+    this.typeName = typeName;
     this.operation = operation;
     Object.setPrototypeOf(this, new.target.prototype);
   }
@@ -243,6 +243,7 @@ export class StandStateTypeError extends Error {
  */
 interface Subscriber<Schema extends MessageSchema = MessageSchema> {
   readonly tenantKey: string;
+  readonly tenantId?: TenantId;
   readonly delivery: StandDirectDelivery<Schema>;
 }
 
@@ -265,7 +266,7 @@ interface PendingStandUpdate<Schema extends MessageSchema> {
  */
 interface Registration<Schema extends MessageSchema = MessageSchema> {
   readonly schema: Schema;
-  readonly typeUrl: string;
+  readonly typeName: string;
   readonly idField: string;
   readonly columns: readonly RecordColumn<Message>[];
   readonly subscribers: Set<Subscriber<Schema>>;
@@ -338,8 +339,8 @@ export class Stand {
    */
   register(schema: MessageSchema, options: StandRegisterOptions = {}): void {
     this.#requireOpen();
-    const typeUrl = TypeUrl.from(schema);
-    if (this.#registrations.has(typeUrl)) {
+    const typeName = schema.typeName;
+    if (this.#registrations.has(typeName)) {
       return;
     }
 
@@ -349,10 +350,10 @@ export class Stand {
     }
 
     this.#registrations.set(
-      typeUrl,
+      typeName,
       Object.freeze({
         schema,
-        typeUrl,
+        typeName,
         idField,
         columns:
           options.columns ??
@@ -370,9 +371,9 @@ export class Stand {
   }
 
   /**
-   * Returns known state type URLs in registration order.
+   * Returns known state type names in registration order.
    *
-   * @returns The registered state type URLs.
+   * @returns The registered state type names.
    */
   stateTypes(): readonly string[] {
     this.#requireOpen();
@@ -380,14 +381,14 @@ export class Stand {
   }
 
   /**
-   * Finds state-observer metadata for one type URL.
+   * Finds state-observer metadata for one type name.
    *
-   * @param typeUrl Identifies the candidate entity state type.
+   * @param typeName Identifies the candidate entity state type.
    * @returns Returns observer metadata when the state is registered.
    * @internal
    */
-  observedState(typeUrl: string): StandObservedState | undefined {
-    const registration = this.#registrations.get(typeUrl);
+  observedState(typeName: string): StandObservedState | undefined {
+    const registration = this.#registrations.get(typeName);
     return registration === undefined
       ? undefined
       : Object.freeze({ schema: registration.schema, idField: registration.idField });
@@ -788,9 +789,9 @@ export class Stand {
         ? EntityIds.pack(registration.schema, id)
         : EntityIds.packField(metadata.idField.descriptor, id);
     const key = JSON.stringify([
-      registration.typeUrl,
+      registration.typeName,
       this.#tenantKey(tenantId),
-      Buffer.from(toBinary(AnySchema, packed)).toString("base64"),
+      PackedIdentity.key(packed),
     ]);
     const previous = this.#pendingUpdates.get(key);
     const settled = Promise.withResolvers<undefined>();
@@ -962,32 +963,62 @@ export class Stand {
    * @returns A handle that invalidates pending and active delivery.
    * @throws If the registered Entity state is internal to its Bounded Context.
    */
-  subscribe<Schema extends MessageSchema>(
+  async subscribe<Schema extends MessageSchema>(
     schema: Schema,
     observer: StandObserver<Schema>,
     options: StandSubscribeOptions = {},
-  ): StandSubscription {
-    this.#requireOpen();
-    Stand.#requireObserver(observer);
-    const registration = this.#registration(schema, "subscribe", true);
-    const tenantKey = this.#tenantKey(options.tenantId);
-    const delivery = this.#subscribeDelivery(schema, observer, options, registration, tenantKey);
+  ): Promise<StandSubscription> {
+    const finish = this.#beginPublicOperation();
+    try {
+      Stand.#requireObserver(observer);
+      const registration = this.#registration(schema, "subscribe", true);
+      const selected = await this.#checkedTenantId(options.tenantId, true);
+      const tenantKey = this.#tenantKey(selected);
+      const delivery = this.#subscribeDelivery(schema, observer, options, registration, tenantKey);
 
-    return Object.freeze({
-      /**
-       * Reports whether this subscription handle has stopped delivering.
-       */
-      get closed() {
-        return delivery.closed;
-      },
+      return Object.freeze({
+        /**
+         * Reports whether this subscription handle has stopped delivering.
+         */
+        get closed() {
+          return delivery.closed;
+        },
 
-      /**
-       * Detaches the subscriber and stops future local deliveries.
-       */
-      unsubscribe() {
-        delivery.close();
-      },
-    });
+        /**
+         * Detaches the subscriber and stops future local deliveries.
+         */
+        unsubscribe() {
+          delivery.close();
+        },
+      });
+    } finally {
+      finish();
+    }
+  }
+
+  /**
+   * Stops direct observers for one complete tenant identity.
+   *
+   * @param tenantId Complete identity to stop observing.
+   */
+  cancelTenant(tenantId: TenantId): void {
+    const key = this.#tenantKey(tenantId);
+    for (const registration of this.#registrations.values())
+      for (const subscriber of [...registration.subscribers])
+        if (subscriber.tenantKey === key) subscriber.delivery.close();
+  }
+
+  /**
+   * Lists complete tenant IDs with active direct observers.
+   *
+   * @returns Distinct complete observed identities.
+   */
+  observedTenantIds(): readonly TenantId[] {
+    const ids = new Map<string, TenantId>();
+    for (const registration of this.#registrations.values())
+      for (const subscriber of registration.subscribers)
+        if (subscriber.tenantId !== undefined) ids.set(subscriber.tenantKey, subscriber.tenantId);
+    return [...ids.values()];
   }
 
   /**
@@ -1034,7 +1065,7 @@ export class Stand {
       standReadFilters.get(this),
       {
         ...captured.readSide,
-        operation: { kind: "direct", subscription: { typeUrl: registration.typeUrl } },
+        operation: { kind: "direct", subscription: { typeName: registration.typeName } },
         ...(captured.tenantId === undefined ? {} : { effectiveTenant: captured.tenantId }),
         ...(producingContext === undefined ? {} : { producingContext }),
       },
@@ -1045,7 +1076,11 @@ export class Stand {
       },
       options.signal,
     );
-    attachment.subscriber = Object.freeze({ tenantKey, delivery });
+    attachment.subscriber = Object.freeze({
+      tenantKey,
+      ...(captured.tenantId === undefined ? {} : { tenantId: captured.tenantId }),
+      delivery,
+    });
     if (!delivery.closed) registration.subscribers.add(attachment.subscriber);
     return delivery;
   }
@@ -1109,10 +1144,10 @@ export class Stand {
     publicAccess = false,
   ): Registration<Schema> {
     this.#requireOpen();
-    const typeUrl = TypeUrl.from(schema);
-    const registration = this.#registrations.get(typeUrl);
+    const typeName = schema.typeName;
+    const registration = this.#registrations.get(typeName);
     if (registration === undefined) {
-      throw new StandStateTypeError(typeUrl, operation);
+      throw new StandStateTypeError(typeName, operation);
     }
 
     if (publicAccess && MessageAccess.isInternal(registration.schema))
@@ -1139,7 +1174,7 @@ export class Stand {
         true,
       );
     }
-    const key = registration.typeUrl;
+    const key = registration.typeName;
     const existing = this.#entityHandles.get(key);
     if (existing !== undefined) return this.#lease(existing, false);
     const handle = Stand.#openStorage(
@@ -1302,9 +1337,12 @@ export class Stand {
    * @param tenantId Selected tenant identity.
    * @returns Detached selected tenant identity, when applicable.
    */
-  async #checkedTenantId(tenantId: TenantId | undefined): Promise<TenantId | undefined> {
+  async #checkedTenantId(
+    tenantId: TenantId | undefined,
+    independent = false,
+  ): Promise<TenantId | undefined> {
     const selected = this.#tenantId(tenantId);
-    await standAdmissions.get(this)?.(selected);
+    await standAdmissions.get(this)?.(selected, independent);
     return selected;
   }
 
@@ -1382,7 +1420,7 @@ export class Stand {
   ): StandSourceUpdate<Schema> {
     const version = input.version === undefined ? undefined : clone(VersionSchema, input.version);
     return Object.freeze({
-      typeUrl: registration.typeUrl,
+      typeName: registration.typeName,
       id: Stand.#cloneValue(input.id),
       ...(input.previousState === undefined
         ? {}
@@ -1398,7 +1436,7 @@ export class Stand {
    */
   static #readStateId(
     state: Message,
-    registration: Pick<Registration, "schema" | "typeUrl" | "idField">,
+    registration: Pick<Registration, "schema" | "typeName" | "idField">,
   ): unknown {
     const id = (state as Record<string, unknown>)[registration.idField];
     if (id === undefined || id === null) {
@@ -1646,16 +1684,19 @@ interface StandAccess {
    * @param stand Context Stand.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(stand: Stand, onAdmit: (tenantId: TenantId | undefined) => Promise<void>): void;
+  setAdmission(
+    stand: Stand,
+    onAdmit: (tenantId: TenantId | undefined, independent: boolean) => Promise<void>,
+  ): void;
 
   /**
-   * Finds observer metadata for a registered type URL.
+   * Finds observer metadata for a registered type name.
    *
    * @param stand Stand to inspect.
-   * @param typeUrl State type URL, when present.
+   * @param typeName State type name, when present.
    * @returns Observer metadata, if registered.
    */
-  observedState(stand: Stand, typeUrl: string | undefined): StandObservedState | undefined;
+  observedState(stand: Stand, typeName: string | undefined): StandObservedState | undefined;
 
   /**
    * Registers an in-process state observer for a subscription.
@@ -1864,7 +1905,10 @@ export const standAccess: StandAccess = Object.freeze({
    * @param stand Context Stand.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(stand: Stand, onAdmit: (tenantId: TenantId | undefined) => Promise<void>): void {
+  setAdmission(
+    stand: Stand,
+    onAdmit: (tenantId: TenantId | undefined, independent: boolean) => Promise<void>,
+  ): void {
     if (!(stand instanceof Stand))
       throw new TypeError("Stand admission requires a Stand instance.");
     standAdmissions.set(stand, onAdmit);
@@ -1874,14 +1918,14 @@ export const standAccess: StandAccess = Object.freeze({
    * Finds observer metadata on the supplied Stand.
    *
    * @param stand Stand to inspect.
-   * @param typeUrl Candidate state type URL.
+   * @param typeName Candidate state type name.
    * @returns Observer metadata, if registered.
    */
-  observedState(stand: Stand, typeUrl: string | undefined): StandObservedState | undefined {
+  observedState(stand: Stand, typeName: string | undefined): StandObservedState | undefined {
     if (!(stand instanceof Stand))
       throw new TypeError("State observation requires a Stand instance.");
-    if (typeUrl === undefined) return undefined;
-    return stand.observedState(typeUrl);
+    if (typeName === undefined) return undefined;
+    return stand.observedState(typeName);
   },
 
   /**
@@ -2006,7 +2050,10 @@ type RoutedQueryPlanCall = <Schema extends MessageSchema>(
 
 const deferredUpdates = new WeakMap<Stand, DeferredUpdateCall>();
 
-const standAdmissions = new WeakMap<Stand, (tenantId: TenantId | undefined) => Promise<void>>();
+const standAdmissions = new WeakMap<
+  Stand,
+  (tenantId: TenantId | undefined, independent: boolean) => Promise<void>
+>();
 const standPublicAdmissions = new WeakMap<Stand, () => void>();
 const standReadFilters = new WeakMap<Stand, ReadSideFilterEngine>();
 const standProducingContexts = new WeakMap<Stand, BoundedContext>();

@@ -20,8 +20,6 @@ import "repository-routing/project_identifiers.proto";
 import "repository-routing/project_states.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Reads one project overview by its domain identifier.
 message GetProjectOverview {
   // Selects the project whose overview is requested.

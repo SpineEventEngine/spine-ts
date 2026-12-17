@@ -207,7 +207,7 @@ const Values = Object.freeze({
         entityId: {
           id: clone(AnySchema, message.inboxId.targetId),
         },
-        typeUrl: message.inboxId.targetTypeUrl,
+        typeName: message.inboxId.targetTypeName,
       }),
       payload,
       label: Values.label(message.label),
@@ -234,7 +234,10 @@ const Values = Object.freeze({
     );
     return Object.freeze({
       id: Object.freeze({ value: Values.text(id.uuid, "Inbox message ID"), shard }),
-      inboxId: Object.freeze({ targetId: clone(AnySchema, entity), targetTypeUrl: inbox.typeUrl }),
+      inboxId: Object.freeze({
+        targetId: clone(AnySchema, entity),
+        targetTypeName: AnyPacker.typeNameFrom(inbox.typeName),
+      }),
       signalId: signal,
       ...(payload === undefined ? {} : { signal: payload }),
       label: Values.readLabel(record.label),
@@ -264,12 +267,11 @@ const Values = Object.freeze({
     const signal = record.signalId?.value;
     if (
       inbox === undefined ||
-      typeof entity?.typeUrl !== "string" ||
-      entity.typeUrl.trim().length === 0 ||
+      entity === undefined ||
+      AnyPacker.typeName(entity).trim().length === 0 ||
       typeof signal !== "string" ||
       signal.trim().length === 0 ||
-      typeof inbox.typeUrl !== "string" ||
-      inbox.typeUrl.trim().length === 0 ||
+      AnyPacker.typeNameFrom(inbox.typeName).trim().length === 0 ||
       record.whenReceived === undefined ||
       !Values.validReceiveTime(record.whenReceived) ||
       !Number.isSafeInteger(record.version) ||
@@ -313,11 +315,10 @@ const Values = Object.freeze({
     Values.validateIdentity(value);
     const inbox = value.inboxId;
     if (
-      typeof inbox.targetId.typeUrl !== "string" ||
-      inbox.targetId.typeUrl.trim().length === 0 ||
+      AnyPacker.typeName(inbox.targetId).trim().length === 0 ||
       !(inbox.targetId.value instanceof Uint8Array) ||
-      typeof inbox.targetTypeUrl !== "string" ||
-      inbox.targetTypeUrl.trim().length === 0 ||
+      typeof inbox.targetTypeName !== "string" ||
+      inbox.targetTypeName.trim().length === 0 ||
       typeof value.signalId !== "string" ||
       value.signalId.trim().length === 0 ||
       !Values.validReceiveTime(value.whenReceived) ||
@@ -360,9 +361,9 @@ const Values = Object.freeze({
    * @returns The wire command or event union.
    */
   payload(signal: Any) {
-    if (signal.typeUrl === "type.spine.io/spine.core.Command")
+    if (AnyPacker.typeName(signal) === CommandSchema.typeName)
       return { case: "command" as const, value: AnyPacker.unpack(signal, CommandSchema) };
-    if (signal.typeUrl === "type.spine.io/spine.core.Event")
+    if (AnyPacker.typeName(signal) === EventSchema.typeName)
       return { case: "event" as const, value: AnyPacker.unpack(signal, EventSchema) };
     throw new InboxMessageError("Inbox signal must contain a command or event payload.");
   },
@@ -378,15 +379,15 @@ const Values = Object.freeze({
     ErrorType: typeof InboxMessageError | typeof DeliveryStorageCorruptionError,
   ): void {
     try {
-      switch (value.typeUrl) {
-        case "type.googleapis.com/google.protobuf.StringValue":
+      switch (AnyPacker.typeName(value)) {
+        case StringValueSchema.typeName:
           if (AnyPacker.unpack(value, StringValueSchema).value.trim().length === 0)
             throw new TypeError("String target ID is blank.");
           break;
-        case "type.googleapis.com/google.protobuf.Int32Value":
+        case Int32ValueSchema.typeName:
           AnyPacker.unpack(value, Int32ValueSchema);
           break;
-        case "type.googleapis.com/google.protobuf.Int64Value":
+        case Int64ValueSchema.typeName:
           AnyPacker.unpack(value, Int64ValueSchema);
           break;
       }
@@ -407,11 +408,8 @@ const Values = Object.freeze({
     signal: Any | undefined,
     ErrorType: typeof InboxMessageError | typeof DeliveryStorageCorruptionError,
   ): void {
-    const expected =
-      label === "HANDLE_COMMAND"
-        ? "type.spine.io/spine.core.Command"
-        : "type.spine.io/spine.core.Event";
-    if (signal?.typeUrl !== expected)
+    const expected = label === "HANDLE_COMMAND" ? CommandSchema.typeName : EventSchema.typeName;
+    if (AnyPacker.typeName(signal) !== expected)
       throw new ErrorType("Inbox delivery label does not match its signal payload.");
   },
 

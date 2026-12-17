@@ -12,8 +12,9 @@
  * the License.
  */
 
-import { fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { fromBinary, type Message } from "@bufbuild/protobuf";
+import { type Any } from "@bufbuild/protobuf/wkt";
 import { EventSchema } from "@spine-event-engine/proto";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
@@ -178,8 +179,5 @@ async function recordBytes<I, J, R extends Message, S extends Message>(
 }
 
 function sameAny(left: Any | undefined, right: Any): boolean {
-  return (
-    left !== undefined &&
-    Buffer.compare(toBinary(AnySchema, left), toBinary(AnySchema, right)) === 0
-  );
+  return left !== undefined && PackedIdentity.equal(left, right);
 }

@@ -19,7 +19,7 @@ The root `@spine-event-engine/proto` export provides the curated Spine schemas,
 message types, enums, file descriptors, `spineProtoModule`, and option
 extensions. It includes command/event envelopes and contexts, actor/tenant/user
 identities, validation messages, time/network/UI support types, and options
-such as `type_url_prefix`, `entity`, `column`, and `set_once`.
+such as `entity`, `column`, and `set_once`.
 
 The root exports `Tenant`, `TenantSchema`, and `tenantFile` for
 `spine.server.tenant.Tenant`. The message contains a complete `TenantId` and

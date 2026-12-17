@@ -23,7 +23,7 @@ import type {
   ContextResolver,
   IncomingRequest,
 } from "@spine-event-engine/auth";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
 import { TargetSchema } from "@spine-event-engine/proto/client";
@@ -58,7 +58,7 @@ const commandTypes = new Set<string>([
   DeletePlaceSchema.typeName,
 ]);
 
-const outcomeTypes = new Set(
+const outcomeTypes = new Set<string>(
   [
     PlaceAddedSchema,
     PlaceRenamedSchema,
@@ -69,7 +69,7 @@ const outcomeTypes = new Set(
     PlaceAlreadyExistsSchema,
     PlaceRevisionConflictSchema,
     PlaceUnavailableSchema,
-  ].map((schema) => TypeUrl.from(schema)),
+  ].map((schema) => schema.typeName),
 );
 
 /**
@@ -148,15 +148,15 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     if (request.kind === "app-query") return Promise.resolve(false);
     if (request.kind === "query")
       return Promise.resolve(
-        request.target.type === TypeUrl.from(PlaceViewSchema) &&
+        AnyPacker.typeNameFrom(request.target.type) === PlaceViewSchema.typeName &&
           this.queryTarget(principal.id, request.target),
       );
     return Promise.resolve(
       request.targets.length > 0 &&
         request.targets.every((target) =>
-          target.type === TypeUrl.from(PlaceViewSchema)
+          AnyPacker.typeNameFrom(target.type) === PlaceViewSchema.typeName
             ? equals(TargetSchema, target, this.authorTarget(principal.id))
-            : outcomeTypes.has(target.type),
+            : outcomeTypes.has(AnyPacker.typeNameFrom(target.type)),
         ),
     );
   }

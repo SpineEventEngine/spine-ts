@@ -16,7 +16,7 @@ import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { StringValueSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { Identifiers, TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { Identifiers, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -264,7 +264,7 @@ interface InternalSystemPairing {
 
 interface InternalDeliveryEndpoint {
   readonly label: "HANDLE_COMMAND" | "UPDATE_SUBSCRIBER" | "REACT_UPON_EVENT";
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
   readonly shard: { readonly index: number; readonly ofTotal: number };
 }
 
@@ -851,12 +851,12 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       {
         label: "HANDLE_COMMAND",
-        targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
+        targetTypeName: ProcessManagerStateSchema.typeName,
         shard: { index: 0, ofTotal: 1 },
       },
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+        targetTypeName: ProjectOverviewStateSchema.typeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -1507,7 +1507,7 @@ describe("BoundedContext assembly", () => {
     expect(internalDeliveryDescriptor(context).endpoints()).toEqual([
       ...[0, 1, 2].map((index) => ({
         label: "HANDLE_COMMAND" as const,
-        targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
+        targetTypeName: ProcessManagerStateSchema.typeName,
         shard: { index, ofTotal: 3 },
       })),
     ]);
@@ -1578,8 +1578,8 @@ describe("BoundedContext assembly", () => {
     );
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = TypeUrl.from(ProjectStateSchema);
-      const processManagerType = TypeUrl.from(ProcessManagerStateSchema);
+      const aggregateType = ProjectStateSchema.typeName;
+      const processManagerType = ProcessManagerStateSchema.typeName;
       const aggregateId = targetForShard(strategy, aggregateType, 1, "aggregate");
       const commandId = targetForShard(strategy, processManagerType, 2, "pm-command");
       const eventId = targetForShard(strategy, processManagerType, 1, "pm-event");
@@ -1591,7 +1591,7 @@ describe("BoundedContext assembly", () => {
         environment: environmentFor(setup),
         descriptor,
         storageFactory,
-        targetTypeUrl: aggregateType,
+        targetTypeName: aggregateType,
         targetId: aggregateId,
         signalId: "aggregate-row",
         label: "HANDLE_COMMAND",
@@ -1602,7 +1602,7 @@ describe("BoundedContext assembly", () => {
         environment: environmentFor(setup),
         descriptor,
         storageFactory,
-        targetTypeUrl: processManagerType,
+        targetTypeName: processManagerType,
         targetId: commandId,
         signalId: "pm-command-row",
         label: "HANDLE_COMMAND",
@@ -1613,7 +1613,7 @@ describe("BoundedContext assembly", () => {
         environment: environmentFor(setup),
         descriptor,
         storageFactory,
-        targetTypeUrl: processManagerType,
+        targetTypeName: processManagerType,
         targetId: eventId,
         signalId: "pm-event-row",
         label: "REACT_UPON_EVENT",
@@ -1676,15 +1676,15 @@ describe("BoundedContext assembly", () => {
 
     try {
       const descriptor = internalDeliveryDescriptor(context);
-      const aggregateType = TypeUrl.from(ProjectStateSchema);
-      const processManagerType = TypeUrl.from(ProcessManagerStateSchema);
+      const aggregateType = ProjectStateSchema.typeName;
+      const processManagerType = ProcessManagerStateSchema.typeName;
       const aggregateId = targetForShard(strategy, aggregateType, 1, "forged-aggregate");
       const processManagerId = targetForShard(strategy, processManagerType, 2, "forged-pm");
       const aggregateRow = await persistDescriptorRow({
         environment: environmentFor(setup),
         descriptor,
         storageFactory,
-        targetTypeUrl: aggregateType,
+        targetTypeName: aggregateType,
         targetId: aggregateId,
         signalId: "forged-aggregate",
         label: "HANDLE_COMMAND",
@@ -1698,7 +1698,7 @@ describe("BoundedContext assembly", () => {
         environment: environmentFor(setup),
         descriptor,
         storageFactory,
-        targetTypeUrl: processManagerType,
+        targetTypeName: processManagerType,
         targetId: processManagerId,
         signalId: "forged-pm",
         label: "HANDLE_COMMAND",
@@ -1750,14 +1750,14 @@ describe("BoundedContext assembly", () => {
         setup,
       );
       const firstDescriptor = internalDeliveryDescriptor(first);
-      const targetTypeUrl = TypeUrl.from(ProcessManagerStateSchema);
+      const targetTypeName = ProcessManagerStateSchema.typeName;
       const rows: InboxMessage[] = [];
 
       for (const label of ["HANDLE_COMMAND", "REACT_UPON_EVENT"] as const) {
         for (const index of [0, 1, 2]) {
           const targetId = targetForShard(
             strategy,
-            targetTypeUrl,
+            targetTypeName,
             index,
             `${label}-${String(index)}`,
           );
@@ -1771,12 +1771,12 @@ describe("BoundedContext assembly", () => {
               environment: environmentFor(setup),
               descriptor: firstDescriptor,
               storageFactory,
-              targetTypeUrl,
+              targetTypeName,
               targetId,
               signalId,
               label,
               signal,
-              shard: strategy.shardFor(Identifiers.pack("string", targetId), targetTypeUrl),
+              shard: strategy.shardFor(Identifiers.pack("string", targetId), targetTypeName),
             }),
           );
         }
@@ -1796,7 +1796,7 @@ describe("BoundedContext assembly", () => {
         ["HANDLE_COMMAND", "REACT_UPON_EVENT"].flatMap((label) =>
           [0, 1, 2].map((index) => ({
             label,
-            targetTypeUrl,
+            targetTypeName,
             shard: { index, ofTotal: 3 },
           })),
         ),
@@ -1969,7 +1969,7 @@ describe("BoundedContext assembly", () => {
     const stand = context.stand();
 
     expect(stand).toBe(context.stand());
-    expect(stand.stateTypes()).toEqual([TypeUrl.from(ProjectOverviewStateSchema)]);
+    expect(stand.stateTypes()).toEqual([ProjectOverviewStateSchema.typeName]);
 
     await stand.update(
       ProjectOverviewStateSchema,
@@ -2095,7 +2095,7 @@ describe("BoundedContext assembly", () => {
     );
 
     await expect(context.commandBus().post(createProjectionCommand("command-2"))).rejects.toThrow(
-      `No command dispatcher registered for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
+      `No command dispatcher registered for "${AssignReviewTaskSchema.typeName}".`,
     );
   });
 
@@ -2126,16 +2126,14 @@ describe("BoundedContext assembly", () => {
       setup,
     );
 
-    expect(context.eventBus().acceptedEventTypes()).toEqual([
-      TypeUrl.from(ReviewTaskAssignedSchema),
-    ]);
+    expect(context.eventBus().acceptedEventTypes()).toEqual([ReviewTaskAssignedSchema.typeName]);
   });
 
   it("rejects package-local event subscriptions for non-context values", () => {
     expect(() =>
       boundedContextAccess.subscribeToEvent(
         {} as BoundedContext,
-        TypeUrl.from(ReviewTaskAssignedSchema),
+        ReviewTaskAssignedSchema.typeName,
         { onEvent: () => undefined },
       ),
     ).toThrow("Event subscription requires a built BoundedContext instance.");
@@ -2294,9 +2292,7 @@ describe("BoundedContext assembly", () => {
       GeneratedSubscribedTaskAggregate,
       TaskProjection,
     ]);
-    expect(context.commandBus().acceptedCommandTypes()).toEqual([
-      TypeUrl.from(AssignReviewTaskSchema),
-    ]);
+    expect(context.commandBus().acceptedCommandTypes()).toEqual([AssignReviewTaskSchema.typeName]);
 
     await expect(context.commandBus().post(createAggregateCommand("command-4"))).resolves.toBe(
       undefined,
@@ -2375,7 +2371,7 @@ describe("BoundedContext assembly", () => {
     if (message === undefined) {
       throw new Error("Expected a generated process-manager produced event.");
     }
-    expect(message.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(AnyPacker.typeName(message)).toBe(ReviewTaskAssignedSchema.typeName);
   });
 
   it("advertises producer-only event schemas without creating external routes", async () => {
@@ -2405,9 +2401,7 @@ describe("BoundedContext assembly", () => {
     );
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, storageFactory);
 
-    expect(context.eventBus().acceptedEventTypes()).toEqual([
-      TypeUrl.from(ReviewTaskAssignedSchema),
-    ]);
+    expect(context.eventBus().acceptedEventTypes()).toEqual([ReviewTaskAssignedSchema.typeName]);
 
     await context.commandBus().post(
       SignalEnvelopes.command({
@@ -2429,7 +2423,7 @@ describe("BoundedContext assembly", () => {
       "producer-only event",
     );
     await expect(eventStore.read()).resolves.toMatchObject([
-      { message: { typeUrl: TypeUrl.from(ReviewTaskAssignedSchema) } },
+      { message: { typeUrl: `p/${ReviewTaskAssignedSchema.typeName}` } },
     ]);
   });
 
@@ -2615,7 +2609,7 @@ describe("BoundedContext assembly", () => {
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state type.googleapis.com/entity_metadata.ProjectState is registered in both Tasks and Customers.",
+      "Entity state entity_metadata.ProjectState is registered in both Tasks and Customers.",
     );
     expect(factory.creationsFor(ProjectStateSchema.typeName)).toEqual([]);
 
@@ -2627,7 +2621,7 @@ describe("BoundedContext assembly", () => {
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = TypeUrl.from(ProjectStateSchema);
+    const stateType = ProjectStateSchema.typeName;
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["Tasks"]);
     await first.close();
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual([]);
@@ -2651,7 +2645,7 @@ describe("BoundedContext assembly", () => {
       setup,
     );
     const environment = environmentFor(setup);
-    const stateType = TypeUrl.from(ProjectStateSchema);
+    const stateType = ProjectStateSchema.typeName;
     const closing = first.close();
     await entered.promise;
     expect(serverEnvironmentAccess.contextsServing(environment, stateType)).toEqual(["First"]);
@@ -3453,7 +3447,7 @@ describe("BoundedContext assembly", () => {
       const event = createProjectionEvent("invalid-lazy-event");
       event.message = undefined;
       await expect(context.eventBus().post(event)).rejects.toThrow(
-        "EventBus requires event.message.typeUrl.",
+        "EventBus requires a valid event.message.typeUrl.",
       );
       expect(prepareEntity).not.toHaveBeenCalled();
     } finally {
@@ -4315,7 +4309,7 @@ describe("BoundedContext assembly", () => {
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state type.googleapis.com/entity_metadata.ProjectState is registered in both Tasks and Tasks.",
+      "Entity state entity_metadata.ProjectState is registered in both Tasks and Tasks.",
     );
 
     await expect(
@@ -4324,7 +4318,7 @@ describe("BoundedContext assembly", () => {
         setup,
       ),
     ).rejects.toThrow(
-      "Entity state type.googleapis.com/entity_metadata.ProjectState is registered in both Tasks and Tasks.",
+      "Entity state entity_metadata.ProjectState is registered in both Tasks and Tasks.",
     );
   });
 
@@ -4656,7 +4650,7 @@ describe("BoundedContext assembly", () => {
     });
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
     const deliveries: string[] = [];
-    context.stand().subscribe(ProjectOverviewStateSchema, {
+    await context.stand().subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         if (update.kind === "state") deliveries.push(update.state.name);
       },
@@ -4752,7 +4746,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(closingContext),
       storageFactory: factory,
-      targetTypeUrl: TypeUrl.from(ProjectStateSchema),
+      targetTypeName: ProjectStateSchema.typeName,
       targetId: "pending-close",
       signalId: "pending-close-command",
       label: "HANDLE_COMMAND",
@@ -4805,7 +4799,7 @@ describe("BoundedContext assembly", () => {
       environment: environmentFor(setup),
       descriptor: internalDeliveryDescriptor(context),
       storageFactory: factory,
-      targetTypeUrl: TypeUrl.from(ProjectStateSchema),
+      targetTypeName: ProjectStateSchema.typeName,
       targetId: "pending-preparation",
       signalId: "pending-preparation-command",
       label: "HANDLE_COMMAND",
@@ -4845,7 +4839,7 @@ describe("BoundedContext assembly", () => {
     const command = createAggregateCommand("retained-before-start", "retained-target");
     const written = await seedDelivery.inbox.receive({
       inboxId: {
-        targetTypeUrl: TypeUrl.from(ProjectStateSchema),
+        targetTypeName: ProjectStateSchema.typeName,
         targetId: Identifiers.pack("string", "retained-target"),
       },
       signalId: command.id?.uuid ?? "retained-before-start",
@@ -5011,7 +5005,7 @@ describe("BoundedContext assembly", () => {
                   StringValueSchema,
                   create(StringValueSchema, { value: "task-1" }),
                 ),
-                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+                typeName: ProjectOverviewStateSchema.typeName,
               },
               newState: AnyPacker.pack(
                 ProjectOverviewStateSchema,
@@ -5023,7 +5017,7 @@ describe("BoundedContext assembly", () => {
                     StringValueSchema,
                     create(StringValueSchema, { value: "terminal-command" }),
                   ),
-                  typeUrl: TypeUrl.from(StringValueSchema),
+                  typeName: StringValueSchema.typeName,
                 },
               ],
             }),
@@ -5538,7 +5532,7 @@ function createEntityStateChangedEvent(schema: GenMessage<Message>, state: Messa
       create(EntityLog.EntityStateChangedSchema, {
         entity: {
           id: AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "1" })),
-          typeUrl: TypeUrl.from(schema),
+          typeName: schema.typeName,
         },
         newState: AnyPacker.pack(schema, state as never),
         signalId: [
@@ -5547,7 +5541,7 @@ function createEntityStateChangedEvent(schema: GenMessage<Message>, state: Messa
               StringValueSchema,
               create(StringValueSchema, { value: "state-change" }),
             ),
-            typeUrl: TypeUrl.from(StringValueSchema),
+            typeName: StringValueSchema.typeName,
           },
         ],
       }),
@@ -5612,13 +5606,13 @@ function deliveryProcessManagerRegistry(entityType: typeof DeliveryTaskProcessMa
 
 function targetForShard(
   strategy: DeliveryStrategy,
-  targetTypeUrl: string,
+  targetTypeName: string,
   index: number,
   prefix: string,
 ): string {
   for (let suffix = 0; suffix < 1_000; suffix += 1) {
     const targetId = `${prefix}-${String(suffix)}`;
-    if (strategy.shardFor(Identifiers.pack("string", targetId), targetTypeUrl).index === index)
+    if (strategy.shardFor(Identifiers.pack("string", targetId), targetTypeName).index === index)
       return targetId;
   }
   throw new Error(`Could not find target for shard ${String(index)}.`);
@@ -5628,7 +5622,7 @@ async function persistDescriptorRow(input: {
   readonly descriptor: InternalDeliveryDescriptor;
   readonly environment: ServerEnvironment;
   readonly storageFactory: InMemoryStorageFactory;
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
   readonly targetId: string;
   readonly signalId: string;
   readonly label: "HANDLE_COMMAND" | "REACT_UPON_EVENT";
@@ -5637,7 +5631,7 @@ async function persistDescriptorRow(input: {
 }): Promise<InboxMessage> {
   const written = await serverEnvironmentAccess.coreDelivery(input.environment).inbox.receive({
     inboxId: {
-      targetTypeUrl: input.targetTypeUrl,
+      targetTypeName: input.targetTypeName,
       targetId: Identifiers.pack("string", input.targetId),
     },
     signalId: input.signalId,

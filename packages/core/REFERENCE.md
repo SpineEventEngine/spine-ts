@@ -14,7 +14,7 @@ transport semantic tags.
 
 Import from `@spine-event-engine/core`. The package exports `Validate`,
 `ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeUrl`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
+`TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
 `StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
 result, and metadata types.
 
@@ -191,17 +191,15 @@ route, persist, or publish themselves.
 
 ## Any and envelopes
 
-`TypeUrl.from(schema)` uses the file's `type_url_prefix` option, or
-`type.googleapis.com` when no prefix is present. The optional second argument has type
-`TypeUrlOptions`. For example, `{ fallbackPrefix: "type.example.org" }` supplies
-a prefix for files without that option. The prefix must be non-empty and
-whitespace-free. `AnyPacker.pack(schema, message)` preserves
-unknown fields and does not validate domain constraints; `pack(any)` returns
-the same envelope unchanged. `unpack(packed, schema)` requires the exact
-derived type URL. `unpack(packed)` resolves the exact URL through
-`KnownTypes.instance()`. Both throw on mismatch or malformed bytes.
-`tryUnpack()` returns `undefined` for mismatch, unregistered URL, or malformed
-bytes. Signal entry points
+`AnyPacker.pack(schema, message)` writes `p/<full Protobuf name>` and preserves
+unknown fields without validating domain constraints. `pack(any)` returns the
+same envelope unchanged. `AnyPacker.typeName(packed)` reads the full name after
+the final slash in an Any URL and returns an empty string for invalid syntax.
+`typeNameFrom(value)` also accepts a plain name for fields that are not Any.
+`unpack(packed, schema)` checks the full name, accepting any URL prefix.
+`unpack(packed)` resolves the name through `KnownTypes.instance()`. Both throw
+on mismatch or malformed bytes. `tryUnpack()` returns `undefined` for mismatch,
+unregistered names, or malformed bytes. Signal entry points
 continue to validate inputs unless explicitly configured otherwise.
 
 `SignalEnvelopes.command()` and `.event()` generate fresh secure UUID v4 IDs,
@@ -221,7 +219,7 @@ or envelopes itself.
 
 ## Registry
 
-`TypeRegistry` maintains registrations by full Protobuf name, type URL, and
+`TypeRegistry` maintains registrations by full Protobuf name and
 schema identity. Duplicate full names, URLs, or conflicting schema identities
 throw during `register()`. `getBy*()` throws for a missing registration;
 `findBy*()` returns `undefined`; `list()` preserves registration order.

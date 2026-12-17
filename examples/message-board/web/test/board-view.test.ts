@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   BoardIdSchema,
   BoardMessageViewSchema,
@@ -102,7 +102,7 @@ function rawEntity(board: string, id?: string) {
   });
   return create(EntityStateWithVersionSchema, {
     state: create(AnySchema, {
-      typeUrl: TypeUrl.from(BoardMessageViewSchema),
+      typeUrl: `p/${BoardMessageViewSchema.typeName}`,
       value: toBinary(BoardMessageViewSchema, message),
     }),
   });

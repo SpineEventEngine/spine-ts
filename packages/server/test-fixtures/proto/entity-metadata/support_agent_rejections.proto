@@ -18,8 +18,6 @@ package spine.server.testing;
 import "entity-metadata/support_agent_states.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Reports a reply that cannot be drafted from the supplied question.
 message SupportReplyUnavailable {
   // Identifies the support ticket.

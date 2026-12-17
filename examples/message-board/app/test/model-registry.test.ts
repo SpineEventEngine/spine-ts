@@ -20,7 +20,7 @@ import {
   type Subscription,
   type SubscriptionDelivery,
 } from "@spine-event-engine/client-node";
-import { KnownTypes, TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { KnownTypes, AnyPacker } from "@spine-event-engine/core";
 import {
   BoardMessageSchema,
   BoardMessageViewSchema,
@@ -303,7 +303,7 @@ describe("MessageBoard Projection backend", () => {
       );
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
+          (event) => AnyPacker.typeName(event.message) === MessageAlreadyPostedSchema.typeName,
         ),
       ).toHaveLength(1);
       await expectNoView(rejectedUpdate);
@@ -360,7 +360,7 @@ describe("MessageBoard Projection backend", () => {
       expect(["first", "second"]).toContain(winner?.text);
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
+          (event) => AnyPacker.typeName(event.message) === MessageAlreadyPostedSchema.typeName,
         ),
       ).toHaveLength(1);
       await expect(nextView(firstUpdate)).resolves.toMatchObject({ id: { value: "raced" } });
@@ -482,7 +482,7 @@ function createBoardQuery(board: string): Query {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `messages-${board}` }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {

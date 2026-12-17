@@ -613,8 +613,8 @@ describe("MysqlStorageFactory builder contract", () => {
       expect(fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes))).toEqual(
         AgentHistoryRecords.capture(AgentAttributes.id(layout, id), historyEntry),
       );
-      expect(fromBinary(ActiveAgentRecordSchema, preferenceBytes).agent?.stateTypeUrl).toBe(
-        AgentAttributes.id(layout, id).stateTypeUrl,
+      expect(fromBinary(ActiveAgentRecordSchema, preferenceBytes).agent?.stateTypeName).toBe(
+        AgentAttributes.id(layout, id).stateTypeName,
       );
       const before = new Map(rows);
       const next = create(EntityRecordSchema, {

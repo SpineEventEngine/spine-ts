@@ -17,11 +17,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const copiedSource = "packages/proto/proto/spine/server/entity/state_key.proto";
-const frozenSourceSha256 = "a93a91761171f87da5b3f9c269e4a23a41075d9cfc169922e52fadcacf6f3ffb";
+const sourceDigest = "190be0e9f2f528903e6a581d1e3a2cc346d6e0c9c5d24ebe1136ca23f24dc91c";
 
-describe("EntityStateKey frozen contract", () => {
-  it("matches the pinned JVM EntityStateKey Proto bytes", () => {
+describe("EntityStateKey source contract", () => {
+  it("matches the prefix-free EntityStateKey Proto bytes", () => {
     const source = readFileSync(copiedSource);
-    expect(createHash("sha256").update(source).digest("hex")).toBe(frozenSourceSha256);
+    expect(createHash("sha256").update(source).digest("hex")).toBe(sourceDigest);
   });
 });

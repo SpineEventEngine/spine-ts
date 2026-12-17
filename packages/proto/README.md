@@ -61,7 +61,7 @@ For the complete export map and model-package contract, see
 
 - ✅ Supplies standard command, event, query, subscription, and context schemas
   used across Spine TS.
-- ✅ Supplies Spine Protobuf options for entities, validation, and type URLs.
+- ✅ Supplies Spine Protobuf options for entities and validation.
 - ✅ Gives application model packages one stable dependency for Spine imports.
 
 ## 🚀 Build it in this workspace

@@ -97,7 +97,7 @@ export type ReadSideOperation =
         /**
          * State schema URL registered for this direct subscription.
          */
-        typeUrl: string;
+        typeName: string;
       }>;
     }>
   | Readonly<{

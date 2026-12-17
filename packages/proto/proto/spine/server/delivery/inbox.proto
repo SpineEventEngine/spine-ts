@@ -30,7 +30,6 @@ package spine.server.delivery;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
 option (internal_all) = true;
 
 option java_package = "io.spine.server.delivery";
@@ -51,8 +50,8 @@ message InboxId {
     // The ID of the entity.
     spine.client.EntityId entity_id = 1;
 
-    // The type URL of the entity state.
-    string type_url = 2;
+    // The fully qualified Protobuf type name of the entity state.
+    string type_name = 2;
 }
 
 // A label telling how to dispatch a message, residing in the `Inbox`.

@@ -19,8 +19,6 @@ import "spine/core/user_id.proto";
 import "spine/examples/todo/task_id.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.todo";
-
 // Creates a task with its identifier and initial title.
 message CreateTask {
   // Identifies the task to create.

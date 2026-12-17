@@ -60,7 +60,6 @@ import {
   TargetSchema,
   TopicSchema,
 } from "@spine-event-engine/proto/client";
-import { TypeUrl } from "@spine-event-engine/core";
 import { describe, expect, it } from "vitest";
 
 import { BoardAccessPolicy, BoardContextResolver } from "../src/board-access.js";
@@ -150,7 +149,7 @@ describe("MessageBoard gateway policy", () => {
       policy.authorize(
         authenticated,
         outcomeRequest(MessagePostedSchema, context, {
-          commandType: TypeUrl.from(MessagePostedSchema),
+          commandType: MessagePostedSchema.typeName,
         }),
       ),
     ).resolves.toBe(false);
@@ -409,7 +408,7 @@ describe("MessageBoard gateway policy", () => {
     for (const schema of [AnnouncementBoardViewSchema, BoardStatisticsViewSchema]) {
       const request = boardRequest("query", "board-a");
       if (request.kind !== "query") throw new Error("Expected query request.");
-      const target = create(TargetSchema, { type: TypeUrl.from(schema) });
+      const target = create(TargetSchema, { type: schema.typeName });
       await expect(
         policy.authorize(principal, {
           ...request,
@@ -583,7 +582,7 @@ describe("MessageBoard gateway policy", () => {
     const authorizedQuery = boardRequest("query", "board-a");
     if (authorizedQuery.kind !== "query") throw new Error("Expected query request.");
     const nonFilterTarget = create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const unsupportedCommand = {
@@ -818,7 +817,7 @@ function outcomeRequest(
       id: changes.missingCommandId
         ? undefined
         : AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-1" })),
-      typeUrl: changes.commandType ?? TypeUrl.from(PostMessageSchema),
+      typeName: changes.commandType ?? PostMessageSchema.typeName,
     }),
     actorContext: create(ActorContextSchema, {
       actor: create(UserIdSchema, { value: changes.actor ?? "ada" }),
@@ -833,7 +832,7 @@ function outcomeRequest(
     }),
   });
   const target = create(TargetSchema, {
-    type: TypeUrl.from(schema),
+    type: schema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {
@@ -871,7 +870,7 @@ function boardRequest(
   additionalRooms: readonly string[] = [],
 ): IncomingRequest {
   const target = create(TargetSchema, {
-    type: TypeUrl.from(BoardMessageViewSchema),
+    type: BoardMessageViewSchema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {
@@ -917,7 +916,7 @@ function boardRequestWithComposites(
   );
   if (afterBudget !== undefined) composites.push(afterBudget);
   const target = create(TargetSchema, {
-    type: TypeUrl.from(BoardMessageViewSchema),
+    type: BoardMessageViewSchema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, { filter: composites }),
@@ -951,7 +950,7 @@ function nestedBoardRequest(
   composite: ReturnType<typeof boardComposite>,
 ): IncomingRequest {
   const target = create(TargetSchema, {
-    type: TypeUrl.from(BoardMessageViewSchema),
+    type: BoardMessageViewSchema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, { filter: [composite] }),

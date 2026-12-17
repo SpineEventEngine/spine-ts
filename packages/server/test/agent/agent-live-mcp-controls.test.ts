@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { AiRegistry, Mcp, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import type { AiBackendDefinition } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   McpServerIdSchema,
@@ -43,11 +43,11 @@ const protocolScope: AiScope = {
   tenant: { kind: "single-tenant" },
   agent: create(MessageIdSchema, {
     id: AnyPacker.pack(SupportReplyAgentIdSchema, protocolAgentId),
-    typeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+    typeName: SupportReplyAgentStateSchema.typeName,
   }),
   source: create(MessageIdSchema, {
     id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "mcp-source" })),
-    typeUrl: TypeUrl.from(DraftSupportReplySchema),
+    typeName: DraftSupportReplySchema.typeName,
   }),
 };
 const protocolBackend: AiBackendDefinition = {

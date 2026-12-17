@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -67,7 +67,7 @@ describe("CommandBus", () => {
     bus.register(first);
 
     expect(() => bus.register(second)).toThrow(
-      `Duplicate command dispatcher for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
+      `Duplicate command dispatcher for "${AssignReviewTaskSchema.typeName}".`,
     );
   });
 
@@ -107,7 +107,7 @@ describe("CommandBus", () => {
     );
     const bus = new CommandBus([dispatcher]);
 
-    expect(bus.acceptedCommandTypes()).toEqual([TypeUrl.from(AssignReviewTaskSchema)]);
+    expect(bus.acceptedCommandTypes()).toEqual([AssignReviewTaskSchema.typeName]);
 
     await bus.post(createAssignReviewTask("command-deduplicated"));
 
@@ -156,7 +156,7 @@ describe("CommandBus", () => {
     const bus = new CommandBus();
 
     await expect(bus.post(createAssignReviewTask("command-2"))).rejects.toThrow(
-      `No command dispatcher registered for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
+      `No command dispatcher registered for "${AssignReviewTaskSchema.typeName}".`,
     );
   });
 
@@ -172,7 +172,7 @@ describe("CommandBus", () => {
     ).rejects.toBeInstanceOf(CommandValidationError);
   });
 
-  it("rejects commands with a blank message type URL", async () => {
+  it("rejects commands with a blank message type name", async () => {
     const command = createAssignReviewTask("command-blank-message");
     const bus = new CommandBus();
 

@@ -12,12 +12,13 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import type { ILogLayer } from "loglayer";
 
 import { clone, create, getOption, hasOption, type Message } from "@bufbuild/protobuf";
 import type { AiRegistry } from "@spine-event-engine/ai";
 import { freezeRegistry, isAiModel, registryOptions } from "@spine-event-engine/ai/spi/runtime";
-import { TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/core";
 import {
   EventSchema,
   EventContextSchema,
@@ -359,9 +360,9 @@ export interface CommandEndpoint {
   // prettier-ignore
 
   /**
-   * Lists canonical command message type URLs accepted by this endpoint.
+   * Lists canonical command message type names accepted by this endpoint.
    *
-   * @returns Returns immutable command type URLs.
+   * @returns Returns immutable command type names.
    */
   acceptedCommandTypes(): readonly string[];
 
@@ -381,9 +382,9 @@ export interface EventEndpoint {
   // prettier-ignore
 
   /**
-   * Lists canonical public event message type URLs accepted by this endpoint.
+   * Lists canonical public event message type names accepted by this endpoint.
    *
-   * @returns Returns immutable event type URLs.
+   * @returns Returns immutable event type names.
    */
   acceptedEventTypes(): readonly string[];
 
@@ -432,7 +433,7 @@ export interface ReadCatchUpResult {
   readonly clearedEntityCount: number;
 
   /**
-   * Unique projection state type URLs cleared once before catch-up dispatch.
+   * Unique projection state type names cleared once before catch-up dispatch.
    */
   readonly clearedStateTypes: readonly string[];
 }
@@ -473,7 +474,7 @@ export class DuplicateEntityStateException extends Error {
   // prettier-ignore
 
   /**
-   * Wire type URL of the conflicting Entity state.
+   * Wire type name of the conflicting Entity state.
    */
   readonly stateType: string;
 
@@ -489,7 +490,7 @@ export class DuplicateEntityStateException extends Error {
 
   /**
    * Creates a duplicate-state registration error.
-   * @param stateType Entity state wire type URL.
+   * @param stateType Entity state wire type name.
    * @param registeredContext Existing domain context name.
    * @param conflictingContext New domain context name.
    */
@@ -519,7 +520,7 @@ const errorDetailLimit = 500;
 const internalStoragePrefix = "__spine/";
 const eventSubscribers = new WeakMap<
   BoundedContext,
-  (typeUrl: string, subscriber: EventSubscriber) => EventSubscription
+  (typeName: string, subscriber: EventSubscriber) => EventSubscription
 >();
 const contextSystemPairings = new WeakMap<BoundedContext, SystemPairingSnapshot>();
 const contextTenantIndexes = new WeakMap<BoundedContext, TenantIndexSetting>();
@@ -734,14 +735,14 @@ interface BoundedContextAccess {
   /**
    * Lists configured Entity state URLs without opening runtime facilities.
    * @param builder Context declaration to inspect.
-   * @returns State type URLs declared by explicit and generated repositories.
+   * @returns State type names declared by explicit and generated repositories.
    */
   stateTypes(builder: BoundedContextBuilder): readonly string[];
 
   /**
    * Lists typed Entity state updates requested from other Bounded Contexts.
    * @param context Assembled receiving Bounded Context.
-   * @returns State type URLs that need an integration source.
+   * @returns State type names that need an integration source.
    */
   externalStateTypes(context: BoundedContext): readonly string[];
 
@@ -756,13 +757,13 @@ interface BoundedContextAccess {
    * Subscribes to a public event type on a built context.
    *
    * @param context Built context to observe.
-   * @param typeUrl Public event type URL.
+   * @param typeName Public event type name.
    * @param subscriber Event subscriber to register.
    * @returns Cancellable event subscription.
    */
   subscribeToEvent(
     context: BoundedContext,
-    typeUrl: string,
+    typeName: string,
     subscriber: EventSubscriber,
   ): EventSubscription;
 
@@ -826,10 +827,10 @@ interface BoundedContextAccess {
   /**
    * Finds a generated Event payload schema registered on a built Bounded Context's domain bus.
    * @param context Bounded Context exposing the Event.
-   * @param typeUrl Event payload type URL.
+   * @param typeName Event payload type name.
    * @returns Registered payload schema, when available.
    */
-  eventSchema(context: BoundedContext, typeUrl: string): MessageSchema | undefined;
+  eventSchema(context: BoundedContext, typeName: string): MessageSchema | undefined;
 
   /**
    * Returns the context's Stand subscription registry.
@@ -1153,7 +1154,7 @@ export class BoundedContext {
       post: (command: Command) => this.#commandBus.post(command),
     });
     this.#eventEndpoint = Object.freeze({
-      acceptedEventTypes: () => ContextParts.exposedEventTypeUrls(this.#eventBus),
+      acceptedEventTypes: () => ContextParts.exposedEventTypeNames(this.#eventBus),
       post: (event: Event) => ContextParts.postContextEvent(this, event),
     });
     const delivery = this.#createDelivery(input.tenantIndex);
@@ -1187,14 +1188,18 @@ export class BoundedContext {
     commandBusAccess.bindEnvironment(this.#commandBus, this.#environment);
     eventBusAccess.bindEnvironment(this.#eventBus, this.#environment);
     eventBusAccess.bindEnvironment(this.#systemEventBus, this.#environment);
-    commandBusAccess.setAdmission(this.#commandBus, async (command) => {
-      await this.#admitTenant(command.context?.actorContext?.tenantId);
+    commandBusAccess.setAdmission(this.#commandBus, async (command, followUp) => {
+      const tenantId = command.context?.actorContext?.tenantId;
+      if (followUp) await this.#prepareInput(tenantId);
+      else await this.#admitTenant(tenantId, true);
       this.#modelCommandHandler?.admit(command);
     });
     eventBusAccess.setAdmission(this.#eventBus, (event) =>
-      this.#admitTenant(ContextParts.readCatchUpTenant(event)),
+      this.#admitTenant(ContextParts.readCatchUpTenant(event), true),
     );
-    standAccess.setAdmission(this.#stand, (tenantId) => this.#admitTenant(tenantId));
+    standAccess.setAdmission(this.#stand, (tenantId, independent) =>
+      this.#admitTenant(tenantId, independent),
+    );
     standAccess.setPublicAdmission(this.#stand, () => {
       if (closingContexts.has(this) && !runtimeAccess.isRunningAdmittedWork(this.#environment))
         throw new Error("Bounded Context is closing.");
@@ -1205,14 +1210,11 @@ export class BoundedContext {
    * Checks this context's live index before repository work.
    *
    * @param tenantId Captured tenant identity, when applicable.
+   * @param independent Whether the operation requires a fresh registration check.
    */
-  async #admitTenant(tenantId?: TenantId): Promise<void> {
-    await TenantAdmissions.require(
-      this.tenantIndex,
-      this.#snapshot.name.value,
-      this.isMultitenant,
-      tenantId,
-    );
+  async #admitTenant(tenantId?: TenantId, independent = false): Promise<void> {
+    const admit = independent ? TenantAdmissions.require : TenantAdmissions.requireRead;
+    await admit(this.tenantIndex, this.#snapshot.name.value, this.isMultitenant, tenantId);
     await this.#prepareInput(tenantId);
   }
 
@@ -1282,11 +1284,7 @@ export class BoundedContext {
       for (const id of ids) await this.#prepareTenant(id, mode);
       return;
     }
-    return this.#prepareCurrentTenants(
-      mode,
-      (work) => work(),
-      () => Promise.resolve(),
-    );
+    return this.#prepareCurrentTenants(mode, (work) => work());
   }
 
   /**
@@ -1355,11 +1353,7 @@ export class BoundedContext {
   async #prepareBuild(options: BoundedContextBuildOptions): Promise<void> {
     if (options.createStorageStructures !== false) {
       await this.#requiredPrepare(() => this.#prepareShared("create"));
-      await this.#prepareCurrentTenants(
-        "create",
-        (work) => this.#requiredPrepare(work),
-        (id) => TenantAdmissions.require(this.tenantIndex, this.name.value, true, id),
-      );
+      await this.#prepareCurrentTenants("create", (work) => this.#requiredPrepare(work));
     }
     if (options.startSubscriptionMonitoring !== false) {
       await this.#requiredPrepare(() => this.#prepareShared("create"));
@@ -1387,13 +1381,11 @@ export class BoundedContext {
    * Traverses the current live index in finite pages without a tenant cap.
    * @param mode Creation or read-only check.
    * @param prepare Classifies each provider operation for the requesting phase.
-   * @param validate Checks each selected tenant before provider preparation.
    * @returns Completion after currently listed tenants are prepared.
    */
   async #prepareCurrentTenants(
     mode: StoragePreparationMode,
     prepare: (work: () => Promise<void>) => Promise<void>,
-    validate: (id: TenantId) => Promise<void>,
   ): Promise<void> {
     if (!this.isMultitenant) return prepare(() => this.#prepareTenant(undefined, mode));
     const index = this.tenantIndex;
@@ -1409,8 +1401,6 @@ export class BoundedContext {
       });
       serverEnvironmentAccess.requireAvailable(this.#environment);
       for (const id of page.ids) {
-        serverEnvironmentAccess.requireAvailable(this.#environment);
-        await validate(id);
         serverEnvironmentAccess.requireAvailable(this.#environment);
         await prepare(() => this.#prepareTenant(id, mode));
       }
@@ -1448,12 +1438,7 @@ export class BoundedContext {
   ): Promise<void> {
     const selected = this.#selectedTenants(ids);
     await this.#prepareShared(mode);
-    if (selected === undefined)
-      return this.#prepareCurrentTenants(
-        mode,
-        (work) => work(),
-        () => Promise.resolve(),
-      );
+    if (selected === undefined) return this.#prepareCurrentTenants(mode, (work) => work());
     for (const id of selected) {
       await this.#prepareTenant(id, mode);
     }
@@ -1512,17 +1497,17 @@ export class BoundedContext {
    */
   #createDelivery(tenantIndex: TenantIndexSetting): ContextDeliveryParts {
     const deliveryReadiness = this.#createReadiness();
-    const onAdmit = (tenantId?: TenantId) => this.#admitTenant(tenantId);
+    const prepare = (tenantId?: TenantId) => this.#prepareInput(tenantId);
     const entityInbox = new LocalEntityInbox(
       this.#snapshot.name.value,
       deliveryReadiness,
-      onAdmit,
+      prepare,
       this.#environment.delivery.strategy,
     );
     const projectionInbox = new LocalProjectionInbox(
       this.#snapshot.name.value,
       deliveryReadiness,
-      onAdmit,
+      prepare,
       this.#environment.delivery.strategy,
     );
     deliveryReadiness.configureDirect((message, tenantId) =>
@@ -1560,8 +1545,8 @@ export class BoundedContext {
     this.#standaloneRuntime = input.standaloneRuntime;
     contextEventBuses.set(this, [this.#eventBus, this.#systemEventBus]);
     contextRepositoryViews.set(this, this.#repositoryViews);
-    eventSubscribers.set(this, (typeUrl, subscriber) =>
-      eventBusAccess.subscribe(this.#eventBus, typeUrl, subscriber),
+    eventSubscribers.set(this, (typeName, subscriber) =>
+      eventBusAccess.subscribe(this.#eventBus, typeName, subscriber),
     );
     systemEventPosters.set(this, (event) => this.#publisher.publishSystemEvent(event));
     contextSystemPairings.set(
@@ -1607,10 +1592,24 @@ export class BoundedContext {
         preparedRepository.commit();
         this.#registeredRepositories.push(preparedRepository.snapshot);
         if (preparedRepository.entityInboxTarget !== undefined) {
-          this.#entityInbox.register(preparedRepository.entityInboxTarget);
+          const target = preparedRepository.entityInboxTarget;
+          this.#entityInbox.register({
+            ...target,
+            deliver: (message, id) =>
+              TenantAdmissions.withAccepted(this.tenantIndex, id, () =>
+                target.deliver(message, id),
+              ),
+          });
         }
         if (preparedRepository.projectionInboxTarget !== undefined) {
-          this.#projectionInbox.register(preparedRepository.projectionInboxTarget);
+          const target = preparedRepository.projectionInboxTarget;
+          this.#projectionInbox.register({
+            ...target,
+            deliver: (message, id) =>
+              TenantAdmissions.withAccepted(this.tenantIndex, id, () =>
+                target.deliver(message, id),
+              ),
+          });
         }
         this.#repositoryViews.add(preparedRepository.repository);
       }
@@ -1626,7 +1625,7 @@ export class BoundedContext {
    */
   #reserveStates(repositories: readonly PreparedRepository[]): void {
     for (const repository of repositories) {
-      const stateType = TypeUrl.from(repository.snapshot.stateSchema);
+      const stateType = repository.snapshot.stateSchema.typeName;
       const prior = serverEnvironmentAccess.reserveState(this.#environment, this, stateType);
       if (prior !== undefined)
         throw new DuplicateEntityStateException(stateType, prior.name.value, this.name.value);
@@ -1887,7 +1886,7 @@ export class BoundedContext {
 
     for (const target of clearTargets) {
       clearedEntityCount += await this.#stand.clear(target.schema, tenantOptions);
-      clearedStateTypes.push(target.typeUrl);
+      clearedStateTypes.push(target.typeName);
     }
 
     const events = await ContextParts.readStoredEvents(storageContext, this.#storageFactory);
@@ -2330,7 +2329,7 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
    */
   subscribeToEvent(
     context: BoundedContext,
-    typeUrl: string,
+    typeName: string,
     subscriber: EventSubscriber,
   ): EventSubscription {
     const subscribe = eventSubscribers.get(context);
@@ -2339,7 +2338,7 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
       throw new TypeError("Event subscription requires a built BoundedContext instance.");
     }
 
-    return subscribe(typeUrl, subscriber);
+    return subscribe(typeName, subscriber);
   },
 
   /**
@@ -2410,11 +2409,11 @@ export const boundedContextAccess: BoundedContextAccess = Object.freeze({
   /**
    * Reads one registered domain Event schema without exposing the EventBus.
    */
-  eventSchema(context: BoundedContext, typeUrl: string): MessageSchema | undefined {
+  eventSchema(context: BoundedContext, typeName: string): MessageSchema | undefined {
     const buses = contextEventBuses.get(context);
     if (buses === undefined)
       throw new TypeError("Event schema access requires a built Bounded Context instance.");
-    return eventBusAccess.schema(buses[0], typeUrl);
+    return eventBusAccess.schema(buses[0], typeName);
   },
 
   /**
@@ -2878,12 +2877,12 @@ export class BoundedContextBuilder {
   /**
    * Reads explicit and generated repository schemas before storage setup.
    *
-   * @returns State type URLs represented by this builder.
+   * @returns State type names represented by this builder.
    */
   #preflightStateTypes(): readonly string[] {
     const generated = this.#loadGeneratedArtifacts([...this.#entityTypes]);
-    return [...this.#repositories, ...generated.repositories].map((repository) =>
-      TypeUrl.from(repository.stateSchema),
+    return [...this.#repositories, ...generated.repositories].map(
+      (repository) => repository.stateSchema.typeName,
     );
   }
 
@@ -3177,7 +3176,7 @@ export class BoundedContextBuilder {
         if (definitions.has(identity))
           throw new TypeError(
             `Duplicate Agent model definition ${model.definition.name}@${model.definition.version}` +
-              ` for ${TypeUrl.from(repository.stateSchema)}.`,
+              ` for ${repository.stateSchema.typeName}.`,
           );
         definitions.add(identity);
       }
@@ -3365,6 +3364,7 @@ export class BoundedContextBuilder {
       buses.eventBus,
       buses.systemEventBus,
       registry,
+      tenantIndex,
     );
     resources.runtime = runtime;
     return { stand, registry, runtime };
@@ -3629,17 +3629,17 @@ const registeredRepositories = new WeakMap<RepositoryView, RepositoryOwner>();
 interface ProjectionDispatch {
   readonly repository: RepositoryView;
   readonly dispatcher: EventDispatcher;
-  readonly eventTypeUrls: ReadonlySet<string>;
+  readonly eventTypeNames: ReadonlySet<string>;
   readonly schema: DescriptorMessageSchema;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 /**
- * Identifies a Projection state schema and type URL whose rows are cleared before catch-up.
+ * Identifies a Projection state schema and type name whose rows are cleared before catch-up.
  */
 interface ProjectionStateClearTarget {
   readonly schema: DescriptorMessageSchema;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 /**
@@ -3690,7 +3690,7 @@ const ContextParts = Object.freeze({
       for (const handler of receiver.handlers) {
         if (handler.kind !== "command-assignment" && handler.kind !== "command-substitution")
           continue;
-        const typeName = TypeUrl.from(handler.input.schema);
+        const typeName = handler.input.schema.typeName;
         const prior = receptorByType.get(typeName);
         if (prior !== undefined)
           throw new Error(
@@ -4068,22 +4068,22 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Lists non-internal event type URLs exposed by an event bus.
+   * Lists non-internal event type names exposed by an event bus.
    *
    * @param eventBus Bus whose schemas are inspected.
-   * @returns Frozen exposed type URLs.
+   * @returns Frozen exposed type names.
    */
-  exposedEventTypeUrls(eventBus: EventBus): readonly string[] {
+  exposedEventTypeNames(eventBus: EventBus): readonly string[] {
     return Object.freeze(
       eventBusAccess
         .eventSchemas(eventBus)
         .filter((schema) => !ContextParts.isInternalEventSchema(schema))
-        .map((schema) => TypeUrl.from(schema)),
+        .map((schema) => schema.typeName),
     );
   },
 
   /**
-   * Collects Event schemas accepted from other Bounded Contexts by type URL.
+   * Collects Event schemas accepted from other Bounded Contexts by type name.
    *
    * @param dispatchers Dispatchers to inspect.
    * @returns Unique frozen schemas.
@@ -4099,7 +4099,7 @@ const ContextParts = Object.freeze({
           (dispatcher.stateSchemas?.().length ?? 0) > 0
         )
           continue;
-        schemas.set(TypeUrl.from(schema), schema);
+        schemas.set(schema.typeName, schema);
       }
     }
     return Object.freeze([...schemas.values()]);
@@ -4115,8 +4115,7 @@ const ContextParts = Object.freeze({
     const schemas = new Map<string, MessageSchema>();
     for (const dispatcher of dispatchers) {
       if (dispatcher.takesEventsOfOtherContexts?.() === false) continue;
-      for (const schema of dispatcher.stateSchemas?.() ?? [])
-        schemas.set(TypeUrl.from(schema), schema);
+      for (const schema of dispatcher.stateSchemas?.() ?? []) schemas.set(schema.typeName, schema);
     }
     return Object.freeze([...schemas.values()]);
   },
@@ -4130,8 +4129,7 @@ const ContextParts = Object.freeze({
   localStateUpdateSchemas(dispatchers: Iterable<EventDispatcher>): readonly MessageSchema[] {
     const schemas = new Map<string, MessageSchema>();
     for (const dispatcher of dispatchers)
-      for (const schema of dispatcher.stateSchemas?.() ?? [])
-        schemas.set(TypeUrl.from(schema), schema);
+      for (const schema of dispatcher.stateSchemas?.() ?? []) schemas.set(schema.typeName, schema);
     return Object.freeze([...schemas.values()]);
   },
 
@@ -4160,7 +4158,7 @@ const ContextParts = Object.freeze({
     const stateSchemas = [...stateUpdateSchemas];
     contextStateInterests.set(
       context,
-      Object.freeze(stateSchemas.map((schema) => TypeUrl.from(schema))),
+      Object.freeze(stateSchemas.map((schema) => schema.typeName)),
     );
     contextDeclaredStateSchemas.set(context, Object.freeze([...new Set(localStateSchemas)]));
     const broker = new IntegrationBroker({
@@ -4172,8 +4170,8 @@ const ContextParts = Object.freeze({
       systemEventBus,
       externalEventSchemas,
       stateUpdateSchemas: stateSchemas.filter((schema) => !MessageAccess.isInternal(schema)),
-      providedStateTypeUrls: ContextParts.publishedStateTypes(context),
-      findRegisteredState: (typeUrl) => context.stand().observedState(typeUrl)?.schema,
+      providedStateTypeNames: ContextParts.publishedStateTypes(context),
+      findRegisteredState: (typeName) => context.stand().observedState(typeName)?.schema,
       acceptImported: (event) => ContextParts.acceptImportedTenant(context, event),
       postImported: (event) => ContextParts.postImportedEvent(context, eventBus, event),
       postImportedState: (event) => ContextParts.postImportedEvent(context, systemEventBus, event),
@@ -4185,13 +4183,13 @@ const ContextParts = Object.freeze({
    * Lists Entity state types eligible for typed integration publication.
    *
    * @param context Source Bounded Context.
-   * @returns Public state type URLs.
+   * @returns Public state type names.
    */
   publishedStateTypes(context: BoundedContext): readonly string[] {
     return context
       .registeredRepositories()
       .filter((repository) => !repository.metadata.internal)
-      .map((repository) => TypeUrl.from(repository.stateSchema));
+      .map((repository) => repository.stateSchema.typeName);
   },
 
   /**
@@ -4207,6 +4205,12 @@ const ContextParts = Object.freeze({
     if (imported.context === undefined)
       throw new Error("External Event requires an Event context.");
     ContextParts.validateImportedTenant(context, imported);
+    await TenantAdmissions.require(
+      context.tenantIndex,
+      context.name.value,
+      context.isMultitenant,
+      ContextParts.readCatchUpTenant(imported),
+    );
     imported.context.external = true;
     await eventBusAccess.postFollowUp(bus, imported);
   },
@@ -4696,7 +4700,7 @@ const ContextParts = Object.freeze({
   },
 
   /**
-   * Collects repository-produced event schemas by type URL.
+   * Collects repository-produced event schemas by type name.
    *
    * @param repositories Repository views to inspect.
    * @returns Frozen unique event schemas.
@@ -4708,7 +4712,7 @@ const ContextParts = Object.freeze({
 
     for (const repository of repositories) {
       for (const schema of repositoryAccess.producedEventSchemas(repository)) {
-        schemas.set(TypeUrl.from(schema), schema);
+        schemas.set(schema.typeName, schema);
       }
     }
 
@@ -5006,9 +5010,9 @@ const ContextParts = Object.freeze({
         Object.freeze({
           repository,
           dispatcher,
-          eventTypeUrls: new Set(dispatcher.messageSchemas().map((schema) => TypeUrl.from(schema))),
+          eventTypeNames: new Set(dispatcher.messageSchemas().map((schema) => schema.typeName)),
           schema: snapshot.stateSchema,
-          typeUrl: TypeUrl.from(snapshot.stateSchema),
+          typeName: snapshot.stateFullTypeName,
         }),
       );
     }
@@ -5028,12 +5032,12 @@ const ContextParts = Object.freeze({
     const unique = new Map<string, ProjectionStateClearTarget>();
 
     for (const projection of projections) {
-      if (!unique.has(projection.typeUrl)) {
+      if (!unique.has(projection.typeName)) {
         unique.set(
-          projection.typeUrl,
+          projection.typeName,
           Object.freeze({
             schema: projection.schema,
-            typeUrl: projection.typeUrl,
+            typeName: projection.typeName,
           }),
         );
       }
@@ -5139,13 +5143,13 @@ const ContextParts = Object.freeze({
     event: Event,
     rebuild: boolean,
   ): Promise<number> {
-    const typeUrl = event.message?.typeUrl;
+    const typeName = AnyPacker.typeName(event.message);
 
-    if (typeUrl === undefined || typeUrl === "") {
-      throw new Error("Read-side catch-up requires stored event.message.typeUrl.");
+    if (!typeName) {
+      throw new Error("Read-side catch-up requires a valid stored event.message.typeUrl.");
     }
 
-    const matching = projections.filter((projection) => projection.eventTypeUrls.has(typeUrl));
+    const matching = projections.filter((projection) => projection.eventTypeNames.has(typeName));
 
     for (const projection of matching) {
       await projection.dispatcher.accept?.(clone(EventSchema, event));

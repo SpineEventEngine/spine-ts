@@ -36,7 +36,7 @@ import {
 } from "@spine-event-engine/auth";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { BackendMembershipKernel } from "@spine-event-engine/deployment/spi/backend-membership";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import {
@@ -2399,7 +2399,7 @@ function dynamicCoordinatorClient(endpoint: string): DynamicUnaryClient {
 
 function coordinatorTarget() {
   return create(TargetSchema, {
-    type: TypeUrl.from(ProjectOverviewStateSchema),
+    type: ProjectOverviewStateSchema.typeName,
     criterion: { case: "includeAll", value: true },
   });
 }

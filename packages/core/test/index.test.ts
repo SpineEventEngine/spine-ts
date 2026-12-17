@@ -38,13 +38,11 @@ import {
   ValidationErrorSchema,
   VersionSchema,
   file_spine_options,
-  type_url_prefix,
 } from "@spine-event-engine/proto";
 import { CreateProjectSchema as TestCreateProjectSchema } from "../test-fixtures/generated/project_commands_pb.js";
 import { ProjectCreatedSchema as TestProjectCreatedSchema } from "../test-fixtures/generated/project_events_pb.js";
 
 import {
-  DEFAULT_TYPE_URL_PREFIX,
   MessageInterfaces,
   type PackCommandInput,
   type PackEventInput,
@@ -56,7 +54,6 @@ import {
   RejectionThrowable,
   spineCoreRegistry,
   Validate,
-  TypeUrl,
   AnyPacker,
   SignalEnvelopes,
 } from "../src/index.js";
@@ -533,7 +530,7 @@ describe("@spine-event-engine/core type registry", () => {
   it("reuses generated schema identities from the application catalog", () => {
     const known = KnownTypes.instance();
     expect(known.getBySchema(UserIdSchema).schema).toBe(UserIdSchema);
-    expect(known.getByTypeUrl(TypeUrl.from(UserIdSchema)).schema).toBe(UserIdSchema);
+    expect(known.getByFullName(UserIdSchema.typeName).schema).toBe(UserIdSchema);
     expect(KnownTypes.files()).toContain(UserIdSchema.file);
   });
 
@@ -633,7 +630,7 @@ describe("@spine-event-engine/core type registry", () => {
     );
   });
 
-  it("dynamically unpacks only exact catalog type URLs", () => {
+  it("dynamically unpacks catalog types by full name", () => {
     const message = create(UserIdSchema, { value: "user-1" });
     const packed = AnyPacker.pack(UserIdSchema, message);
     const unknown = create(AnySchema, {
@@ -650,48 +647,23 @@ describe("@spine-event-engine/core type registry", () => {
     expect(AnyPacker.tryUnpack(malformed)).toBeUndefined();
   });
 
-  it("derives type URLs from Spine file type_url_prefix options", () => {
-    expect(TypeUrl.from(FieldPathSchema)).toBe("type.spine.io/spine.base.FieldPath");
-    expect(TypeUrl.from(ValidationErrorSchema)).toBe(
-      "type.spine.io/spine.validation.ValidationError",
+  it("reads full names from Any URLs with arbitrary prefixes", () => {
+    expect(AnyPacker.typeName({ typeUrl: "other/prefix/spine.core.UserId" })).toBe(
+      "spine.core.UserId",
     );
+    expect(AnyPacker.typeName({ typeUrl: "/spine.core.UserId" })).toBe("spine.core.UserId");
+    expect(AnyPacker.typeName({ typeUrl: "spine.core.UserId" })).toBe("");
+    expect(AnyPacker.typeName({ typeUrl: "prefix/" })).toBe("");
+    expect(AnyPacker.typeName(undefined)).toBe("");
+    expect(AnyPacker.typeName(null)).toBe("");
+    expect(AnyPacker.typeNameFrom("spine.core.UserId")).toBe("spine.core.UserId");
+    expect(AnyPacker.typeNameFrom("other/spine.core.UserId")).toBe("spine.core.UserId");
+    expect(AnyPacker.typeNameFrom(undefined)).toBe("");
+    expect(AnyPacker.typeNameFrom(null)).toBe("");
+    expect(AnyPacker.typeNameFrom("bad/type name")).toBe("");
   });
 
-  it("uses the documented fallback prefix when a file has no Spine prefix option", () => {
-    expect(DEFAULT_TYPE_URL_PREFIX).toBe("type.googleapis.com");
-    expect(TypeUrl.from(AnySchema)).toBe("type.googleapis.com/google.protobuf.Any");
-  });
-
-  it.each(["", " \t\n", "/", "///"])(
-    "rejects malformed custom fallback prefix %j for schemas without a Spine option",
-    (fallbackPrefix) => {
-      const message = "Fallback type URL prefix must be non-empty and contain no whitespace.";
-
-      expect(() => TypeUrl.prefix(AnySchema, fallbackPrefix)).toThrow(new TypeError(message));
-      expect(() => TypeUrl.from(AnySchema, { fallbackPrefix })).toThrow(new TypeError(message));
-    },
-  );
-
-  it.each(["type.example.test", "type.example.test/", "type.example.test///"])(
-    "canonicalizes valid custom fallback prefix %j for schemas without a Spine option",
-    (fallbackPrefix) => {
-      const expectedPrefix = "type.example.test";
-
-      expect(TypeUrl.prefix(AnySchema, fallbackPrefix)).toBe(expectedPrefix);
-      expect(TypeUrl.from(AnySchema, { fallbackPrefix })).toBe(
-        `${expectedPrefix}/google.protobuf.Any`,
-      );
-    },
-  );
-
-  it("uses a Spine file option before considering an unused custom fallback", () => {
-    expect(TypeUrl.prefix(FieldPathSchema, "///")).toBe("type.spine.io");
-    expect(TypeUrl.from(FieldPathSchema, { fallbackPrefix: "///" })).toBe(
-      "type.spine.io/spine.base.FieldPath",
-    );
-  });
-
-  it("registers schemas and looks them up by full name, type URL, and schema identity", () => {
+  it("registers schemas and looks them up by full name and schema identity", () => {
     const registry = new TypeRegistry();
 
     const metadata = registry.register(FieldPathSchema);
@@ -699,13 +671,10 @@ describe("@spine-event-engine/core type registry", () => {
       registry.getBySchema(FieldPathSchema);
 
     expect(metadata.fullTypeName).toBe("spine.base.FieldPath");
-    expect(metadata.typeUrl).toBe("type.spine.io/spine.base.FieldPath");
     expect(schemaTypedMetadata.schema).toBe(FieldPathSchema);
     expect(registry.getByFullName("spine.base.FieldPath")).toBe(metadata);
-    expect(registry.getByTypeUrl("type.spine.io/spine.base.FieldPath")).toBe(metadata);
     expect(registry.getBySchema(FieldPathSchema)).toBe(metadata);
     expect(registry.findByFullName("missing.Type")).toBeUndefined();
-    expect(registry.findByTypeUrl("type.spine.io/missing.Type")).toBeUndefined();
   });
 
   it("throws descriptive lookup errors for missing required types", () => {
@@ -714,18 +683,14 @@ describe("@spine-event-engine/core type registry", () => {
     expect(() => registry.getByFullName("missing.Type")).toThrow(
       /No schema registered for Protobuf type name "missing\.Type"/,
     );
-    expect(() => registry.getByTypeUrl("type.spine.io/missing.Type")).toThrow(
-      /No schema registered for type URL "type\.spine\.io\/missing\.Type"/,
-    );
     expect(() => registry.getBySchema(FieldPathSchema)).toThrow(
       /No metadata registered for schema "spine\.base\.FieldPath"/,
     );
   });
 
-  it("rejects duplicate full names, duplicate type URLs, and conflicting schema identities", () => {
+  it("rejects duplicate full names and conflicting schema identities", () => {
     const duplicateFieldPathSchema = { ...FieldPathSchema };
     const conflictingSchemaIdentity = { ...FieldPathSchema, typeName: "example.Other" };
-    const duplicateTypeUrlSchema = { ...FieldPathSchema };
     const registry = new TypeRegistry();
 
     registry.register(FieldPathSchema);
@@ -733,53 +698,12 @@ describe("@spine-event-engine/core type registry", () => {
     expect(() => registry.register(duplicateFieldPathSchema)).toThrow(
       /Duplicate Protobuf type name "spine\.base\.FieldPath"/,
     );
-    expect(() =>
-      registry.register(duplicateTypeUrlSchema, {
-        typeUrl: "type.spine.io/spine.base.FieldPath",
-      }),
-    ).toThrow(/Duplicate type URL "type\.spine\.io\/spine\.base\.FieldPath"/);
     expect(() => registry.register(conflictingSchemaIdentity)).toThrow(
       /Schema identity conflict for "spine\.base\.FieldPath"/,
     );
   });
 
-  it("validates explicit type URLs against the registered schema identity", () => {
-    const registry = new TypeRegistry();
-
-    expect(() =>
-      registry.register(FieldPathSchema, {
-        typeUrl: "type.example.test/example.WrongType",
-      }),
-    ).toThrow(
-      new RegExp(
-        'Explicit type URL "type\\.example\\.test/example\\.WrongType" must have ' +
-          'the form "<prefix>/spine\\.base\\.FieldPath"',
-      ),
-    );
-
-    const metadata = registry.register(FieldPathSchema, {
-      typeUrl: "type.example.test/spine.base.FieldPath",
-    });
-
-    expect(metadata.typeUrl).toBe("type.example.test/spine.base.FieldPath");
-    expect(metadata.typeUrlPrefix).toBe("type.example.test");
-  });
-
-  it("keeps default registry derivation and explicit valid registry URLs canonical", () => {
-    const defaultRegistry = new TypeRegistry();
-    const explicitRegistry = new TypeRegistry();
-
-    expect(defaultRegistry.register(AnySchema).typeUrl).toBe(
-      "type.googleapis.com/google.protobuf.Any",
-    );
-    expect(
-      explicitRegistry.register(AnySchema, {
-        typeUrl: "type.example.test/google.protobuf.Any",
-      }).typeUrl,
-    ).toBe("type.example.test/google.protobuf.Any");
-  });
-
-  it("exposes descriptor-backed metadata and option helpers", () => {
+  it("exposes descriptor-backed metadata", () => {
     const registry = new TypeRegistry();
 
     const metadata = registry.register(ValidationErrorSchema);
@@ -790,9 +714,6 @@ describe("@spine-event-engine/core type registry", () => {
     expect(metadata.fileName).toBe("spine/validation/validation_error.proto");
     expect(metadata.firstField?.name).toBe("constraint_violation");
     expect(metadata.firstFieldName).toBe("constraint_violation");
-    expect(metadata.typeUrlPrefix).toBe("type.spine.io");
-    expect(metadata.hasFileOption(type_url_prefix)).toBe(true);
-    expect(metadata.getFileOption(type_url_prefix)).toBe("type.spine.io");
   });
 
   it("does not expose semantic registry metadata or lookup APIs", () => {
@@ -806,54 +727,19 @@ describe("@spine-event-engine/core type registry", () => {
     expect(registry).not.toHaveProperty("findByEveryIs");
   });
 
-  it("registers the current curated Spine schemas in the default registry", () => {
+  it("registers curated schemas by full name", () => {
     const registry = TypeRegistry.spineCore();
-
-    expect(registry.getBySchema(FieldPathSchema).typeUrl).toBe(
-      "type.spine.io/spine.base.FieldPath",
-    );
-    expect(registry.getBySchema(TemplateStringSchema).typeUrl).toBe(
-      "type.spine.io/spine.string.TemplateString",
-    );
-    expect(registry.getBySchema(ValidationErrorSchema).typeUrl).toBe(
-      "type.spine.io/spine.validation.ValidationError",
-    );
-    expect(registry.getBySchema(ConstraintViolationSchema).typeUrl).toBe(
-      "type.spine.io/spine.validation.ConstraintViolation",
-    );
-    expect(spineCoreRegistry.getByFullName("spine.validation.ConstraintViolation").schema).toBe(
+    expect(registry.getByFullName("spine.core.Command").schema).toBe(CommandSchema);
+    expect(registry.getByFullName("spine.core.Event").schema).toBe(EventSchema);
+    expect(registry.getByFullName("spine.validation.ConstraintViolation").schema).toBe(
       ConstraintViolationSchema,
     );
-  });
-
-  it("registers representative core signal envelope and context schemas", () => {
-    const registry = TypeRegistry.spineCore();
-
-    expect(registry.getBySchema(CommandSchema).typeUrl).toBe("type.spine.io/spine.core.Command");
-    expect(registry.getBySchema(EventSchema).typeUrl).toBe("type.spine.io/spine.core.Event");
-    expect(registry.getBySchema(ActorContextSchema).typeUrl).toBe(
-      "type.spine.io/spine.core.ActorContext",
-    );
-    expect(registry.getBySchema(TenantIdSchema).typeUrl).toBe("type.spine.io/spine.core.TenantId");
-    expect(registry.getBySchema(UserIdSchema).typeUrl).toBe("type.spine.io/spine.core.UserId");
-    expect(registry.getBySchema(VersionSchema).typeUrl).toBe("type.spine.io/spine.core.Version");
-    expect(registry.getByFullName("spine.core.Command").schema).toBe(CommandSchema);
-    expect(registry.getByTypeUrl("type.spine.io/spine.core.Event").schema).toBe(EventSchema);
   });
 
   it("exports the shared default registry as a read-only lookup view", () => {
     expect("register" in spineCoreRegistry).toBe(false);
     expect(spineCoreRegistry.getByFullName("spine.base.FieldPath").schema).toBe(FieldPathSchema);
-    expect(spineCoreRegistry.getByTypeUrl("type.spine.io/spine.base.FieldPath").schema).toBe(
-      FieldPathSchema,
-    );
-    expect(spineCoreRegistry.getBySchema(FieldPathSchema).typeUrl).toBe(
-      "type.spine.io/spine.base.FieldPath",
-    );
     expect(spineCoreRegistry.findByFullName("spine.base.FieldPath")?.schema).toBe(FieldPathSchema);
-    expect(spineCoreRegistry.findByTypeUrl("type.spine.io/spine.base.FieldPath")?.schema).toBe(
-      FieldPathSchema,
-    );
     expect(spineCoreRegistry.findBySchema(FieldPathSchema)?.schema).toBe(FieldPathSchema);
     expect(spineCoreRegistry).not.toHaveProperty("findBySemanticTag");
     expect(spineCoreRegistry).not.toHaveProperty("findByIs");
@@ -1131,7 +1017,6 @@ describe("@spine-event-engine/core envelope packing", () => {
     void rejectsReassignment;
     for (const [owner, method] of [
       [Validate, "message"],
-      [TypeUrl, "from"],
       [AnyPacker, "pack"],
       [SignalEnvelopes, "command"],
     ] as const) {
@@ -1145,14 +1030,13 @@ describe("@spine-event-engine/core envelope packing", () => {
     expect(AnyPacker.pack(AnySchema, message)).toBe(message);
   });
 
-  it("packs Any values with Spine type URLs and Protobuf-ES binary payloads", () => {
+  it("packs Any values with p/ type URLs and Protobuf-ES binary payloads", () => {
     const message = create(FieldPathSchema, { fieldName: ["task", "id"] });
 
     const packed = AnyPacker.pack(FieldPathSchema, message);
 
-    expect(packed.typeUrl).toBe("type.spine.io/spine.base.FieldPath");
-    expect(packed.typeUrl).toBe(TypeUrl.from(FieldPathSchema));
-    expect(packed.typeUrl).not.toBe("type.googleapis.com/spine.base.FieldPath");
+    expect(packed.typeUrl).toBe("p/spine.base.FieldPath");
+    expect(packed.typeUrl).toBe(`p/${FieldPathSchema.typeName}`);
     expect(packed.value).toEqual(toBinary(FieldPathSchema, message));
     expect(AnyPacker.unpack(packed, FieldPathSchema)).toEqual(message);
     expect(AnyPacker.tryUnpack(packed, ValidationErrorSchema)).toBeUndefined();
@@ -1167,7 +1051,7 @@ describe("@spine-event-engine/core envelope packing", () => {
 
   it("returns undefined instead of throwing when matching Any payload bytes are malformed", () => {
     const malformed = create(AnySchema, {
-      typeUrl: TypeUrl.from(FieldPathSchema),
+      typeUrl: `p/${FieldPathSchema.typeName}`,
       value: new Uint8Array([0xff]),
     });
 
@@ -1179,7 +1063,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     expect(() => Validate.check(RequiredNameSchema, invalidMessage)).toThrow(ValidationException);
     const packed = AnyPacker.pack(RequiredNameSchema, invalidMessage);
 
-    expect(packed.typeUrl).toBe(TypeUrl.from(RequiredNameSchema));
+    expect(packed.typeUrl).toBe(`p/${RequiredNameSchema.typeName}`);
     expect(AnyPacker.unpack(packed, RequiredNameSchema)).toEqual(invalidMessage);
   });
 
@@ -1200,7 +1084,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     expect(first.id?.uuid).not.toBe(second.id?.uuid);
     expect(first.context).toEqual(context);
     expect(first.systemProperties).toBeUndefined();
-    expect(first.message?.typeUrl).toBe(TypeUrl.from(TestCreateProjectSchema));
+    expect(first.message?.typeUrl).toBe(`p/${TestCreateProjectSchema.typeName}`);
     expect(first.message?.value).toEqual(toBinary(TestCreateProjectSchema, message));
     expect(AnyPacker.unpack(first.message ?? create(AnySchema), TestCreateProjectSchema)).toEqual(
       message,
@@ -1234,7 +1118,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     });
     const origin = SignalEnvelopes.originFromCommand(command);
 
-    expect(origin.message?.typeUrl).toBe(TypeUrl.from(TestCreateProjectSchema));
+    expect(origin.message?.typeName).toBe(TestCreateProjectSchema.typeName);
     expect(AnyPacker.unpack(origin.message?.id ?? create(AnySchema), CommandIdSchema)).toEqual(
       command.id,
     );
@@ -1285,7 +1169,7 @@ describe("@spine-event-engine/core envelope packing", () => {
     expect(second.id?.value).toMatch(UUID_PATTERN);
     expect(first.id?.value).not.toBe(second.id?.value);
     expect(first.context).toEqual(context);
-    expect(first.message?.typeUrl).toBe(TypeUrl.from(TestProjectCreatedSchema));
+    expect(first.message?.typeUrl).toBe(`p/${TestProjectCreatedSchema.typeName}`);
     expect(first.message?.value).toEqual(toBinary(TestProjectCreatedSchema, message));
     expect(AnyPacker.unpack(first.message ?? create(AnySchema), TestProjectCreatedSchema)).toEqual(
       message,

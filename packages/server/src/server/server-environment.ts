@@ -640,6 +640,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
     if (ports?.source !== undefined && observer === undefined) {
       remoteObservedEnvironments.add(this);
       this.#installWorkObserver(this.#publicDelivery, ports.source, ports.endpoint ?? "");
+      delivery.setReleasedWorkObserver((shard) => this.#workObserver?.offer(shard));
     }
   }
 
@@ -649,7 +650,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
   #acceptsMessage(message: InboxMessage): boolean {
     return (
       EnvironmentContextRegistrations.forEnvironment(this).recipient(
-        message.inboxId.targetTypeUrl,
+        message.inboxId.targetTypeName,
       ) !== undefined
     );
   }
@@ -717,7 +718,7 @@ export class ServerEnvironment implements ServerEnvironmentCloseable {
    */
   async #deliverMessage(message: InboxMessage): Promise<void> {
     const context = EnvironmentContextRegistrations.forEnvironment(this).recipient(
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
     );
     if (context === undefined) throw new Error("No open Bounded Context serves the Inbox target.");
     await boundedContextAccess.trackDelivery(context, () =>
@@ -945,13 +946,13 @@ interface ServerEnvironmentAccess {
    *
    * @param environment Resolved environment.
    * @param context Context declaring the state.
-   * @param typeUrl Full Entity state type URL.
+   * @param typeName Full Entity state type name.
    * @returns A conflicting context, if one exists.
    */
   reserveState(
     environment: ServerEnvironment,
     context: BoundedContext,
-    typeUrl: string,
+    typeName: string,
   ): BoundedContext | undefined;
 
   /**
@@ -973,10 +974,10 @@ interface ServerEnvironmentAccess {
    * Returns zero or one domain context names serving a state type.
    *
    * @param environment Resolved environment.
-   * @param typeUrl Full Entity state type URL.
+   * @param typeName Full Entity state type name.
    * @returns Matching context names.
    */
-  contextsServing(environment: ServerEnvironment, typeUrl: string): readonly string[];
+  contextsServing(environment: ServerEnvironment, typeName: string): readonly string[];
 
   /**
    * Lists actual open contexts for explicit test cleanup and internal inspection.
@@ -1129,29 +1130,29 @@ class EnvironmentContextRegistrations {
     if (!this.#contexts.has(context)) throw new Error("Context completed after cleanup.");
     this.#completed.add(context);
     for (const endpoint of boundedContextAccess.delivery(context).endpoints())
-      this.#recipients.set(endpoint.targetTypeUrl, context);
+      this.#recipients.set(endpoint.targetTypeName, context);
   }
 
   /**
    * Finds the completed context registered for a delivery target.
-   * @param typeUrl Identifies the target message type.
+   * @param typeName Identifies the target message type.
    * @returns The matching context, if one completed registration.
    */
-  recipient(typeUrl: string): BoundedContext | undefined {
-    return this.#recipients.get(typeUrl);
+  recipient(typeName: string): BoundedContext | undefined {
+    return this.#recipients.get(typeName);
   }
 
   /**
    * Registers one state type without overwriting a different context.
    *
    * @param context Context registering the state.
-   * @param typeUrl Full wire type URL of the state.
+   * @param typeName Full wire type name of the state.
    * @returns The conflicting context, if another context registered it.
    */
-  reserve(context: BoundedContext, typeUrl: string): BoundedContext | undefined {
-    const prior = this.#states.get(typeUrl);
+  reserve(context: BoundedContext, typeName: string): BoundedContext | undefined {
+    const prior = this.#states.get(typeName);
     if (prior !== undefined) return prior === context ? undefined : prior;
-    this.#states.set(typeUrl, context);
+    this.#states.set(typeName, context);
     return undefined;
   }
 
@@ -1164,8 +1165,8 @@ class EnvironmentContextRegistrations {
     this.#contexts.delete(context);
     this.#completed.delete(context);
     this.stopRecipients(context);
-    for (const [typeUrl, registered] of this.#states) {
-      if (registered === context) this.#states.delete(typeUrl);
+    for (const [typeName, registered] of this.#states) {
+      if (registered === context) this.#states.delete(typeName);
     }
   }
 
@@ -1174,18 +1175,18 @@ class EnvironmentContextRegistrations {
    * @param context Context entering close.
    */
   stopRecipients(context: BoundedContext): void {
-    for (const [typeUrl, recipient] of this.#recipients)
-      if (recipient === context) this.#recipients.delete(typeUrl);
+    for (const [typeName, recipient] of this.#recipients)
+      if (recipient === context) this.#recipients.delete(typeName);
   }
 
   /**
    * Lists the context currently serving a state type.
    *
-   * @param typeUrl Full wire type URL of the state.
+   * @param typeName Full wire type name of the state.
    * @returns Zero or one context names.
    */
-  serving(typeUrl: string): readonly string[] {
-    const context = this.#states.get(typeUrl);
+  serving(typeName: string): readonly string[] {
+    const context = this.#states.get(typeName);
     return context === undefined ? [] : [context.name.value];
   }
 
@@ -1339,16 +1340,16 @@ export const serverEnvironmentAccess: ServerEnvironmentAccess = Object.freeze({
     serverEnvironmentAccess.requireAvailable(environment);
     for (const endpoint of endpoints) deliveryNotifiers.get(environment)?.(endpoint.shard);
   },
-  reserveState: (environment: ServerEnvironment, context: BoundedContext, typeUrl: string) =>
-    EnvironmentContextRegistrations.forEnvironment(environment).reserve(context, typeUrl),
+  reserveState: (environment: ServerEnvironment, context: BoundedContext, typeName: string) =>
+    EnvironmentContextRegistrations.forEnvironment(environment).reserve(context, typeName),
   stopRecipients: (environment: ServerEnvironment, context: BoundedContext) => {
     EnvironmentContextRegistrations.forEnvironment(environment).stopRecipients(context);
   },
   removeContext: (environment: ServerEnvironment, context: BoundedContext) => {
     EnvironmentContextRegistrations.forEnvironment(environment).remove(context);
   },
-  contextsServing: (environment: ServerEnvironment, typeUrl: string) =>
-    EnvironmentContextRegistrations.forEnvironment(environment).serving(typeUrl),
+  contextsServing: (environment: ServerEnvironment, typeName: string) =>
+    EnvironmentContextRegistrations.forEnvironment(environment).serving(typeName),
   openContexts: (environment: ServerEnvironment) =>
     EnvironmentContextRegistrations.forEnvironment(environment).openContexts(),
 

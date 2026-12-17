@@ -24,7 +24,7 @@ small number are internal Spine TS contracts.
 - ✅ Builds and tests do not need the network.
 - ✅ Frozen copies retain their upstream repository, commit, URLs, and SHA-256.
 - ✅ Local internal schemas have an explicit checksum and descriptor history.
-- ✅ Descriptor checks catch changes to fields, options, type URLs, and imports.
+- ✅ Descriptor checks catch changes to fields, options, type-name contracts, and imports.
 - ✅ Generated TypeScript always comes from a known contract set.
 
 The current inventory has 41 frozen source files and two internal Spine TS

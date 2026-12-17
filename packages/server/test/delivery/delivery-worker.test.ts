@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema, timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandSchema,
@@ -642,7 +642,7 @@ describe("Delivery direct worker", () => {
       signalId: firstTarget.signalId,
       inboxId: {
         ...firstTarget.inboxId,
-        targetTypeUrl: "type.example.dev/tasks.OtherTarget",
+        targetTypeName: "type.example.dev/tasks.OtherTarget",
       },
     };
     const rows = [firstTarget, secondTarget, secondTargetType];
@@ -2153,7 +2153,7 @@ function message(
     id: { value: signalId, shard },
     inboxId: {
       targetId: Identifiers.pack(TaskIdSchema, id),
-      targetTypeUrl: TypeUrl.from(TaskSchema),
+      targetTypeName: TaskSchema.typeName,
     },
     signalId,
     signal: AnyPacker.pack(EventSchema, event),

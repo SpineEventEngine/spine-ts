@@ -190,8 +190,8 @@ callbacks can request a full replacement through `onResynchronization`. In that 
 For a runnable mixed Event and state example, see the
 [To-Do client](../../examples/todo/scripts/smoke.mjs).
 
-Proto exports include message types, generated schemas, enum values and enum
-descriptors, file descriptors, and the `type_url_prefix` custom option for the
+Proto exports include message types, generated schemas, enum values and
+descriptors, and file descriptors for the
 validation, core signal envelope, actor/tenant/user/version context, time, net,
 and UI language contracts. Separately from that generated root reference, the
 package supports imports from `@spine-event-engine/proto/client`,
@@ -211,7 +211,7 @@ The curated Proto root also exports the integration wire contracts
 Broker channels carry these exact Protobuf messages; they do not use JSON or
 V8 serialization.
 
-Core exports include deterministic type URL derivation, registry and metadata
+Core exports include `Any` packing with the `p/` prefix, registry and metadata
 types, `KnownTypes` for the generated application catalog, the curated Spine
 schema registry, single-message
 validation result/check helpers, `ValidationException`, structured
@@ -246,8 +246,8 @@ small immutable snapshot contracts, `CommandEndpoint`, `EventEndpoint`,
 `ReadCatchUpOptions`, `ReadCatchUpResult`, `Stand`, direct stand
 read/version/list/update/subscription/clear contracts, and
 `BoundedContextNameError` for bounded-context assembly. `CommandEndpoint`
-also exposes accepted command message type URLs so service adapters can route
-without dispatch-probing unrelated contexts.
+also exposes accepted command message full type names so service adapters can
+route without dispatch-probing unrelated contexts.
 Generated rejection companions are the public domain-rule failure contract.
 When a repository handler throws one, rollback completes before an independent
 typed rejection event is scheduled, command dispatch resolves, and
@@ -317,7 +317,7 @@ Aggregate and Process Manager Event rows use
 store the original `Event` envelope, and both deliver only to the stored row target
 before the independent persistence steps and `Stand` update. Before handler code runs, delivery
 validates the row label, pending `TO_DELIVER` status, tenant, payload/schema,
-target type URL, and routed target ID.
+target state type name, and routed target ID.
 Pending and delivered `InboxMessage` rows are stored directly. Shard ownership
 is the only concurrent-delivery exclusion; there is no per-message claim or
 separate dedup record. Delivered rows are the deduplication fact. Handler
@@ -362,7 +362,7 @@ whole-read-side reset and dispatch maintenance helper. It is not the framework's
 Projection catch-up boundary. It clears registered projection rows through
 `Stand.clear()`, reads only already-stored events, and dispatches each Event only
 to registered projection subscribers whose dispatcher declares that event
-message schema/type URL. It never re-appends events. Single-tenant contexts
+message schema/full type name. It never re-appends events. Single-tenant contexts
 reject `tenantId`; multitenant contexts require the exact non-blank `tenantId`.
 The helper runs sequentially inside one local process and cannot select a
 Projection repository, entity IDs, or a starting time. It does not return a
@@ -752,7 +752,7 @@ Durable-delivery exports include the `Delivery` interface created by the builder
 `InboxPage`, `InboxReadOptions`, `DeliveryLabel`, `DeliveryStatus`, `ShardIndex`,
 `ShardSession`, `ShardedWorkRegistry`, and `ShardedWorkRegistryOptions`.
 `ServerEnvironmentSettings.deliveryStrategy` maps routed receiver IDs and Entity
-state type URLs to shards for Aggregates, Process Managers, Agents, and
+state type names to shards for Aggregates, Process Managers, Agents, and
 Projections. Projection Events and Entity-state subscriptions use the same
 configured strategy, endpoint enumeration, and stored-shard validation. Configure
 it before environment resolution and retain the same mapping while rows remain
@@ -1093,8 +1093,8 @@ This is a read-only view of handler registration; it does not invoke handlers,
 store events, or deliver messages.
 Bus exports include `CommandBus`, `CommandDispatcher`, `EventBus`, and
 `EventDispatcher`. `CommandBus` accepts generated Spine `Command` envelopes,
-queues accepted work asynchronously, and routes by enclosed message type URL to
-exactly one registered dispatcher, rejecting duplicate dispatcher registration
+queues accepted work asynchronously, and routes by the enclosed message’s full
+type name to exactly one registered dispatcher, rejecting duplicate dispatcher registration
 for a command message type. `EventBus` accepts generated Spine `Event`
 envelopes whose schemas are known through a registered repository producer or
 dispatcher. It uses `EventStore.acceptThenAppend()` to precheck event identity,
@@ -1238,7 +1238,7 @@ contracts used by each context's integration broker: `MessageChannel`,
 `Publisher`, `Subscriber`, `ExternalMessageConsumer`, `ConsumerHandle`, and
 `TransportFactory`, plus `InMemoryTransportFactory`. Generated `ChannelId`
 comes from `@spine-event-engine/proto`. Channels carry exact generated
-`ExternalMessage` Protobuf values selected by canonical target type URL. The
+`ExternalMessage` Protobuf values selected by full target Protobuf type name. The
 factory is process-local, has no application command/query/subscription ingress,
 and provides neither durable delivery nor a cross-application network protocol.
 Managed replicas therefore exchange domestic/external integration events only

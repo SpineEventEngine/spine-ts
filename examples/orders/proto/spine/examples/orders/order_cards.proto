@@ -17,8 +17,6 @@ package spine.examples.orders;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.orders";
-
 // Displays an order whose SKU name changes on later registration Events.
 message OrderCard {
   option (entity).kind = PROJECTION;

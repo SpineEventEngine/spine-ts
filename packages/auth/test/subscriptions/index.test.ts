@@ -15,7 +15,6 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
-import { TypeUrl } from "@spine-event-engine/core";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
   ActorContextSchema,
@@ -606,7 +605,7 @@ describe("SubscriptionGateway", () => {
         id: { value: "task-created-topic" },
         target: [
           {
-            type: TypeUrl.from(TaskCreatedSchema),
+            type: TaskCreatedSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],

@@ -84,7 +84,7 @@ describe("MemoryEntityCommitStorage", () => {
     const input = entityInput(true);
     const agent = {
       context: input.context,
-      stateTypeUrl: historyScope.stateTypeUrl,
+      stateTypeName: historyScope.stateTypeName,
       idText: historyScope.idText,
       agent: historyScope.agent,
     };
@@ -121,7 +121,7 @@ describe("MemoryEntityCommitStorage", () => {
     const factory = new InMemoryStorageFactory();
     const preparation = StoragePreparations.for(factory);
     const audit = {
-      stateTypeUrl: historyScope.stateTypeUrl,
+      stateTypeName: historyScope.stateTypeName,
       idText: historyScope.idText,
       agent: historyScope.agent,
     };
@@ -168,7 +168,7 @@ describe("MemoryEntityCommitStorage", () => {
       await preparation.prepareAgentHistory(
         {
           context: input.context,
-          stateTypeUrl: historyScope.stateTypeUrl,
+          stateTypeName: historyScope.stateTypeName,
           idText: historyScope.idText,
           agent: historyScope.agent,
         },

@@ -12,7 +12,6 @@
  * the License.
  */
 
-import { TypeUrl } from "@spine-event-engine/core";
 import { MessageAccess } from "../entity/entity-metadata.js";
 import type { TenantId } from "@spine-event-engine/proto";
 import { StorageGroup, type StorageFactory } from "@spine-event-engine/storage";
@@ -29,6 +28,9 @@ import {
 } from "../context/persistent-tenant-index.js";
 import {
   SINGLE_TENANT,
+  TenantIndexCallbacks,
+  type TenantIndexCallback,
+  type TenantIndexAttachment,
   type TenantIndex,
   type TenantIndexPage,
   type TenantIndexRead,
@@ -708,7 +710,7 @@ export class ApplicationBuilder {
     for (const receiver of this.#partial) {
       const remoteTypes = new Set(boundedContextAccess.externalStateTypes(receiver));
       for (const schema of boundedContextAccess.declaredStateSchemas(receiver)) {
-        const stateType = TypeUrl.from(schema);
+        const stateType = schema.typeName;
         const source = targets.find(stateType);
         if (source?.context === receiver) continue;
         if (source?.repository.metadata.internal || MessageAccess.isInternal(schema))
@@ -804,14 +806,14 @@ export class ApplicationBuilder {
     }
     const states = new Map<string, string>();
     for (const builder of this.#builders) {
-      for (const typeUrl of boundedContextAccess.stateTypes(builder)) {
-        const prior = states.get(typeUrl);
+      for (const typeName of boundedContextAccess.stateTypes(builder)) {
+        const prior = states.get(typeName);
         if (prior !== undefined) {
           throw new Error(
-            `Entity state ${typeUrl} is registered in both ${prior} and ${builder.name.value}.`,
+            `Entity state ${typeName} is registered in both ${prior} and ${builder.name.value}.`,
           );
         }
-        states.set(typeUrl, builder.name.value);
+        states.set(typeName, builder.name.value);
       }
     }
   }
@@ -828,6 +830,10 @@ export class ApplicationBuilder {
  * Defers persistent tenant record creation until the first index operation.
  */
 class LazyTenantIndex implements TenantIndex {
+  readonly #added = new TenantIndexCallbacks();
+
+  readonly #removed = new TenantIndexCallbacks();
+
   readonly #storage: StorageFactory;
 
   #opening: Promise<PersistentTenantIndex> | undefined;
@@ -864,6 +870,16 @@ class LazyTenantIndex implements TenantIndex {
   }
 
   /**
+   * Finds registered supplied IDs with one index lookup.
+   *
+   * @param ids Complete identities to inspect.
+   * @returns Supplied IDs currently registered.
+   */
+  registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]> {
+    return this.#run((index) => index.registeredAmong(ids));
+  }
+
+  /**
    * Lists registered tenant identities.
    *
    * @returns Complete tenant identities.
@@ -890,6 +906,38 @@ class LazyTenantIndex implements TenantIndex {
    */
   keep(tenantId: TenantId): Promise<void> {
     return this.#run((index) => index.keep(tenantId));
+  }
+
+  /**
+   * Removes one complete tenant identity.
+   *
+   * @param tenantId Complete identity to remove.
+   * @returns Completion after removal.
+   */
+  remove(tenantId: TenantId): Promise<void> {
+    return this.#run((index) => index.remove(tenantId));
+  }
+
+  /**
+   * Attaches an independently detachable addition callback.
+   *
+   * @param callback Receives additions.
+   * @returns Independent attachment.
+   */
+  onAdded(callback: TenantIndexCallback): TenantIndexAttachment {
+    if (this.#closed) throw new Error("Tenant index is closed.");
+    return this.#added.attach(callback);
+  }
+
+  /**
+   * Attaches an independently detachable removal callback.
+   *
+   * @param callback Receives removals.
+   * @returns Independent attachment.
+   */
+  onRemoved(callback: TenantIndexCallback): TenantIndexAttachment {
+    if (this.#closed) throw new Error("Tenant index is closed.");
+    return this.#removed.attach(callback);
   }
 
   /**
@@ -921,6 +969,8 @@ class LazyTenantIndex implements TenantIndex {
       this.#failedOpening = undefined;
     }
     await this.#index?.close();
+    this.#added.clear();
+    this.#removed.clear();
   }
 
   /**
@@ -955,7 +1005,16 @@ class LazyTenantIndex implements TenantIndex {
       storageFactory: this.#storage,
       group: new StorageGroup("tenants"),
     })
-      .then((index) => (this.#index = index))
+      .then((index) => {
+        index.onAdded((id) => {
+          this.#added.notify(id);
+        });
+        index.onRemoved((id) => {
+          this.#removed.notify(id);
+        });
+        this.#index = index;
+        return index;
+      })
       .catch((error: unknown) => {
         this.#opening = undefined;
         if (persistentTenantIndexAccess.hasFailedCreation(error)) this.#failedOpening = error;

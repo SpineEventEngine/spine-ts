@@ -337,6 +337,8 @@ export class Delivery {
 
   readonly #managedAttempts = new Map<string, Promise<DeliveryAttempt>>();
 
+  #releasedWork: ((shard: ShardIndex) => void) | undefined;
+
   #shardObserver: ((message: InboxMessage) => unknown) | undefined;
 
   readonly #directDrains = new Map<string, DeliveryDrain>();
@@ -377,6 +379,15 @@ export class Delivery {
    */
   setShardObserver(observer: ((message: InboxMessage) => unknown) | undefined): void {
     this.#shardObserver = observer;
+  }
+
+  /**
+   * Connects late work to the built-in remote observer after a shard is released.
+   *
+   * @param offer Starts another managed attempt under the usual concurrency policy.
+   */
+  setReleasedWorkObserver(offer: (shard: ShardIndex) => void): void {
+    this.#releasedWork = offer;
   }
 
   /**
@@ -509,7 +520,7 @@ export class Delivery {
   }
 
   /**
-   * Completes one managed attempt and checks for late custom-observed work.
+   * Completes one managed attempt and checks for work that arrived during release.
    *
    * @param shard Selects the admitted shard.
    * @param options Cancels the admitted run on shutdown or caller cancellation.
@@ -530,7 +541,9 @@ export class Delivery {
     if (run.terminalFailure !== undefined) throw run.terminalFailure;
     if (
       run.released &&
-      (run.status === "DRAINED" || run.status === "STOPPED") &&
+      (run.status === "DRAINED" ||
+        (run.status === "STOPPED" && this.#shardObserver !== undefined) ||
+        (run.status === "NO_WORK" && this.#releasedWork !== undefined)) &&
       !this.#closing &&
       !operation.signal?.aborted
     )
@@ -564,7 +577,7 @@ export class Delivery {
   }
 
   /**
-   * Passes the newest late pending row to the configured custom observer.
+   * Checks for pending work after the physical run and its reservation have ended.
    *
    * @param shard Selects the normally released shard.
    * @param options Pass the original cancellation and read budget to the inbox.
@@ -573,8 +586,7 @@ export class Delivery {
     shard: ShardIndex,
     options: import("./delivery-ports.js").DeliveryOperationOptions,
   ): Promise<void> {
-    const observer = this.#shardObserver;
-    if (observer === undefined) return;
+    if (this.#shardObserver === undefined && this.#releasedWork === undefined) return;
     const shutdown = this.#closeLookups.signal;
     const signal = options.signal ? AbortSignal.any([options.signal, shutdown]) : shutdown;
     let pending: InboxMessage | undefined;
@@ -586,7 +598,10 @@ export class Delivery {
     }
     if (shutdown.aborted) return;
     signal.throwIfAborted();
-    if (pending !== undefined) this.observePersisted(pending);
+    if (pending === undefined) return;
+    if (this.#releasedWork !== undefined) {
+      if (this.#acceptDispatcher?.(pending) !== false) this.#releasedWork(shard);
+    } else this.observePersisted(pending);
   }
 
   /**
@@ -1813,7 +1828,7 @@ class DeliveryDrain {
   #targetKey(message: InboxMessage): string {
     return JSON.stringify([
       deliveryTenantKey(message),
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
       InboxTargets.key(message.inboxId.targetId),
     ]);
   }
@@ -2545,7 +2560,7 @@ class RecentDeliveries {
       deliveryTenantKey(message),
       message.label === "HANDLE_COMMAND" ? "command" : "event",
       message.signalId,
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
       InboxTargets.key(message.inboxId.targetId),
     ]);
   }

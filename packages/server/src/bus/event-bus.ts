@@ -49,19 +49,19 @@ type ExclusiveWorker = <Result>(work: () => Result | Promise<Result>) => Promise
 const exclusiveWorkers = new WeakMap<EventBus, ExclusiveWorker>();
 const subscriberRegistrars = new WeakMap<
   EventBus,
-  (typeUrl: string, subscriber: EventSubscriber) => EventSubscription
+  (typeName: string, subscriber: EventSubscriber) => EventSubscription
 >();
 const eventSchemaLists = new WeakMap<EventBus, () => readonly MessageSchema[]>();
 const eventSchemaRegistrars = new WeakMap<EventBus, (schemas: Iterable<MessageSchema>) => void>();
 const dispatcherUnregistrars = new WeakMap<EventBus, (dispatcher: EventDispatcher) => void>();
-const eventSchemaFinders = new WeakMap<EventBus, (typeUrl: string) => MessageSchema | undefined>();
+const eventSchemaFinders = new WeakMap<EventBus, (typeName: string) => MessageSchema | undefined>();
 const registeredEventSchemaFinders = new WeakMap<
   EventBus,
-  (typeUrl: string) => MessageSchema | undefined
+  (typeName: string) => MessageSchema | undefined
 >();
 const eventSchemaFallbacks = new WeakMap<
   EventBus,
-  (typeUrl: string) => MessageSchema | undefined
+  (typeName: string) => MessageSchema | undefined
 >();
 const eventBusCloseStarters = new WeakMap<EventBus, () => void>();
 const eventBusDrainers = new WeakMap<EventBus, () => Promise<void>>();
@@ -163,11 +163,11 @@ interface EventBusAccess {
   /**
    * Registers an in-process Event subscriber.
    * @param eventBus Target bus.
-   * @param typeUrl Event payload type URL.
+   * @param typeName Event payload type name.
    * @param subscriber Recipient to notify.
    * @returns Subscription cancellation handle.
    */
-  subscribe(eventBus: EventBus, typeUrl: string, subscriber: EventSubscriber): EventSubscription;
+  subscribe(eventBus: EventBus, typeName: string, subscriber: EventSubscriber): EventSubscription;
 
   /**
    * Lists registered Event payload schemas.
@@ -193,18 +193,18 @@ interface EventBusAccess {
   /**
    * Finds a registered Event schema.
    * @param eventBus Target bus.
-   * @param typeUrl Event payload type URL.
+   * @param typeName Event payload type name.
    * @returns Matching schema when registered.
    */
-  schema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined;
+  schema(eventBus: EventBus, typeName: string): MessageSchema | undefined;
 
   /**
    * Finds an Event payload schema explicitly registered on this bus.
    * @param eventBus Target bus.
-   * @param typeUrl Event payload type URL.
+   * @param typeName Event payload type name.
    * @returns Registered schema, excluding catalog lookup fallbacks.
    */
-  registeredSchema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined;
+  registeredSchema(eventBus: EventBus, typeName: string): MessageSchema | undefined;
 
   /**
    * Stops external Event intake before graceful drain.
@@ -302,7 +302,7 @@ export class EventBus {
     storedFollowUpDispatchers.set(this, (event) => this.#postStoredFollowUp(event));
     followUpPosters.set(this, (event) => this.#postFollowUp(event));
     exclusiveWorkers.set(this, (work) => this.#runExclusive(work));
-    subscriberRegistrars.set(this, (typeUrl, subscriber) => this.#subscribe(typeUrl, subscriber));
+    subscriberRegistrars.set(this, (typeName, subscriber) => this.#subscribe(typeName, subscriber));
     eventSchemaLists.set(this, () => this.#registry.schemas());
     eventSchemaRegistrars.set(this, (schemas) => {
       this.#registry.registerSchemas(schemas);
@@ -312,9 +312,9 @@ export class EventBus {
     });
     eventSchemaFinders.set(
       this,
-      (typeUrl) => this.#registry.schema(typeUrl) ?? eventSchemaFallbacks.get(this)?.(typeUrl),
+      (typeName) => this.#registry.schema(typeName) ?? eventSchemaFallbacks.get(this)?.(typeName),
     );
-    registeredEventSchemaFinders.set(this, (typeUrl) => this.#registry.schema(typeUrl));
+    registeredEventSchemaFinders.set(this, (typeName) => this.#registry.schema(typeName));
     this.#registerCloseHooks();
 
     for (const dispatcher of dispatchers) {
@@ -425,18 +425,17 @@ export class EventBus {
    * Validates and admits a new Event, persists it when applicable, then dispatches accepted
    * recipients and notifies subscribers.
    */
-  async #dispatch(event: Event): Promise<void> {
-    const typeUrl = event.message?.typeUrl;
+  async #dispatch(event: Event, followUp = false): Promise<void> {
+    const typeName = AnyPacker.typeName(event.message);
 
-    if (typeUrl === undefined || typeUrl === "") {
-      throw new Error("EventBus requires event.message.typeUrl.");
+    if (!typeName) {
+      throw new Error("EventBus requires a valid event.message.typeUrl.");
     }
 
-    this.#validate(event, typeUrl);
-    const onAdmit = eventAdmissions.get(this);
-    await onAdmit?.(event);
+    this.#validate(event, typeName);
+    if (!followUp) await eventAdmissions.get(this)?.(event);
 
-    const dispatchers = this.#registry.find(typeUrl, event.context?.external === true);
+    const dispatchers = this.#registry.find(typeName, event.context?.external === true);
 
     if (forgettingBuses.has(this)) {
       const accepted = await this.#accept(event, dispatchers);
@@ -498,7 +497,7 @@ export class EventBus {
 
     this.#acceptedWorkCount++;
     return this.#started.then(() =>
-      runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatch(accepted)),
+      runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatch(accepted, true)),
     );
   }
 
@@ -507,14 +506,14 @@ export class EventBus {
    * subscribers without storing it.
    */
   async #dispatchStored(event: Event): Promise<void> {
-    const typeUrl = event.message?.typeUrl;
+    const typeName = AnyPacker.typeName(event.message);
 
-    if (typeUrl === undefined || typeUrl === "") {
-      throw new Error("EventBus requires event.message.typeUrl.");
+    if (!typeName) {
+      throw new Error("EventBus requires a valid event.message.typeUrl.");
     }
 
-    const dispatchers = this.#registry.find(typeUrl, event.context?.external === true);
-    this.#validate(event, typeUrl);
+    const dispatchers = this.#registry.find(typeName, event.context?.external === true);
+    this.#validate(event, typeName);
     const accepted = await this.#accept(event, dispatchers);
 
     await this.#deliverAccepted(event, accepted);
@@ -558,7 +557,7 @@ export class EventBus {
    * Checks required Event identity and context, registered schema and bus role, payload decoding,
    * and Protobuf validity.
    */
-  #validate(event: Event, typeUrl: string): void {
+  #validate(event: Event, typeName: string): void {
     if (event.id?.value === undefined || event.id.value === "") {
       throw new Error("EventBus requires non-empty event.id.value.");
     }
@@ -568,10 +567,10 @@ export class EventBus {
     ) {
       throw new Error("EventBus requires a non-default event.context.");
     }
-    const schema = eventSchemaFinders.get(this)?.(typeUrl);
+    const schema = eventSchemaFinders.get(this)?.(typeName);
 
     if (schema === undefined) {
-      throw new Error(`No event schema registered for "${typeUrl}".`);
+      throw new Error(`No event schema registered for "${typeName}".`);
     }
 
     EventBusRoles.validateSchema(eventBusRoles.get(this) ?? "domain", schema);
@@ -609,20 +608,20 @@ export class EventBus {
   /**
    * Registers a subscriber for one event type and returns an idempotent unsubscribe handle.
    */
-  #subscribe(typeUrl: string, subscriber: EventSubscriber): EventSubscription {
+  #subscribe(typeName: string, subscriber: EventSubscriber): EventSubscription {
     if (this.#intakeState !== "open") {
       throw new Error("EventBus is closed.");
     }
 
-    const subscribers = this.#subscribers.get(typeUrl) ?? new Set<EventSubscriberRecord>();
+    const subscribers = this.#subscribers.get(typeName) ?? new Set<EventSubscriberRecord>();
     const record: EventSubscriberRecord = {
       closed: false,
       subscriber,
-      typeUrl,
+      typeName,
     };
 
     subscribers.add(record);
-    this.#subscribers.set(typeUrl, subscribers);
+    this.#subscribers.set(typeName, subscribers);
 
     return Object.freeze({
       /**
@@ -648,10 +647,10 @@ export class EventBus {
     record.closed = true;
     record.subscriber = undefined;
 
-    const subscribers = this.#subscribers.get(record.typeUrl);
+    const subscribers = this.#subscribers.get(record.typeName);
     subscribers?.delete(record);
     if (subscribers?.size === 0) {
-      this.#subscribers.delete(record.typeUrl);
+      this.#subscribers.delete(record.typeName);
     }
   }
 
@@ -673,12 +672,12 @@ export class EventBus {
    * Notifies a snapshot of subscribers for the Event type; subscriber failures are logged and do not interrupt intake.
    */
   #notify(event: Event): void {
-    const typeUrl = event.message?.typeUrl;
-    if (typeUrl === undefined) {
+    const typeName = AnyPacker.typeName(event.message);
+    if (!typeName) {
       return;
     }
 
-    const subscribers = [...(this.#subscribers.get(typeUrl) ?? [])]
+    const subscribers = [...(this.#subscribers.get(typeName) ?? [])]
       .map((record) => record.subscriber)
       .filter((subscriber) => subscriber !== undefined);
 
@@ -690,13 +689,13 @@ export class EventBus {
         if (EventBus.#isPromiseLike(result)) {
           // spine-log-boundary: server.event_subscriber_async_failure
           void Promise.resolve(result).catch(() => {
-            this.#recordSubscriberFailure(typeUrl, logger);
+            this.#recordSubscriberFailure(typeName, logger);
           });
         }
       } catch {
         // Service-delivery subscribers must not poison event intake or later subscribers.
         // spine-log-boundary: server.event_subscriber_sync_failure
-        this.#recordSubscriberFailure(typeUrl, logger);
+        this.#recordSubscriberFailure(typeName, logger);
       }
     }
   }
@@ -704,10 +703,10 @@ export class EventBus {
   /**
    * Emits a structured diagnostic when a subscriber throws or returns a rejected promise.
    */
-  #recordSubscriberFailure(typeUrl: string, logger: ILogLayer | undefined): void {
+  #recordSubscriberFailure(typeName: string, logger: ILogLayer | undefined): void {
     if (logger !== undefined) {
       emitServerError(logger, "Event subscriber failed.", {
-        eventType: typeUrl,
+        eventType: typeName,
         operation: "event.subscriber",
         reasonCode: "subscriber_failed",
       });
@@ -808,12 +807,12 @@ const EventBusRoles = Object.freeze({
    * @param schema Event payload schema.
    */
   validateSchema(role: EventBusRole, schema: MessageSchema): void {
-    const typeUrl = `type.${schema.typeName}`;
+    const typeName = schema.typeName;
     const systemSchema = isSystemEventSchema(schema);
     if (role === "domain" && systemSchema)
-      throw new Error(`Domain EventBus rejects system event schema "${typeUrl}".`);
+      throw new Error(`Domain EventBus rejects system event schema "${typeName}".`);
     if (role === "system" && !systemSchema)
-      throw new Error(`System EventBus rejects domain event schema "${typeUrl}".`);
+      throw new Error(`System EventBus rejects domain event schema "${typeName}".`);
   },
 });
 
@@ -858,7 +857,7 @@ export interface EventSubscription {
 interface EventSubscriberRecord {
   closed: boolean;
   subscriber: EventSubscriber | undefined;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 /**
@@ -878,8 +877,8 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
       throw new TypeError("Framework binding requires an EventBus instance.");
     runtimeAccess.bindFrameworkEnvironment(runtime, environment);
     if ((eventBusRoles.get(eventBus) ?? "domain") === "domain") {
-      eventSchemaFallbacks.set(eventBus, (typeUrl) => {
-        const schema = KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
+      eventSchemaFallbacks.set(eventBus, (typeName) => {
+        const schema = KnownTypes.instance().findByFullName(typeName)?.schema;
         return schema !== undefined &&
           DomainEventSchemas.isVisible(schema) &&
           !isSystemEventSchema(schema)
@@ -999,14 +998,14 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
   /**
    * Registers a callback for a particular event type on this bus.
    */
-  subscribe(eventBus: EventBus, typeUrl: string, subscriber: EventSubscriber): EventSubscription {
+  subscribe(eventBus: EventBus, typeName: string, subscriber: EventSubscriber): EventSubscription {
     const subscribe = subscriberRegistrars.get(eventBus);
 
     if (subscribe === undefined) {
       throw new TypeError("Event subscription requires an EventBus instance.");
     }
 
-    return subscribe(typeUrl, subscriber);
+    return subscribe(typeName, subscriber);
   },
 
   /**
@@ -1049,21 +1048,21 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
   },
 
   /**
-   * Looks up the registered event payload schema for a type URL.
+   * Looks up the registered event payload schema for a type name.
    */
-  schema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined {
+  schema(eventBus: EventBus, typeName: string): MessageSchema | undefined {
     const schema = eventSchemaFinders.get(eventBus);
     if (schema === undefined) throw new TypeError("Event schema requires an EventBus.");
-    return schema(typeUrl);
+    return schema(typeName);
   },
 
   /**
    * Looks up a payload schema explicitly registered on this EventBus.
    */
-  registeredSchema(eventBus: EventBus, typeUrl: string): MessageSchema | undefined {
+  registeredSchema(eventBus: EventBus, typeName: string): MessageSchema | undefined {
     const schema = registeredEventSchemaFinders.get(eventBus);
     if (schema === undefined) throw new TypeError("Event schema requires an EventBus.");
-    return schema(typeUrl);
+    return schema(typeName);
   },
 
   /**

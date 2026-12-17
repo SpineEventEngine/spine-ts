@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
+import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import {
   AnySchema,
   BoolValueSchema,
@@ -24,7 +24,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandIdSchema,
@@ -124,7 +124,7 @@ describe("Event origin filters", () => {
         payloadCriterion(
           ["name"],
           create(AnySchema, {
-            typeUrl: TypeUrl.from(StringValueSchema),
+            typeUrl: `p/${StringValueSchema.typeName}`,
             value: Uint8Array.of(0xff),
           }),
         ),
@@ -285,7 +285,7 @@ describe("Event origin filters", () => {
           create(EntityDeletedSchema, {
             entity: create(MessageIdSchema, {
               id: create(AnySchema, { typeUrl: id.typeUrl, value }),
-              typeUrl: "type.googleapis.com/example.Project",
+              typeName: "type.googleapis.com/example.Project",
             }),
             deletion: { case: "markedAsDeleted", value: true },
           }),
@@ -383,11 +383,11 @@ describe("Event origin filters", () => {
               value: AnyPacker.pack(BoolValueSchema, create(BoolValueSchema, { value: true })),
             }),
             create(FilterSchema, {
-              fieldPath: { fieldName: ["entity", "type_url"] },
+              fieldPath: { fieldName: ["entity", "type_name"] },
               operator: Filter_Operator.EQUAL,
               value: AnyPacker.pack(
                 StringValueSchema,
-                create(StringValueSchema, { value: "type.googleapis.com/example.State" }),
+                create(StringValueSchema, { value: "example.State" }),
               ),
             }),
           ],
@@ -400,7 +400,7 @@ describe("Event origin filters", () => {
         message: AnyPacker.pack(
           EntityDeletedSchema,
           create(EntityDeletedSchema, {
-            entity: create(MessageIdSchema, { typeUrl: "type.googleapis.com/example.State" }),
+            entity: create(MessageIdSchema, { typeName: "example.State" }),
             deletion,
           }),
         ),
@@ -415,7 +415,7 @@ describe("Event origin filters", () => {
     const expected = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-1" })),
-        typeUrl: TypeUrl.from(CreateProjectSchema),
+        typeName: CreateProjectSchema.typeName,
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -438,6 +438,16 @@ describe("Event origin filters", () => {
       ],
     });
     const matches = EventOriginFilters.compile(filters);
+    const received = clone(OriginSchema, expected);
+    if (!received.message?.id) throw new Error("Missing Command identity.");
+    const url = `external.example/types/${CommandIdSchema.typeName}`;
+    received.message.id.typeUrl = url;
+    received.message.typeName = `external.example/types/${CreateProjectSchema.typeName}`;
+    const event = create(EventSchema, {
+      context: { origin: { case: "pastMessage", value: received } },
+    });
+    expect(matches(event)).toBe(true);
+    expect(received.message.id.typeUrl).toBe(url);
     expect(
       matches(
         create(EventSchema, {
@@ -488,10 +498,10 @@ describe("Event origin filters", () => {
     const origin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-2" })),
-        typeUrl: TypeUrl.from(CreateProjectSchema),
+        typeName: CreateProjectSchema.typeName,
       }),
     });
-    const filterFor = (value: Uint8Array, typeUrl = TypeUrl.from(OriginSchema)) =>
+    const filterFor = (value: Uint8Array, typeUrl = `p/${OriginSchema.typeName}`) =>
       create(TargetFiltersSchema, {
         filter: [
           create(CompositeFilterSchema, {
@@ -512,7 +522,7 @@ describe("Event origin filters", () => {
       "malformed Origin bytes",
     );
     expect(() =>
-      EventOriginFilters.compile(filterFor(bytes, TypeUrl.from(CreateProjectSchema))),
+      EventOriginFilters.compile(filterFor(bytes, `p/${CreateProjectSchema.typeName}`)),
     ).toThrow("must pack spine.core.Origin");
     expect(() => EventOriginFilters.compile(filterFor(withUnknown))).toThrow(
       "unsupported unknown fields",
@@ -539,7 +549,7 @@ describe("Event origin filters", () => {
     const prior = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "grand-command" })),
-        typeUrl: TypeUrl.from(CreateProjectSchema),
+        typeName: CreateProjectSchema.typeName,
       }),
       actorContext: create(ActorContextSchema, {
         actor: { value: "alice" },
@@ -558,7 +568,7 @@ describe("Event origin filters", () => {
       grandOrigin: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "other-grand" })),
-          typeUrl: TypeUrl.from(CreateProjectSchema),
+          typeName: CreateProjectSchema.typeName,
         }),
         actorContext: prior.actorContext,
       }),

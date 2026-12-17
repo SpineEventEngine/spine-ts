@@ -18,7 +18,6 @@ package spine.examples.releasenotes;
 import "spine/examples/releasenotes/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.releasenotes";
 
 // Rejects opening a draft whose draft already exists.
 message ReleaseDraftAlreadyOpen {

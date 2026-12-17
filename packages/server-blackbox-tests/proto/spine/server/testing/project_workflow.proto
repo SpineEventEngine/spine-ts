@@ -17,8 +17,6 @@ package spine.server.testing;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Identifies an organization that runs projects.
 message OrganizationId {
   // Stores the organization's short code.
@@ -28,7 +26,10 @@ message OrganizationId {
 // Identifies a project inside an organization.
 message ProjectId {
   // Identifies the organization that runs the project.
-  OrganizationId organization = 1 [(required) = true, (validate) = true];
+  OrganizationId organization = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Distinguishes the project inside the organization.
   int32 number = 2;
@@ -37,7 +38,10 @@ message ProjectId {
 // Identifies a planning process inside an organization.
 message PlanningId {
   // Identifies the organization served by the planning process.
-  OrganizationId organization = 1 [(required) = true, (validate) = true];
+  OrganizationId organization = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Distinguishes the planning process inside the organization.
   int32 number = 2;
@@ -46,7 +50,10 @@ message PlanningId {
 // Identifies a staffing process inside an organization.
 message StaffingId {
   // Identifies the organization served by the staffing process.
-  OrganizationId organization = 1 [(required) = true, (validate) = true];
+  OrganizationId organization = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Distinguishes the staffing process inside the organization.
   int32 number = 2;
@@ -55,7 +62,10 @@ message StaffingId {
 // Identifies a portfolio view inside an organization.
 message PortfolioId {
   // Identifies the organization represented by the portfolio.
-  OrganizationId organization = 1 [(required) = true, (validate) = true];
+  OrganizationId organization = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Distinguishes the portfolio inside the organization.
   int32 number = 2;
@@ -66,7 +76,11 @@ message ProjectState {
   option (entity).kind = AGGREGATE;
 
   // Identifies this project.
-  ProjectId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  ProjectId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the project name.
   string name = 2 [(required) = true];
@@ -80,7 +94,11 @@ message PlanningState {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies this planning process.
-  PlanningId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  PlanningId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the project name observed by the process.
   string project_name = 2;
@@ -91,7 +109,11 @@ message StaffingState {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies this staffing process.
-  StaffingId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  StaffingId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the project name observed by the process.
   string project_name = 2;
@@ -102,7 +124,11 @@ message CoordinationState {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies the project whose work is coordinated.
-  ProjectId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  ProjectId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the project name observed by the process.
   string project_name = 2;
@@ -114,7 +140,11 @@ message PortfolioState {
   option (entity).visibility = FULL;
 
   // Identifies this portfolio view.
-  PortfolioId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  PortfolioId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the latest project name.
   string name = 2;
@@ -126,7 +156,11 @@ message ProjectProjectionState {
   option (entity).visibility = FULL;
 
   // Identifies the represented project.
-  ProjectId id = 1 [(required) = true, (validate) = true, (set_once) = true];
+  ProjectId id = 1 [
+    (required) = true,
+    (validate) = true,
+    (set_once) = true
+  ];
 
   // Stores the project name.
   string name = 2;

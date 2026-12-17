@@ -14,7 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import type { TenantId } from "@spine-event-engine/proto";
 import {
   StorageFactory,
@@ -479,7 +479,7 @@ export class PostgresStorageFactory extends StorageFactory {
           this.createPostgresRecordStorage(
             input.context,
             spec,
-            AgentHistoryRecords.groupFor(input.stateTypeUrl),
+            AgentHistoryRecords.groupFor(input.stateTypeName),
             true,
             false,
             false,
@@ -490,7 +490,7 @@ export class PostgresStorageFactory extends StorageFactory {
             this.prepareAudit(
               input.context,
               spec,
-              AgentHistoryRecords.groupFor(input.stateTypeUrl),
+              AgentHistoryRecords.groupFor(input.stateTypeName),
               mode,
             ),
         );
@@ -623,7 +623,7 @@ export class PostgresStorageFactory extends StorageFactory {
       await this.prepareAudit(
         input.context,
         spec,
-        AgentHistoryRecords.groupFor(input.stateTypeUrl),
+        AgentHistoryRecords.groupFor(input.stateTypeName),
         mode,
       );
     });
@@ -660,7 +660,7 @@ export class PostgresStorageFactory extends StorageFactory {
       await this.prepareAudit(
         input.context,
         audit,
-        AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
+        AgentHistoryRecords.groupFor(input.stateSchema.typeName),
         mode,
       );
       await this.prepareRecordAdmitted(
@@ -1210,7 +1210,7 @@ export class PostgresStorageFactory extends StorageFactory {
           AgentHistoryRecords.sqlSpec(
             AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
           ),
-          AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
+          AgentHistoryRecords.groupFor(input.stateSchema.typeName),
           false,
           false,
           false,
@@ -1239,7 +1239,7 @@ export class PostgresStorageFactory extends StorageFactory {
     const spec = AgentHistoryRecords.sqlSpec(
       AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
     );
-    const group = AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema));
+    const group = AgentHistoryRecords.groupFor(input.stateSchema.typeName);
     return this.prepareAudit(input.context, spec, group, "create");
   }
 

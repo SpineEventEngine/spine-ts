@@ -56,6 +56,43 @@ function preparationProbe(factory: InMemoryStorageFactory) {
 }
 
 describe("persistent tenant index", () => {
+  it("removes complete identities and reports only actual changes to independent callbacks", async () => {
+    const factory = new InMemoryStorageFactory();
+    const createStorage = vi.spyOn(factory, "createRecordStorage");
+    const index = await PersistentTenantIndex.create({ storageFactory: factory, group });
+    const storage = createStorage.mock.results[0]?.value as
+      RecordStorage<TenantId, Tenant> | undefined;
+    if (!storage) throw new Error("Missing tenant storage.");
+    const lookup = vi.spyOn(storage, "index");
+    const value = tenant("example.test");
+    const domain = create(TenantIdSchema, {
+      kind: { case: "domain", value: create(InternetDomainSchema, { value: "example.test" }) },
+    });
+    const first = vi.fn();
+    const second = vi.fn();
+    const removed = vi.fn();
+    const firstAttachment = index.onAdded(first);
+    index.onAdded(second);
+    index.onRemoved(removed);
+    await index.keep(value);
+    await index.keep(value);
+    await index.keep(domain);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(await index.registeredAmong([])).toEqual([]);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await index.registeredAmong([value, domain, value])).toHaveLength(2);
+    expect(lookup).toHaveBeenCalledOnce();
+    firstAttachment.unsubscribe();
+    await index.remove(value);
+    await index.remove(value);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(await index.registeredAmong([value, domain])).toEqual([domain]);
+    await index.keep(value);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(3);
+    await index.close();
+  });
   it("returns an empty page and complete list before registration", async () => {
     const factory = new InMemoryStorageFactory();
     const index = await PersistentTenantIndex.create({ storageFactory: factory, group });

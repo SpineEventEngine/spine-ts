@@ -97,7 +97,7 @@ describe("live SQL Inbox delivery faults", () => {
             TaskListIdSchema,
             create(TaskListIdSchema, { value: "other-task-list" }),
           ),
-          targetTypeUrl: failed.inboxId.targetTypeUrl,
+          targetTypeName: failed.inboxId.targetTypeName,
         },
       };
       await inbox.storage.write(failed);

@@ -61,7 +61,7 @@ describe("InMemoryTransportFactory", () => {
     await Promise.all([publisher.close(), first.close(), second.close(), factory.close()]);
   });
 
-  it("rejects noncanonical channel target type URLs", async () => {
+  it("rejects noncanonical channel target type names", async () => {
     const factory = new InMemoryTransportFactory();
     await expect(
       factory.createPublisher(create(ChannelIdSchema, { targetType: "not-a-type-url" })),

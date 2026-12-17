@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type ServiceImpl } from "@connectrpc/connect";
 import {
@@ -278,8 +279,8 @@ export const InboxMessages: Readonly<{
     if (
       message.id.uuid.trim().length === 0 ||
       message.signalId.value.trim().length === 0 ||
-      message.inboxId.typeUrl.trim().length === 0 ||
-      message.inboxId.entityId.id.typeUrl.trim().length === 0 ||
+      AnyPacker.typeNameFrom(message.inboxId.typeName) !== message.inboxId.typeName ||
+      AnyPacker.typeName(message.inboxId.entityId.id).trim().length === 0 ||
       !InboxShards.valid(message.id.index) ||
       !InboxTime.valid(message.whenReceived) ||
       (message.keepUntil !== undefined && !InboxTime.valid(message.keepUntil)) ||

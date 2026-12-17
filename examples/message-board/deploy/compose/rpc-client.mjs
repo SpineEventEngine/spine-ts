@@ -3,7 +3,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -58,7 +58,7 @@ const context = create(ActorContextSchema, {
 const board = create(BoardIdSchema, { value: "general" });
 const query = create(QuerySchema, {
   target: create(TargetSchema, {
-    type: TypeUrl.from(BoardMessageViewSchema),
+    type: BoardMessageViewSchema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {

@@ -42,6 +42,8 @@ export type {
   TenantIndexPage,
   TenantIndexRead,
   TenantIndexSignal,
+  TenantIndexCallback,
+  TenantIndexAttachment,
 } from "./context/tenant-index.js";
 export { SINGLE_TENANT } from "./context/tenant-index.js";
 export { TenantUnknownError } from "./context/tenant-unknown-error.js";

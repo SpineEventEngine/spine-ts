@@ -33,7 +33,7 @@ sessions, policy, TLS, and deployment.
 ## Package responsibilities
 
 - `proto` and `proto-tools`: framework contracts and application model generation.
-- `core`: validation, type URLs, `Any`, registries, envelopes, and rejections.
+- `core`: validation, type names, `Any`, registries, envelopes, and rejections.
 - `server`: Bounded Contexts, entities, Agent execution, services, delivery, and hosting.
 - `ai`: typed model definitions, deployment selection, budgets, tools, and Agent history contracts.
 - `ai-vercel-ax`: optional Vercel/Ax generation, decision, and MCP provider adapters.

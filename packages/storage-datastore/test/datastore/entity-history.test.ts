@@ -22,7 +22,7 @@ import {
   ModelPreferenceSchema,
 } from "@spine-event-engine/proto/agent";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, Identifiers, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   LifecycleFlagsSchema,
@@ -489,7 +489,7 @@ describe("Datastore generated Entity records", () => {
       const current = provider.createRecordStorage(layout.context, layout.recordSpec);
       const history = AgentHistoryStorageFactories.create(provider, {
         context: layout.context,
-        stateTypeUrl: TypeUrl.from(layout.stateSchema),
+        stateTypeName: layout.stateSchema.typeName,
         idText: layout.id.key,
         agent: (value: typeof id) => AgentAttributes.id(layout, value),
       });
@@ -497,7 +497,7 @@ describe("Datastore generated Entity records", () => {
         await expect(current.read(id)).resolves.toEqual(next);
         const page = await history.read({ entityId: id, view: { kind: "full" }, count: 10 });
         const expectedAgent = create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         });
         expect(page.entries.map((entry) => entry.agent)).toEqual([expectedAgent]);
@@ -586,7 +586,7 @@ describe("Datastore generated Entity records", () => {
     const current = provider.createRecordStorage(layout.context, layout.recordSpec);
     const history = AgentHistoryStorageFactories.create(provider, {
       context: layout.context,
-      stateTypeUrl: TypeUrl.from(layout.stateSchema),
+      stateTypeName: layout.stateSchema.typeName,
       idText: layout.id.key,
       agent: (value: SupportReplyAgentId) => AgentAttributes.id(layout, value),
     });
@@ -604,7 +604,7 @@ describe("Datastore generated Entity records", () => {
     const conflicting = conversation("audit-no-state", "other-conversation", time);
     const bytes = (value: typeof entry) => toBinary(AgentHistoryEntrySchema, value);
     const expectedAgent = create(AgentIdSchema, {
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     });
     const expectedEntry = create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent });
@@ -998,7 +998,8 @@ describe("Datastore generated Entity records", () => {
       new RecordColumn(
         "state_type",
         ColumnTypes.scalar(ScalarType.STRING),
-        (record: ReturnType<typeof create<typeof EntityRecordSchema>>) => record.state?.typeUrl,
+        (record: ReturnType<typeof create<typeof EntityRecordSchema>>) =>
+          AnyPacker.typeName(record.state),
       ),
     ];
     const storage = factory(new HistoryDatastoreBackend()).createEntityStorage(
@@ -1009,9 +1010,7 @@ describe("Datastore generated Entity records", () => {
     const entries = await storage.current.query({});
 
     expect(entries).toHaveLength(1);
-    expect(entries[0]?.columns.get("state_type")).toBe(
-      `type.spine.examples.todo/${TaskSchema.typeName}`,
-    );
+    expect(entries[0]?.columns.get("state_type")).toBe(TaskSchema.typeName);
   });
 
   it("selects a live descending current-Entity prefix in one provider query", async () => {

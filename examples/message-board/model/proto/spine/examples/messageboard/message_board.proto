@@ -18,8 +18,6 @@ import "google/protobuf/timestamp.proto";
 import "spine/examples/messageboard/user.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.messageboard";
-
 // Identifies a board that contains messages.
 message BoardId {
   // The identifier assigned to the board.

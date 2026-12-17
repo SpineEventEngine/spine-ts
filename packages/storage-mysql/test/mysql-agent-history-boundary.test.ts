@@ -310,7 +310,7 @@ describe("MySQL Agent history native boundary", () => {
       history.read({ entityId: "ticket-a", view: { kind: "domain" }, after, count: 1 }),
     ).rejects.toThrow(/boundary category/);
     const wrong = new MysqlAgentHistory(
-      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
+      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeName: "other" }) },
       historySpec,
       records,
       (work) => work(),

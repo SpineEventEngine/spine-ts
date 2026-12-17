@@ -46,7 +46,7 @@ describe("InboxRecords", () => {
     const targetId = AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 7 }));
     const source = {
       ...createMessage("typed-message", "typed-signal", 1n),
-      inboxId: { targetId, targetTypeUrl: "type.example.dev/TypedEntity" },
+      inboxId: { targetId, targetTypeName: "type.example.dev/TypedEntity" },
     } as never;
 
     const wire = InboxRecords.write(source);
@@ -68,7 +68,7 @@ describe("InboxRecords", () => {
         InboxRecords.read(
           InboxRecords.write({
             ...createMessage(`golden-${String(index)}`, `signal-${String(index)}`, 1n),
-            inboxId: { targetId, targetTypeUrl: "type.example.dev/TypedEntity" },
+            inboxId: { targetId, targetTypeName: "type.example.dev/TypedEntity" },
           }),
         ).inboxId.targetId,
     );
@@ -131,7 +131,7 @@ describe("InboxRecords", () => {
         ...wire,
         inboxId: {
           ...wire.inboxId,
-          entityId: { id: { typeUrl: "type.example.dev/Id", value: "not-bytes" } },
+          entityId: { id: { typeName: "type.example.dev/Id", value: "not-bytes" } },
         },
       } as never),
     ).toThrow(DeliveryStorageCorruptionError);

@@ -59,12 +59,33 @@ const standWithState = (subscriptionQueueCapacity?: number) => {
 };
 
 describe("direct Stand subscription filtering", () => {
+  it("admits a direct observer once and stops it after tenant withdrawal", async () => {
+    const stand = new Stand({
+      context: { name: "Projects", multitenant: true },
+      storageFactory: new InMemoryStorageFactory(),
+    });
+    stand.register(ProjectOverviewStateSchema);
+    const selected = tenant("example.test");
+    const admit = vi.fn(() => Promise.resolve());
+    standAccess.setAdmission(stand, admit);
+    const handle = await stand.subscribe(
+      ProjectOverviewStateSchema,
+      { next: vi.fn(), error: vi.fn() },
+      { tenantId: selected },
+    );
+    expect(admit).toHaveBeenCalledTimes(1);
+    expect(stand.observedTenantIds()).toHaveLength(1);
+    stand.cancelTenant(selected);
+    expect(handle.closed).toBe(true);
+    expect(stand.observedTenantIds()).toHaveLength(0);
+    await stand.close();
+  });
   it("uses configured zero capacity without Server setup", async () => {
     const stand = standWithState(0);
     const entered = deferred();
     const release = deferred();
     const errors: Error[] = [];
-    const handle = stand.subscribe(ProjectOverviewStateSchema, {
+    const handle = await stand.subscribe(ProjectOverviewStateSchema, {
       next: async () => {
         entered.resolve();
         await release.promise;
@@ -108,7 +129,7 @@ describe("direct Stand subscription filtering", () => {
       }
     }
     standAccess.installReadFilters(stand, [new Wait()]);
-    const handle = stand.subscribe(ProjectOverviewStateSchema, {
+    const handle = await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         if (update.kind === "state") delivered.push(update.state.name);
       },
@@ -161,7 +182,7 @@ describe("direct Stand subscription filtering", () => {
     const delivered: unknown[] = [];
     const allDelivered = deferred();
     const errors: Error[] = [];
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         delivered.push(update);
         if (delivered.length === 3) allDelivered.resolve();
@@ -220,7 +241,7 @@ describe("direct Stand subscription filtering", () => {
       }
     }
     standAccess.installReadFilters(stand, [new ReaderPolicy()]);
-    const slow = stand.subscribe(
+    const slow = await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: () => {
@@ -232,7 +253,7 @@ describe("direct Stand subscription filtering", () => {
       },
       { reader: { principal: { id: "slow" }, authorityFacts: { role: "viewer" } } },
     );
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -267,7 +288,7 @@ describe("direct Stand subscription filtering", () => {
     const delivered: string[] = [];
     const release = deferred();
     const second = deferred();
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: async (update) => {
         if (update.kind !== "state") throw new Error("Unexpected removal.");
         delivered.push(update.state.name);
@@ -296,7 +317,7 @@ describe("direct Stand subscription filtering", () => {
     const pendingNext = new Promise<void>((_resolve, reject) => {
       rejectNext = reject;
     });
-    const handle = stand.subscribe(ProjectOverviewStateSchema, {
+    const handle = await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         if (update.kind === "state") delivered.push(update.state.name);
         firstEntered.resolve();
@@ -339,7 +360,7 @@ describe("direct Stand subscription filtering", () => {
       const stand = context.stand();
       stand.register(ProjectOverviewStateSchema);
       const done = deferred();
-      stand.subscribe(ProjectOverviewStateSchema, {
+      await stand.subscribe(ProjectOverviewStateSchema, {
         next: () => {
           done.resolve();
         },
@@ -353,7 +374,7 @@ describe("direct Stand subscription filtering", () => {
       expect(seen[0]?.operation).toMatchObject({
         kind: "direct",
         subscription: {
-          typeUrl: "type.googleapis.com/repository_routing.ProjectOverviewState",
+          typeName: ProjectOverviewStateSchema.typeName,
         },
       });
     } finally {
@@ -380,7 +401,7 @@ describe("direct Stand subscription filtering", () => {
     standAccess.installReadFilters(stand, [new Wait()]);
     const delivered: StandUpdate<typeof ProjectOverviewStateSchema>[] = [];
     const errors: Error[] = [];
-    const subscription = stand.subscribe(ProjectOverviewStateSchema, {
+    const subscription = await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         delivered.push(update);
       },
@@ -414,7 +435,7 @@ describe("direct Stand subscription filtering", () => {
     const failed = deferred();
     const peerDone = deferred();
     const peer: string[] = [];
-    const denied = stand.subscribe(
+    const denied = await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: () => {
@@ -428,7 +449,7 @@ describe("direct Stand subscription filtering", () => {
       },
       { reader: { principal: { id: "denied" } } },
     );
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -471,7 +492,7 @@ describe("direct Stand subscription filtering", () => {
     const delivered: StandUpdate<typeof ProjectOverviewStateSchema>[] = [];
     const done = deferred();
     const reader = { principal: { id: "reader-a" }, authorityFacts: { role: "viewer" } };
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -507,7 +528,7 @@ describe("direct Stand subscription filtering", () => {
     expect(seen[0]?.operation).toMatchObject({
       kind: "direct",
       subscription: {
-        typeUrl: "type.googleapis.com/repository_routing.ProjectOverviewState",
+        typeName: ProjectOverviewStateSchema.typeName,
       },
     });
     expect(seen[0]?.effectiveTenant).toEqual(tenant("tenant-a"));
@@ -536,7 +557,7 @@ describe("direct Stand subscription filtering", () => {
     const delivered: string[] = [];
     const errors: Error[] = [];
     const signal = new AbortController();
-    const subscription = stand.subscribe(
+    const subscription = await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -565,7 +586,9 @@ describe("direct Stand subscription filtering", () => {
   it("rejects the removed raw callback overload at subscription time", async () => {
     const stand = standWithState();
     const rawCallback = (() => undefined) as unknown as Parameters<typeof stand.subscribe>[1];
-    expect(() => stand.subscribe(ProjectOverviewStateSchema, rawCallback)).toThrow(TypeError);
+    await expect(stand.subscribe(ProjectOverviewStateSchema, rawCallback)).rejects.toThrow(
+      TypeError,
+    );
     await expect(stand.update(ProjectOverviewStateSchema, state("First"))).resolves.toBeUndefined();
     await stand.close();
   });
@@ -576,7 +599,7 @@ describe("direct Stand subscription filtering", () => {
     signal.abort();
     const next = vi.fn();
     const error = vi.fn();
-    const handle = stand.subscribe(
+    const handle = await stand.subscribe(
       ProjectOverviewStateSchema,
       { next, error },
       {
@@ -605,7 +628,7 @@ describe("direct Stand subscription filtering", () => {
     standAccess.installReadFilters(stand, [new RejectInvalid()]);
     const failed = deferred();
     const faults: Error[] = [];
-    const handle = stand.subscribe(ProjectOverviewStateSchema, {
+    const handle = await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         throw new Error("Unexpected delivery.");
       },

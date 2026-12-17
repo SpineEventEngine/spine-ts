@@ -231,8 +231,7 @@ incoming payload decoding. Unknown or malformed received payloads are logged saf
 dropped, and do not stop the broker loop. Zero-byte control messages are valid
 where the Proto contract permits an empty payload.
 An external Event with no tenant is skipped by a multitenant receiver, and an
-Event with a tenant is skipped by a single-tenant receiver. The receiving Bounded Context validates eligible Events before dispatch. Direct local emissions
-use the same tenant checks as before.
+Event with a tenant is skipped by a single-tenant receiver. The receiving Bounded Context checks registration once before dispatching an eligible external Event. An Event emitted locally for the same accepted input continues under its existing admission.
 
 Malformed, unknown-schema, or undecodable received events emit the fixed ERROR
 message `Dropped corrupt external event.` with safe `contextName`, `eventType`,
@@ -385,10 +384,49 @@ cancellation and an index-specific continuation; `all()` traverses the current
 index. Traversal is not a snapshot while other writers register tenants. Memory
 storage is process-local; persistent providers retain registrations across restarts.
 
-Request admission still checks membership before Command, Event, query, repository,
-history, subscription, and Inbox work. Confirmed absence produces `TENANT_UNKNOWN`;
-a failed index lookup remains an operational error. Input never registers tenants
-implicitly. Explicit administrative preparation can therefore run before `keep()`.
+An independent Command, Event, query, repository read, history read or
+subscription request checks registration once. An App Query checks registration
+even if its handler reads no Entities. Its child reads for the same tenant in
+the same Application reuse that decision. An Event arriving from a different
+application requires admission at the receiver.
+
+For example, if an Aggregate emits an Event while handling a Command, the local
+Projection can still handle that Event after the tenant is removed. An Inbox
+row accepted before removal can finish on a restarted worker. The next
+independent request fails with `TENANT_UNKNOWN`. An index lookup failure is
+an operational error. Input never registers tenants implicitly.
+
+`remove(tenantId)` removes a registration. A later `keep(tenantId)` registers
+the tenant again. The server starts cancelling pending and active subscriptions
+on removal, including direct Stand subscriptions. Each Bounded Context with
+subscriptions periodically checks the distinct tenant IDs in one
+`registeredAmong(ids)` call. The persistent implementation reads the registration
+index once for the pass. A failed read does not count as a removal. A remote
+node can miss a removal followed by registration between two passes.
+
+Register any number of local callbacks with `onAdded()` and `onRemoved()`.
+Each attachment has its own `unsubscribe()` method. Only successful changes
+trigger callbacks. The index never waits for a callback, and errors in one
+callback do not affect the change or the other callbacks.
+
+```ts
+import type { Application } from "@spine-event-engine/server";
+import type { TenantId } from "@spine-event-engine/proto";
+
+export async function removeTenant(
+  application: Application,
+  tenantId: TenantId,
+  recordRemoval: (id: TenantId) => Promise<void>,
+) {
+  const index = application.tenantIndex();
+  const attachment = index.onRemoved(recordRemoval);
+  try {
+    await index.remove(tenantId);
+  } finally {
+    attachment.unsubscribe();
+  }
+}
+```
 
 Application closes its index after accepted work finishes. Index close rejects new
 work and retries unfinished failed cleanup. A separately supplied StorageFactory
@@ -518,8 +556,8 @@ restores application Entity instances with stored Version and lifecycle flags.
 The framework binds each read scope to the incoming signal tenant. Routing
 callbacks receive that scope as their third argument while they run.
 
-For contexts registered with one `Server`, the target Entity's type URL selects
-its context. No context name or network request is required. The Server rejects
+For contexts registered with one `Server`, the target Entity state’s full
+Protobuf name selects its Bounded Context. No context name or network request is required. The Server rejects
 duplicate Entity type registrations before opening the listener, identifying
 the type and both contexts. Contexts used without a
 Server retain local querying; separate Servers do not share query routes.
@@ -1192,7 +1230,7 @@ verified reader facts, and cancellation signal supplied by the current
 framework invocation. `ProcessManager.currentActorContext` and
 `Agent.currentActorContext` expose only the current signal's detached actor and
 tenant during a handler; neither establishes a verified principal. Constructor
-injection can bind the query function to a Server. App Query child reads require a public Entity and destination tenant membership. Direct calls do not
+injection can bind the query function to a Server. App Query child reads require a public Entity and the admitted tenant scope. Direct calls do not
 cross the Server's gRPC output-filter boundary.
 
 `ReadSideFilter<typeof MessageSchema>` declares a typed policy for a registered
@@ -1402,8 +1440,8 @@ unsupported operators and invalid values. A remote Topic must also
 be encodable and decodable by the transport's Protobuf implementation.
 
 Origin filters use Protobuf value equality for the entire supported message,
-including actor context and grand-origin. Packed `Any` payloads retain their
-exact type URL and bytes. Expected Origins with unknown fields in their nested
+including actor context and grand-origin. Packed IDs match by full Protobuf name and payload bytes.
+Different URL prefixes on the same ID do not affect the match. Expected Origins with unknown fields in their nested
 message structure are unsupported and rejected; actual Origins with such
 unknown fields cannot match. This avoids silently ignoring fields while keeping
 the same equality semantics as Spine JVM for supported filters. The same rule
@@ -1417,11 +1455,11 @@ callback failures are isolated from post-commit observation and other
 consumers. Native subscription updates enter the delivery queue before asynchronous
 read policies run. When a configured queue overflows, only that stream closes.
 For a surviving Event, policy replaces only its domain payload and retains the original envelope.
-Direct `Stand.subscribe(schema, { next, error }, options)` applies only its
+Await `stand.subscribe(schema, { next, error }, options)` to check admission and attach the observer. An unknown tenant rejects the call before attachment. A direct subscription applies only its
 producing Bounded Context's read policies, independently for each local
 subscriber. `next` receives either `{ kind: "state", state, previousState? }`
 or `{ kind: "removal", noLongerMatching: true }`; both retain the original type
-URL, Entity ID, version, and tenant metadata. A removed prior state is omitted
+name, Entity ID, version, and tenant metadata. A removed prior state is omitted
 from a surviving current state. `error` receives one terminal local policy,
 callback, or capacity fault. There is no raw callback overload. Options accept
 trusted `reader` facts, `actorContext` metadata, tenant, and cancellation;
@@ -1450,12 +1488,12 @@ before creating the Stand to allow 250 waiting updates beyond the active one:
 import { type Stand, type StandSubscription } from "@spine-event-engine/server";
 import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 
-export function observeProjects(
+export async function observeProjects(
   stand: Stand,
   onState: (name: string) => void,
   onRemoval: (id: unknown) => void,
   onError: (error: Error) => void,
-): StandSubscription {
+): Promise<StandSubscription> {
   return stand.subscribe(ProjectOverviewStateSchema, {
     next(update) {
       if (update.kind === "state") onState(update.state.name);
@@ -1836,7 +1874,7 @@ stored messages are checked against the current strategy before dispatch.
 ### Receiver-specific shard policies
 
 `DeliveryStrategy.shardFor(targetId, targetType)` receives the packed receiver
-ID and the type URL of its Entity state. `targetType` is neither the signal type
+ID and the full Protobuf name of its Entity state. `targetType` is neither the signal type
 nor the TypeScript class name. Routing selects recipients first; the strategy
 then selects a shard for each routed recipient.
 
@@ -1848,7 +1886,6 @@ six shards. Place this strategy in the Orders source directory:
 
 ```ts
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { TypeUrl } from "@spine-event-engine/core";
 import {
   ShardIndex,
   UniformAcrossAllShards,
@@ -1872,16 +1909,13 @@ class OrdersDeliveryStrategy implements DeliveryStrategy {
 
   readonly #views = UniformAcrossAllShards.forNumber(2);
 
-  readonly #viewTypes = new Set([
-    TypeUrl.from(OrderSummarySchema),
-    TypeUrl.from(SalesSummarySchema),
-  ]);
+  readonly #viewTypes = new Set<string>([OrderSummarySchema.typeName, SalesSummarySchema.typeName]);
 
   /**
    * Selects a shard in the receiver's configured range.
    *
    * @param targetId Packed receiving Entity identifier.
-   * @param targetType Receiving Entity state type URL.
+   * @param targetType Receiving Entity state full Protobuf name.
    * @returns A shard in the common eight-shard set.
    */
   shardFor(targetId: Any, targetType: string): ShardIndex {
@@ -1947,6 +1981,12 @@ default). The remote configuration accepts an optional per-node
 `maxConcurrentDeliveries`. With application-managed storage, a custom observer
 can tell a node to call `environment.delivery.deliverMessagesFrom(shard)`.
 Simultaneous calls to process that shard on the same node join one attempt.
+
+The built-in worker also checks the Inbox with `newestPending()` after it
+releases a shard. For example, a second Command can arrive while a worker is
+finishing the first one. The server may announce the second Command before
+the worker finishes the release. Once the release succeeds, the worker can
+start the next pass immediately, even on a single node with no further writes.
 
 A consumer using application storage can pass an explicit deadline to
 `deliverMessagesFrom(shard, { timeoutMs })`. For example, a call with zero

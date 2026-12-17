@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   clone,
   fromBinary,
@@ -100,9 +101,9 @@ export class ReadSideFilterEngine {
       const metadata = registry.findBySchema(filter.schema);
       if (metadata === undefined)
         throw new TypeError(`Read-side filter schema ${filter.schema.typeName} is not registered.`);
-      const selected = this.#filters.get(metadata.typeUrl) ?? [];
+      const selected = this.#filters.get(metadata.fullTypeName) ?? [];
       selected.push(filter);
-      this.#filters.set(metadata.typeUrl, selected);
+      this.#filters.set(metadata.fullTypeName, selected);
     }
   }
 
@@ -147,17 +148,18 @@ export class ReadSideFilterEngine {
   }
 
   /**
-   * Transforms the domain payload of a retained Event without changing its type URL.
+   * Transforms the domain payload of a retained Event without changing its type name.
    *
    * @param packed Original packed domain message.
    * @param context Actual history call and current trusted facts.
    * @returns Repacked visible payload, or null when policy removes it.
    */
   async applyPacked(packed: Any, context: ReadSideContext): Promise<Any | null> {
-    if (!this.#nested && !this.#filters.has(packed.typeUrl)) return clone(AnySchema, packed);
-    const metadata = this.#registry.findByTypeUrl(packed.typeUrl);
+    if (!this.#nested && !this.#filters.has(AnyPacker.typeName(packed)))
+      return clone(AnySchema, packed);
+    const metadata = this.#registry.findByFullName(AnyPacker.typeName(packed));
     if (metadata === undefined)
-      throw new TypeError(`Read-side payload ${packed.typeUrl} is not registered.`);
+      throw new TypeError(`Read-side payload ${AnyPacker.typeName(packed)} is not registered.`);
     const original = fromBinary(metadata.schema, packed.value);
     const visible = await this.apply(metadata.schema, original, context);
     if (visible === null) return null;
@@ -175,8 +177,8 @@ export class ReadSideFilterEngine {
   async #visit(work: Visit, pending: Work[]): Promise<void> {
     let value: DomainValue = work.value;
     ReadSideMessages.checkShallow(work.schema, value);
-    const url = this.#registry.findByFullName(work.schema.typeName)?.typeUrl;
-    for (const filter of url === undefined ? [] : (this.#filters.get(url) ?? [])) {
+    const name = this.#registry.findByFullName(work.schema.typeName)?.fullTypeName;
+    for (const filter of name === undefined ? [] : (this.#filters.get(name) ?? [])) {
       if (!work.root && !filter.nested) continue;
       const candidate = ReadSideMessages.copy(value);
       const next = await filter.filter(candidate, this.#context(work.context));
@@ -216,8 +218,8 @@ export class ReadSideFilterEngine {
      * Captures a stable parent only when a registered nested child policy needs it.
      */
     const parentFor: ParentFor = (childSchema) => {
-      const url = this.#registry.findByFullName(childSchema.typeName)?.typeUrl;
-      if (url === undefined || !this.#filters.get(url)?.some((filter) => filter.nested))
+      const name = this.#registry.findByFullName(childSchema.typeName)?.fullTypeName;
+      if (name === undefined || !this.#filters.get(name)?.some((filter) => filter.nested))
         return undefined;
       baseline ??= ReadSideMessages.copy(value);
       return baseline;
@@ -407,9 +409,9 @@ export class ReadSideFilterEngine {
     children: Visit[],
     commits: Finish[],
   ): void {
-    const metadata = this.#registry.findByTypeUrl(packed.typeUrl);
+    const metadata = this.#registry.findByFullName(AnyPacker.typeName(packed));
     if (metadata === undefined)
-      throw new TypeError(`Unregistered nested Any URL ${packed.typeUrl}.`);
+      throw new TypeError(`Unregistered nested Any type ${AnyPacker.typeName(packed)}.`);
     const payload = fromBinary(metadata.schema, packed.value);
     let filtered: DomainValue = payload;
     this.#add(

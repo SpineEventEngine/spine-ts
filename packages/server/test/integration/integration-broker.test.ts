@@ -21,7 +21,6 @@ import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, type MessageSchema } from "@spine-event-engine/core";
-import { TypeUrl } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -621,7 +620,7 @@ describe("Wave 13 IntegrationBroker", () => {
                 StringValueSchema,
                 create(StringValueSchema, { value: "entity-1" }),
               ),
-              typeUrl: TypeUrl.from(Wave13OriginStateSchema),
+              typeName: Wave13OriginStateSchema.typeName,
             }),
             kind: EntityOption_Kind.PROJECTION,
           }),
@@ -634,7 +633,7 @@ describe("Wave 13 IntegrationBroker", () => {
           EntityCreatedSchema,
           create(EntityCreatedSchema, {
             entity: {
-              typeUrl: TypeUrl.from(InternalProjectQueueSchema),
+              typeName: InternalProjectQueueSchema.typeName,
               id: AnyPacker.pack(
                 StringValueSchema,
                 create(StringValueSchema, { value: "inbound" }),
@@ -837,8 +836,8 @@ describe("Wave 13 IntegrationBroker", () => {
       await expect.poll(() => subscriber.calls).toBe(1);
       expect(subscriber.calls).toBe(1);
       const wanted = await decodeWantedFrames(factory, "StandaloneExternalConsumer");
-      expect(wanted.flatMap(({ message }) => wantedTypeUrls(message))).toContain(
-        TypeUrl.from(ReviewTaskAssignedSchema),
+      expect(wanted.flatMap(({ message }) => wantedTypeNames(message))).toContain(
+        ReviewTaskAssignedSchema.typeName,
       );
     } finally {
       await close(producer, consumer);
@@ -920,7 +919,7 @@ describe("Wave 13 IntegrationBroker", () => {
       expect(b[0]).toMatchObject({ id: { value: "a" } });
       expect(
         factory.published.filter(({ channel }) =>
-          [TypeUrl.from(ReviewTaskAssignedSchema), TypeUrl.from(ReviewStartedSchema)].includes(
+          new Set<string>([ReviewTaskAssignedSchema.typeName, ReviewStartedSchema.typeName]).has(
             (channel as { targetType?: string }).targetType ?? "",
           ),
         ),
@@ -955,7 +954,7 @@ describe("Wave 13 IntegrationBroker", () => {
       await producer.eventBus().post(event(ReviewStartedSchema, "final"));
       expect(eventPublications(factory).slice(before)).toHaveLength(1);
       expect(eventPublications(factory)[before]).toMatchObject({
-        channel: { targetType: TypeUrl.from(ReviewStartedSchema) },
+        channel: { targetType: ReviewStartedSchema.typeName },
       });
       expect(eventPublisherCreations(factory, ReviewTaskAssignedSchema)).toHaveLength(1);
       expect(eventPublisherCreations(factory, ReviewStartedSchema)).toHaveLength(1);
@@ -1249,12 +1248,12 @@ async function assertWantedLifecycle(options: {
         (entry) => entry.kind === "publisher" && isEventChannel(entry.channel),
       ),
     ).toHaveLength(options.expectedPublishers);
-    expect(wantedFrames.map((entry) => wantedTypeUrls(entry.message))).toEqual(
-      expect.arrayContaining([expect.arrayContaining([TypeUrl.from(ReviewTaskAssignedSchema)])]),
+    expect(wantedFrames.map((entry) => wantedTypeNames(entry.message))).toEqual(
+      expect.arrayContaining([expect.arrayContaining([ReviewTaskAssignedSchema.typeName])]),
     );
     if (options.assertCloseOrder) {
       const emptyWithdrawal = required(wantedFrames.at(-1), "final wanted frame");
-      expect(wantedTypeUrls(emptyWithdrawal.message)).toEqual([]);
+      expect(wantedTypeNames(emptyWithdrawal.message)).toEqual([]);
       expect(emptyWithdrawal.operationIndex).toBeLessThan(
         factory.operations.indexOf("consumer:remove"),
       );
@@ -1287,16 +1286,14 @@ async function assertFailedReplacementKeepsPriorWantedSet(): Promise<void> {
     await expect(
       publishWanted(factory, "RollbackPeer", [ReviewStartedSchema, ReviewFollowUpScheduledSchema]),
     ).rejects.toThrow(/injected publisher creation failure/u);
-    expect(factory.openPublisherTargets()).toContain(TypeUrl.from(ReviewTaskAssignedSchema));
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewStartedSchema));
-    expect(factory.openPublisherTargets()).not.toContain(
-      TypeUrl.from(ReviewFollowUpScheduledSchema),
-    );
+    expect(factory.openPublisherTargets()).toContain(ReviewTaskAssignedSchema.typeName);
+    expect(factory.openPublisherTargets()).not.toContain(ReviewStartedSchema.typeName);
+    expect(factory.openPublisherTargets()).not.toContain(ReviewFollowUpScheduledSchema.typeName);
     const before = eventPublications(factory).length;
     await producer.eventBus().post(event(ReviewTaskAssignedSchema, "prior-still-active"));
     expect(eventPublications(factory)).toHaveLength(before + 1);
     await publishWanted(factory, "RollbackPeer", []);
-    expect(factory.openPublisherTargets()).not.toContain(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(factory.openPublisherTargets()).not.toContain(ReviewTaskAssignedSchema.typeName);
     const afterWithdrawal = eventPublications(factory).length;
     await producer.eventBus().post(event(ReviewTaskAssignedSchema, "withdrawn"));
     expect(eventPublications(factory)).toHaveLength(afterWithdrawal);
@@ -1310,7 +1307,7 @@ function decodeWantedFrames(
   contextPrefix?: string,
 ): Promise<
   readonly {
-    readonly message: { readonly type: readonly { readonly typeUrl: string }[] };
+    readonly message: { readonly type: readonly { readonly typeName: string }[] };
     readonly operationIndex: number;
   }[]
 > {
@@ -1321,8 +1318,7 @@ function decodeWantedFrames(
         readonly originalMessage?: { readonly typeUrl?: string; readonly value?: Uint8Array };
       };
       if (
-        frame.originalMessage?.typeUrl !==
-          "type.spine.io/spine.server.integration.ExternalEventsWanted" ||
+        frame.originalMessage?.typeUrl !== "p/spine.server.integration.ExternalEventsWanted" ||
         frame.originalMessage.value === undefined ||
         (contextPrefix !== undefined && !frame.boundedContextName?.value?.startsWith(contextPrefix))
       )
@@ -1339,24 +1335,24 @@ function decodeWantedFrames(
     }),
   );
 }
-function wantedTypeUrls(message: {
-  readonly type: readonly { readonly typeUrl: string }[];
+function wantedTypeNames(message: {
+  readonly type: readonly { readonly typeName: string }[];
 }): readonly string[] {
-  return message.type.map((entry) => entry.typeUrl);
+  return message.type.map((entry) => entry.typeName);
 }
 function isEventChannel(channel: unknown): boolean {
   const target = (channel as { targetType?: string }).targetType;
-  return [
-    TypeUrl.from(ReviewTaskAssignedSchema),
-    TypeUrl.from(ReviewStartedSchema),
-    TypeUrl.from(ReviewFollowUpScheduledSchema),
-  ].includes(target ?? "");
+  return new Set<string>([
+    ReviewTaskAssignedSchema.typeName,
+    ReviewStartedSchema.typeName,
+    ReviewFollowUpScheduledSchema.typeName,
+  ]).has(target ?? "");
 }
 
 function isConfigChannel(channel: unknown): boolean {
   return (
     (channel as { targetType?: string }).targetType ===
-    "type.spine.io/spine.server.integration.ExternalEventsWanted"
+    "spine.server.integration.ExternalEventsWanted"
   );
 }
 
@@ -1369,7 +1365,7 @@ function configPublications(factory: RecordingTransportFactory) {
 }
 
 function isReviewTaskAssignedChannel(channel: unknown): boolean {
-  return (channel as { targetType?: string }).targetType === TypeUrl.from(ReviewTaskAssignedSchema);
+  return (channel as { targetType?: string }).targetType === ReviewTaskAssignedSchema.typeName;
 }
 
 function eventPublisherCreations(
@@ -1378,8 +1374,7 @@ function eventPublisherCreations(
 ) {
   return factory.created.filter(
     ({ kind, channel }) =>
-      kind === "publisher" &&
-      (channel as { targetType?: string }).targetType === TypeUrl.from(schema),
+      kind === "publisher" && (channel as { targetType?: string }).targetType === schema.typeName,
   );
 }
 
@@ -1393,13 +1388,13 @@ async function publishWanted(
   )[],
 ): Promise<void> {
   const wanted = create(ExternalEventsWantedSchema, {
-    type: schemas.map((schema) => ({ typeUrl: TypeUrl.from(schema) })),
+    type: schemas.map((schema) => ({ typeName: schema.typeName })),
   });
   const id = create(StringValueSchema, { value: crypto.randomUUID() });
   const packedId = AnyPacker.pack(StringValueSchema, id);
   const publisher = await factory.createPublisher(
     create(ChannelIdSchema, {
-      targetType: "type.spine.io/spine.server.integration.ExternalEventsWanted",
+      targetType: "spine.server.integration.ExternalEventsWanted",
     }),
   );
   try {
@@ -1423,7 +1418,7 @@ async function publishExternalEvent(
 ): Promise<void> {
   const packedId = AnyPacker.pack(EventIdSchema, required(original.id, "external event identity"));
   const publisher = await factory.createPublisher(
-    create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
+    create(ChannelIdSchema, { targetType: ReviewTaskAssignedSchema.typeName }),
   );
   try {
     await publisher.publish(

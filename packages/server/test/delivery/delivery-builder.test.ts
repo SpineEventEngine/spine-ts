@@ -259,6 +259,15 @@ describe("DeliveryMonitor delivery", () => {
     );
   });
 
+  it("assigns equivalent Any prefixes to the same shard", () => {
+    const first = Identifiers.pack(UserIdSchema, create(UserIdSchema, { value: "42" }));
+    const second = create(AnySchema, { ...first, typeUrl: `other/${UserIdSchema.typeName}` });
+    const strategy = UniformAcrossAllShards.forNumber(17);
+    expect(strategy.shardFor(first, "example.Task")).toEqual(
+      strategy.shardFor(second, "example.Task"),
+    );
+  });
+
   it("keeps typed target shards stable across records and a fresh strategy", () => {
     const targetType = "type.example.dev/Typed";
     const first = UniformAcrossAllShards.forNumber(17);
@@ -274,7 +283,7 @@ describe("DeliveryMonitor delivery", () => {
       const restored = InboxRecords.read(
         InboxRecords.write({
           ...createMessage(`shard-${String(index)}`, `signal-${String(index)}`, 1n),
-          inboxId: { targetId, targetTypeUrl: targetType },
+          inboxId: { targetId, targetTypeName: targetType },
           id: { value: `shard-${String(index)}`, shard: before },
           shard: before,
         }),

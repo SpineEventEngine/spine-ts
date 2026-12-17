@@ -59,16 +59,16 @@ describe("in-memory message processing", () => {
     await factory.close();
   });
 
-  it("rejects absent identity type URL or bytes before queue acceptance", async () => {
+  it("rejects absent identity type name or bytes before queue acceptance", async () => {
     const factory = new InMemoryTransportFactory();
     const channel = create(ChannelIdSchema, { targetType: "type.spine.io/example.Identity" });
     const publisher = await factory.createPublisher(channel);
     await expect(publisher.publish(create(AnySchema), message("missing"))).rejects.toThrow(
-      "External message identity must contain a type URL and bytes",
+      "External message identity must contain a type name and bytes",
     );
     const missingBytes = create(AnySchema, { typeUrl: identity("x").typeUrl });
     await expect(publisher.publish(missingBytes, message("missing"))).rejects.toThrow(
-      "External message identity must contain a type URL and bytes",
+      "External message identity must contain a type name and bytes",
     );
     await publisher.close();
     await factory.close();

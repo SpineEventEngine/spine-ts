@@ -79,7 +79,7 @@ const IncomingRequestValues = Object.freeze({
       kind: "command",
       command,
       message: AnyPacker.tryUnpack(command.message),
-      messageType: command.message?.typeUrl ?? "",
+      messageType: AnyPacker.typeName(command.message),
       requestedContext: command.context?.actorContext ?? create(ActorContextSchema),
       transport: input.transport,
     };

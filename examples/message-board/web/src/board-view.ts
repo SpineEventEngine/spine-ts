@@ -18,7 +18,7 @@ import {
   BoardMessageViewSchema,
   type BoardMessageView,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilterSchema,
@@ -79,7 +79,7 @@ export class BoardView {
    */
   #target() {
     return create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {

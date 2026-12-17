@@ -16,7 +16,7 @@ import { create, equals, isMessage } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   AgentAiResultAdmittedSchema,
   AgentAiOperationFailedSchema,
@@ -495,7 +495,7 @@ describe("Agent repository source integration", () => {
     const produced: string[] = [];
     const observation = observeProducedSignals(context, {
       onEvent: (event) => {
-        if (event.message?.typeUrl === TypeUrl.from(SupportReplyDraftedSchema))
+        if (AnyPacker.typeName(event.message) === SupportReplyDraftedSchema.typeName)
           produced.push(event.id?.value ?? "");
       },
     });
@@ -517,7 +517,8 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              entry.item.value.message?.typeUrl === TypeUrl.from(AgentAiOperationFailedSchema),
+              AnyPacker.typeName(entry.item.value.message) ===
+                AgentAiOperationFailedSchema.typeName,
           ),
         ).toBe(true);
       });
@@ -532,7 +533,7 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrl.from(AgentAiOperationFailedSchema),
+            AnyPacker.typeName(entry.item.value.message) === AgentAiOperationFailedSchema.typeName,
         ),
       ).toBe(true);
       const command = SignalEnvelopes.command({
@@ -577,7 +578,7 @@ describe("Agent repository source integration", () => {
       expect(system.length).toBeGreaterThanOrEqual(4);
       expect(
         system.some(
-          (event) => event.message?.typeUrl === TypeUrl.from(AgentAiResultAdmittedSchema),
+          (event) => AnyPacker.typeName(event.message) === AgentAiResultAdmittedSchema.typeName,
         ),
       ).toBe(true);
       const ids = system.map((event) => {
@@ -623,7 +624,8 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
+            AnyPacker.typeName(entry.item.value.message) ===
+              AgentModelSelectionChangedSchema.typeName,
         ),
       ).toBe(true);
       await runNext("Inspect history");
@@ -656,7 +658,8 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
+              AnyPacker.typeName(entry.item.value.message) ===
+                AgentModelSelectionChangedSchema.typeName,
           ).length,
         ).toBeGreaterThan(1);
       });
@@ -673,7 +676,8 @@ describe("Agent repository source integration", () => {
       ).items.filter(
         (entry) =>
           entry.item.case === "systemEvent" &&
-          entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
+          AnyPacker.typeName(entry.item.value.message) ===
+            AgentModelSelectionChangedSchema.typeName,
       ).length;
       allowSelection = false;
       await runNext("Reset selection", "Agent model selection is unauthorized.");
@@ -689,7 +693,8 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            entry.item.value.message?.typeUrl === TypeUrl.from(AgentModelSelectionChangedSchema),
+            AnyPacker.typeName(entry.item.value.message) ===
+              AgentModelSelectionChangedSchema.typeName,
         ),
       ).toHaveLength(selectionChanges);
       expect(physical).toHaveBeenCalledTimes(4);
@@ -712,7 +717,7 @@ describe("Agent repository source integration", () => {
     const ref = ModelRef.of("late-source-model", "v1");
     const resolved = vi.fn((kind: "generation" | "decision", scope: AiScope, source: Any) => {
       expect(kind).toBe("generation");
-      expect(scope.source.typeUrl).toBe(TypeUrl.from(DraftSupportReplySchema));
+      expect(AnyPacker.typeNameFrom(scope.source.typeName)).toBe(DraftSupportReplySchema.typeName);
       expect(AnyPacker.tryUnpack(source, DraftSupportReplySchema)?.question).toBe("Resume saved");
       return ref;
     });
@@ -827,8 +832,8 @@ describe("Agent repository source integration", () => {
     );
     const outputs: string[] = [];
     const observer = observeProducedSignals(context, {
-      onCommand: (command) => outputs.push(command.message?.typeUrl ?? ""),
-      onEvent: (event) => outputs.push(event.message?.typeUrl ?? ""),
+      onCommand: (command) => outputs.push(AnyPacker.typeName(command.message)),
+      onEvent: (event) => outputs.push(AnyPacker.typeName(event.message)),
     });
     try {
       const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-followup" });
@@ -849,8 +854,8 @@ describe("Agent repository source integration", () => {
           )?.proposedReply,
         ).toBe("Reviewed");
       });
-      expect(outputs).toContain(TypeUrl.from(ReviewSupportReplySchema));
-      expect(outputs).toContain(TypeUrl.from(SupportReplyDraftedSchema));
+      expect(outputs).toContain(ReviewSupportReplySchema.typeName);
+      expect(outputs).toContain(SupportReplyDraftedSchema.typeName);
     } finally {
       observer.close();
       await context.close();
@@ -884,7 +889,7 @@ describe("Agent repository source integration", () => {
     const siblingHandler = vi.spyOn(ServerStatusProjection.prototype, "onServerStarted");
     const outputs: string[] = [];
     const observer = observeProducedSignals(context, {
-      onEvent: (event) => outputs.push(event.message?.typeUrl ?? ""),
+      onEvent: (event) => outputs.push(AnyPacker.typeName(event.message)),
     });
     try {
       const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-close" });
@@ -917,7 +922,7 @@ describe("Agent repository source integration", () => {
       release.resolve(undefined);
       await closing;
       expect(closed).toBe(true);
-      expect(outputs).toContain(TypeUrl.from(SupportReplyDraftedSchema));
+      expect(outputs).toContain(SupportReplyDraftedSchema.typeName);
     } finally {
       observer.close();
       siblingHandler.mockRestore();

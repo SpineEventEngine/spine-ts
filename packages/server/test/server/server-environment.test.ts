@@ -1425,11 +1425,37 @@ describe("ServerEnvironment delivery lifecycle", () => {
 
 function tenantIndex(): TenantIndex {
   const entries = new Map<string, TenantId>();
+  const added = new Set<(id: TenantId) => void | Promise<void>>();
+  const removed = new Set<(id: TenantId) => void | Promise<void>>();
   return {
     contains: (id) => Promise.resolve(entries.has(JSON.stringify(id))),
+    registeredAmong: (ids) => Promise.resolve(ids.filter((id) => entries.has(JSON.stringify(id)))),
     keep: (id) => {
+      const prior = entries.has(JSON.stringify(id));
       entries.set(JSON.stringify(id), id);
+      if (!prior) for (const callback of added) void Promise.resolve().then(() => callback(id));
       return Promise.resolve();
+    },
+    remove: (id) => {
+      if (entries.delete(JSON.stringify(id)))
+        for (const callback of removed) void Promise.resolve().then(() => callback(id));
+      return Promise.resolve();
+    },
+    onAdded: (callback) => {
+      added.add(callback);
+      return {
+        unsubscribe: () => {
+          added.delete(callback);
+        },
+      };
+    },
+    onRemoved: (callback) => {
+      removed.add(callback);
+      return {
+        unsubscribe: () => {
+          removed.delete(callback);
+        },
+      };
     },
     all: () => Promise.resolve([...entries.values()]),
     close: () => Promise.resolve(),

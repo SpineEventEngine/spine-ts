@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import { connectNodeAdapter, createGrpcTransport } from "@connectrpc/connect-node";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   AdminService,
   InboxService,
@@ -145,7 +145,7 @@ it(
 
     const shard = UniformAcrossAllShards.forNumber(2).shardFor(
       Identifiers.pack("string", "t0210-third-party"),
-      TypeUrl.from(ProjectOverviewStateSchema),
+      ProjectOverviewStateSchema.typeName,
     );
     const rawClient = DeliveryClient.connectTo(delivery.baseUrl);
     const held = await rawClient.pickUp(shard, {
@@ -193,7 +193,7 @@ function externalState(update: SubscriptionUpdate): { id: string; name: string }
   if (update.update.case !== "entityUpdates") return undefined;
   const state = update.update.value.update[0]?.kind;
   if (state?.case !== "state") return undefined;
-  if (state.value.typeUrl !== TypeUrl.from(ProjectOverviewStateSchema)) return undefined;
+  if (AnyPacker.typeName(state.value) !== ProjectOverviewStateSchema.typeName) return undefined;
   const decoded = AnyPacker.unpack(state.value, ProjectOverviewStateSchema);
   return { id: decoded.id, name: decoded.name };
 }
@@ -228,7 +228,7 @@ function externalStateTopic() {
     id: create(TopicIdSchema, { value: "t0210-external-state" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectOverviewStateSchema),
+        type: ProjectOverviewStateSchema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

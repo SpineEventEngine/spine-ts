@@ -12,9 +12,9 @@
  * the License.
  */
 
-import { create, equals, type MessageShape } from "@bufbuild/protobuf";
-import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { create, type MessageShape } from "@bufbuild/protobuf";
+import { AnyPacker, Validate, type MessageSchema } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   EventIdSchema,
@@ -104,7 +104,7 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
   ): AgentOperationRef {
     if (invocation.stateType !== stateSchema.typeName)
       throw new TypeError("Agent interaction state type does not match accepted work.");
-    if (!invocation.recipientId.typeUrl.trim())
+    if (!AnyPacker.typeName(invocation.recipientId).trim())
       throw new TypeError("Agent interaction requires typed Agent ID.");
     if (!operation.operation.value.trim() || !operation.conversation.value.trim())
       throw new TypeError("Agent interaction requires operation and conversation IDs.");
@@ -119,7 +119,7 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
         operation: operation.operation,
         agent: create(MessageIdSchema, {
           id: invocation.recipientId,
-          typeUrl: TypeUrl.from(stateSchema),
+          typeName: stateSchema.typeName,
         }),
         sourceSignal,
         model: selected.model,
@@ -146,7 +146,10 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
     schema: Schema,
     payload: MessageShape<Schema>,
   ): Event {
-    if (!agentId.typeUrl.trim() || !equals(AnySchema, invocation.recipientId, agentId))
+    if (
+      !AnyPacker.typeName(agentId).trim() ||
+      !PackedIdentity.equal(invocation.recipientId, agentId)
+    )
       throw new TypeError("Agent interaction producer differs from accepted recipient.");
     this.sourceRef(invocation);
     Validate.check(schema, payload);
@@ -174,14 +177,14 @@ export const AgentLiveInteractionEvents: LiveInteractionEvents = Object.freeze({
     if (source.case === "command") {
       const id = source.value.id;
       if (!id?.uuid.trim()) throw new TypeError("Agent interaction requires source Command ID.");
-      const typeUrl = source.value.message?.typeUrl;
-      if (!typeUrl?.trim()) throw new TypeError("Agent interaction requires source payload type.");
-      return create(MessageIdSchema, { id: AnyPacker.pack(CommandIdSchema, id), typeUrl });
+      const typeName = AnyPacker.typeName(source.value.message);
+      if (!typeName.trim()) throw new TypeError("Agent interaction requires source payload type.");
+      return create(MessageIdSchema, { id: AnyPacker.pack(CommandIdSchema, id), typeName });
     }
     const id = source.value.id;
     if (!id?.value.trim()) throw new TypeError("Agent interaction requires source Event ID.");
-    const typeUrl = source.value.message?.typeUrl;
-    if (!typeUrl?.trim()) throw new TypeError("Agent interaction requires source payload type.");
-    return create(MessageIdSchema, { id: AnyPacker.pack(EventIdSchema, id), typeUrl });
+    const typeName = AnyPacker.typeName(source.value.message);
+    if (!typeName.trim()) throw new TypeError("Agent interaction requires source payload type.");
+    return create(MessageIdSchema, { id: AnyPacker.pack(EventIdSchema, id), typeName });
   },
 });

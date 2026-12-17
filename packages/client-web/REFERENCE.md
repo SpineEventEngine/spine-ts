@@ -22,7 +22,7 @@ example) so TypeScript sees the Query-to-Response association. At runtime, `quer
 type without importing Server handlers into browser code. The return value has a
 `response` status and a readonly `message` array containing zero or one decoded R.
 An unassociated Q is a TypeScript error; a missing registered pair, extra result,
-wrong type URL, or undecodable result raises `ClientProtocolError`. Transport
+wrong Protobuf type name, or undecodable result raises `ClientProtocolError`. Transport
 errors retain their Connect status and typed details. The `abortOn` option cancels
 the call through the selected transport.
 

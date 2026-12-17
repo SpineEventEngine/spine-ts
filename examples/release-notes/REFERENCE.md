@@ -137,7 +137,7 @@ and correction both count toward a configured model-request ceiling.
 `ReleaseNotesContext.create()` import this same definition. The Bounded Context
 registers it through `.add(ReleaseNotesAgent, { ai: { models: [draftReleaseNotes],
 resolveModel } })` and supplies the deployment registry through `.withAi(ai)`.
-The framework resolves the definition by Agent state type URL, operation name,
+The framework resolves the definition by Agent state type name, operation name,
 and revision. The `ModelRef` chosen from the accepted generation identifies the
 provider deployment separately from the definition.
 

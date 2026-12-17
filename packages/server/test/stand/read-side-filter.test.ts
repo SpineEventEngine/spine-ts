@@ -15,7 +15,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it, vi } from "vitest";
-import { AnyPacker, TypeRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, TypeRegistry } from "@spine-event-engine/core";
 import { Code } from "@connectrpc/connect";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
@@ -269,12 +269,10 @@ describe("ReadSideFilter", () => {
     expect(result?.primary?.title).toBe("Visible");
   });
 
-  it("decodes known Any, retains its exact registered URL, and rejects unknown or malformed inspection", async () => {
+  it("decodes known Any, preserves the incoming URL, and rejects unknown or malformed inspection", async () => {
     const custom = new TypeRegistry();
     custom.register(ProjectIssuesViewSchema);
-    custom.register(ProjectIssueViewSchema, {
-      typeUrl: "custom.example/repository_routing.ProjectIssueView",
-    });
+    custom.register(ProjectIssueViewSchema);
     custom.register(AnySchema);
     class Redact extends ReadSideFilter<typeof ProjectIssueViewSchema> {
       constructor() {
@@ -468,7 +466,7 @@ describe("ReadSideFilter", () => {
         timestamp: create(TimestampSchema, { seconds: 1n }),
       }),
       target: create(TargetSchema, {
-        type: TypeUrl.from(RegisteredProjectStateSchema),
+        type: RegisteredProjectStateSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {

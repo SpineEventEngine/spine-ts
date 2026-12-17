@@ -17,8 +17,6 @@ package spine.examples.fieldnotes;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.fieldnotes";
-
 // Identifies one saved place independently of its location.
 message PlaceId {
   // Holds the random identifier assigned to the place.

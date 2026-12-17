@@ -255,7 +255,7 @@ describe("Inbox", () => {
           StringValueSchema,
           create(StringValueSchema, { value: "projection-1" }),
         ),
-        targetTypeUrl: "type.example.dev/tasks.Projection",
+        targetTypeName: "type.example.dev/tasks.Projection",
       },
     };
     await inbox.receive(value);
@@ -274,6 +274,13 @@ describe("Inbox", () => {
 
     expect(InboxTargets.equal(text, integer)).toBe(false);
     expect(InboxTargets.key(text)).not.toBe(InboxTargets.key(integer));
+  });
+
+  it("equates target IDs with different Any prefixes", () => {
+    const first = AnyPacker.pack(StringValueSchema, create(StringValueSchema, { value: "7" }));
+    const second = create(AnySchema, { ...first, typeUrl: `other/${StringValueSchema.typeName}` });
+    expect(InboxTargets.equal(first, second)).toBe(true);
+    expect(InboxTargets.key(first)).toBe(InboxTargets.key(second));
   });
 
   it("clones targets and rejects malformed string shard identities", () => {

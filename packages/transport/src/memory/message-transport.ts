@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { clone, create } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
@@ -275,8 +276,8 @@ class MemoryPublisher implements Publisher {
   }
 
   /**
-   * Returns the canonical target type URL.
-   * @returns The canonical target type URL.
+   * Returns the canonical target type name.
+   * @returns The canonical target type name.
    */
   get targetType(): string {
     return this.#targetType;
@@ -384,8 +385,8 @@ class MemorySubscriber implements Subscriber {
   }
 
   /**
-   * Returns the canonical target type URL.
-   * @returns The canonical target type URL.
+   * Returns the canonical target type name.
+   * @returns The canonical target type name.
    */
   get targetType(): string {
     return this.#targetType;
@@ -458,23 +459,26 @@ class MemorySubscriber implements Subscriber {
 
 function copyChannel(id: ChannelId): ChannelId {
   if (!isCanonicalChannelType(id.targetType))
-    throw new Error("Message channel targetType must be a canonical type URL.");
-  return create(ChannelIdSchema, { targetType: id.targetType });
+    throw new Error("Message channel targetType must be a canonical type name.");
+  return create(ChannelIdSchema, { targetType: AnyPacker.typeNameFrom(id.targetType) });
 }
 
 function validateFrame(id: Any, message: ExternalMessage): void {
-  if (!id.typeUrl || id.value.length === 0)
-    throw new Error("External message identity must contain a type URL and bytes.");
+  if (!AnyPacker.typeName(id) || id.value.length === 0)
+    throw new Error("External message identity must contain a type name and bytes.");
   const messageId = message.id;
   if (
     messageId === undefined ||
-    !message.originalMessage?.typeUrl ||
+    !AnyPacker.typeName(message.originalMessage) ||
     !message.boundedContextName?.value
   )
     throw new Error(
       "External message must contain identity, original message, and source context.",
     );
-  if (messageId.typeUrl !== id.typeUrl || !bytesEqual(messageId.value, id.value))
+  if (
+    AnyPacker.typeName(messageId) !== AnyPacker.typeName(id) ||
+    !bytesEqual(messageId.value, id.value)
+  )
     throw new Error("External message identity must match the supplied identity.");
 }
 

@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -154,7 +154,7 @@ describe("SubscriptionRecord codec", () => {
         id: { value: "projects" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "filters", value: { idFilter: { id: ids } } },
           },
         ],
@@ -291,7 +291,7 @@ describe.each([
           id: { value: "topic-reader-race" },
           target: [
             {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],

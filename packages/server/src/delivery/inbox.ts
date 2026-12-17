@@ -12,9 +12,10 @@
  * the License.
  */
 
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { randomUUID } from "node:crypto";
 
-import { clone, toBinary } from "@bufbuild/protobuf";
+import { clone } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, type Any, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { AnyPacker } from "@spine-event-engine/core";
 
@@ -177,7 +178,7 @@ export interface InboxId {
   // prettier-ignore
 
   /**
-   * Target Entity ID packed as canonical `Any` type URL and bytes.
+   * Target Entity ID packed as canonical `Any` type name and bytes.
    *
    * Durable boundaries snapshot this value. Callers and custom delivery
    * strategies must treat it as typed identity, not as a display string.
@@ -185,9 +186,9 @@ export interface InboxId {
   readonly targetId: Any;
 
   /**
-   * Target entity state type URL.
+   * Target entity state type name.
    */
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
 }
 
 /**
@@ -200,14 +201,15 @@ export const InboxTargets: Readonly<{
   equal(left: Any, right: Any): boolean;
 }> = Object.freeze({
   clone(value: Any): Any {
-    if (value.typeUrl.trim().length === 0) throw new TypeError("Inbox target ID is invalid.");
+    if (AnyPacker.typeName(value).trim().length === 0)
+      throw new TypeError("Inbox target ID is invalid.");
     return clone(AnySchema, value);
   },
   key(value: Any): string {
-    return Buffer.from(toBinary(AnySchema, value)).toString("base64");
+    return PackedIdentity.key(value);
   },
   shardKey(value: Any): string {
-    if (value.typeUrl === "type.googleapis.com/google.protobuf.StringValue") {
+    if (AnyPacker.typeName(value) === StringValueSchema.typeName) {
       try {
         const text = AnyPacker.unpack(value, StringValueSchema).value;
         if (text.trim().length === 0) throw new TypeError("String target ID is blank.");

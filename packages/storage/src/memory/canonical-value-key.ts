@@ -12,6 +12,9 @@
  * the License.
  */
 
+import { isMessage } from "@bufbuild/protobuf";
+import { AnySchema } from "@bufbuild/protobuf/wkt";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { CanonicalUtf8 } from "./canonical-utf8.js";
 
 /**
@@ -35,6 +38,7 @@ export const CanonicalValueKey = {
    * @returns The tagged JSON representation.
    */
   encoded(value: unknown): readonly unknown[] {
+    if (isMessage(value, AnySchema)) return ["any", PackedIdentity.key(value)];
     if (value === undefined) return ["undefined"];
     if (value === null) return ["null"];
     if (typeof value === "boolean") return ["boolean", value];

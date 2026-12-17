@@ -22,7 +22,7 @@ stable release.
 
 Create an `InMemoryTransportFactory`, then let the broker-facing application
 code request its typed `MessageChannel`. The channel carries generated
-`ExternalMessage` values and canonical target type URLs; it does not serialize
+`ExternalMessage` values on channels named by full Protobuf type; it does not serialize
 them for another process.
 
 <!-- docs-snippet-path: packages/transport/test/memory/message-transport.test.ts -->
@@ -38,7 +38,7 @@ import {
 import { InMemoryTransportFactory } from "@spine-event-engine/transport";
 
 const factory = new InMemoryTransportFactory();
-const channel = create(ChannelIdSchema, { targetType: "type.spine.io/acme.tasks.Task" });
+const channel = create(ChannelIdSchema, { targetType: "acme.tasks.Task" });
 const subscriber = await factory.createSubscriber(channel);
 const received: string[] = [];
 const consumer = await subscriber.addConsumer((message) => {
@@ -46,7 +46,7 @@ const consumer = await subscriber.addConsumer((message) => {
 });
 const publisher = await factory.createPublisher(channel);
 const id = create(AnySchema, {
-  typeUrl: "type.spine.io/google.protobuf.StringValue",
+  typeUrl: "p/google.protobuf.StringValue",
   value: toBinary(StringValueSchema, create(StringValueSchema, { value: "task-42" })),
 });
 

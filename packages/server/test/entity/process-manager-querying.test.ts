@@ -15,7 +15,7 @@
 import { Time } from "@spine-event-engine/core/time";
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Ordering, AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
+import { Ordering, AnyPacker, Identifiers } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -934,9 +934,8 @@ describe("Process Manager querying", () => {
         expect(ProjectLookup.results[0]?.name).toBe("original");
       });
       expect(
-        RegisteredTargets.forStand(workflows.stand())?.find(
-          TypeUrl.from(ProjectOverviewStateSchema),
-        )?.context,
+        RegisteredTargets.forStand(workflows.stand())?.find(ProjectOverviewStateSchema.typeName)
+          ?.context,
       ).toBe(original);
     } finally {
       closePhase.failAdapter = false;
@@ -1031,7 +1030,7 @@ describe("Process Manager querying", () => {
         BoundedContext.singleTenant("PartialBuildProjects").add(projectionRepository()),
       ]);
       expect(requireContext(reused, 0).stand().stateTypes()).toContain(
-        TypeUrl.from(ProjectOverviewStateSchema),
+        ProjectOverviewStateSchema.typeName,
       );
     } finally {
       closePhase.failBuild = undefined;
@@ -1155,7 +1154,7 @@ describe("Process Manager querying", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "project-1"),
-        targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
+        targetTypeName: ProcessManagerStateSchema.typeName,
       },
       signalId: pending.id?.uuid ?? "missing-command-id",
       signal: AnyPacker.pack(CommandSchema, pending),
@@ -1452,7 +1451,7 @@ describe("Process Manager querying", () => {
     ]);
     const projects = requireContext(application, 0);
     const targets = new RegisteredTargets([projects]);
-    const target = targets.find(TypeUrl.from(ProjectOverviewStateSchema));
+    const target = targets.find(ProjectOverviewStateSchema.typeName);
     if (target === undefined) throw new Error("Projection registration was not found.");
     const comparison = (column: string) => ({
       kind: "comparison" as const,

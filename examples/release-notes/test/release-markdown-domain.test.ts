@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes, TypeUrl, Validate } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, Validate } from "@spine-event-engine/core";
 import { EventContextSchema, UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import { TargetSchema, TopicIdSchema, TopicSchema } from "@spine-event-engine/proto/client";
 import { SignalMetadata } from "@spine-event-engine/server";
@@ -180,7 +180,7 @@ test("authoritative Markdown preserves arbitrary exact bytes and export snapshot
       id: create(TopicIdSchema, { value: randomUUID() }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ReleaseExportUnavailableSchema),
+          type: ReleaseExportUnavailableSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -363,7 +363,7 @@ test("audience changes preserve edited notes while comparison changes invalidate
       id: create(TopicIdSchema, { value: randomUUID() }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ReleaseInputsConflictSchema),
+          type: ReleaseInputsConflictSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
