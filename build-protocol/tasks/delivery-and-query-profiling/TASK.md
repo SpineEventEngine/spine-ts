@@ -38,8 +38,8 @@ another node.
 
 ## Protobuf type identity
 
-On 17 December 2026 the project lead put this work ahead of the processing
-optimizations. Use the fully qualified Protobuf name, including enclosing
+On 17 December 2026 the project lead approved Document 1 in full. This is
+the first implementation priority. Await the instruction to start. Use the fully qualified Protobuf name, including enclosing
 message names, throughout the framework. Ignore the prefix when reading an
 Any. New packing writes `p/` followed by the name. No other code should choose
 or depend on a prefix. This supersedes the earlier decision to store full
@@ -52,7 +52,19 @@ same type with different prefixes across TS and JVM. Follow
 and [Base](https://github.com/SpineEventEngine/base-libraries/pull/981).
 Update pinned sources from upstream. No data migration.
 
+Read incoming type fields outside Any as full names or take the part after
+the last slash. Write names only. Use Buf's `schema.typeName`, remove public
+URL configuration, and update generation, examples and protocol checks.
+Compare typed IDs by name and value. Cover both Delivery codecs, shard
+selection, Agent history keys and integration channel addresses. Coordinate
+changes to shared Inbox routing with an empty Inbox.
+
 ## Protobuf processing
+
+On 17 December 2026 the project lead deferred further review and implementation
+of Document 2. Preserve the decisions below. The remaining choices concern
+the contents of the Command posting System Event, reuse of static imports
+and local checking of Datastore entity-group counts.
 
 On 17 December 2026, the project lead requested an always-on cache of unpacked
 messages in `AnyPacker`. Key the proposed cache by the `Any` instance and
