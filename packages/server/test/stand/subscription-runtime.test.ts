@@ -26,7 +26,8 @@ import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage"
 import { describe, expect, it, vi } from "vitest";
 
 import { eventBusAccess, EventBus } from "../../src/bus/event-bus.js";
-import { Stand } from "../../src/stand/stand.js";
+import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
+import { Stand, standAccess } from "../../src/stand/stand.js";
 import {
   SubscriptionRuntime,
   subscriptionRuntimeAccess,
@@ -92,6 +93,70 @@ describe("SubscriptionRuntime", () => {
       vi.useRealTimers();
     }
   });
+  it("cancels subscriptions that finish connecting after the removal callback", async () => {
+    vi.useFakeTimers();
+    const context = { name: "LateSubscriptions", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    stand.register(ProjectOverviewStateSchema);
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const lookup = vi.spyOn(index, "registeredAmong");
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const admitted = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    standAccess.setAdmission(stand, async (id) => {
+      expect(id).toEqual(tenantId);
+      expect(await index.contains(tenantId)).toBe(true);
+      admitted.resolve(undefined);
+      await resume.promise;
+    });
+    try {
+      await runtime.start();
+      const connecting = stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId },
+      );
+      await admitted.promise;
+      await index.remove(tenantId);
+      await vi.advanceTimersByTimeAsync(0);
+      resume.resolve(undefined);
+      const observer = await connecting;
+      const id = create(SubscriptionIdSchema, { value: "late" });
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+      expect(observer.closed).toBe(false);
+      expect(await registry.get(id)).toBeDefined();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(observer.closed).toBe(true);
+      expect(await registry.get(id)).toBeUndefined();
+    } finally {
+      resume.resolve(undefined);
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("removes pending and active definitions after tenant withdrawal", async () => {
     const storageFactory = new InMemoryStorageFactory();
     const stand = new Stand({

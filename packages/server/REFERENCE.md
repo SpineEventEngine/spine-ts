@@ -401,8 +401,10 @@ the tenant again. The server starts cancelling pending and active subscriptions
 on removal, including direct Stand subscriptions. Each Bounded Context with
 subscriptions periodically checks the distinct tenant IDs in one
 `registeredAmong(ids)` call. The persistent implementation reads the registration
-index once for the pass. A failed read does not count as a removal. A remote
-node can miss a removal followed by registration between two passes.
+index once for the pass. A failed read does not count as a removal.
+If a subscription finishes connecting after the removal callback has run,
+the next successful pass cancels it while the tenant remains absent.
+A node can miss a removal followed by registration between two passes.
 
 Register any number of local callbacks with `onAdded()` and `onRemoved()`.
 Each attachment has its own `unsubscribe()` method. Only successful changes

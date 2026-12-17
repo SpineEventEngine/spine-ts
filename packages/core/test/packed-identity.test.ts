@@ -15,8 +15,13 @@
 import { create } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
-import { UserIdSchema } from "@spine-event-engine/proto";
+import { MessageIdSchema, UserIdSchema } from "@spine-event-engine/proto";
+import { EntityIdSchema } from "@spine-event-engine/proto/client";
 import { AgentIdSchema } from "@spine-event-engine/proto/agent";
+import {
+  FindProjectsSchema,
+  ProjectSearchTermSchema,
+} from "../test-fixtures/generated/project_types_pb.js";
 import { AnyPacker } from "../src/index.js";
 import { PackedIdentity } from "../src/spi/packed-identity.js";
 
@@ -43,5 +48,56 @@ describe("PackedIdentity", () => {
       typeUrl: `other/${AgentIdSchema.typeName}`,
     });
     expect(PackedIdentity.equal(first, second)).toBe(true);
+    const left = create(EntityIdSchema, { id: first });
+    const right = create(EntityIdSchema, { id: second });
+    expect(PackedIdentity.sameMessage(EntityIdSchema, left, right)).toBe(true);
+    expect(right.id?.typeUrl).toBe(`other/${AgentIdSchema.typeName}`);
+    expect(AnyPacker.unpack(second, AgentIdSchema).entityId?.typeUrl).toBe(secondId.typeUrl);
+  });
+
+  it("preserves different values and unrecognized payloads during comparison", () => {
+    const alice = create(UserIdSchema, { value: "alice" });
+    const bob = create(UserIdSchema, { value: "bob" });
+    expect(PackedIdentity.sameMessage(UserIdSchema, alice, bob)).toBe(false);
+    const left = AnyPacker.pack(UserIdSchema, alice);
+    const right = AnyPacker.pack(UserIdSchema, bob);
+    expect(PackedIdentity.sameMessage(AnySchema, left, right)).toBe(false);
+    const invalid = create(AnySchema, {
+      typeUrl: `p/${AgentIdSchema.typeName}`,
+      value: new Uint8Array([0x80]),
+    });
+    const empty = create(AnySchema, { typeUrl: invalid.typeUrl });
+    expect(PackedIdentity.equal(invalid, empty)).toBe(false);
+    expect(PackedIdentity.equal(create(AnySchema), empty)).toBe(false);
+  });
+
+  it("compares typed criteria in lists, maps, nested fields and oneof selections", () => {
+    const term = create(ProjectSearchTermSchema, { keyword: "server" });
+    const first = AnyPacker.pack(ProjectSearchTermSchema, term);
+    const second = create(AnySchema, { ...first, typeUrl: `external/${term.$typeName}` });
+    const search = (value: typeof first) =>
+      create(FindProjectsSchema, {
+        projectId: ["api"],
+        tags: { team: "platform" },
+        alternatives: [value],
+        namedCriteria: { primary: value },
+        group: { criteria: value },
+        advanced: { case: "advancedCriteria", value },
+      });
+    const left = search(first);
+    const right = search(second);
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, right)).toBe(true);
+    right.advanced = { case: "selectedCriteria", value: term };
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, right)).toBe(false);
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, left)).toBe(true);
+    expect(second.typeUrl).toBe(`external/${term.$typeName}`);
+  });
+
+  it("compares a JVM MessageId type URL with a full message name", () => {
+    const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const current = create(MessageIdSchema, { id, typeName: "example.User" });
+    const prior = create(MessageIdSchema, { id, typeName: "type.spine.io/example.User" });
+    expect(PackedIdentity.sameMessage(MessageIdSchema, current, prior)).toBe(true);
+    expect(prior.typeName).toBe("type.spine.io/example.User");
   });
 });

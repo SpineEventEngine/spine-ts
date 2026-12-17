@@ -53,16 +53,7 @@ export const PackedIdentity: Readonly<{
   key(value: Any): string {
     const name = AnyPacker.typeName(value);
     if (!name) return JSON.stringify(["invalid", value.typeUrl, base64Encode(value.value, "std")]);
-    const schema = KnownTypes.instance().findByFullName(name)?.schema;
-    let bytes = value.value;
-    if (schema?.fields.some((field) => hasAny(field))) {
-      try {
-        const decoded = fromBinary(schema, bytes);
-        if (normalizeNested(schema, decoded)) bytes = toBinary(schema, decoded);
-      } catch {
-        // Invalid payload bytes remain distinct by their original bytes.
-      }
-    }
+    const bytes = identityBytes(name, value.value);
     return JSON.stringify([name, base64Encode(bytes, "std")]);
   },
 
@@ -95,6 +86,25 @@ export const PackedIdentity: Readonly<{
     return equals(schema, a, b);
   },
 });
+
+/**
+ * Normalizes nested identifiers only when the declared type contains Any fields.
+ *
+ * @param name Full type name of the packed value.
+ * @param bytes Original encoded value.
+ * @returns Bytes used only for identity comparisons.
+ */
+function identityBytes(name: string, bytes: Uint8Array): Uint8Array {
+  const schema = KnownTypes.instance().findByFullName(name)?.schema;
+  if (!schema?.fields.some((field) => hasAny(field))) return bytes;
+  try {
+    const decoded = fromBinary(schema, bytes);
+    return normalizeNested(schema, decoded) ? toBinary(schema, decoded) : bytes;
+  } catch {
+    // Invalid payload bytes remain distinct by their original bytes.
+    return bytes;
+  }
+}
 
 /**
  * Checks the descriptor graph for packed values, including recursive types.
@@ -154,6 +164,7 @@ function normalizeValue(schema: DescMessage, value: unknown): boolean {
     const packed = value as Any;
     const name = AnyPacker.typeName(packed);
     if (!name) return false;
+    packed.value = identityBytes(name, packed.value);
     packed.typeUrl = name;
     return true;
   }
