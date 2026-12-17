@@ -187,6 +187,6 @@ function row(id: string, seconds = 1n, board = "general") {
     author: create(UserIdSchema, { value: "ada" }),
     username: "Ada",
     text: id,
-    postedAt: create(TimestampSchema, { seconds }),
+    whenPosted: create(TimestampSchema, { seconds }),
   });
 }

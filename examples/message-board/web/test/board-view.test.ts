@@ -38,7 +38,7 @@ describe("BoardView", () => {
 
     expect(query.id?.value).toBe("message-board-general");
     expect(query.format?.orderBy).toMatchObject([
-      { column: "posted_at", direction: OrderBy_Direction.ASCENDING },
+      { column: "when_posted", direction: OrderBy_Direction.ASCENDING },
     ]);
     expect(topic.id?.value).toBe("message-board-general");
     expect(topic.target).toEqual([query.target]);
@@ -86,7 +86,7 @@ function entity(board: string, id: string, seconds = 0n, nanos = 0) {
         author: create(UserIdSchema, { value: "ada" }),
         username: "Ada",
         text: id,
-        postedAt: create(TimestampSchema, { seconds, nanos }),
+        whenPosted: create(TimestampSchema, { seconds, nanos }),
       }),
     ),
   });

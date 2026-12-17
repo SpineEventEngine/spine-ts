@@ -64,7 +64,7 @@ const result = await request.post(
     author: create(UserIdSchema, { value: "alice" }),
     username: "Alice",
     text: "Hello, Message Board.",
-    postedAt: Time.currentTime(),
+    whenPosted: Time.currentTime(),
   }),
 );
 if (result.kind !== "ok") throw new Error(`Message was not accepted: ${result.kind}`);

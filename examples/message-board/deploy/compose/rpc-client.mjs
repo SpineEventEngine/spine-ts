@@ -229,7 +229,7 @@ async function post(suffix, text) {
           author: create(BoardUserIdSchema, { value: "ada" }),
           username: "Ada",
           text,
-          postedAt: timestampFromDate(new Date()),
+          whenPosted: timestampFromDate(new Date()),
         }),
       ),
     }),

@@ -83,7 +83,7 @@ describe("MessageBoard Projection backend", () => {
       author: user,
       username: "Ada",
       text: "hello",
-      postedAt: create(TimestampSchema, { seconds: 1n }),
+      whenPosted: create(TimestampSchema, { seconds: 1n }),
     });
     expect(AnyPacker.tryUnpack(AnyPacker.pack(BoardMessageSchema, message))?.$typeName).toBe(
       BoardMessageSchema.typeName,
@@ -412,7 +412,7 @@ describe("MessageBoard Projection backend", () => {
           author: create(UserIdSchema, { value: "ada" }),
           username: "Ada",
           text: "hello",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       expect(outcome).toMatchObject({
@@ -467,7 +467,7 @@ function post(
   board: string,
   author: UserId,
   text: string,
-  postedAt = create(TimestampSchema, { seconds: 1n }),
+  whenPosted = create(TimestampSchema, { seconds: 1n }),
 ) {
   return create(PostMessageSchema, {
     id: create(MessageIdSchema, { value: id }),
@@ -475,7 +475,7 @@ function post(
     author,
     username: "Ada",
     text,
-    postedAt,
+    whenPosted,
   });
 }
 function createBoardQuery(board: string): Query {

@@ -49,5 +49,5 @@ message PostMessage {
   ];
 
   // The time at which the message is posted.
-  google.protobuf.Timestamp posted_at = 6 [(required) = true];
+  google.protobuf.Timestamp when_posted = 6 [(required) = true];
 }

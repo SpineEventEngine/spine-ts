@@ -144,7 +144,7 @@ const nextPost = () =>
     author: create(BoardUserIdSchema, { value: "ada" }),
     username: "Ada",
     text: "browser",
-    postedAt: create(TimestampSchema, { seconds: BigInt(sequence) }),
+    whenPosted: create(TimestampSchema, { seconds: BigInt(sequence) }),
   });
 
 const post = () => request.post(PostMessageSchema, nextPost());

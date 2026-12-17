@@ -209,7 +209,7 @@ describe("Message Board signed admission", () => {
             author: create(UserIdSchema, { value: "ada" }),
             username: "Ada",
             text: "Private",
-            postedAt: { seconds: 1n },
+            whenPosted: { seconds: 1n },
           }),
         ),
       ).resolves.toMatchObject({ kind: "ok" });

@@ -76,5 +76,5 @@ const boardStatisticsFromView = (view: BoardStatisticsView | AnnouncementBoardVi
         board: view.id,
         messageCount: view.messageCount,
         authorCount: view.authorCount,
-        firstPostedAt: view.firstPostedAt,
+        whenFirstPosted: view.whenFirstPosted,
       });

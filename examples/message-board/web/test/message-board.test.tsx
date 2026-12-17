@@ -59,6 +59,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { MessageList } from "../src/message-list.js";
 import { MessageBoardApp } from "../src/index.js";
 import { ReadBoardStats } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/board_queries_app_query.js";
 
@@ -80,6 +81,25 @@ describe("MessageBoardApp", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("refreshes the relative age without changing the posting time", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-03-01T10:00:00Z"));
+      const post = view("Hello", "general", BigInt(Date.now() / 1000));
+      const { unmount } = render(createElement(MessageList, { rows: [post] }));
+      const time = screen.getByText("just now");
+      expect(time.getAttribute("datetime")).toBe("2026-03-01T10:00:00.000Z");
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(time.textContent).toBe(new Intl.RelativeTimeFormat().format(-1, "minute"));
+      expect(time.getAttribute("datetime")).toBe("2026-03-01T10:00:00.000Z");
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("loads lifetime statistics through the typed App Query", async () => {
@@ -117,7 +137,7 @@ describe("MessageBoardApp", () => {
           author: create(UserIdSchema, { value: "ada" }),
           username: "Anonymous",
           text: "A new public post",
-          postedAt: create(TimestampSchema),
+          whenPosted: create(TimestampSchema),
         }),
       ),
     );
@@ -268,7 +288,7 @@ describe("MessageBoardApp", () => {
       "spine.examples.messageboard.PostMessage",
     );
     expect((request.messageSend.mock.calls[0]?.[0] as Query).format?.orderBy).toEqual([
-      expect.objectContaining({ column: "posted_at", direction: 1 }),
+      expect.objectContaining({ column: "when_posted", direction: 1 }),
     ]);
     expect(request.postCalls.mock.calls[0]?.[1]).toMatchObject({
       username: "Ada",
@@ -311,7 +331,7 @@ describe("MessageBoardApp", () => {
           author: message.author,
           username: message.username,
           text: message.text,
-          postedAt: message.postedAt,
+          whenPosted: message.whenPosted,
         }),
       ),
     );
@@ -359,7 +379,7 @@ describe("MessageBoardApp", () => {
           author: command.author,
           username: command.username,
           text: command.text,
-          postedAt: command.postedAt,
+          whenPosted: command.whenPosted,
         }),
       ),
     );
@@ -1323,7 +1343,7 @@ function view(
     author: create(UserIdSchema, { value: "ada" }),
     username: "Ada",
     text,
-    postedAt: create(TimestampSchema, { seconds: postedSeconds }),
+    whenPosted: create(TimestampSchema, { seconds: postedSeconds }),
   });
 }
 
@@ -1453,7 +1473,7 @@ function postResult(
             author: message.author,
             username: message.username,
             text: message.text,
-            postedAt: message.postedAt,
+            whenPosted: message.whenPosted,
           }),
         ),
       ),
