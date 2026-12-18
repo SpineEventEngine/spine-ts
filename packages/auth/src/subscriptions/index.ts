@@ -41,7 +41,7 @@ import type {
   TransportRequestContext,
 } from "../index.js";
 import type { GatewayAdmission } from "../gateway/index.js";
-import { IncomingRequests } from "../request/index.js";
+import { IncomingRequests, SourceRequests } from "../request/index.js";
 
 declare const setTimeout: (callback: () => void, milliseconds: number) => unknown;
 declare const clearTimeout: (handle: unknown) => void;
@@ -1323,7 +1323,12 @@ export class SubscriptionGateway {
     request: SubscriptionGatewayRequest,
     signal: AbortSignal,
   ): Promise<PreparedOperation | SubscriptionGatewayResult> {
-    const source = SubscriptionGatewayValues.decode(kind, request.wire.bytes, request.transport);
+    const source = SubscriptionGatewayValues.decode(
+      kind,
+      request.wire.bytes,
+      request.transport,
+      SourceRequests,
+    );
     if (source === undefined) return SubscriptionGatewayValues.rejected("malformed-request");
     const session =
       this.#options.publicAccess === true
@@ -2196,6 +2201,7 @@ const SubscriptionGatewayValues = Object.freeze({
    * @param kind Expected request kind.
    * @param bytes Serialized subscription request bytes.
    * @param transport Safe request transport metadata.
+   * @param decoder Decodes a policy view or the original envelope for forwarding.
    * @returns The decoded request when its kind matches.
    */
 
@@ -2203,8 +2209,9 @@ const SubscriptionGatewayValues = Object.freeze({
     kind: "subscribe" | "activate" | "cancel",
     bytes: Uint8Array,
     transport: TransportRequestContext,
+    decoder = IncomingRequests,
   ): Extract<IncomingRequest, { readonly kind: typeof kind }> | undefined {
-    const result = IncomingRequests.decode({ kind, value: bytes.slice(), transport });
+    const result = decoder.decode({ kind, value: bytes.slice(), transport });
     return result?.kind === kind ? result : undefined;
   },
 

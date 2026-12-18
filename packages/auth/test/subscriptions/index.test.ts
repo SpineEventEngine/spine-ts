@@ -1396,7 +1396,7 @@ describe("SubscriptionGateway", () => {
         request("Subscribe", toBinary(TopicSchema, grouped)),
       );
       expect(result.kind).toBe("subscribed");
-      expect(seen).toEqual(types);
+      expect(seen).toEqual(["ProjectCreated", "ProjectOverview"]);
       expect(forwarded).toEqual(types);
     } finally {
       await subscriptionGateway.close();
@@ -1411,7 +1411,7 @@ describe("SubscriptionGateway", () => {
       const target = incoming.targets[0];
       if (target === undefined) throw new Error("Missing authorization target.");
       seen.push(target.type);
-      return Promise.resolve(target.type === "type.example/Visible");
+      return Promise.resolve(target.type === "Visible");
     };
     const grouped = fromBinary(TopicSchema, topic);
     grouped.target = ["type.example/Visible", "type.example/Hidden"].map((type) =>
@@ -1420,7 +1420,7 @@ describe("SubscriptionGateway", () => {
     await expect(
       gateway(fixture).handle(request("Subscribe", toBinary(TopicSchema, grouped))),
     ).resolves.toEqual({ kind: "rejected", reason: "forbidden" });
-    expect(seen).toEqual(["type.example/Visible", "type.example/Hidden"]);
+    expect(seen).toEqual(["Visible", "Hidden"]);
     expect(fixture.calls).toEqual([]);
   });
 

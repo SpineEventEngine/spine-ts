@@ -42,7 +42,7 @@ import type {
   SessionResolver,
   TransportRequestContext,
 } from "../index.js";
-import { IncomingRequests } from "../request/index.js";
+import { IncomingRequests, SourceRequests } from "../request/index.js";
 
 /**
  * Owned request bytes and canonical operation identity accepted by the B2 gateway.
@@ -312,7 +312,7 @@ export class UnaryGateway {
     if (operation.kind === "resolve-context") return this.#resolveContext(request);
     const value = request.value.slice();
     const transport = UnaryGatewayValues.snapshotTransport(operation, request.transport);
-    const source = UnaryGatewayValues.decode(operation, value, transport);
+    const source = UnaryGatewayValues.decode(operation, value, transport, SourceRequests);
     if (source === undefined) return UnaryGatewayValues.reject("malformed-request");
     return this.#handleAuthorized(operation, source, value, transport, request);
   }
@@ -522,17 +522,19 @@ const UnaryGatewayValues = Object.freeze({
   },
 
   /**
-   * Decodes a Command or Query for policy inspection.
+   * Decodes a Command or Query for forwarding or policy inspection.
    *
    * @param operation The selected operation.
    * @param value The encoded request value.
    * @param transport The safe transport facts.
+   * @param decoder Decodes a policy view or the original envelope for forwarding.
    * @returns The decoded request when supported.
    */
   decode(
     operation: ForwardOperation,
     value: Uint8Array,
     transport: TransportRequestContext,
+    decoder = IncomingRequests,
   ): IncomingUnary | undefined {
     const input =
       operation.kind === "command"
@@ -542,7 +544,7 @@ const UnaryGatewayValues = Object.freeze({
             transport,
           }
         : { kind: operation.kind, value, transport };
-    const result = IncomingRequests.decode(input);
+    const result = decoder.decode(input);
     return result?.kind === "command" || result?.kind === "query" || result?.kind === "app-query"
       ? result
       : undefined;

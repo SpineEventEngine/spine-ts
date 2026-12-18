@@ -160,7 +160,7 @@ console.log(PackedIdentity.sameMessage(EntityIdSchema, received, expected)); // 
 ```
 
 A different user ID still fails the comparison. The
-[Fieldnotes policy](../../examples/fieldnotes/server/src/fieldnotes-access.ts)
+[Fieldnotes policy](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/fieldnotes/server/src/fieldnotes-access.ts)
 applies this check to the entire query target, including the author filter.
 The gateway supplies the target type as a full Protobuf name.
 
