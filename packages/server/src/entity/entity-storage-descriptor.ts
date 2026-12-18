@@ -12,7 +12,8 @@
  * the License.
  */
 
-import { clone, create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { clone, create, ScalarType, type Message } from "@bufbuild/protobuf";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Identifiers, Validate } from "@spine-event-engine/core";
 import { VersionSchema } from "@spine-event-engine/proto";
@@ -145,7 +146,7 @@ export function entityStorageDescriptor<I>(
       key: (id) =>
         metadata === undefined
           ? canonicalEntityIdKey(spec.sourceType, id)
-          : Buffer.from(toBinary(AnySchema, packId(id))).toString("base64"),
+          : PackedIdentity.key(packId(id)),
       pack: packId,
       unpack: (id): I | undefined => {
         try {
@@ -381,5 +382,5 @@ type EntityRecordConverter = Readonly<{
 const stateCache = new WeakMap<EntityRecord, Map<DescriptorMessageSchema, EntityRecordValue>>();
 
 function canonicalEntityIdKey(schema: DescriptorMessageSchema, id: unknown): string {
-  return Buffer.from(toBinary(AnySchema, EntityIds.pack(schema, id))).toString("base64");
+  return PackedIdentity.key(EntityIds.pack(schema, id));
 }

@@ -272,7 +272,7 @@ describe("@spine-event-engine/server", () => {
     expectTypeOf(exportsContext.catchUpReadSide()).toEqualTypeOf<Promise<ReadCatchUpResult>>();
     expectTypeOf<StandReadResult>().toExtend<{ readonly state: Message }>();
     expectTypeOf<StandSubscription>().toExtend<{ readonly closed: boolean }>();
-    expectTypeOf<StandUpdate>().toExtend<{ readonly typeUrl: string; readonly id: unknown }>();
+    expectTypeOf<StandUpdate>().toExtend<{ readonly typeName: string; readonly id: unknown }>();
     expectTypeOf<StandUpdate["kind"]>().toEqualTypeOf<"state" | "removal">();
     expectTypeOf<StandObserver<typeof ProjectOverviewStateSchema>["next"]>().toBeFunction();
     expect(StandSubscriptionCapacityError).toBeTypeOf("function");

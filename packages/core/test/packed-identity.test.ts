@@ -1,0 +1,132 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+import { create } from "@bufbuild/protobuf";
+import { AnySchema } from "@bufbuild/protobuf/wkt";
+import { describe, expect, it } from "vitest";
+import { MessageIdSchema, UserIdSchema } from "@spine-event-engine/proto";
+import { EntityIdSchema } from "@spine-event-engine/proto/client";
+import { AgentIdSchema } from "@spine-event-engine/proto/agent";
+import {
+  FindProjectsSchema,
+  ProjectSearchTermSchema,
+} from "../test-fixtures/generated/project_types_pb.js";
+import { AnyPacker, StringifierRegistry } from "../src/index.js";
+import { PackedIdentity } from "../src/spi/packed-identity.js";
+
+describe("PackedIdentity", () => {
+  it("equates packed IDs with different Any prefixes", () => {
+    const first = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const second = create(AnySchema, { ...first, typeUrl: `other/${UserIdSchema.typeName}` });
+    expect(PackedIdentity.equal(first, second)).toBe(true);
+    expect(PackedIdentity.key(first)).toBe(PackedIdentity.key(second));
+  });
+
+  it("normalizes a packed column without rewriting the caller's payload or custom ID format", () => {
+    const registry = new StringifierRegistry();
+    registry.register(UserIdSchema, {
+      toString: (id) => id.value,
+      fromString: (value) => create(UserIdSchema, { value }),
+    });
+    const author = create(UserIdSchema, { value: "alice" });
+    const packed = AnyPacker.pack(UserIdSchema, author);
+    const received = create(AnySchema, { ...packed, typeUrl: `other/${UserIdSchema.typeName}` });
+    expect(PackedIdentity.columnText(registry, UserIdSchema, author)).toBe("alice");
+    expect(PackedIdentity.columnText(registry, AnySchema, received)).toBe(
+      PackedIdentity.columnText(registry, AnySchema, packed),
+    );
+    expect(received.typeUrl).toBe(`other/${UserIdSchema.typeName}`);
+  });
+
+  it("normalizes nested Any values in declared identifier messages", () => {
+    const firstId = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const secondId = create(AnySchema, { ...firstId, typeUrl: `other/${UserIdSchema.typeName}` });
+    const first = AnyPacker.pack(
+      AgentIdSchema,
+      create(AgentIdSchema, { stateTypeName: "example.Agent", entityId: firstId }),
+    );
+    const second = create(AnySchema, {
+      ...AnyPacker.pack(
+        AgentIdSchema,
+        create(AgentIdSchema, { stateTypeName: "example.Agent", entityId: secondId }),
+      ),
+      typeUrl: `other/${AgentIdSchema.typeName}`,
+    });
+    expect(PackedIdentity.equal(first, second)).toBe(true);
+    const left = create(EntityIdSchema, { id: first });
+    const right = create(EntityIdSchema, { id: second });
+    expect(PackedIdentity.sameMessage(EntityIdSchema, left, right)).toBe(true);
+    expect(right.id?.typeUrl).toBe(`other/${AgentIdSchema.typeName}`);
+    expect(AnyPacker.unpack(second, AgentIdSchema).entityId?.typeUrl).toBe(secondId.typeUrl);
+  });
+
+  it("keeps a malformed bare name distinct from a packed identifier", () => {
+    const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const valid = create(EntityIdSchema, { id });
+    const invalid = create(EntityIdSchema, { id: { ...id, typeUrl: UserIdSchema.typeName } });
+    expect(PackedIdentity.sameMessage(EntityIdSchema, valid, invalid)).toBe(false);
+    expect(
+      PackedIdentity.equal(
+        AnyPacker.pack(EntityIdSchema, valid),
+        AnyPacker.pack(EntityIdSchema, invalid),
+      ),
+    ).toBe(false);
+  });
+
+  it("preserves different values and unrecognized payloads during comparison", () => {
+    const alice = create(UserIdSchema, { value: "alice" });
+    const bob = create(UserIdSchema, { value: "bob" });
+    expect(PackedIdentity.sameMessage(UserIdSchema, alice, bob)).toBe(false);
+    const left = AnyPacker.pack(UserIdSchema, alice);
+    const right = AnyPacker.pack(UserIdSchema, bob);
+    expect(PackedIdentity.sameMessage(AnySchema, left, right)).toBe(false);
+    const invalid = create(AnySchema, {
+      typeUrl: `p/${AgentIdSchema.typeName}`,
+      value: new Uint8Array([0x80]),
+    });
+    const empty = create(AnySchema, { typeUrl: invalid.typeUrl });
+    expect(PackedIdentity.equal(invalid, empty)).toBe(false);
+    expect(PackedIdentity.equal(create(AnySchema), empty)).toBe(false);
+  });
+
+  it("compares typed criteria in lists, maps, nested fields and oneof selections", () => {
+    const term = create(ProjectSearchTermSchema, { keyword: "server" });
+    const first = AnyPacker.pack(ProjectSearchTermSchema, term);
+    const second = create(AnySchema, { ...first, typeUrl: `external/${term.$typeName}` });
+    const search = (value: typeof first) =>
+      create(FindProjectsSchema, {
+        projectId: ["api"],
+        tags: { team: "platform" },
+        alternatives: [value],
+        namedCriteria: { primary: value },
+        group: { criteria: value },
+        advanced: { case: "advancedCriteria", value },
+      });
+    const left = search(first);
+    const right = search(second);
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, right)).toBe(true);
+    right.advanced = { case: "selectedCriteria", value: term };
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, right)).toBe(false);
+    expect(PackedIdentity.sameMessage(FindProjectsSchema, left, left)).toBe(true);
+    expect(second.typeUrl).toBe(`external/${term.$typeName}`);
+  });
+
+  it("compares a JVM MessageId type URL with a full message name", () => {
+    const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const current = create(MessageIdSchema, { id, typeName: "example.User" });
+    const prior = create(MessageIdSchema, { id, typeName: "type.spine.io/example.User" });
+    expect(PackedIdentity.sameMessage(MessageIdSchema, current, prior)).toBe(true);
+    expect(prior.typeName).toBe("type.spine.io/example.User");
+  });
+});

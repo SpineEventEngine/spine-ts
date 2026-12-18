@@ -12,7 +12,6 @@
  * the License.
  */
 
-import { TypeUrl } from "@spine-event-engine/core";
 import type {
   EntityQueryPlan,
   EntityQueryPlanPredicate,
@@ -39,9 +38,9 @@ export interface RegisteredTarget {
   readonly repository: RepositoryView;
 
   /**
-   * Wire type URL shared by equivalent descriptors of this state.
+   * Wire type name shared by equivalent descriptors of this state.
    */
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 const standTargets = new WeakMap<Stand, RegisteredTargets>();
@@ -64,32 +63,33 @@ export class RegisteredTargets {
   constructor(contexts: readonly BoundedContext[]) {
     for (const context of contexts) {
       for (const repository of context.registeredRepositories()) {
-        const typeUrl = TypeUrl.from(repository.stateSchema);
-        const prior = this.#targets.get(typeUrl);
+        const typeName = repository.stateSchema.typeName;
+        const prior = this.#targets.get(typeName);
         if (prior !== undefined) {
           throw new Error(
-            `Entity type "${typeUrl}" is registered in both "${prior.context.name.value}" and "${context.name.value}".`,
+            `Entity type "${typeName}" is registered in both ` +
+              `"${prior.context.name.value}" and "${context.name.value}".`,
           );
         }
-        this.#targets.set(typeUrl, { context, repository, typeUrl });
+        this.#targets.set(typeName, { context, repository, typeName });
       }
     }
   }
 
   /**
-   * Returns a registered target by state type URL.
+   * Returns a registered target by state type name.
    *
-   * @param typeUrl State type URL to find.
+   * @param typeName State type name to find.
    * @returns The registration, if present.
    */
-  find(typeUrl: string): RegisteredTarget | undefined {
-    return this.#targets.get(typeUrl);
+  find(typeName: string): RegisteredTarget | undefined {
+    return this.#targets.get(typeName);
   }
 
   /**
    * Validates requested columns and fields against the registered target.
    *
-   * @param target Registration selected by the query type URL.
+   * @param target Registration selected by the query type name.
    * @param plan Query compiled from the caller's typed builder.
    */
   validate(target: RegisteredTarget, plan: EntityQueryPlan): void {
@@ -105,7 +105,7 @@ export class RegisteredTargets {
       const predicate = predicates.pop();
       if (predicate?.kind === "comparison" && !columns.has(predicate.column)) {
         throw new Error(
-          `Query column "${predicate.column}" is not registered for "${target.typeUrl}".`,
+          `Query column "${predicate.column}" is not registered for "${target.typeName}".`,
         );
       }
       if (predicate?.kind === "all" || predicate?.kind === "either") {
@@ -115,7 +115,7 @@ export class RegisteredTargets {
     for (const order of plan.order ?? []) {
       if (!columns.has(order.column)) {
         throw new Error(
-          `Query column "${order.column}" is not registered for "${target.typeUrl}".`,
+          `Query column "${order.column}" is not registered for "${target.typeName}".`,
         );
       }
     }

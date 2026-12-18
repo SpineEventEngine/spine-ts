@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandSchema, EventContextSchema, EventSchema } from "@spine-event-engine/proto";
 import { ProjectCreatedSchema } from "../../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
@@ -41,13 +41,13 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
     const targetId = Identifiers.pack("string", "project-routed");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
       shardFor(id, type) {
         expect(id).toEqual(targetId);
-        expect(type).toBe(targetTypeUrl);
+        expect(type).toBe(targetTypeName);
         return new ShardIndex(2, 3);
       },
     };
@@ -58,10 +58,10 @@ describe("LocalProjectionInbox", () => {
       undefined,
       strategy,
     );
-    inbox.register({ targetTypeUrl, deliver: () => Promise.resolve() });
+    inbox.register({ targetTypeName, deliver: () => Promise.resolve() });
 
     const message = await inbox.receive(delivery, {
-      inboxId: { targetId, targetTypeUrl },
+      inboxId: { targetId, targetTypeName },
       signalId: "project-routed-event",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER",
@@ -72,17 +72,17 @@ describe("LocalProjectionInbox", () => {
     expect(inbox.endpoints()).toEqual(
       [0, 1, 2].map((index) => ({
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index, ofTotal: 3 },
       })),
     );
     expect(ready).toEqual([
-      { label: "UPDATE_SUBSCRIBER", targetTypeUrl, shard: { index: 2, ofTotal: 3 } },
+      { label: "UPDATE_SUBSCRIBER", targetTypeName, shard: { index: 2, ofTotal: 3 } },
     ]);
   });
 
   it("rejects a saved Projection row whose shard differs from its routed target", async () => {
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
     const targetId = Identifiers.pack("string", "project-mismatch");
     const strategy: DeliveryStrategy = {
       shardCount: 3,
@@ -90,10 +90,10 @@ describe("LocalProjectionInbox", () => {
     };
     const deliverTarget = vi.fn(() => Promise.resolve());
     const inbox = new LocalProjectionInbox("Projects", undefined, undefined, strategy);
-    inbox.register({ targetTypeUrl, deliver: deliverTarget });
+    inbox.register({ targetTypeName, deliver: deliverTarget });
     const saved: InboxMessage = {
       id: { value: "row-mismatch", shard: new ShardIndex(1, 3) },
-      inboxId: { targetId, targetTypeUrl },
+      inboxId: { targetId, targetTypeName },
       signalId: "project-mismatch-event",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER",
@@ -124,8 +124,8 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Projects", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const overviewType = TypeUrl.from(ProjectOverviewStateSchema);
-    const publishedType = TypeUrl.from(PublishedProjectStateSchema);
+    const overviewType = ProjectOverviewStateSchema.typeName;
+    const publishedType = PublishedProjectStateSchema.typeName;
     const strategy: DeliveryStrategy = {
       shardCount: 8,
       shardFor(_id, type) {
@@ -133,8 +133,8 @@ describe("LocalProjectionInbox", () => {
       },
     };
     const inbox = new LocalProjectionInbox("Projects", undefined, undefined, strategy);
-    inbox.register({ targetTypeUrl: overviewType, deliver: () => Promise.resolve() });
-    inbox.register({ targetTypeUrl: publishedType, deliver: () => Promise.resolve() });
+    inbox.register({ targetTypeName: overviewType, deliver: () => Promise.resolve() });
+    inbox.register({ targetTypeName: publishedType, deliver: () => Promise.resolve() });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
       schema: ProjectCreatedSchema,
@@ -142,9 +142,9 @@ describe("LocalProjectionInbox", () => {
     });
 
     const rows = await Promise.all(
-      [overviewType, publishedType].map((targetTypeUrl) =>
+      [overviewType, publishedType].map((targetTypeName) =>
         inbox.receive(delivery, {
-          inboxId: { targetId: Identifiers.pack("string", "project-types"), targetTypeUrl },
+          inboxId: { targetId: Identifiers.pack("string", "project-types"), targetTypeName },
           signalId: event.id?.value ?? "",
           signal: AnyPacker.pack(EventSchema, event),
           label: "UPDATE_SUBSCRIBER",
@@ -163,13 +163,13 @@ describe("LocalProjectionInbox", () => {
     });
     const admitted = Promise.withResolvers<undefined>();
     const onAdmit = vi.fn(() => admitted.promise);
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const inbox = new LocalProjectionInbox("Tasks", undefined, onAdmit);
-    inbox.register({ targetTypeUrl, deliver: () => Promise.resolve() });
+    inbox.register({ targetTypeName, deliver: () => Promise.resolve() });
 
     const receiving = inbox.receive(
       delivery,
-      projectionInput(targetTypeUrl, "dynamic"),
+      projectionInput(targetTypeName, "dynamic"),
       tenant("tenant-dynamic"),
     );
     await Promise.resolve();
@@ -187,13 +187,13 @@ describe("LocalProjectionInbox", () => {
     const failure = new Error("tenant removed");
     let admitted = true;
     const deliverTarget = vi.fn(() => Promise.resolve());
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const inbox = new LocalProjectionInbox("Tasks", undefined, () =>
       admitted ? Promise.resolve() : Promise.reject(failure),
     );
-    inbox.register({ targetTypeUrl, deliver: deliverTarget });
+    inbox.register({ targetTypeName, deliver: deliverTarget });
     const saved: InboxMessage = {
-      ...projectionInput(targetTypeUrl, "saved"),
+      ...projectionInput(targetTypeName, "saved"),
       id: { value: "row-saved", shard: ShardIndex.single() },
       shard: ShardIndex.single(),
       whenReceived: timestampFromDate(new Date("2026-07-08T09:00:00.000Z")),
@@ -219,8 +219,8 @@ describe("LocalProjectionInbox", () => {
     };
     const inbox = new LocalProjectionInbox("ExternalProjects", readiness, undefined, strategy);
     const deliverTarget = vi.fn(() => Promise.resolve());
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
-    inbox.register({ targetTypeUrl, deliver: deliverTarget });
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    inbox.register({ targetTypeName, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "project-remote", name: "Remote" });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -228,7 +228,7 @@ describe("LocalProjectionInbox", () => {
       message: project,
     });
     const message = await inbox.receive(delivery, {
-      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeName },
       signalId: event.id?.value ?? "",
       signal: AnyPacker.pack(EventSchema, event),
       label: "UPDATE_SUBSCRIBER",
@@ -251,9 +251,9 @@ describe("LocalProjectionInbox", () => {
     const observer = vi.fn();
     const readiness = new DeliveryReadiness(undefined, delivery, undefined, false, observer);
     const inbox = new LocalProjectionInbox("CustomProjects", readiness);
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
     const deliverTarget = vi.fn(() => Promise.resolve());
-    inbox.register({ targetTypeUrl, deliver: deliverTarget });
+    inbox.register({ targetTypeName, deliver: deliverTarget });
     const project = create(ProjectCreatedSchema, { id: "custom-project", name: "Custom" });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -262,7 +262,7 @@ describe("LocalProjectionInbox", () => {
     });
 
     const stored = await inbox.receive(delivery, {
-      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeName },
       signalId: event.id?.value ?? "",
       signal: AnyPacker.pack(EventSchema, event),
       label: "UPDATE_SUBSCRIBER",
@@ -284,7 +284,7 @@ describe("LocalProjectionInbox", () => {
       "UnroutedProjects",
       new DeliveryReadiness(undefined, delivery, undefined, false, observer),
     );
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
     const project = create(ProjectCreatedSchema, { id: "unrouted-project", name: "Custom" });
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -292,7 +292,7 @@ describe("LocalProjectionInbox", () => {
       message: project,
     });
     const input = {
-      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", project.id), targetTypeName },
       signalId: event.id?.value ?? "",
       signal: AnyPacker.pack(EventSchema, event),
       label: "UPDATE_SUBSCRIBER" as const,
@@ -318,8 +318,8 @@ describe("LocalProjectionInbox", () => {
       entered.resolve(undefined);
       await release.promise;
     });
-    const targetTypeUrl = TypeUrl.from(ProjectOverviewStateSchema);
-    inbox.register({ targetTypeUrl, deliver: deliverTarget });
+    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    inbox.register({ targetTypeName, deliver: deliverTarget });
     readiness.configureDirect((message) => inbox.deliver(message));
     const event = SignalEnvelopes.event({
       context: create(EventContextSchema),
@@ -329,7 +329,7 @@ describe("LocalProjectionInbox", () => {
 
     try {
       const accepted = await inbox.receive(delivery, {
-        inboxId: { targetId: Identifiers.pack("string", "accepted"), targetTypeUrl },
+        inboxId: { targetId: Identifiers.pack("string", "accepted"), targetTypeName },
         signalId: event.id?.value ?? "",
         signal: AnyPacker.pack(EventSchema, event),
         label: "UPDATE_SUBSCRIBER",
@@ -359,11 +359,11 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const ready: unknown[] = [];
     const inbox = new LocalProjectionInbox("Tasks", (scope) => ready.push(scope));
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver: () => Promise.resolve(),
     });
     const endpoints = vi.spyOn(inbox, "endpoints");
@@ -371,7 +371,7 @@ describe("LocalProjectionInbox", () => {
     await inbox.receive(
       delivery,
       {
-        inboxId: { targetId: Identifiers.pack("string", "projection-ready"), targetTypeUrl },
+        inboxId: { targetId: Identifiers.pack("string", "projection-ready"), targetTypeName },
         signalId: "event-ready",
         signal: eventSignal(),
         label: "UPDATE_SUBSCRIBER",
@@ -385,7 +385,7 @@ describe("LocalProjectionInbox", () => {
       {
         tenantId: tenant("tenant-a"),
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -396,7 +396,7 @@ describe("LocalProjectionInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const drainFailure = new Error("projection delivery failed");
     let notifications = 0;
     const inbox = new LocalProjectionInbox("Tasks", () => {
@@ -404,14 +404,14 @@ describe("LocalProjectionInbox", () => {
       throw new Error("observer failed");
     });
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver() {
         return Promise.reject(drainFailure);
       },
     });
 
     const accepted = await inbox.receive(delivery, {
-      inboxId: { targetId: Identifiers.pack("string", "projection-ready"), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", "projection-ready"), targetTypeName },
       signalId: "event-ready",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER",
@@ -447,11 +447,11 @@ describe("LocalProjectionInbox", () => {
       ),
     });
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver(message) {
         seen.push(message);
         return Promise.resolve();
@@ -459,7 +459,7 @@ describe("LocalProjectionInbox", () => {
     });
 
     await delivery.inbox.receive({
-      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeName },
       signalId: "event-1",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER",
@@ -509,12 +509,12 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const signal = eventSignal();
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver(message) {
         seen.push(message);
         return Promise.resolve();
@@ -522,7 +522,7 @@ describe("LocalProjectionInbox", () => {
     });
 
     const delivered = await inbox.receive(delivery, {
-      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeName },
       signalId: "event-1",
       signal,
       label: "UPDATE_SUBSCRIBER",
@@ -544,11 +544,11 @@ describe("LocalProjectionInbox", () => {
 
   it("rejects non-pending delivery snapshots before projection handlers run", async () => {
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver(message) {
         seen.push(message);
         return Promise.resolve();
@@ -564,7 +564,7 @@ describe("LocalProjectionInbox", () => {
           },
           inboxId: {
             targetId: Identifiers.pack("string", `projection-${status}`),
-            targetTypeUrl,
+            targetTypeName,
           },
           signalId: `event-${status}`,
           signal: eventSignal(),
@@ -588,7 +588,7 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     let startDelivery!: () => void;
@@ -600,7 +600,7 @@ describe("LocalProjectionInbox", () => {
       releaseDelivery = resolve;
     });
     const input = {
-      inboxId: { targetId: Identifiers.pack("string", "projection-duplicate"), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", "projection-duplicate"), targetTypeName },
       signalId: "event-duplicate",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER" as const,
@@ -608,7 +608,7 @@ describe("LocalProjectionInbox", () => {
     };
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       async deliver(message) {
         seen.push(message);
         startDelivery();
@@ -638,7 +638,7 @@ describe("LocalProjectionInbox", () => {
       storageFactory,
     });
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const shard = ShardIndex.single();
     const failure = new Error("projection delivery failed");
     let startDelivery!: () => void;
@@ -652,7 +652,7 @@ describe("LocalProjectionInbox", () => {
     const input = {
       inboxId: {
         targetId: Identifiers.pack("string", "projection-failing-duplicate"),
-        targetTypeUrl,
+        targetTypeName,
       },
       signalId: "event-failing-duplicate",
       signal: eventSignal(),
@@ -661,7 +661,7 @@ describe("LocalProjectionInbox", () => {
     };
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       async deliver() {
         startDelivery();
         await deliveryReleased;
@@ -694,10 +694,10 @@ describe("LocalProjectionInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalProjectionInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver() {
         return Promise.reject(new Error("unexpected delivery"));
       },
@@ -707,7 +707,7 @@ describe("LocalProjectionInbox", () => {
       inbox.receive(
         delivery,
         asRuntimeInvalidProjectionInput({
-          inboxId: { targetId: Identifiers.pack("string", "projection-2"), targetTypeUrl },
+          inboxId: { targetId: Identifiers.pack("string", "projection-2"), targetTypeName },
           signalId: "event-2",
           signal: commandSignal(),
           label: "HANDLE_COMMAND",
@@ -727,10 +727,10 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const ready: unknown[] = [];
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const inbox = new LocalProjectionInbox("Tasks", (scope) => ready.push(scope));
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver: () => Promise.reject(new Error("scheduled rows should not delivery")),
     });
 
@@ -738,7 +738,7 @@ describe("LocalProjectionInbox", () => {
       inbox.receive(
         delivery,
         asRuntimeInvalidProjectionInput({
-          inboxId: { targetId: Identifiers.pack("string", "projection-scheduled"), targetTypeUrl },
+          inboxId: { targetId: Identifiers.pack("string", "projection-scheduled"), targetTypeName },
           signalId: "event-scheduled",
           signal: eventSignal(),
           label: "UPDATE_SUBSCRIBER",
@@ -764,12 +764,12 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const ready: unknown[] = [];
-    const targetTypeUrl = "type.example.dev/Tasks.MissingProjection";
+    const targetTypeName = "Tasks.MissingProjection";
     const inbox = new LocalProjectionInbox("Tasks", (scope) => ready.push(scope));
 
     await expect(
       inbox.receive(delivery, {
-        inboxId: { targetId: Identifiers.pack("string", "projection-missing"), targetTypeUrl },
+        inboxId: { targetId: Identifiers.pack("string", "projection-missing"), targetTypeName },
         signalId: "event-missing",
         signal: eventSignal(),
         label: "UPDATE_SUBSCRIBER",
@@ -788,7 +788,7 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const ready: unknown[] = [];
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
+    const targetTypeName = "Tasks.Projection";
     const strategy: DeliveryStrategy = {
       shardCount: 2,
       shardFor: () => new ShardIndex(1, 2),
@@ -800,7 +800,7 @@ describe("LocalProjectionInbox", () => {
       strategy,
     );
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver: () => Promise.resolve(),
     });
 
@@ -809,7 +809,7 @@ describe("LocalProjectionInbox", () => {
       asRuntimeInvalidProjectionInput({
         inboxId: {
           targetId: Identifiers.pack("string", "projection-shard-mismatch"),
-          targetTypeUrl,
+          targetTypeName,
         },
         signalId: "event-shard-mismatch",
         signal: eventSignal(),
@@ -823,7 +823,7 @@ describe("LocalProjectionInbox", () => {
     expect(ready).toEqual([
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 1, ofTotal: 2 },
       },
     ]);
@@ -836,13 +836,13 @@ describe("LocalProjectionInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalProjectionInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Projection";
-    const unrelatedProjectionTypeUrl = "type.example.dev/Tasks.OtherProjection";
+    const targetTypeName = "Tasks.Projection";
+    const unrelatedProjectionTypeName = "Tasks.OtherProjection";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       deliver(message) {
         seen.push(message);
         return Promise.resolve();
@@ -851,7 +851,7 @@ describe("LocalProjectionInbox", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "pm-0"),
-        targetTypeUrl: "type.example.dev/Tasks.ProcessManager",
+        targetTypeName: "Tasks.ProcessManager",
       },
       signalId: "signal-0",
       signal: commandSignal(),
@@ -864,7 +864,7 @@ describe("LocalProjectionInbox", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "projection-0"),
-        targetTypeUrl: unrelatedProjectionTypeUrl,
+        targetTypeName: unrelatedProjectionTypeName,
       },
       signalId: "event-0",
       signal: eventSignal(),
@@ -876,7 +876,7 @@ describe("LocalProjectionInbox", () => {
     });
 
     await inbox.receive(delivery, {
-      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeUrl },
+      inboxId: { targetId: Identifiers.pack("string", "projection-1"), targetTypeName },
       signalId: "event-1",
       signal: eventSignal(),
       label: "UPDATE_SUBSCRIBER",
@@ -901,9 +901,9 @@ describe("LocalProjectionInbox", () => {
   });
 });
 
-function projectionInput(targetTypeUrl: string, targetId: string) {
+function projectionInput(targetTypeName: string, targetId: string) {
   return {
-    inboxId: { targetId: Identifiers.pack("string", targetId), targetTypeUrl },
+    inboxId: { targetId: Identifiers.pack("string", targetId), targetTypeName },
     signalId: `event-${targetId}`,
     signal: eventSignal(),
     label: "UPDATE_SUBSCRIBER" as const,

@@ -60,6 +60,11 @@ const maxMutationsPerBatch = 500;
 const maxCasAttempts = 3;
 const casRetryDelayMs = 100;
 const wrappedReadOptions = { wrapNumbers: true } as const;
+// Datastore Lookup accepts at most 1,000 keys per RPC:
+// https://docs.cloud.google.com/datastore/docs/concepts/limits
+const maximumLookupKeys = 1_000;
+// https://docs.cloud.google.com/datastore/docs/concepts/queries#in
+const maximumInValues = 30;
 
 /**
  * Describes one provider-side Datastore range filter.
@@ -730,6 +735,15 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   ): Promise<readonly RecordEntry<I, R>[]> {
     const request = RecordQuery.resolve(selection, this.recordSpec);
     if (RecordQuery.isEmpty(request)) return [];
+    if (
+      traversal === undefined &&
+      request.ids !== undefined &&
+      request.ids.length > maximumInValues &&
+      request.predicate === undefined &&
+      request.sort === undefined &&
+      request.limit === undefined
+    )
+      return this.lookupRecordEntries(request.ids);
     return this.queryPages(request.limit, (query) => {
       if (traversal) {
         if (traversal.after !== undefined)
@@ -746,6 +760,33 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         (column, value) => this.#codec.columnValue(column, value),
       );
     });
+  }
+
+  /**
+   * Reads the records for exact storage keys in native provider batches.
+   *
+   * @param ids Requested storage slot IDs.
+   * @returns Present records, once per distinct storage slot.
+   */
+  private async lookupRecordEntries(ids: readonly I[]): Promise<readonly RecordEntry<I, R>[]> {
+    const keys = new Map<string, ReturnType<Datastore["key"]>>();
+    for (const id of ids) {
+      const key = this.#codec.key(this.client, id);
+      keys.set(JSON.stringify([key.namespace ?? "", key.path]), key);
+    }
+    const entries: RecordEntry<I, R>[] = [];
+    const distinct = [...keys.values()];
+    for (let start = 0; start < distinct.length; start += maximumLookupKeys) {
+      const batch = distinct.slice(start, start + maximumLookupKeys);
+      const response = await this.provider(() => this.client.get(batch, wrappedReadOptions));
+      for (const entity of DatastoreResults.entities(response)) {
+        entries.push({
+          id: this.#codec.id(entity, this.client),
+          record: this.#codec.decode(entity),
+        });
+      }
+    }
+    return entries;
   }
 
   /**
@@ -1152,7 +1193,8 @@ class DatastoreQueryPushdownHelper {
       if (leaf.kind !== "ids" && leaf.kind !== "comparison") return undefined;
       if (leaf.kind === "ids") {
         idCount += leaf.ids.length;
-        if (idCount > 30) throw new TypeError("Datastore IN supports at most 30 ID values.");
+        if (idCount > maximumInValues)
+          throw new TypeError("Datastore IN supports at most 30 ID values.");
         continue;
       }
       if (leaf.operator !== "equal") {

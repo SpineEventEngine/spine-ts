@@ -50,6 +50,7 @@ import {
   type FileOptions,
 } from "@bufbuild/protobuf/wkt";
 import { validate as validateWithSpine } from "@spine-event-engine/validation";
+import { packedTypePrefix } from "./internal/packed-type-prefix.js";
 import { RegistryValidation } from "./validation/registry-validation.js";
 import { files as applicationProtoFiles } from "#spine-application-proto";
 import {
@@ -87,7 +88,6 @@ import {
   YearMonthSchema,
   ZoneIdSchema,
   ZonedDateTimeSchema,
-  type_url_prefix,
   type ConstraintViolation,
   type ProtoModule,
   type ValidationError,
@@ -140,11 +140,6 @@ const VALIDATION_RUNTIME_FAILURE_MESSAGE = "Validation runtime failed.";
 const TRANSITION_RULE_FAILURE_MESSAGE = "Transition validation rule failed.";
 const REJECTION_CONSTRUCTOR = Symbol("RejectionThrowable");
 const REJECTION_THROWABLES = new WeakSet<object>();
-
-/**
- * Standard Protobuf `Any` prefix used when a file has no Spine type URL option.
- */
-export const DEFAULT_TYPE_URL_PREFIX = "type.googleapis.com";
 
 /**
  * Protobuf-ES schema shape accepted by the Spine TS type registry.
@@ -697,21 +692,6 @@ export const Validate = {
 Object.freeze(Validate);
 
 /**
- * Options for registering a schema in a {@link TypeRegistry}.
- */
-export interface RegisterTypeOptions {
-  // prettier-ignore
-
-  /**
-   * Explicit type URL for precomputed/generated metadata.
-   *
-   * Most callers should omit this and let the registry derive the URL from the
-   * schema file's Spine `type_url_prefix` option.
-   */
-  readonly typeUrl?: string;
-}
-
-/**
  * Descriptor-backed metadata for a registered Protobuf message schema.
  *
  * @typeParam Schema Generated schema represented by this metadata.
@@ -723,11 +703,6 @@ export interface TypeMetadata<Schema extends MessageSchema = MessageSchema> {
    * Fully qualified Protobuf message name, without a leading dot.
    */
   readonly fullTypeName: Schema["typeName"];
-
-  /**
-   * Canonical type URL used in `google.protobuf.Any` and Spine routing.
-   */
-  readonly typeUrl: string;
 
   /**
    * Generated Protobuf-ES schema for this message.
@@ -748,11 +723,6 @@ export interface TypeMetadata<Schema extends MessageSchema = MessageSchema> {
    * Protobuf file name with the `.proto` suffix restored.
    */
   readonly fileName: string;
-
-  /**
-   * Prefix that produced {@link TypeMetadata.typeUrl}.
-   */
-  readonly typeUrlPrefix: string;
 
   /**
    * First declared field, preserving Protobuf source declaration order.
@@ -802,13 +772,6 @@ export interface TypeRegistryLookup {
   findByFullName(fullTypeName: string): TypeMetadata | undefined;
 
   /**
-   * Finds metadata by canonical type URL.
-   * @param typeUrl The canonical type URL.
-   * @returns Matching metadata, if registered.
-   */
-  findByTypeUrl(typeUrl: string): TypeMetadata | undefined;
-
-  /**
    * Finds metadata by generated schema identity.
    * @typeParam Schema Generated schema used as the lookup key.
    * @param schema The generated message schema.
@@ -824,13 +787,6 @@ export interface TypeRegistryLookup {
   getByFullName(fullTypeName: string): TypeMetadata;
 
   /**
-   * Gets metadata by canonical type URL or throws a descriptive error.
-   * @param typeUrl The canonical type URL.
-   * @returns The registered metadata.
-   */
-  getByTypeUrl(typeUrl: string): TypeMetadata;
-
-  /**
    * Gets metadata by generated schema identity or throws a descriptive error.
    * @typeParam Schema Generated schema used as the lookup key.
    * @param schema The generated message schema.
@@ -843,20 +799,6 @@ export interface TypeRegistryLookup {
    * @returns The registered metadata entries.
    */
   list(): readonly TypeMetadata[];
-}
-
-/**
- * Options for deriving a schema type URL.
- */
-export interface TypeUrlOptions {
-  // prettier-ignore
-
-  /**
-   * Prefix used when the schema file has no Spine `type_url_prefix` option.
-   * Trailing `/` separators are removed; empty or whitespace-containing values
-   * are rejected with `TypeError`.
-   */
-  readonly fallbackPrefix?: string;
 }
 
 /**
@@ -927,66 +869,6 @@ export interface PackEventInput<
 }
 
 /**
- * Derives canonical Spine type URLs and validates explicit URLs.
- */
-export const TypeUrl = {
-  // prettier-ignore
-
-  /**
-   * Calculates the deterministic type URL for a Protobuf-ES message schema.
-   * @param schema The message schema.
-   * @param options The fallback options.
-   * @returns The canonical type URL.
-   */
-  from(schema: MessageSchema, options: TypeUrlOptions = {}): string {
-    return `${TypeUrl.prefix(schema, options.fallbackPrefix).replace(/\/+$/u, "")}/${schema.typeName}`;
-  },
-
-  /**
-   * Returns the type URL prefix that applies to a schema.
-   * @param schema The message schema.
-   * @param fallbackPrefix The fallback prefix.
-   * @returns The canonical prefix.
-   */
-  prefix(schema: MessageSchema, fallbackPrefix: string = DEFAULT_TYPE_URL_PREFIX): string {
-    if (hasOption(schema.file, type_url_prefix)) return getOption(schema.file, type_url_prefix);
-    const normalizedFallbackPrefix = fallbackPrefix.replace(/\/+$/u, "");
-    if (normalizedFallbackPrefix.length === 0 || /\s/u.test(normalizedFallbackPrefix)) {
-      throw new TypeError("Fallback type URL prefix must be non-empty and contain no whitespace.");
-    }
-    return normalizedFallbackPrefix;
-  },
-
-  /**
-   * Resolves an explicit or derived type URL for a schema registration.
-   * @param schema The message schema.
-   * @param explicitTypeUrl The explicit type URL.
-   * @returns The resolved type URL.
-   */
-  resolve(schema: MessageSchema, explicitTypeUrl: string | undefined): string {
-    if (explicitTypeUrl === undefined) return TypeUrl.from(schema);
-    TypeUrl.validate(schema, explicitTypeUrl);
-    return explicitTypeUrl;
-  },
-
-  /**
-   * Validates an explicit type URL for a schema registration.
-   * @param schema The message schema.
-   * @param typeUrl The type URL to validate.
-   */
-  validate(schema: MessageSchema, typeUrl: string): void {
-    const expectedSuffix = `/${schema.typeName}`;
-    const prefix = typeUrl.slice(0, typeUrl.length - expectedSuffix.length);
-    if (!typeUrl.endsWith(expectedSuffix) || prefix.length === 0) {
-      throw new Error(
-        `Explicit type URL "${typeUrl}" must have the form "<prefix>/${schema.typeName}".`,
-      );
-    }
-  },
-} as const;
-Object.freeze(TypeUrl);
-
-/**
  * Packs and unpacks Protobuf messages in `google.protobuf.Any` envelopes.
  */
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- Static overloads mirror the JVM utility API.
@@ -1027,20 +909,55 @@ export class AnyPacker {
     if (schema.typeName === AnySchema.typeName && message.$typeName === AnySchema.typeName)
       return message as Any;
     return create(AnySchema, {
-      typeUrl: TypeUrl.from(schema),
+      typeUrl: packedTypePrefix + schema.typeName,
       value: toBinary(schema, message),
     });
   }
 
   /**
-   * Unpacks an `Any` using the catalog entry for its exact type URL.
+   * Reads the full Protobuf name from an Any type URL.
+   * @param packed Any value or an absent value.
+   * @returns The name after the final slash, or an empty string for invalid syntax.
+   */
+  static typeName(packed: Pick<Any, "typeUrl"> | undefined | null): string {
+    if (packed == null) return "";
+    const url = packed.typeUrl;
+    if (typeof url !== "string") return "";
+    const slash = url.lastIndexOf("/");
+    if (slash < 0) return "";
+    const name = url.slice(slash + 1);
+    return AnyPacker.#validTypeName(name) ? name : "";
+  }
+
+  /**
+   * Reads a full Protobuf name from a plain name or type URL outside an Any field.
+   * @param value Plain name, type URL, or absent value.
+   * @returns The full name, or an empty string for invalid syntax.
+   */
+  static typeNameFrom(value: string | undefined | null): string {
+    if (value == null) return "";
+    const name = value.slice(value.lastIndexOf("/") + 1);
+    return AnyPacker.#validTypeName(name) ? name : "";
+  }
+
+  /**
+   * Checks Protobuf message-name syntax.
+   * @param name Full message name.
+   * @returns Whether the name has valid Protobuf identifiers.
+   */
+  static #validTypeName(name: string): boolean {
+    return /^[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*$/u.test(name);
+  }
+
+  /**
+   * Unpacks an `Any` using the catalog entry for its full type name.
    * @param packed The packed message.
    * @returns The decoded message.
    */
   static unpack(packed: Any): Message;
 
   /**
-   * Unpacks an `Any` when its type URL exactly matches the requested schema.
+   * Unpacks an `Any` when its full type name matches the requested schema.
    * @typeParam Schema Generated schema expected in the envelope.
    * @param packed The packed message.
    * @param schema The expected schema.
@@ -1056,14 +973,14 @@ export class AnyPacker {
    */
   static unpack(packed: Any, schema?: MessageSchema): Message {
     if (schema === undefined) {
-      const metadata = KnownTypes.instance().findByTypeUrl(packed.typeUrl);
+      const metadata = KnownTypes.instance().findByFullName(AnyPacker.typeName(packed));
       if (metadata === undefined)
-        throw new TypeError(`Unregistered Any type URL "${packed.typeUrl}".`);
+        throw new TypeError(`Unregistered Any type name "${AnyPacker.typeName(packed)}".`);
       return fromBinary(metadata.schema, packed.value);
     }
-    if (packed.typeUrl !== TypeUrl.from(schema)) {
+    if (AnyPacker.typeName(packed) !== schema.typeName) {
       throw new TypeError(
-        `Expected Any type URL "${TypeUrl.from(schema)}", got "${packed.typeUrl}".`,
+        `Expected Any type name "${schema.typeName}", got "${AnyPacker.typeName(packed)}".`,
       );
     }
     return fromBinary(schema, packed.value);
@@ -1097,9 +1014,9 @@ export class AnyPacker {
   static tryUnpack(packed: Any | undefined, schema?: MessageSchema): Message | undefined {
     if (packed === undefined) return undefined;
     if (schema === undefined) {
-      schema = KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
+      schema = KnownTypes.instance().findByFullName(AnyPacker.typeName(packed))?.schema;
       if (schema === undefined) return undefined;
-    } else if (packed.typeUrl !== TypeUrl.from(schema)) return undefined;
+    } else if (AnyPacker.typeName(packed) !== schema.typeName) return undefined;
     try {
       return fromBinary(schema, packed.value);
     } catch {
@@ -1249,7 +1166,7 @@ const AnyJsonUrls = Object.freeze({
     if (typeof typeUrl !== "string") return false;
     const changedUrl = message.typeUrl !== typeUrl;
     message.typeUrl = typeUrl;
-    const schema = registry?.getMessage(typeUrl.slice(typeUrl.lastIndexOf("/") + 1));
+    const schema = registry?.getMessage(AnyPacker.typeName(message));
     if (schema === undefined) return changedUrl;
     const payload = fromBinary(schema, message.value);
     const json = this.customJsonTypes.has(schema.typeName) ? source.value : source;
@@ -2109,7 +2026,7 @@ export const SignalEnvelopes = {
     return create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, command.id),
-        typeUrl: command.message?.typeUrl ?? "",
+        typeName: AnyPacker.typeName(command.message),
       }),
       ...(command.context?.actorContext === undefined
         ? {}
@@ -2123,12 +2040,10 @@ export const SignalEnvelopes = {
 Object.freeze(SignalEnvelopes);
 
 /**
- * Registry for Protobuf schemas, Spine type URLs, and descriptor metadata.
+ * Registry for Protobuf schemas and descriptor metadata.
  */
 export class TypeRegistry {
   readonly #byFullName = new Map<string, TypeMetadata>();
-
-  readonly #byTypeUrl = new Map<string, TypeMetadata>();
 
   readonly #bySchema = new WeakMap<object, TypeMetadata>();
 
@@ -2204,16 +2119,11 @@ export class TypeRegistry {
    * Registers one schema and returns its immutable metadata.
    * @typeParam Schema Generated schema to register.
    * @param schema The generated message schema.
-   * @param options Optional explicit type URL.
    * @returns The registered schema metadata.
    */
-  register<Schema extends MessageSchema>(
-    schema: Schema,
-    options: RegisterTypeOptions = {},
-  ): TypeMetadata<Schema> {
+  register<Schema extends MessageSchema>(schema: Schema): TypeMetadata<Schema> {
     const fullTypeName = schema.typeName;
-    const typeUrl = TypeUrl.resolve(schema, options.typeUrl);
-    this.#checkNames(fullTypeName, typeUrl, options.typeUrl !== undefined);
+    this.#checkNames(fullTypeName);
     const schemaIdentityConflict = this.#bySchemaDescriptor.get(schema.proto);
     if (schemaIdentityConflict !== undefined) {
       throw new Error(
@@ -2222,10 +2132,9 @@ export class TypeRegistry {
       );
     }
 
-    const metadata = RegistryLookups.metadata(schema, typeUrl);
+    const metadata = RegistryLookups.metadata(schema);
 
     this.#byFullName.set(metadata.fullTypeName, metadata);
-    this.#byTypeUrl.set(metadata.typeUrl, metadata);
     this.#bySchema.set(schema, metadata);
     this.#bySchemaDescriptor.set(schema.proto, metadata);
 
@@ -2233,28 +2142,12 @@ export class TypeRegistry {
   }
 
   /**
-   * Checks duplicate names, reporting a requested URL conflict first.
-   *
+   * Rejects another schema with the same full Protobuf name.
    * @param fullTypeName Qualified Protobuf message name.
-   * @param typeUrl Canonical URL for the message.
-   * @param explicit Whether the caller supplied the URL.
    */
-  #checkNames(fullTypeName: string, typeUrl: string, explicit: boolean): void {
-    const duplicateFullName = this.#byFullName.get(fullTypeName);
-    const duplicateTypeUrl = this.#byTypeUrl.get(typeUrl);
-
-    if (duplicateFullName !== undefined && !(explicit && duplicateTypeUrl !== undefined)) {
-      throw new Error(
-        `Duplicate Protobuf type name "${fullTypeName}" already registered with type URL ` +
-          `"${duplicateFullName.typeUrl}".`,
-      );
-    }
-
-    if (duplicateTypeUrl !== undefined) {
-      throw new Error(
-        `Duplicate type URL "${typeUrl}" already registered for Protobuf type ` +
-          `"${duplicateTypeUrl.fullTypeName}".`,
-      );
+  #checkNames(fullTypeName: string): void {
+    if (this.#byFullName.has(fullTypeName)) {
+      throw new Error(`Duplicate Protobuf type name "${fullTypeName}" already registered.`);
     }
   }
 
@@ -2265,15 +2158,6 @@ export class TypeRegistry {
    */
   findByFullName(fullTypeName: string): TypeMetadata | undefined {
     return this.#byFullName.get(fullTypeName);
-  }
-
-  /**
-   * Finds metadata by canonical type URL.
-   * @param typeUrl The canonical type URL.
-   * @returns Matching metadata, if registered.
-   */
-  findByTypeUrl(typeUrl: string): TypeMetadata | undefined {
-    return this.#byTypeUrl.get(typeUrl);
   }
 
   /**
@@ -2296,21 +2180,6 @@ export class TypeRegistry {
 
     if (metadata === undefined) {
       throw new Error(`No schema registered for Protobuf type name "${fullTypeName}".`);
-    }
-
-    return metadata;
-  }
-
-  /**
-   * Gets metadata by canonical type URL or throws a descriptive error.
-   * @param typeUrl The canonical type URL.
-   * @returns The registered metadata.
-   */
-  getByTypeUrl(typeUrl: string): TypeMetadata {
-    const metadata = this.findByTypeUrl(typeUrl);
-
-    if (metadata === undefined) {
-      throw new Error(`No schema registered for type URL "${typeUrl}".`);
     }
 
     return metadata;
@@ -2353,7 +2222,7 @@ const wellKnownProtoFiles: readonly DescFile[] = Object.freeze([
 ]);
 
 /**
- * Resolves application message schemas and their exact Spine type URLs.
+ * Resolves application message schemas by their full Protobuf names.
  */
 export const KnownTypes: Readonly<{
   /**
@@ -2529,19 +2398,16 @@ const RegistryLookups = {
    *
    * @typeParam Schema Generated schema represented by the metadata.
    * @param schema Generated message schema being registered.
-   * @param typeUrl Canonical URL assigned to the schema.
    * @returns Frozen descriptor-backed metadata.
    */
-  metadata<Schema extends MessageSchema>(schema: Schema, typeUrl: string): TypeMetadata<Schema> {
+  metadata<Schema extends MessageSchema>(schema: Schema): TypeMetadata<Schema> {
     const firstField = schema.fields[0];
     return Object.freeze({
       fullTypeName: schema.typeName,
-      typeUrl,
       schema,
       descriptor: schema,
       fileDescriptor: schema.file,
       fileName: `${schema.file.name}.proto`,
-      typeUrlPrefix: typeUrl.slice(0, typeUrl.length - schema.typeName.length - 1),
       firstField,
       firstFieldName: firstField?.name,
 
@@ -2578,7 +2444,6 @@ const RegistryLookups = {
   lookup(registry: TypeRegistry): TypeRegistryLookup {
     return Object.freeze({
       findByFullName: (fullTypeName: string) => registry.findByFullName(fullTypeName),
-      findByTypeUrl: (typeUrl: string) => registry.findByTypeUrl(typeUrl),
 
       /**
        * Finds registered metadata by generated schema identity.
@@ -2591,7 +2456,6 @@ const RegistryLookups = {
         return registry.findBySchema(schema);
       },
       getByFullName: (fullTypeName: string) => registry.getByFullName(fullTypeName),
-      getByTypeUrl: (typeUrl: string) => registry.getByTypeUrl(typeUrl),
 
       /**
        * Gets registered metadata by generated schema identity.

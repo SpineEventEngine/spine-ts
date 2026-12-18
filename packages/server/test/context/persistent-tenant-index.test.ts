@@ -56,6 +56,76 @@ function preparationProbe(factory: InMemoryStorageFactory) {
 }
 
 describe("persistent tenant index", () => {
+  it("captures mutable complete IDs before asynchronous operations", async () => {
+    const index = await PersistentTenantIndex.create({
+      storageFactory: new InMemoryStorageFactory(),
+      group,
+    });
+    const a = tenant("a.example");
+    const b = tenant("b.example");
+    const registering = index.keep(a);
+    Object.assign(a, tenant("c.example"));
+    await registering;
+    await index.keep(b);
+    expect(await index.contains(tenant("a.example"))).toBe(true);
+    expect(await index.contains(a)).toBe(false);
+
+    const checking = tenant("b.example");
+    const present = index.contains(checking);
+    Object.assign(checking, tenant("c.example"));
+    expect(await present).toBe(true);
+
+    const removalId = tenant("a.example");
+    const removing = index.remove(removalId);
+    Object.assign(removalId, b);
+    await removing;
+    expect(await index.contains(tenant("a.example"))).toBe(false);
+    expect(await index.contains(b)).toBe(true);
+
+    const requested = tenant("b.example");
+    const lookup = index.registeredAmong([requested]);
+    Object.assign(requested, tenant("c.example"));
+    expect(await lookup).toEqual([b]);
+    await index.close();
+  });
+  it("removes complete identities and reports only actual changes to independent callbacks", async () => {
+    const factory = new InMemoryStorageFactory();
+    const createStorage = vi.spyOn(factory, "createRecordStorage");
+    const index = await PersistentTenantIndex.create({ storageFactory: factory, group });
+    const storage = createStorage.mock.results[0]?.value as
+      RecordStorage<TenantId, Tenant> | undefined;
+    if (!storage) throw new Error("Missing tenant storage.");
+    const lookup = vi.spyOn(storage, "index");
+    const value = tenant("example.test");
+    const domain = create(TenantIdSchema, {
+      kind: { case: "domain", value: create(InternetDomainSchema, { value: "example.test" }) },
+    });
+    const first = vi.fn();
+    const second = vi.fn();
+    const removed = vi.fn();
+    const firstAttachment = index.onAdded(first);
+    index.onAdded(second);
+    index.onRemoved(removed);
+    await index.keep(value);
+    await index.keep(value);
+    await index.keep(domain);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(await index.registeredAmong([])).toEqual([]);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await index.registeredAmong([value, domain, value])).toHaveLength(2);
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledWith({ ids: [value, domain] });
+    firstAttachment.unsubscribe();
+    await index.remove(value);
+    await index.remove(value);
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(await index.registeredAmong([value, domain])).toEqual([domain]);
+    await index.keep(value);
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(3);
+    await index.close();
+  });
   it("returns an empty page and complete list before registration", async () => {
     const factory = new InMemoryStorageFactory();
     const index = await PersistentTenantIndex.create({ storageFactory: factory, group });

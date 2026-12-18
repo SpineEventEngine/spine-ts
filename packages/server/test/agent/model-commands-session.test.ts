@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiModel, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { InternetDomainSchema, TenantIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   AgentIdSchema,
@@ -95,7 +95,7 @@ function session(selected = true, pending: readonly ModelCall[] = []) {
       ? new Map([[AiModelKind.GENERATION, { kind: AiModelKind.GENERATION, model }]])
       : new Map(),
     agent: create(AgentIdSchema, {
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     }),
     replyContext: "SupportSession",
@@ -151,7 +151,7 @@ describe("Agent model Command construction", () => {
         ],
       ]),
       agent: create(AgentIdSchema, {
-        stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+        stateTypeName: SupportReplyAgentStateSchema.typeName,
         entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
       }),
       replyContext: "SupportDecision",
@@ -178,7 +178,7 @@ describe("Agent model Command construction", () => {
       request.model === undefined
     )
       throw new Error("Decision request omitted trusted metadata.");
-    request.call.agent.stateTypeUrl = "type.spine.io/foreign.Agent";
+    request.call.agent.stateTypeName = "type.spine.io/foreign.Agent";
     request.call.tenant.kind = {
       case: "domain",
       value: create(InternetDomainSchema, { value: "foreign.test" }),
@@ -187,7 +187,7 @@ describe("Agent model Command construction", () => {
     if (request.model.name === undefined) throw new Error("Decision deployment name is absent.");
     request.model.name.value = "foreign-model";
     const next = commands.create(decision, { conversation, input });
-    expect(next.call?.agent?.stateTypeUrl).toBe(TypeUrl.from(SupportReplyAgentStateSchema));
+    expect(next.call?.agent?.stateTypeName).toBe(SupportReplyAgentStateSchema.typeName);
     expect(next.call?.tenant).toEqual(tenant);
     expect(next.call?.agentVersion).toEqual(version);
     expect(next.model).toEqual(ModelRef.of("support-router", "v2"));

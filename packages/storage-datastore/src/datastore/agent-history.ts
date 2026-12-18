@@ -264,7 +264,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   private agent(entityId: Id): AgentId {
     const agent = this.input.agent(entityId);
-    if (agent.stateTypeUrl !== this.input.stateTypeUrl)
+    if (agent.stateTypeName !== this.input.stateTypeName)
       throw new TypeError("Agent history state type differs from registration.");
     return agent;
   }

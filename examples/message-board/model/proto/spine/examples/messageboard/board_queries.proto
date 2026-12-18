@@ -20,7 +20,6 @@ import "spine/options.proto";
 option java_multiple_files = true;
 option java_outer_classname = "BoardQueriesProto";
 option java_package = "io.spine.examples.messageboard";
-option (type_url_prefix) = "type.spine.examples.messageboard";
 
 // Reads lifetime activity visible to the current reader.
 message ReadBoardStats {

@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrl, type TimeProvider } from "@spine-event-engine/core";
+import { AnyPacker, Time, type TimeProvider } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -161,7 +161,7 @@ function projectionMessage(index: number, name = `Project ${String(index + 1)}`)
     id: { value: id, shard: ShardIndex.single() },
     inboxId: {
       targetId: AnyPacker.pack(ProjectMilestoneIdSchema, milestone),
-      targetTypeUrl: TypeUrl.from(ProjectMilestoneOverviewStateSchema),
+      targetTypeName: ProjectMilestoneOverviewStateSchema.typeName,
     },
     signalId: event.id?.value ?? "",
     signal: AnyPacker.pack(EventSchema, event),

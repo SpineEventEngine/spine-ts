@@ -17,8 +17,6 @@ package spine.examples.orders;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.orders";
-
 // Records a newly created order.
 message OrderCreated {
   // Uniquely identifies the created order.

@@ -44,7 +44,7 @@ export function classifyCrashReplay({
   shardCount,
   entries,
   method,
-  recipientTypeUrl,
+  recipientTypeName,
   originalEventId,
   priorPids,
   freshPids,
@@ -61,19 +61,19 @@ export function classifyCrashReplay({
   assert.equal(matching.filter((entry) => freshPids.includes(entry.pid)).length, 1);
   const recipient = matching[0];
   assert.ok(
-    typeof recipient.recipientTypeUrl === "string" && recipient.recipientTypeUrl.length > 0,
+    typeof recipient.recipientTypeName === "string" && recipient.recipientTypeName.length > 0,
   );
   assert.ok(
     typeof recipient.recipientIdBase64 === "string" && recipient.recipientIdBase64.length > 0,
   );
   for (const entry of matching) {
-    assert.equal(entry.recipientTypeUrl, recipient.recipientTypeUrl);
+    assert.equal(entry.recipientTypeName, recipient.recipientTypeName);
     assert.equal(entry.recipientIdBase64, recipient.recipientIdBase64);
   }
   const exactRecipient = (row) =>
-    row.targetTypeUrl === recipientTypeUrl &&
+    row.targetTypeName === recipientTypeName &&
     row.signalId === originalEventId &&
-    row.targetIdTypeUrl === recipient.recipientTypeUrl &&
+    row.targetIdTypeName === recipient.recipientTypeName &&
     row.targetIdBase64 === recipient.recipientIdBase64;
   const after = rows.filter((row) => exactRecipient(row));
   const prior = priorRows.filter(exactRecipient);

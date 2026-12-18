@@ -50,7 +50,7 @@ export class BoardMessageAggregate extends Aggregate<MessageId, typeof BoardMess
         author: command.author,
         username: command.username,
         text: command.text,
-        postedAt: command.postedAt,
+        whenPosted: command.whenPosted,
       })),
     );
     return create(MessagePostedSchema, {
@@ -59,7 +59,7 @@ export class BoardMessageAggregate extends Aggregate<MessageId, typeof BoardMess
       author: command.author,
       username: command.username,
       text: command.text,
-      postedAt: command.postedAt,
+      whenPosted: command.whenPosted,
     });
   }
 }

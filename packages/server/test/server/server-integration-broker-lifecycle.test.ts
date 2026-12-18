@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { BoundedContextOnlineSchema, ExternalEventsWantedSchema } from "@spine-event-engine/proto";
 import {
   Application,
@@ -57,8 +57,8 @@ describe("Wave 13 broker lifecycle", () => {
       throw new Error("Expected both Bounded Contexts.");
     try {
       expect(environment.integrationChannelFactory).toBe(factory);
-      const onlineType = "type.spine.io/spine.server.integration.BoundedContextOnline";
-      const wantedType = "type.spine.io/spine.server.integration.ExternalEventsWanted";
+      const onlineType = "spine.server.integration.BoundedContextOnline";
+      const wantedType = "spine.server.integration.ExternalEventsWanted";
       for (const [targetType, publishers] of [[onlineType, 2], [wantedType, 4]] as const) {
         expect(channels(factory, "subscriber", targetType)).toHaveLength(2);
         expect(channels(factory, "publisher", targetType)).toHaveLength(publishers);
@@ -68,7 +68,7 @@ describe("Wave 13 broker lifecycle", () => {
       const wanted = decodedWanted(factory);
       expect(wanted).toHaveLength(4);
       for (const [name, types] of [
-        [firstName, [TypeUrl.from(ProjectCreatedSchema)]],
+        [firstName, [ProjectCreatedSchema.typeName]],
         [secondName, []],
       ] as const) {
         expect(wanted.filter((entry) => entry.origin === name)).toEqual([
@@ -76,7 +76,7 @@ describe("Wave 13 broker lifecycle", () => {
           { origin: name, types },
         ]);
       }
-      expect(channels(factory, "subscriber", TypeUrl.from(ProjectCreatedSchema))).toHaveLength(1);
+      expect(channels(factory, "subscriber", ProjectCreatedSchema.typeName)).toHaveLength(1);
       factory.failCloseAttempts(2);
       await expect(first.close()).rejects.toBeInstanceOf(AggregateError);
       expect(factory.operations).toEqual(
@@ -122,14 +122,17 @@ function decodedWanted(
     };
     const original = frame.originalMessage;
     if (
-      original?.typeUrl !== "type.spine.io/spine.server.integration.ExternalEventsWanted" ||
+      original?.typeUrl !== "p/spine.server.integration.ExternalEventsWanted" ||
       original.value === undefined ||
       frame.boundedContextName?.value === undefined
     )
       return [];
     const wanted = AnyPacker.unpack(create(AnySchema, original), ExternalEventsWantedSchema);
     return [
-      { origin: frame.boundedContextName.value, types: wanted.type.map((type) => type.typeUrl) },
+      {
+        origin: frame.boundedContextName.value,
+        types: wanted.type.map((type) => AnyPacker.typeNameFrom(type.typeName)),
+      },
     ];
   });
 }
@@ -139,7 +142,7 @@ function decodedOnline(factory: RecordingTransportFactory): readonly string[] {
     const original = (message as { originalMessage?: { typeUrl?: string; value?: Uint8Array } })
       .originalMessage;
     if (
-      original?.typeUrl !== "type.spine.io/spine.server.integration.BoundedContextOnline" ||
+      original?.typeUrl !== "p/spine.server.integration.BoundedContextOnline" ||
       original.value === undefined
     )
       return [];

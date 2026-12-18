@@ -63,6 +63,29 @@ describe("tenant admission", () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
+  it("restricts accepted reads to the current operation, directory and complete tenant ID", async () => {
+    const index = new TestTenantIndex();
+    const other = new TestTenantIndex();
+    const id = tenant("example.test");
+    const domain = create(TenantIdSchema, {
+      kind: { case: "domain", value: create(InternetDomainSchema, { value: "example.test" }) },
+    });
+    const resume = Promise.withResolvers<undefined>();
+    let later: Promise<void> | undefined;
+    await TenantAdmissions.withAccepted(index, id, async () => {
+      await TenantAdmissions.requireRead(index, "Projects", true, tenant("example.test"));
+      await expect(
+        TenantAdmissions.requireRead(other, "Projects", true, id),
+      ).rejects.toBeInstanceOf(TenantUnknownError);
+      await expect(
+        TenantAdmissions.requireRead(index, "Projects", true, domain),
+      ).rejects.toBeInstanceOf(TenantUnknownError);
+      later = resume.promise.then(() => TenantAdmissions.requireRead(index, "Projects", true, id));
+    });
+    resume.resolve(undefined);
+    await expect(later).rejects.toBeInstanceOf(TenantUnknownError);
+  });
+
   it("checks complete registered IDs through an explicitly supplied directory", async () => {
     const index = new TestTenantIndex();
     const domain = create(TenantIdSchema, {

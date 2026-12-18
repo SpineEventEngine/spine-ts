@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrl, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Time, Validate } from "@spine-event-engine/core";
 import type { MessageSchema } from "@spine-event-engine/core";
 import {
   ModelRef as ModelRefFactory,
@@ -297,8 +297,8 @@ const selectionHookDeadline = (
  */
 const AgentLiveSource = Object.freeze({
   /**
-   * Packs the original Command or Event ID and payload type URL.
-   * @param payloadType Exact declared signal payload type URL.
+   * Packs the original Command or Event ID and payload type name.
+   * @param payloadType Exact declared signal payload type name.
    * @param source Original Command or Event carrying its typed ID.
    * @returns Message ID with the original typed source ID.
    */
@@ -307,13 +307,13 @@ const AgentLiveSource = Object.freeze({
       if (source.value.id === undefined) throw new TypeError("Agent Command ID is missing.");
       return create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, source.value.id),
-        typeUrl: payloadType,
+        typeName: payloadType,
       });
     }
     if (source.value.id === undefined) throw new TypeError("Agent Event ID is missing.");
     return create(MessageIdSchema, {
       id: AnyPacker.pack(EventIdSchema, source.value.id),
-      typeUrl: payloadType,
+      typeName: payloadType,
     });
   },
 });
@@ -331,12 +331,15 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
     metadata: SignalMetadata,
     tenantId?: TenantId,
   ): AiScope {
-    if (invocation.stateType !== state.typeName || !invocation.recipientId.typeUrl.trim())
+    if (
+      invocation.stateType !== state.typeName ||
+      !AnyPacker.typeName(invocation.recipientId).trim()
+    )
       throw new TypeError("Agent selection requires its typed state and recipient.");
     const source = invocation.source;
     const id = source.value.id;
-    const payloadType = source.value.message?.typeUrl;
-    if (id === undefined || !payloadType?.trim())
+    const payloadType = AnyPacker.typeName(source.value.message);
+    if (id === undefined || !payloadType.trim())
       throw new TypeError("Agent selection requires the source ID and payload type.");
     const actor =
       source.case === "command"
@@ -350,7 +353,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
           : { kind: "tenant", id: clone(TenantIdSchema, tenantId) },
       agent: create(MessageIdSchema, {
         id: clone(AnySchema, invocation.recipientId),
-        typeUrl: TypeUrl.from(state),
+        typeName: state.typeName,
       }),
       source: AgentLiveSource.create(source, payloadType),
     };

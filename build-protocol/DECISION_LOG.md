@@ -7631,3 +7631,21 @@ constraints. Pending activation expires after 30 seconds and nodes reconcile
 every 10 seconds. Cleanup processes all expired records. A Gateway request
 does not wait for unrelated cleanup. Cancellation stops delivery and reports
 the outcome for the requested subscription only.
+
+## Protobuf type identity, Delivery and tenant admission (2026-12-17)
+
+The maintainer approved the [four changes](tasks/type-names-delivery-and-tenants/TASK.md)
+together. The full Protobuf name identifies a type, including in the Event
+Store. This supersedes the earlier URL-based decisions for registration,
+routing and storage. Only packing a new Any chooses a prefix, always `p/`.
+This lets independent applications exchange messages with different URL prefixes.
+
+A worker checks for new work after releasing a shard. This covers the interval
+in which the server can send the next notification while the worker is still
+finishing its previous attempt.
+
+Check tenant registration at each independent entry. A local Projection
+can finish processing an accepted Command's Event after withdrawal. The next
+independent Command or Query must pass a fresh check. Tenant removal initiates
+subscription cancellation asynchronously. Other nodes reconcile against the
+index in one bulk operation per nonempty pass.

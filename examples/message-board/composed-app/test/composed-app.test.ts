@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -123,7 +123,7 @@ describe("multi-package Message Board", () => {
               author: create(UserIdSchema, { value: author }),
               username,
               text: id,
-              postedAt: create(TimestampSchema, { seconds: 1n }),
+              whenPosted: create(TimestampSchema, { seconds: 1n }),
             }),
           ),
         ).resolves.toEqual({ kind: "ok" });
@@ -141,7 +141,7 @@ describe("multi-package Message Board", () => {
         expect(result.board?.authorCount).toBe(2n);
         expect(result.announcements?.messageCount).toBe(1n);
         expect(result.announcements?.authorCount).toBe(1n);
-        expect(result.board?.firstPostedAt?.seconds).toBeGreaterThan(1n);
+        expect(result.board?.whenFirstPosted?.seconds).toBeGreaterThan(1n);
       });
     } finally {
       await client.close();
@@ -185,7 +185,7 @@ describe("multi-package Message Board", () => {
               author: create(UserIdSchema, { value: author }),
               username: author,
               text: id,
-              postedAt: create(TimestampSchema, { seconds: 1n }),
+              whenPosted: create(TimestampSchema, { seconds: 1n }),
             }),
           ),
         ).resolves.toEqual({ kind: "ok" });
@@ -199,13 +199,13 @@ describe("multi-package Message Board", () => {
         const response = await application.server.query(query, { actorContext });
         expect(response.board?.messageCount).toBe(5n);
         expect(response.board?.authorCount).toBe(2n);
-        expect(response.board?.firstPostedAt).toMatchObject({
+        expect(response.board?.whenFirstPosted).toMatchObject({
           seconds: 10n,
           nanos: 200_000_000,
         });
         expect(response.announcements?.messageCount).toBe(5n);
         expect(response.announcements?.authorCount).toBe(2n);
-        expect(response.announcements?.firstPostedAt).toMatchObject({
+        expect(response.announcements?.whenFirstPosted).toMatchObject({
           seconds: 10n,
           nanos: 200_000_000,
         });
@@ -242,7 +242,7 @@ describe("multi-package Message Board", () => {
           author: create(UserIdSchema, { value: "private-writer" }),
           username: "Private writer",
           text: "Hidden",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       const query = create(ReadBoardStats.querySchema, {
@@ -281,7 +281,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "statistics-directory" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardStatisticsViewSchema),
+            type: BoardStatisticsViewSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -308,7 +308,7 @@ describe("multi-package Message Board", () => {
           author: create(UserIdSchema, { value: "author-1" }),
           username: "A writer",
           text: "Hello",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       await application.messages.stand().update(
@@ -319,7 +319,7 @@ describe("multi-package Message Board", () => {
           author: create(UserIdSchema, { value: "author-1" }),
           username: "A writer",
           text: "Hello",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       const external = await client.asGuest().send(BoardMessageViewQuery.create().byId(id).build());
@@ -334,7 +334,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "public-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardMessageSchema),
+            type: BoardMessageSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -356,7 +356,7 @@ describe("multi-package Message Board", () => {
     const running = await application.server.start();
     const client = Client.connectTo(running.baseUrl);
     const target = create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const entity = await client.asGuest().createSubscription(
@@ -390,7 +390,7 @@ describe("multi-package Message Board", () => {
             author: create(UserIdSchema, { value: "author-1" }),
             username: "A writer",
             text: "A real event",
-            postedAt: create(TimestampSchema, { seconds: 1n }),
+            whenPosted: create(TimestampSchema, { seconds: 1n }),
           }),
         ),
       ).resolves.toEqual({ kind: "ok" });
@@ -453,7 +453,7 @@ describe("multi-package Message Board", () => {
           author: create(UserIdSchema, { value: "author-1" }),
           username: "A writer",
           text: "Restricted details",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       await application.messages.stand().update(
@@ -464,7 +464,7 @@ describe("multi-package Message Board", () => {
           author: create(UserIdSchema, { value: "author-1" }),
           username: "A writer",
           text: "Restricted details",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       const entityResult = await client
@@ -475,7 +475,7 @@ describe("multi-package Message Board", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "restricted-aggregate" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(BoardMessageSchema),
+            type: BoardMessageSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         }),
@@ -532,7 +532,7 @@ describe("multi-package Message Board", () => {
               author: create(UserIdSchema, { value: "author-1" }),
               username: "A writer",
               text: id,
-              postedAt: create(TimestampSchema, { seconds: 1n }),
+              whenPosted: create(TimestampSchema, { seconds: 1n }),
             }),
           ),
         ).resolves.toEqual({ kind: "ok" });
@@ -583,7 +583,7 @@ describe("multi-package Message Board", () => {
             author: create(UserIdSchema, { value: "author-1" }),
             username: "A writer",
             text: "For verified readers",
-            postedAt: create(TimestampSchema, { seconds: 1n }),
+            whenPosted: create(TimestampSchema, { seconds: 1n }),
           }),
         ),
       ).resolves.toEqual({ kind: "ok" });

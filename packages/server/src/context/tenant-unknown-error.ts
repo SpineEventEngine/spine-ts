@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { TenantId } from "@spine-event-engine/proto";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 import { SINGLE_TENANT, type TenantIndexSetting } from "./tenant-index.js";
@@ -57,9 +58,44 @@ export class TenantUnknownError extends Error {
 }
 
 /**
+ * Admission is valid only for the duration of one accepted dispatch or query.
+ * Async tasks that outlive their caller cannot reuse it for later requests.
+ */
+interface AcceptedInput {
+  readonly index: TenantIndexSetting;
+  readonly tenant: string | symbol;
+  active: boolean;
+}
+
+const acceptedInput = new AsyncLocalStorage<AcceptedInput>();
+
+/**
  * Checks a receiving context's current membership after shape validation.
  */
 export const TenantAdmissions: Readonly<{
+  /**
+   * Runs work already accepted at the application boundary or persisted in its Inbox.
+   * @typeParam T Result of the accepted operation.
+   */
+  withAccepted<T>(
+    index: TenantIndexSetting,
+    tenantId: TenantId | undefined,
+    action: () => Promise<T>,
+  ): Promise<T>;
+
+  /**
+   * Checks an independent read unless it continues the same accepted input.
+   */
+  requireRead(
+    index: TenantIndexSetting,
+    contextName: string,
+    multitenant: boolean,
+    tenantId?: TenantId,
+  ): Promise<void>;
+
+  /**
+   * Checks registration at a new entry point.
+   */
   require(
     index: TenantIndexSetting,
     contextName: string,
@@ -67,6 +103,40 @@ export const TenantAdmissions: Readonly<{
     tenantId?: TenantId,
   ): Promise<void>;
 }> = Object.freeze({
+  /**
+   * Makes admission available to child reads in the same application and tenant.
+   * @typeParam T Result of the accepted operation.
+   */
+  async withAccepted<T>(
+    index: TenantIndexSetting,
+    tenantId: TenantId | undefined,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    if (tenantId === undefined || index === SINGLE_TENANT) return action();
+    const scope = { index, tenant: TenantBoundary.from(tenantId).key, active: true };
+    try {
+      return await acceptedInput.run(scope, action);
+    } finally {
+      scope.active = false;
+    }
+  },
+
+  /**
+   * Reuses admission only for the same directory and complete tenant identity.
+   */
+  async requireRead(index, contextName, multitenant, tenantId): Promise<void> {
+    const input = acceptedInput.getStore();
+    if (
+      multitenant &&
+      input?.active &&
+      index === input.index &&
+      tenantId !== undefined &&
+      input.tenant === TenantBoundary.from(tenantId).key
+    )
+      return;
+    await TenantAdmissions.require(index, contextName, multitenant, tenantId);
+  },
+
   /**
    * Requires live membership before tenant-specific work.
    *

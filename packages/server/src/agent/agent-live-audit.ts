@@ -97,7 +97,7 @@ export class AgentLiveAudit<Id> {
     );
     const entries = [...history, this.entry(event)];
     const agent = create(AgentIdSchema, {
-      stateTypeUrl: this.invocation.stateType,
+      stateTypeName: this.invocation.stateType,
       entityId: this.invocation.recipientId,
     });
     const sizes = entries.map((entry) => AgentHistoryRecords.bytes(agent, entry));

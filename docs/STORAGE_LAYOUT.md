@@ -383,18 +383,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The PostgreSQL adapter creates and checks this table when the Support Bounded Context prepares the Ticket repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
-| ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`         | INTEGER                        | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field     | Database type                  | Exact source                                                    | Example value                                                                   |
+| ------------------ | ------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`         | INTEGER                        | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                   |
+| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -444,13 +444,13 @@ postgresBuilder.setTableName(TicketListSchema, "support_ticket_list");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when the Support Bounded Context prepares the ReplyAssistant Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field     | Database type                  | Exact source                                                                    | Example value                                            |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -474,13 +474,13 @@ postgresBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Ticket repository with `stateHistory: true`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
-| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
-| `version`          | INTEGER                 | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                       |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                       |
+| `version`          | INTEGER                 | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -503,13 +503,13 @@ postgresBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_his
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Ticket Aggregate repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
-| `version`          | INTEGER                 | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field     | Database type           | Exact source                                                  | Example value                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                              |
+| `version`          | INTEGER                 | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -521,12 +521,12 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the domain Event store. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                      |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -547,12 +547,12 @@ postgresBuilder.setEventStoreTable("Support", "support_events");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the System Event store enabled by `persistSystemEvents()`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                       |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -615,10 +615,10 @@ postgresBuilder.setTableName(
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
-| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -924,18 +924,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when the Support Bounded Context prepares the Ticket repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
-| ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field     | Database type                  | Exact source                                                    | Example value                                                                   |
+| ------------------ | ------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                   |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -985,13 +985,13 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when the Support Bounded Context prepares the ReplyAssistant Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field     | Database type                  | Exact source                                                                    | Example value                                            |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -1015,13 +1015,13 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Ticket repository with `stateHistory: true`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
-| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
-| `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                       |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                       |
+| `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -1044,13 +1044,13 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Ticket Aggregate repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
-| `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field     | Database type           | Exact source                                                  | Example value                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                              |
+| `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -1062,12 +1062,12 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the domain Event store. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                      |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -1088,12 +1088,12 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the System Event store enabled by `persistSystemEvents()`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                       |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -1152,10 +1152,10 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "suppor
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
-| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -1394,18 +1394,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket state write after Support prepares its repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                    | Example value                                                                     |
-| ---------------------------------- | ------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`                         | Boolean             | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`                          | Boolean             | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`                          | Integer             | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`                          | String              | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`                         | Integer             | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`                        | String (Proto JSON) | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`                      | Timestamp           | `Ticket.when_opened`                                            | `1970-01-01T00:00:42.000000007Z`                                                  |
-| `detail`                           | String (Proto JSON) | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field                     | Database type       | Exact source                                                    | Example value                                                                   |
+| ---------------------------------- | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`                         | Boolean             | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`                          | Boolean             | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`                          | Integer             | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`                          | String              | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`                         | Integer             | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`                        | String (Proto JSON) | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`                      | Timestamp           | `Ticket.when_opened`                                            | `1970-01-01T00:00:42.000000007Z`                                                |
+| `detail`                           | String (Proto JSON) | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -1455,13 +1455,13 @@ datastoreBuilder.organizeRecords(TicketListSchema, { kind: "support_ticket_list"
 
 **Created by:** The Datastore adapter makes this kind visible on the first ReplyAssistant state write after Support prepares its Agent repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                                    | Example value                                           |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`                            | Unindexed Blob     | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`                         | Boolean            | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`                          | Boolean            | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`                          | Integer            | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field                     | Database type      | Exact source                                                                    | Example value                                            |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`                            | Unindexed Blob     | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`                         | Boolean            | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`                          | Boolean            | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`                          | Integer            | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -1485,13 +1485,13 @@ datastoreBuilder.organizeRecords(ReplyAssistantSchema, { kind: "support_reply_as
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket history write after Support prepares the repository with `stateHistory: true`. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                                              | Example value                                                                                                         |
-| ---------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`                        | String (Proto JSON) | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`                          | Timestamp           | `EntityRecord.version.timestamp`                                                          | `1970-01-01T00:00:42.000000007Z`                                                                                      |
-| `version`                          | Integer             | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field                     | Database type       | Exact source                                                                              | Example value                                                                                       |
+| ---------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`                        | String (Proto JSON) | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`                          | Timestamp           | `EntityRecord.version.timestamp`                                                          | `1970-01-01T00:00:42.000000007Z`                                                                    |
+| `version`                          | Integer             | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -1506,13 +1506,13 @@ default history kind when both current state and state history are enabled.
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket diagnostic Event write after Support prepares the Aggregate repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                  | Example value                                                                                |
-| ---------------------------------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`                            | Unindexed Blob      | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`                        | String (Proto JSON) | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`                          | Timestamp           | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                                                             |
-| `version`                          | Integer             | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field                     | Database type       | Exact source                                                  | Example value                                                              |
+| ---------------------------------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`                            | Unindexed Blob      | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`                        | String (Proto JSON) | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`                          | Timestamp           | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                                           |
+| `version`                          | Integer             | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -1535,12 +1535,12 @@ datastoreBuilder.organizeRecords(TicketSchema, EventSchema, { kind: "support_tic
 
 **Created by:** The Datastore adapter makes this kind visible on the first domain Event write after Support prepares its Event store. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                  | Example value                                      |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------- | -------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                   |
-| `type`                             | String             | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field                     | Database type      | Exact source                                                  | Example value                                 |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -1552,12 +1552,12 @@ The packed Event payload and its context stay in bytes; no table appears for eac
 
 **Created by:** The Datastore adapter makes this kind visible on the first System Event write after Support prepares the Event store enabled by `persistSystemEvents()`. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                  | Example value                                       |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                    |
-| `type`                             | String             | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field                     | Database type      | Exact source                                                  | Example value                                 |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event kind also stores the Agent interaction Events. Each entity contains a complete Event envelope, including its typed payload.
 
@@ -1573,7 +1573,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 | ---------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | Native key name (no `ID` property) | Datastore key name | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
 | `bytes`                            | Unindexed Blob     | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`                        | String             | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
+| `agent_key`                        | String             | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type name and packed typed ID`           |
 | `scope_digest`                     | String             | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
 | `category`                         | String             | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
 | `conversation_key`                 | String             | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
@@ -1590,10 +1590,10 @@ The complete typed AgentId and history item remain in bytes: prompt and tool con
 
 **Created by:** The Datastore adapter makes this kind visible on the first Agent attributes write after Support prepares its Agent repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                                                   | Example value                                 |
-| ---------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`                            | Unindexed Blob     | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field                     | Database type      | Exact source                                                                                    | Example value                                 |
+| ---------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`                            | Unindexed Blob     | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -2184,18 +2184,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The PostgreSQL adapter creates and checks this table when the Support Bounded Context prepares the Ticket repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
-| ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`         | INTEGER                        | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field     | Database type                  | Exact source                                                    | Example value                                                                   |
+| ------------------ | ------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`          | TEXT                           | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`         | INTEGER                        | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`        | TEXT                           | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                   |
+| `detail`           | TEXT                           | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -2245,13 +2245,13 @@ postgresBuilder.setTableName(TicketListSchema, "support_ticket_list");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when the Support Bounded Context prepares the ReplyAssistant Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field     | Database type                  | Exact source                                                                    | Example value                                            |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`            | BYTEA NOT NULL                 | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`          | INTEGER NOT NULL DEFAULT 0     | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -2275,13 +2275,13 @@ postgresBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Ticket repository with `stateHistory: true`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
-| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
-| `version`          | INTEGER                 | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                       |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`        | TEXT                    | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                       |
+| `version`          | INTEGER                 | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -2304,13 +2304,13 @@ postgresBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_his
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Ticket Aggregate repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
-| `version`          | INTEGER                 | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field     | Database type           | Exact source                                                  | Example value                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`        | TEXT                    | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                              |
+| `version`          | INTEGER                 | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -2322,12 +2322,12 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the domain Event store. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                      |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -2348,12 +2348,12 @@ postgresBuilder.setEventStoreTable("Support", "support_events");
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the System Event store enabled by `persistSystemEvents()`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                       |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | TEXT                    | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -2416,10 +2416,10 @@ postgresBuilder.setTableName(
 
 **Created by:** The PostgreSQL adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
-| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | BYTEA NOT NULL          | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`            | BYTEA NOT NULL          | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -2743,18 +2743,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when the Support Bounded Context prepares the Ticket repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                    | Example value                                                                     |
-| ------------------ | ------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                     |
-| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field     | Database type                  | Exact source                                                    | Example value                                                                   |
+| ------------------ | ------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`          | LONGTEXT                       | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`         | INT                            | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`        | LONGTEXT                       | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`      | BIGINT                         | `Ticket.when_opened`                                            | `42000000007`                                                                   |
+| `detail`           | LONGTEXT                       | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -2804,13 +2804,13 @@ mysqlBuilder.setTableName(TicketListSchema, "support_ticket_list");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when the Support Bounded Context prepares the ReplyAssistant Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type                  | Exact source                                                                    | Example value                                           |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field     | Database type                  | Exact source                                                                    | Example value                                            |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL`        | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`            | LONGBLOB NOT NULL              | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`         | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`          | BOOLEAN NOT NULL DEFAULT false | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`          | INT NOT NULL DEFAULT 0         | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -2834,13 +2834,13 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, "support_reply_assistant");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Ticket repository with `stateHistory: true`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                                         |
-| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                                         |
-| `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field     | Database type           | Exact source                                                                              | Example value                                                                                       |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`        | LONGBLOB                | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`          | BIGINT                  | `EntityRecord.version.timestamp`                                                          | `42000000007`                                                                                       |
+| `version`          | INT                     | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -2863,13 +2863,13 @@ mysqlBuilder.setTableName(TicketSchema, EntityRecordSchema, "ticket_state_histor
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Ticket Aggregate repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                                                                |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                                                |
-| `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field     | Database type           | Exact source                                                  | Example value                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`        | LONGBLOB                | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                                              |
+| `version`          | INT                     | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -2881,12 +2881,12 @@ This is a diagnostic history for the Aggregate, distinct from the domain Event s
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the domain Event store. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                      |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | -------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                      |
-| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -2907,12 +2907,12 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the System Event store enabled by `persistSystemEvents()`. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                  | Example value                                       |
-| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                       |
-| `type`             | LONGTEXT                | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field     | Database type           | Exact source                                                  | Example value                                 |
+| ------------------ | ----------------------- | ------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -2971,10 +2971,10 @@ mysqlBuilder.setTableName(ReplyAssistantSchema, AgentHistoryEntrySchema, "suppor
 
 **Created by:** The MySQL/MariaDB adapter creates and checks this table when Support prepares the Agent repository. The application must provision the database first; administrators may instead precreate the table and run compatibility checks.
 
-| Physical field     | Database type           | Exact source                                                                                   | Example value                                 |
-| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field     | Database type           | Exact source                                                                                    | Example value                                 |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `ID` (primary key) | `VARCHAR(512) NOT NULL` | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`            | LONGBLOB NOT NULL       | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -3283,18 +3283,18 @@ Copy the settings you need into your application's factory builder before callin
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket state write after Support prepares its repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                    | Example value                                                                     |
-| ---------------------------------- | ------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                             |
-| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                     |
-| `archived`                         | Boolean             | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                           |
-| `deleted`                          | Boolean             | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                           |
-| `version`                          | Integer             | `EntityRecord.version.number`                                   | `3`                                                                               |
-| `subject`                          | String              | `Ticket.subject`                                                | `Cannot download invoice`                                                         |
-| `priority`                         | Integer             | `Ticket.priority`                                               | `2 (URGENT)`                                                                      |
-| `requester`                        | String (Proto JSON) | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}`   |
-| `when_opened`                      | Timestamp           | `Ticket.when_opened`                                            | `1970-01-01T00:00:42.000000007Z`                                                  |
-| `detail`                           | String (Proto JSON) | `Ticket.detail`                                                 | `{"@type":"type.googleapis.com/example.support.BrowserInfo","browser":"Firefox"}` |
+| Physical field                     | Database type       | Exact source                                                    | Example value                                                                   |
+| ---------------------------------- | ------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | Ticket.id: TicketId, encoded with the configured key conversion | `{"queue":"billing","number":"T-42"}`                                           |
+| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                | Protobuf message serialized into binary array                                   |
+| `archived`                         | Boolean             | `EntityRecord.lifecycle_flags.archived`                         | `false`                                                                         |
+| `deleted`                          | Boolean             | `EntityRecord.lifecycle_flags.deleted`                          | `false`                                                                         |
+| `version`                          | Integer             | `EntityRecord.version.number`                                   | `3`                                                                             |
+| `subject`                          | String              | `Ticket.subject`                                                | `Cannot download invoice`                                                       |
+| `priority`                         | Integer             | `Ticket.priority`                                               | `2 (URGENT)`                                                                    |
+| `requester`                        | String (Proto JSON) | `Ticket.requester`                                              | `{"name":"Billing desk","email":"billing@example.test","aliases":["Invoices"]}` |
+| `when_opened`                      | Timestamp           | `Ticket.when_opened`                                            | `1970-01-01T00:00:42.000000007Z`                                                |
+| `detail`                           | String (Proto JSON) | `Ticket.detail`                                                 | `{"@type":"p/example.support.BrowserInfo","browser":"Firefox"}`                 |
 
 Ticket.tags and Ticket.attributes remain only in EntityRecord.state inside bytes.
 
@@ -3344,13 +3344,13 @@ datastoreBuilder.organizeRecords(TicketListSchema, { kind: "support_ticket_list"
 
 **Created by:** The Datastore adapter makes this kind visible on the first ReplyAssistant state write after Support prepares its Agent repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                                    | Example value                                           |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type URL and packed typed ID` |
-| `bytes`                            | Unindexed Blob     | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array           |
-| `archived`                         | Boolean            | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                 |
-| `deleted`                          | Boolean            | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                 |
-| `version`                          | Integer            | `EntityRecord.version.number`                                                   | `2`                                                     |
+| Physical field                     | Database type      | Exact source                                                                    | Example value                                            |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | ReplyAssistant.id: ReplyAssistantId, encoded with the configured key conversion | `versioned tuple of state type name and packed typed ID` |
+| `bytes`                            | Unindexed Blob     | Entire serialized `EntityRecord`                                                | Protobuf message serialized into binary array            |
+| `archived`                         | Boolean            | `EntityRecord.lifecycle_flags.archived`                                         | `false`                                                  |
+| `deleted`                          | Boolean            | `EntityRecord.lifecycle_flags.deleted`                                          | `false`                                                  |
+| `version`                          | Integer            | `EntityRecord.version.number`                                                   | `2`                                                      |
 
 ReplyAssistant.last_draft stays inside EntityRecord.state in bytes.
 
@@ -3374,13 +3374,13 @@ datastoreBuilder.organizeRecords(ReplyAssistantSchema, { kind: "support_reply_as
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket history write after Support prepares the repository with `stateHistory: true`. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                                              | Example value                                                                                                         |
-| ---------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
-| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                                         |
-| `entity_id`                        | String (Proto JSON) | `EntityRecord.entity_id`                                                                  | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
-| `created`                          | Timestamp           | `EntityRecord.version.timestamp`                                                          | `1970-01-01T00:00:42.000000007Z`                                                                                      |
-| `version`                          | Integer             | `EntityRecord.version.number`                                                             | `2`                                                                                                                   |
+| Physical field                     | Database type       | Exact source                                                                              | Example value                                                                                       |
+| ---------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | EntityStateKey(entity_id=TicketId, version=2), encoded with the configured key conversion | `{"entityId":{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"},"version":2}` |
+| `bytes`                            | Unindexed Blob      | Entire serialized `EntityRecord`                                                          | Protobuf message serialized into binary array                                                       |
+| `entity_id`                        | String (Proto JSON) | `EntityRecord.entity_id`                                                                  | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}`                          |
+| `created`                          | Timestamp           | `EntityRecord.version.timestamp`                                                          | `1970-01-01T00:00:42.000000007Z`                                                                    |
+| `version`                          | Integer             | `EntityRecord.version.number`                                                             | `2`                                                                                                 |
 
 This historical EntityRecord keeps the complete Ticket state and lifecycle flags inside bytes; history has no separate archived or deleted column.
 
@@ -3395,13 +3395,13 @@ default history kind when both current state and state history are enabled.
 
 **Created by:** The Datastore adapter makes this kind visible on the first Ticket diagnostic Event write after Support prepares the Aggregate repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type       | Exact source                                                  | Example value                                                                                |
-| ---------------------------------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name  | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                                                 |
-| `bytes`                            | Unindexed Blob      | Entire serialized `Event`                                     | Protobuf message serialized into binary array                                                |
-| `entity_id`                        | String (Proto JSON) | `Event.context.producer_id`                                   | `{"@type":"type.googleapis.com/example.support.TicketId","queue":"billing","number":"T-42"}` |
-| `created`                          | Timestamp           | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                                                             |
-| `version`                          | Integer             | `Event.context.version.number`                                | `2`                                                                                          |
+| Physical field                     | Database type       | Exact source                                                  | Example value                                                              |
+| ---------------------------------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name  | Event.id: EventId, encoded with the configured key conversion | `{"value":"ticket-event-8"}`                                               |
+| `bytes`                            | Unindexed Blob      | Entire serialized `Event`                                     | Protobuf message serialized into binary array                              |
+| `entity_id`                        | String (Proto JSON) | `Event.context.producer_id`                                   | `{"@type":"p/example.support.TicketId","queue":"billing","number":"T-42"}` |
+| `created`                          | Timestamp           | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                                           |
+| `version`                          | Integer             | `Event.context.version.number`                                | `2`                                                                        |
 
 This is a diagnostic history for the Aggregate, distinct from the domain Event store.
 
@@ -3424,12 +3424,12 @@ datastoreBuilder.organizeRecords(TicketSchema, EventSchema, { kind: "support_tic
 
 **Created by:** The Datastore adapter makes this kind visible on the first domain Event write after Support prepares its Event store. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                  | Example value                                      |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------- | -------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                       |
-| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array      |
-| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                   |
-| `type`                             | String             | `Event.message.type_url`                                      | `type.googleapis.com/example.support.TicketOpened` |
+| Physical field                     | Database type      | Exact source                                                  | Example value                                 |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"domain-event-8"}`                  |
+| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `example.support.TicketOpened`                |
 
 The packed Event payload and its context stay in bytes; no table appears for each Event message type.
 
@@ -3441,12 +3441,12 @@ The packed Event payload and its context stay in bytes; no table appears for eac
 
 **Created by:** The Datastore adapter makes this kind visible on the first System Event write after Support prepares the Event store enabled by `persistSystemEvents()`. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                  | Example value                                       |
-| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                        |
-| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array       |
-| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`                    |
-| `type`                             | String             | `Event.message.type_url`                                      | `type.spine.io/spine.agent.AgentAiOperationStarted` |
+| Physical field                     | Database type      | Exact source                                                  | Example value                                 |
+| ---------------------------------- | ------------------ | ------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
+| `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
+| `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
 
 This System Event kind also stores the Agent interaction Events. Each entity contains a complete Event envelope, including its typed payload.
 
@@ -3462,7 +3462,7 @@ This System Event kind also stores the Agent interaction Events. Each entity con
 | ---------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | Native key name (no `ID` property) | Datastore key name | digest of [complete typed AgentId, category, record ID], encoded with the configured key conversion | `<SHA-256 of the complete history slot>`                           |
 | `bytes`                            | Unindexed Blob     | Entire serialized `AgentHistoryEntry`                                                               | Protobuf message serialized into binary array                      |
-| `agent_key`                        | String             | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type URL and packed typed ID`            |
+| `agent_key`                        | String             | `AgentHistoryEntry.agent`                                                                           | `versioned tuple of state type name and packed typed ID`           |
 | `scope_digest`                     | String             | `SHA-256 of the complete typed AgentId`                                                             | `<SHA-256 of the complete typed AgentId>`                          |
 | `category`                         | String             | `derived from AgentHistoryEntry`                                                                    | `conversation`                                                     |
 | `conversation_key`                 | String             | `AgentHistoryEntry.conversation_record.conversation.value`; empty for Events                        | `conversation-5`                                                   |
@@ -3479,10 +3479,10 @@ The complete typed AgentId and history item remain in bytes: prompt and tool con
 
 **Created by:** The Datastore adapter makes this kind visible on the first Agent attributes write after Support prepares its Agent repository. Preparation can check provider access, but creates no empty kind. The application deploys the required composite indexes.
 
-| Physical field                     | Database type      | Exact source                                                                                   | Example value                                 |
-| ---------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Native key name (no `ID` property) | Datastore key name | digest of AgentId(state_type_url, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
-| `bytes`                            | Unindexed Blob     | Entire serialized `ActiveAgentRecord`                                                          | Protobuf message serialized into binary array |
+| Physical field                     | Database type      | Exact source                                                                                    | Example value                                 |
+| ---------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Native key name (no `ID` property) | Datastore key name | digest of AgentId(state_type_name, typed entity_id), encoded with the configured key conversion | `v1:<digest of typed AgentId>`                |
+| `bytes`                            | Unindexed Blob     | Entire serialized `ActiveAgentRecord`                                                           | Protobuf message serialized into binary array |
 
 The complete AgentId, model preferences, and pending model calls stay in bytes. The pending list grows with outstanding calls; it stores no model weights, credentials, or runnable task.
 
@@ -4241,13 +4241,13 @@ a Protobuf Timestamp does not increase the SQL column's range.
 #### A packed message: `detail`
 
 The field type is `google.protobuf.Any`. In this example, its `type_url` is
-`type.googleapis.com/example.support.BrowserInfo`, and its binary `value`
+`p/example.support.BrowserInfo`, and its binary `value`
 contains `BrowserInfo { browser: "Firefox" }`.
 
 For the separate query column, the default stringifier produces:
 
 ```json
-{ "@type": "type.googleapis.com/example.support.BrowserInfo", "browser": "Firefox" }
+{ "@type": "p/example.support.BrowserInfo", "browser": "Firefox" }
 ```
 
 PostgreSQL and MySQL/MariaDB store this as `TEXT`; Datastore stores it as a
@@ -4263,9 +4263,13 @@ with an unknown-type error. A type URL alone cannot describe all the fields
 and their types. Import the generated module containing that type before using
 it in storage.
 
-`AnyPacker` preserves an existing type URL when unpacking and repacking a
-message. This matters for identifiers and query values: reading a message must
-not quietly change the string used to find it again.
+If a client sends `other/example.support.BrowserInfo`, the complete record in
+`bytes` retains that URL. Passing the existing `Any` to `AnyPacker.pack(any)`
+also preserves it. Packing a decoded `BrowserInfo` creates a new `Any` with
+`p/example.support.BrowserInfo`.
+
+For identifiers and query columns, the adapter uses `p/` in a separate copy
+of the value. A filter packed with either prefix matches the same column.
 
 #### Lists and maps: `tags` and `attributes`
 
@@ -4603,7 +4607,7 @@ change either name without affecting another Bounded Context's Event Store.
 
 Without overrides, these two Event tables are `support_event` and
 `support_system_event`. All domain Event types published by Support go into
-its domain Event table; the packed message's type URL identifies each Event
+its domain Event table; the packed message's full Protobuf name identifies each Event
 type. Spine does not create a table for each domain Event type.
 
 PostgreSQL names are limited to 63 bytes. Choose distinct physical names.
@@ -4941,7 +4945,7 @@ those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
 When a handler saves state and final history together, the insert runs on the
 same database connection and in the same transaction as the state update.
 
-Datastore uses the qualified Proto state name without its type URL prefix.
+Datastore uses the full Protobuf state name.
 For example, `example.support.ReplyAssistant` uses the kind
 `spine_agent_history_example.support.ReplyAssistant`. Each kind requires
 three composite indexes for the full history, category and conversation
@@ -4952,9 +4956,9 @@ The adapter derives the row key from the typed Agent identity, kind and record I
 `scope_digest` narrows a read to the Agent and `conversation_digest` narrows
 a conversation lookup. The full values remain in the stored record.
 
-Agent attributes identify the Agent with its state type URL and complete
+Agent attributes identify the Agent with its state type name and complete
 packed typed Entity ID. The physical slot hashes a versioned tuple of that type
-URL, the ID's type URL, and the ID bytes. The original AgentId remains in the
+name, the ID's full Protobuf name, and the ID bytes. The original AgentId remains in the
 record. Exact model-request history lookup uses the existing history identity
 with the request category and call ID; it does not scan paged history or create
 another current-state table.

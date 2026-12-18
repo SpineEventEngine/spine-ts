@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   AgentHistoryEntrySchema,
   type ModelCall,
@@ -48,7 +48,7 @@ import {
 
 import { occurredAt, response } from "./agent-history-fixtures.js";
 
-const idTypeUrl = TypeUrl.from(SupportReplyAgentIdSchema);
+const idTypeName = SupportReplyAgentIdSchema.typeName;
 
 /**
  * Builds a typed support Agent repository layout for provider execution checks.
@@ -69,7 +69,7 @@ export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportRe
       recordType: EntityRecordSchema,
       idSchema: SupportReplyAgentIdSchema,
       extractId: (record) => {
-        if (record.entityId?.typeUrl !== idTypeUrl)
+        if (record.entityId === undefined || AnyPacker.typeName(record.entityId) !== idTypeName)
           throw new TypeError("Support Agent current record requires its typed ID.");
         return AnyPacker.unpack(record.entityId, SupportReplyAgentIdSchema);
       },
@@ -223,7 +223,7 @@ export async function checkLargeReply(
   const commits = EntityCommitStorageFactories.create(factory, layout);
   const history = AgentHistoryStorageFactories.create(factory, {
     context: layout.context,
-    stateTypeUrl: TypeUrl.from(layout.stateSchema),
+    stateTypeName: layout.stateSchema.typeName,
     idText: layout.id.key,
     agent,
   });

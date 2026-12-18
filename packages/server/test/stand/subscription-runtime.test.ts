@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { EventContextSchema, EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -26,12 +26,15 @@ import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage"
 import { describe, expect, it, vi } from "vitest";
 
 import { eventBusAccess, EventBus } from "../../src/bus/event-bus.js";
-import { Stand } from "../../src/stand/stand.js";
+import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
+import { Stand, standAccess } from "../../src/stand/stand.js";
 import {
   SubscriptionRuntime,
   subscriptionRuntimeAccess,
 } from "../../src/stand/subscription-runtime.js";
 import { InMemorySubscriptionRegistry } from "../../src/stand/subscription-registry.js";
+import { TestTenantIndex } from "../tenant-index-fixture.js";
+import { tenant } from "../tenant-fixture.js";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
   TaskIdSchema,
@@ -39,6 +42,363 @@ import {
 } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 
 describe("SubscriptionRuntime", () => {
+  it("uses one bulk membership lookup on a nonempty periodic pass", async () => {
+    vi.useFakeTimers();
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({
+      context: { name: "TenantReconciliation", multitenant: true },
+      storageFactory,
+    });
+    const bus = new EventBus(
+      new EventStore({ name: "TenantReconciliation", multitenant: true }, storageFactory),
+    );
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const ids = [
+      create(SubscriptionIdSchema, { value: "first" }),
+      create(SubscriptionIdSchema, { value: "second" }),
+    ] as const;
+    for (const id of ids)
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+    const lookup = vi.spyOn(index, "registeredAmong");
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    try {
+      await runtime.start();
+      expect(lookup).not.toHaveBeenCalled();
+      const snapshot = vi.spyOn(registry, "snapshot");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(snapshot).toHaveBeenCalledOnce();
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls[0]?.[0]).toHaveLength(1);
+      expect(await registry.get(ids[0])).toBeDefined();
+      expect(await registry.get(ids[1])).toBeDefined();
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+  it("cancels captured observers without cancelling a late attachment", async () => {
+    vi.useFakeTimers();
+    const context = { name: "LateTenantObserver", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    stand.register(ProjectOverviewStateSchema);
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const selected = tenant("example.test");
+    await index.keep(selected);
+    const entered = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(index, "registeredAmong").mockImplementation(async () => {
+      entered.resolve(undefined);
+      await resume.promise;
+      return [];
+    });
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    try {
+      await runtime.start();
+      const early = await stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId: selected },
+      );
+      const timer = vi.advanceTimersByTimeAsync(10_000);
+      await entered.promise;
+      const late = await stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId: selected },
+      );
+      resume.resolve(undefined);
+      await timer;
+      expect(early.closed).toBe(true);
+      expect(late.closed).toBe(false);
+    } finally {
+      resume.resolve(undefined);
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps late direct observers and reconciles registry after a failed lookup", async () => {
+    vi.useFakeTimers();
+    const context = { name: "TenantLookupFailure", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    stand.register(ProjectOverviewStateSchema);
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const selected = tenant("example.test");
+    await index.keep(selected);
+    const entered = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    vi.spyOn(index, "registeredAmong").mockImplementation(async () => {
+      entered.resolve(undefined);
+      await resume.promise;
+      throw new Error("catalog unavailable");
+    });
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const cleanup = vi.spyOn(registry, "cleanup");
+    const warn = vi.fn();
+    subscriptionRuntimeAccess.installLogger(runtime, {
+      withMetadata: vi.fn(() => ({ warn })),
+    } as never);
+    const id = create(SubscriptionIdSchema, { value: "cancelled" });
+    try {
+      await runtime.start();
+      const early = await stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId: selected },
+      );
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId: selected },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+      const timer = vi.advanceTimersByTimeAsync(10_000);
+      await entered.promise;
+      const late = await stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId: selected },
+      );
+      await registry.delete(id);
+      resume.resolve(undefined);
+      await timer;
+      expect(early.closed).toBe(false);
+      expect(late.closed).toBe(false);
+      expect(await registry.get(id)).toBeUndefined();
+      expect(cleanup).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      resume.resolve(undefined);
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a tenant removed when subscription cleanup fails and logs the failure", async () => {
+    const context = { name: "RemovalFailure", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const selected = tenant("example.test");
+    await index.keep(selected);
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const warn = vi.fn();
+    subscriptionRuntimeAccess.installLogger(runtime, {
+      withMetadata: vi.fn(() => ({ warn })),
+    } as never);
+    vi.spyOn(registry, "snapshot").mockRejectedValueOnce(new Error("registry unavailable"));
+    try {
+      await index.remove(selected);
+      await expect(index.contains(selected)).resolves.toBe(false);
+      await runtime.close();
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      await bus.close();
+      await stand.close();
+    }
+  });
+
+  it("waits for accepted removal cleanup before closing its registry", async () => {
+    const context = { name: "RemovalShutdown", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const selected = tenant("example.test");
+    await index.keep(selected);
+    const id = create(SubscriptionIdSchema, { value: "removing" });
+    await registry.create(
+      create(SubscriptionSchema, {
+        id,
+        topic: create(TopicSchema, {
+          id: create(TopicIdSchema, { value: id.value }),
+          context: { tenantId: selected },
+          target: [
+            create(TargetSchema, {
+              type: TaskCreatedSchema.typeName,
+              criterion: { case: "includeAll", value: true },
+            }),
+          ],
+        }),
+      }),
+    );
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const entered = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    const snapshot = registry.snapshot.bind(registry);
+    vi.spyOn(registry, "snapshot").mockImplementationOnce(async () => {
+      entered.resolve(undefined);
+      await resume.promise;
+      return snapshot();
+    });
+    try {
+      await index.remove(selected);
+      await entered.promise;
+      const close = runtime.close();
+      resume.resolve(undefined);
+      await close;
+      await expect(registry.snapshot()).rejects.toThrow("closed");
+    } finally {
+      resume.resolve(undefined);
+      await bus.close();
+      await stand.close();
+    }
+  });
+
+  it("cancels subscriptions that finish connecting after the removal callback", async () => {
+    vi.useFakeTimers();
+    const context = { name: "LateSubscriptions", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    stand.register(ProjectOverviewStateSchema);
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const lookup = vi.spyOn(index, "registeredAmong");
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const admitted = Promise.withResolvers<undefined>();
+    const resume = Promise.withResolvers<undefined>();
+    standAccess.setAdmission(stand, async (id) => {
+      expect(id).toEqual(tenantId);
+      expect(await index.contains(tenantId)).toBe(true);
+      admitted.resolve(undefined);
+      await resume.promise;
+    });
+    try {
+      await runtime.start();
+      const connecting = stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        { tenantId },
+      );
+      await admitted.promise;
+      await index.remove(tenantId);
+      await vi.advanceTimersByTimeAsync(0);
+      resume.resolve(undefined);
+      const observer = await connecting;
+      const id = create(SubscriptionIdSchema, { value: "late" });
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+      expect(observer.closed).toBe(false);
+      expect(await registry.get(id)).toBeDefined();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(observer.closed).toBe(true);
+      expect(await registry.get(id)).toBeUndefined();
+    } finally {
+      resume.resolve(undefined);
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("removes pending and active definitions after tenant withdrawal", async () => {
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({
+      context: { name: "TenantSubscriptions", multitenant: true },
+      storageFactory,
+    });
+    const bus = new EventBus(
+      new EventStore({ name: "TenantSubscriptions", multitenant: true }, storageFactory),
+    );
+    eventBusAccess.registerSchemas(bus, [TaskCreatedSchema]);
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const tenantId = tenant("example.test");
+    await index.keep(tenantId);
+    const ids = [
+      create(SubscriptionIdSchema, { value: "pending" }),
+      create(SubscriptionIdSchema, { value: "active" }),
+    ] as const;
+    for (const id of ids)
+      await registry.create(
+        create(SubscriptionSchema, {
+          id,
+          topic: create(TopicSchema, {
+            id: create(TopicIdSchema, { value: id.value }),
+            context: { tenantId },
+            target: [
+              create(TargetSchema, {
+                type: TaskCreatedSchema.typeName,
+                criterion: { case: "includeAll", value: true },
+              }),
+            ],
+          }),
+        }),
+      );
+    await registry.activate(ids[1]);
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    try {
+      await runtime.start();
+      await index.remove(tenantId);
+      await vi.waitFor(async () => {
+        expect(await registry.get(ids[0])).toBeUndefined();
+        expect(await registry.get(ids[1])).toBeUndefined();
+      });
+    } finally {
+      await runtime.close();
+      await bus.close();
+      await stand.close();
+    }
+  });
   it("attaches every matching target under one durable subscription", async () => {
     const storageFactory = new InMemoryStorageFactory();
     const stand = new Stand({
@@ -52,7 +412,7 @@ describe("SubscriptionRuntime", () => {
     const registry = new InMemorySubscriptionRegistry();
     const id = create(SubscriptionIdSchema, { value: "two-event-targets" });
     const target = create(TargetSchema, {
-      type: TypeUrl.from(TaskCreatedSchema),
+      type: TaskCreatedSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     await registry.create(
@@ -272,7 +632,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "race-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -337,7 +697,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "reader-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -395,7 +755,7 @@ describe("SubscriptionRuntime", () => {
           id: create(TopicIdSchema, { value: "monitor-topic" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(TaskCreatedSchema),
+              type: TaskCreatedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],

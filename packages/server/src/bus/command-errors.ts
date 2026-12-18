@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { create, equals } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { ValidationException, Validate } from "@spine-event-engine/core";
@@ -92,10 +93,10 @@ export class CommandValidationError extends Error {
     if (!command.id?.uuid) {
       throw CommandValidationError.invalidEnvelope(["id", "uuid"], "Command ID cannot be empty.");
     }
-    if (!command.message?.typeUrl) {
+    if (!AnyPacker.typeName(command.message)) {
       throw CommandValidationError.invalidEnvelope(
         ["message"],
-        "CommandBus requires command.message.typeUrl.",
+        "CommandBus requires a valid command.message.typeUrl.",
       );
     }
     if (

@@ -22,24 +22,14 @@ import {
   TopicSchema,
 } from "@spine-event-engine/proto/client";
 import { AnyPacker } from "@spine-event-engine/core";
-import type { IncomingRequest, IncomingRequestInput } from "../index.js";
+import type { IncomingRequest, IncomingRequestInput, RequestDecoder } from "../index.js";
 
 /**
- * Converts an accepted wire envelope into authorization request facts.
+ * Decodes the original envelope for forwarding with its trusted actor context.
+ *
+ * @internal
  */
-interface IncomingRequestDecoder {
-  /**
-   * Decodes one accepted wire request.
-   * @param input Wire envelope and transport context.
-   * @returns Decoded request facts, if valid.
-   */
-  decode(input: IncomingRequestInput): IncomingRequest | undefined;
-}
-
-/**
- * Decodes the public request envelopes accepted by authentication gateways.
- */
-export const IncomingRequests: Readonly<IncomingRequestDecoder> = Object.freeze({
+export const SourceRequests: Readonly<RequestDecoder> = Object.freeze({
   // prettier-ignore
 
   /**
@@ -64,6 +54,30 @@ export const IncomingRequests: Readonly<IncomingRequestDecoder> = Object.freeze(
 });
 
 /**
+ * Decodes the public request envelopes accepted by authentication gateways.
+ */
+export const IncomingRequests: Readonly<RequestDecoder> = Object.freeze({
+  /**
+   * Returns a separate view with plain target type names for policy and context resolution.
+   *
+   * @param input Wire request and transport facts.
+   * @returns Decoded request facts or `undefined` for malformed input.
+   */
+  decode(input: IncomingRequestInput): IncomingRequest | undefined {
+    const request = SourceRequests.decode(input);
+    if (request?.kind === "query") {
+      request.target.type = AnyPacker.typeNameFrom(request.target.type);
+    } else if (request?.kind === "subscribe") {
+      for (const target of request.targets) target.type = AnyPacker.typeNameFrom(target.type);
+    } else if (request?.kind === "activate" || request?.kind === "cancel") {
+      for (const target of request.subscription.topic?.target ?? [])
+        target.type = AnyPacker.typeNameFrom(target.type);
+    }
+    return request;
+  },
+});
+
+/**
  * Decodes each supported request envelope after the caller selects its kind.
  */
 const IncomingRequestValues = Object.freeze({
@@ -79,7 +93,7 @@ const IncomingRequestValues = Object.freeze({
       kind: "command",
       command,
       message: AnyPacker.tryUnpack(command.message),
-      messageType: command.message?.typeUrl ?? "",
+      messageType: AnyPacker.typeName(command.message),
       requestedContext: command.context?.actorContext ?? create(ActorContextSchema),
       transport: input.transport,
     };

@@ -24,10 +24,10 @@ import { isEntitySchema, MessageAccess } from "../entity/entity-metadata.js";
 /**
  * Resolves a state registered in the Bounded Context serving an outward read or publication.
  *
- * @param typeUrl Canonical URL of the Entity state.
+ * @param typeName Canonical URL of the Entity state.
  * @returns Its registered schema, if available.
  */
-export type FindRegisteredState = (typeUrl: string) => MessageSchema | undefined;
+export type FindRegisteredState = (typeName: string) => MessageSchema | undefined;
 
 /**
  * Checks the Entity references in a System Event before exposing it outside its Bounded Context.
@@ -45,7 +45,8 @@ class SystemEventReferences {
   contains(event: Event, registered?: FindRegisteredState, eventSchema?: MessageSchema): boolean {
     const packed = event.message;
     if (packed === undefined) return false;
-    const schema = eventSchema ?? KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
+    const schema =
+      eventSchema ?? KnownTypes.instance().findByFullName(AnyPacker.typeName(packed))?.schema;
     if (schema === undefined || !isSystemEventSchema(schema)) return false;
     const pending = [reflect(schema, AnyPacker.unpack(packed, schema))];
     while (pending.length > 0) {
@@ -73,9 +74,13 @@ class SystemEventReferences {
       if (field.fieldKind !== "message" || !message.isSet(field)) continue;
       const child = message.get(field);
       const value = child.message;
-      if (isMessage(value, MessageIdSchema) && this.#internal(value.typeUrl, registered))
+      if (
+        isMessage(value, MessageIdSchema) &&
+        this.#internal(AnyPacker.typeNameFrom(value.typeName), registered)
+      )
         return true;
-      if (isMessage(value, AnySchema) && this.#internal(value.typeUrl, registered)) return true;
+      if (isMessage(value, AnySchema) && this.#internal(AnyPacker.typeName(value), registered))
+        return true;
       if (isMessage(value, EventSchema)) this.#nested(value.message, pending);
       if (isMessage(value, AgentOperationRefSchema)) pending.push(child);
     }
@@ -90,7 +95,7 @@ class SystemEventReferences {
    */
   #nested(packed: Any | undefined, pending: ReflectMessage[]): void {
     if (packed === undefined) return;
-    const schema = KnownTypes.instance().findByTypeUrl(packed.typeUrl)?.schema;
+    const schema = KnownTypes.instance().findByFullName(AnyPacker.typeName(packed))?.schema;
     if (schema !== undefined && isSystemEventSchema(schema))
       pending.push(reflect(schema, AnyPacker.unpack(packed, schema)));
   }
@@ -98,12 +103,12 @@ class SystemEventReferences {
   /**
    * Resolves Entity references using both the local registration and the application catalog.
    *
-   * @param typeUrl Canonical URL in the reference or packed state.
+   * @param typeName Canonical URL in the reference or packed state.
    * @param registered Local state descriptor lookup.
    * @returns Whether the referenced type is an internal Entity.
    */
-  #internal(typeUrl: string, registered?: FindRegisteredState): boolean {
-    const schema = registered?.(typeUrl) ?? KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
+  #internal(typeName: string, registered?: FindRegisteredState): boolean {
+    const schema = registered?.(typeName) ?? KnownTypes.instance().findByFullName(typeName)?.schema;
     return schema !== undefined && isEntitySchema(schema) && MessageAccess.isInternal(schema);
   }
 }

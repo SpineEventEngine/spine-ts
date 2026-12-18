@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { RecordSpec } from "@spine-event-engine/storage";
 import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
 import {
@@ -28,7 +28,7 @@ import {
   type SupportReplyAgentState,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
-const idTypeUrl = TypeUrl.from(SupportReplyAgentIdSchema);
+const idTypeName = SupportReplyAgentIdSchema.typeName;
 
 /**
  * Builds the typed support Agent layout using published provider classes.
@@ -51,7 +51,7 @@ export function providerEntityInput(): EntityStorageInput<
       recordType: EntityRecordSchema,
       idSchema: SupportReplyAgentIdSchema,
       extractId: (record) => {
-        if (record.entityId?.typeUrl !== idTypeUrl)
+        if (record.entityId?.typeUrl !== idTypeName)
           throw new TypeError("Support Agent current record requires its typed ID.");
         return AnyPacker.unpack(record.entityId, SupportReplyAgentIdSchema);
       },

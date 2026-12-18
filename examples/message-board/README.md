@@ -188,7 +188,7 @@ class BoardMessageAggregate extends Aggregate<MessageId, typeof BoardMessageSche
           author: command.author,
           username: command.username,
           text: command.text,
-          postedAt: command.postedAt,
+          whenPosted: command.whenPosted,
         }),
       ),
     );
@@ -198,7 +198,7 @@ class BoardMessageAggregate extends Aggregate<MessageId, typeof BoardMessageSche
       author: command.author,
       username: command.username,
       text: command.text,
-      postedAt: command.postedAt,
+      whenPosted: command.whenPosted,
     });
   }
 }

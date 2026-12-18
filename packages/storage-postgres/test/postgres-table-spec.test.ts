@@ -25,7 +25,7 @@ import { PostgresTableSpecs } from "../src/postgres/table-spec.js";
 import { PostgresTableResolver } from "../src/postgres/table-resolver.js";
 
 describe("PostgreSQL table foundation", () => {
-  it("resolves the configured Agent table with a path in the type URL prefix", () => {
+  it("resolves the configured Agent table with a path in the type name prefix", () => {
     const resolver = new PostgresTableResolver();
     const state = "example.support.ReplyAssistant";
     const history = AgentHistoryEntrySchema.typeName;

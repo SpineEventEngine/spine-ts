@@ -89,7 +89,7 @@ describe("check-example-proto-quality", () => {
     const file = "examples/release-notes/proto/spine/examples/releasenotes/types.proto";
     const source = `syntax = "proto3";
 package spine.examples.releasenotes;
-option (type_url_prefix) = "type.spine.examples.releasenotes";
+
 // Identifies a release draft in editor and export events.
 message ReleaseDraftId {}
 `;
@@ -99,7 +99,7 @@ message ReleaseDraftId {}
     ).toContain(`${file} namespace spine.examples.<domain>`);
   });
 
-  it("enforces plural domains, owned-version removal, exact prefixes, spacing, and relevant prose", () => {
+  it("enforces plural domains, owned-version removal, spacing, and relevant prose", () => {
     const valid = `syntax = "proto3";
 
 package spine.examples.todo;
@@ -118,23 +118,21 @@ message Task {
 package spine.example.todo.v1;
 // CQRS aggregate command bus metadata.
 message Task {}
-option (type_url_prefix) = "type.spine.examples.todo-v1";
 `;
     expect(
       scanExampleProtoContract(
         "examples/todo/proto/spine/example/todo/v1/tasks.proto",
         invalid,
       ).join("\n"),
-    ).toMatch(/namespace|owned-v1|type-prefix|unrelated-framework-jargon|comment-separation/);
+    ).toMatch(/namespace|owned-v1|unrelated-framework-jargon|comment-separation/);
   });
 
-  it("recognizes the support example while retaining its exact namespace and prefix checks", () => {
+  it("recognizes the support example while retaining its exact namespace checks", () => {
     const file = "examples/support/proto/spine/examples/support/commands.proto";
     const valid = `syntax = "proto3";
 
 package spine.examples.support;
 
-option (type_url_prefix) = "type.spine.examples.support";
 
 // Opens a warehouse support ticket for an incident.
 message OpenSupportTicket {
@@ -149,12 +147,6 @@ message OpenSupportTicket {
         valid.replace("package spine.examples.support;", "package spine.examples.orders;"),
       ),
     ).toContain(`${file} namespace spine.examples.<domain>`);
-    expect(
-      scanExampleProtoContract(
-        file,
-        valid.replace("type.spine.examples.support", "type.spine.examples.orders"),
-      ),
-    ).toContain(`${file} type-prefix type.spine.examples.<domain>`);
   });
 
   it("does not classify required entity options as documentation jargon", () => {

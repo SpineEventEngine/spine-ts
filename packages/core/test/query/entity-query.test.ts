@@ -27,7 +27,7 @@ import {
 } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker, EntityColumn, EntityQuery, Ordering, TypeUrl } from "../../src/index.js";
+import { AnyPacker, EntityColumn, EntityQuery, Ordering } from "../../src/index.js";
 import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
 import { EntityQueryDescription } from "../../src/query/entity-query.js";
 import {
@@ -372,9 +372,7 @@ describe("EntityQuery", () => {
     const roundTripped = fromBinary(QuerySchema, toBinary(QuerySchema, query));
     const filters = roundTripped.target?.criterion;
 
-    expect(roundTripped.target?.type).toBe(
-      "type.googleapis.com/spine_ts.client.test.ProjectOverviewState",
-    );
+    expect(roundTripped.target?.type).toBe("spine_ts.client.test.ProjectOverviewState");
     expect(filters?.case).toBe("filters");
     if (filters?.case !== "filters") throw new Error("Expected query filters.");
     expect(filters.value.idFilter?.id).toHaveLength(2);
@@ -587,7 +585,7 @@ describe("EntityQuery", () => {
     const fixed32 = query.target.criterion.value.filter[0]?.filter.find(
       (filter) => filter.fieldPath?.fieldName[0] === "fixed32_value",
     );
-    expect(fixed32?.value?.typeUrl).toBe("type.googleapis.com/google.protobuf.UInt32Value");
+    expect(fixed32?.value?.typeUrl).toBe("p/google.protobuf.UInt32Value");
     expect(
       fixed32?.value === undefined
         ? undefined
@@ -635,7 +633,7 @@ describe("EntityQuery", () => {
   it("detaches includeAll criteria in a query description", () => {
     const input = create(QuerySchema, {
       target: {
-        type: TypeUrl.from(ProjectOverviewStateSchema),
+        type: ProjectOverviewStateSchema.typeName,
         criterion: { case: "includeAll", value: true },
       },
     });
@@ -665,7 +663,7 @@ describe("EntityQuery", () => {
     cyclic.compositeFilter.push(cyclic);
     const wire = create(QuerySchema, {
       target: create(TargetSchema, {
-        type: TypeUrl.from(ProjectOverviewStateSchema),
+        type: ProjectOverviewStateSchema.typeName,
         criterion: { case: "filters", value: create(TargetFiltersSchema, { filter: [cyclic] }) },
       }),
     });

@@ -35,16 +35,17 @@ import {
   TenantCatalogReads,
 } from "@spine-event-engine/storage/provider";
 
+import { TenantIndexCallbacks } from "./tenant-index.js";
 import type {
   TenantIndex,
+  TenantIndexAttachment,
+  OnTenantChange,
   TenantIndexCursor,
   TenantIndexPage,
   TenantIndexRead,
 } from "./tenant-index.js";
 
 const failedCreations = new WeakMap<object, PersistentTenantIndex>();
-
-const tenantReadBatchSize = 10_000;
 
 /**
  * Retries cleanup retained after persistent index initialization fails.
@@ -90,6 +91,10 @@ export class PersistentTenantIndex implements TenantIndex {
   readonly #clock: () => Timestamp;
 
   readonly #identity = {};
+
+  readonly #added = new TenantIndexCallbacks();
+
+  readonly #removed = new TenantIndexCallbacks();
 
   #active = 0;
 
@@ -154,9 +159,29 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Whether the registration exists.
    */
   contains(tenantId: TenantId): Promise<boolean> {
-    return this.#run(
-      async () => (await this.#storage.read(TenantIds.copy(tenantId))) !== undefined,
+    const id = TenantIds.copy(tenantId);
+    return this.#run(async () => (await this.#storage.read(id)) !== undefined);
+  }
+
+  /**
+   * Finds supplied IDs with one provider selection.
+   *
+   * @param ids Complete identities to inspect.
+   * @returns Supplied identities that are currently registered.
+   */
+  registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]> {
+    const requested = new Map(
+      ids.map((id) => {
+        const boundary = TenantBoundary.from(id);
+        return [String(boundary.key), boundary.tenantId] as const;
+      }),
     );
+    return this.#run(async () => {
+      if (requested.size === 0) return [];
+      const registered = await this.#storage.index({ ids: [...requested.values()] });
+      const present = new Set(registered.map((id) => String(TenantBoundary.from(id).key)));
+      return [...requested].filter(([key]) => present.has(key)).map(([, id]) => id);
+    });
   }
 
   /**
@@ -166,9 +191,9 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Completion when the registration is durable.
    */
   keep(tenantId: TenantId): Promise<void> {
+    const id = TenantIds.copy(tenantId);
     return this.#run(async () => {
-      const id = TenantIds.copy(tenantId);
-      await this.#storage.compareAndSet(
+      const added = await this.#storage.compareAndSet(
         id,
         undefined,
         create(TenantSchema, {
@@ -176,7 +201,50 @@ export class PersistentTenantIndex implements TenantIndex {
           whenCreated: clone(TimestampSchema, this.#clock()),
         }),
       );
+      if (added) this.#added.notify(id);
     });
+  }
+
+  /**
+   * Removes the complete registration using an atomic conditional change.
+   *
+   * @param tenantId Complete identity to remove.
+   * @returns Completion when removal settles.
+   */
+  remove(tenantId: TenantId): Promise<void> {
+    const id = TenantIds.copy(tenantId);
+    return this.#run(async () => {
+      let current = await this.#storage.read(id);
+      while (current !== undefined) {
+        if (await this.#storage.compareAndSet(id, current, undefined)) {
+          this.#removed.notify(id);
+          return;
+        }
+        current = await this.#storage.read(id);
+      }
+    });
+  }
+
+  /**
+   * Attaches an addition callback.
+   *
+   * @param callback Receives complete added IDs.
+   * @returns Independent attachment.
+   */
+  onAdded(callback: OnTenantChange): TenantIndexAttachment {
+    if (this.#closed) throw new Error("PersistentTenantIndex is closed.");
+    return this.#added.attach(callback);
+  }
+
+  /**
+   * Attaches a removal callback.
+   *
+   * @param callback Receives complete removed IDs.
+   * @returns Independent attachment.
+   */
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment {
+    if (this.#closed) throw new Error("PersistentTenantIndex is closed.");
+    return this.#removed.attach(callback);
   }
 
   /**
@@ -190,26 +258,12 @@ export class PersistentTenantIndex implements TenantIndex {
   }
 
   /**
-   * Returns every currently registered tenant in provider-sized batches.
+   * Returns every currently registered tenant in provider order.
    *
    * @returns Detached complete tenant identities.
    */
   all(): Promise<readonly TenantId[]> {
-    return this.#run(async () => {
-      const ids: TenantId[] = [];
-      const signal = new AbortController().signal;
-      let after: TenantIndexCursor | undefined;
-      do {
-        const page = await this.#page({
-          count: tenantReadBatchSize,
-          signal,
-          ...(after === undefined ? {} : { after }),
-        });
-        ids.push(...page.ids);
-        after = page.after;
-      } while (after !== undefined);
-      return ids;
-    });
+    return this.#run(() => this.#storage.index());
   }
 
   /**
@@ -226,6 +280,8 @@ export class PersistentTenantIndex implements TenantIndex {
           this.#drained = resolve;
         });
       this.#storage.close();
+      this.#added.clear();
+      this.#removed.clear();
     })().catch((error: unknown) => {
       this.#closeAttempt = undefined;
       throw error;
@@ -373,7 +429,7 @@ const TenantIds = Object.freeze({
    * @returns Detached valid identity.
    */
   copy(id: TenantId): TenantId {
-    return clone(TenantIdSchema, TenantBoundary.from(id).tenantId);
+    return TenantBoundary.from(id).tenantId;
   },
 
   /**

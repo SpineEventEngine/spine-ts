@@ -32,7 +32,7 @@ import {
   type UnaryRequest,
   type UnaryResponse,
 } from "@connectrpc/connect";
-import { AnyPacker, Time, TypeUrl, Validate } from "@spine-event-engine/core";
+import { AnyPacker, Time, Validate } from "@spine-event-engine/core";
 import {
   AckSchema,
   ActorContextSchema,
@@ -66,6 +66,8 @@ import {
   type SubscriptionUpdate,
   EntityUpdatesSchema,
   EntityStateUpdateSchema,
+  IdFilterSchema,
+  TargetFiltersSchema,
   type EntityStateUpdate,
   type Subscription,
   TopicIdSchema,
@@ -1101,7 +1103,7 @@ describe("Client", () => {
     expect(target?.criterion.case).toBe("filters");
     if (target?.criterion.case === "filters") {
       expect(target.criterion.value.filter[0]?.filter[0]?.value?.typeUrl).toBe(
-        TypeUrl.from(Int32ValueSchema),
+        `p/${Int32ValueSchema.typeName}`,
       );
     }
     await handle.cancel();
@@ -1771,7 +1773,7 @@ describe("Client", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "entity-recovery" }),
             target: create(TargetSchema, {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
             context: create(ActorContextSchema),
@@ -1782,7 +1784,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "client-options-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3615,7 +3617,7 @@ describe("Client", () => {
     let streams = 0;
     let reads = 0;
     const target = create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewStateSchema),
+      type: ProjectOverviewStateSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const client = Client.usingTransport(
@@ -3879,7 +3881,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3936,7 +3938,7 @@ describe("Client", () => {
     const topic = create(TopicSchema, {
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -3995,7 +3997,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "terminal-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -4050,7 +4052,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "exhausted-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -4109,7 +4111,7 @@ describe("Client", () => {
       },
     ]);
     const target = create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewStateSchema),
+      type: ProjectOverviewStateSchema.typeName,
       criterion: { case: "includeAll", value: true },
     });
     const topic = create(TopicSchema, {
@@ -4445,7 +4447,7 @@ describe("Client", () => {
       id: create(TopicIdSchema, { value: "cancelled-unknown-event-topic" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -6439,7 +6441,7 @@ describe("Client", () => {
       transport: unaryTransport((method, input) => {
         if (method.name !== "Execute") return create(QueryResponseSchema);
         expect(input).toMatchObject({
-          message: { typeUrl: TypeUrl.from(GetProjectOverview_QuerySchema) },
+          message: { typeUrl: `p/${GetProjectOverview_QuerySchema.typeName}` },
           context: { actor: { value: "reader-a" } },
         });
         return create(AppQueryResponseSchema, {
@@ -6815,6 +6817,115 @@ describe("Client", () => {
     await client.close();
   });
 
+  it("accepts normalized subscription types and prefix-independent packed IDs", async () => {
+    const id = AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "project-1" }));
+    const target = create(TargetSchema, {
+      type: `other/${RegisteredProjectStateSchema.typeName}`,
+      criterion: {
+        case: "filters",
+        value: create(TargetFiltersSchema, {
+          idFilter: create(IdFilterSchema, { id: [id] }),
+        }),
+      },
+    });
+    const topic = create(TopicSchema, { target: [target] });
+    let reads = 0;
+    let subscribes = 0;
+    let queryId = "project-1";
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            subscribes++;
+            const accepted = create(TopicSchema, input as Topic);
+            const acceptedTarget = requireValue(accepted.target[0], "accepted target");
+            acceptedTarget.type = RegisteredProjectStateSchema.typeName;
+            const packed = acceptedTarget.criterion;
+            if (packed.case !== "filters") throw new Error("Expected ID filters.");
+            requireValue(packed.value.idFilter?.id[0], "accepted ID").typeUrl =
+              `server/${ProjectIdSchema.typeName}`;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: `accepted-${String(subscribes)}` }),
+              topic: accepted,
+            });
+          },
+          () => {
+            reads++;
+            return create(QueryResponseSchema, {
+              response: create(ResponseSchema, {
+                status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+              }),
+            });
+          },
+          () => emptyUpdates(),
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: immediateScheduler(),
+        },
+      },
+    );
+    const subscription = await client.asGuest().createSubscription(topic, {
+      kind: "entity",
+      queryOnReconnect: () =>
+        create(QuerySchema, {
+          target: create(TargetSchema, {
+            ...target,
+            type: RegisteredProjectStateSchema.typeName,
+            criterion: {
+              case: "filters",
+              value: create(TargetFiltersSchema, {
+                idFilter: create(IdFilterSchema, {
+                  id: [
+                    {
+                      ...AnyPacker.pack(
+                        ProjectIdSchema,
+                        create(ProjectIdSchema, { value: queryId }),
+                      ),
+                      typeUrl: `query/${ProjectIdSchema.typeName}`,
+                    },
+                  ],
+                }),
+              }),
+            },
+          }),
+        }),
+    });
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    expect(subscribes).toBe(2);
+    await subscription.cancel();
+    queryId = "project-2";
+    const differentId = await client.asGuest().createSubscription(topic, {
+      kind: "entity",
+      queryOnReconnect: () =>
+        create(QuerySchema, {
+          target: create(TargetSchema, {
+            ...target,
+            criterion: {
+              case: "filters",
+              value: create(TargetFiltersSchema, {
+                idFilter: create(IdFilterSchema, {
+                  id: [
+                    AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: queryId })),
+                  ],
+                }),
+              }),
+            },
+          }),
+        }),
+    });
+    await differentId.activate();
+    await expect(differentId.updates[Symbol.asyncIterator]().next()).rejects.toThrow();
+    expect(reads).toBe(1);
+    await client.close();
+  });
+
   it("delivers a matching subscription update and permits the caller to end iteration", async () => {
     let accepted: Topic | undefined;
     const calls: string[] = [];
@@ -7003,9 +7114,7 @@ function groupedTransport(
         topics.push(topic);
         if (
           control?.failSubscribeTypeName !== undefined &&
-          topic.target.some((target) =>
-            target.type.endsWith(`/${String(control.failSubscribeTypeName)}`),
-          )
+          topic.target.some((target) => target.type === control.failSubscribeTypeName)
         )
           return Promise.reject(new Error("selected Subscribe failed"));
         message = create(SubscriptionSchema, {
@@ -7062,7 +7171,7 @@ function groupedTransport(
               if (
                 gap !== undefined &&
                 !sentGap &&
-                wire.topic?.target.some((target) => target.type.endsWith(`/${gap.typeName}`))
+                wire.topic?.target.some((target) => target.type === gap.typeName)
               ) {
                 sentGap = true;
                 return gap.deliver.then(() => ({
@@ -7081,7 +7190,7 @@ function groupedTransport(
                 }));
               }
               return failTypeName !== undefined &&
-                wire.topic?.target.some((target) => target.type.endsWith(`/${failTypeName}`))
+                wire.topic?.target.some((target) => target.type === failTypeName)
                 ? Promise.reject(new ClientProtocolError("member failed"))
                 : never<IteratorResult<Message>>();
             },
@@ -7380,7 +7489,7 @@ function eventTopic(): Topic {
   return create(TopicSchema, {
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectCreatedSchema),
+        type: ProjectCreatedSchema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

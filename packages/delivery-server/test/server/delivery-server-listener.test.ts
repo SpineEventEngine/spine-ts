@@ -203,12 +203,18 @@ function inboxMessage(uuid: string, payloadBytes = 1) {
     message: create(InboxMessageSchema, {
       id: { uuid, index: { index: 0, ofTotal: 1 } },
       signalId: { value: "signal" },
-      inboxId: { entityId: { id: { typeUrl: "example.Entity" } }, typeUrl: "example.State" },
+      inboxId: {
+        entityId: { id: { typeUrl: "p/spine.examples.todo.TaskId" } },
+        typeName: "spine.examples.todo.Task",
+      },
       payload: {
         case: "command",
         value: create(CommandSchema, {
           id: { uuid: "command" },
-          message: { typeUrl: "example.Command", value: new Uint8Array(payloadBytes) },
+          message: {
+            typeUrl: "p/spine.examples.todo.CreateTask",
+            value: new Uint8Array(payloadBytes),
+          },
         }),
       },
       label: InboxLabel.HANDLE_COMMAND,

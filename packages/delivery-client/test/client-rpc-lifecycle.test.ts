@@ -119,13 +119,13 @@ describe("DeliveryClient RPC and lifecycle", () => {
     expect(command).toMatchObject({ label: "HANDLE_COMMAND", status: "TO_DELIVER", version: 2n });
     expect(command?.whenReceived.seconds).toBe(1n);
     expect(command?.whenReceived.nanos).toBe(0);
-    expect(command?.signal?.typeUrl).toBe("type.spine.io/spine.core.Command");
+    expect(command?.signal?.typeUrl).toBe("p/spine.core.Command");
     expect(Object.isFrozen(command)).toBe(true);
     expect(Object.isFrozen(command?.id)).toBe(true);
 
     fake.reply(create(OptionalInboxMessageSchema, { message: message("event") }));
     const event = await client.findOne(id);
-    expect(event?.signal?.typeUrl).toBe("type.spine.io/spine.core.Event");
+    expect(event?.signal?.typeUrl).toBe("p/spine.core.Event");
   });
 
   it("requests and decodes the first ordered frozen page", async () => {

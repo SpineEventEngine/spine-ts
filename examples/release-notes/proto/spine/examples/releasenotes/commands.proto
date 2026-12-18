@@ -20,7 +20,6 @@ import "spine/core/version.proto";
 import "spine/examples/releasenotes/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.releasenotes";
 
 // Opens one draft for a fixed repository selection and resolved comparison.
 message OpenReleaseDraft {

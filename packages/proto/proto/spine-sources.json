@@ -18,7 +18,12 @@
       "upstreamPath": "base/src/main/proto/spine/base/error.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/error.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/error.proto",
-      "sha256": "24a2d987492bfa1abfd3662fe4cb04fc8784d0e10c0cbf0d6d2de8e63dd85390"
+      "sha256": "24a2d987492bfa1abfd3662fe4cb04fc8784d0e10c0cbf0d6d2de8e63dd85390",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "2ce864b5a84495ab74800903a8d017622cecd9e422909c1ca0cb2ec47a901125"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/base/field_path.proto",
@@ -27,7 +32,12 @@
       "upstreamPath": "base/src/main/proto/spine/base/field_path.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/field_path.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/base/field_path.proto",
-      "sha256": "c4483fcf828a6aa9b0b4a73f290df0e8be669ed681316b4f4040a9c4fbbe8407"
+      "sha256": "c4483fcf828a6aa9b0b4a73f290df0e8be669ed681316b4f4040a9c4fbbe8407",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "5cac257ec28c6e57a365e772b5c5a7a912bbfa4a72670c47b735551de3312e53"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/client/command_service.proto",
@@ -36,7 +46,12 @@
       "upstreamPath": "client/src/main/proto/spine/client/command_service.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/command_service.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/command_service.proto",
-      "sha256": "c6aedcdc99f86bb7863553ba0d885edd1e728e366646b9affadf4da9c6fa23d6"
+      "sha256": "c6aedcdc99f86bb7863553ba0d885edd1e728e366646b9affadf4da9c6fa23d6",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "0f4a1b1c2c9bffb33b211798a4be033c5d111623b0566451afb0018bb997f325"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/client/entities.proto",
@@ -45,7 +60,12 @@
       "upstreamPath": "client/src/main/proto/spine/client/entities.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/entities.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/entities.proto",
-      "sha256": "d17e97144813aceca8ed82bc2bcf71ac10348a032453230ddd2f1ab38a3d0ae2"
+      "sha256": "d17e97144813aceca8ed82bc2bcf71ac10348a032453230ddd2f1ab38a3d0ae2",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "7b3f53c035104e1859683cda61f245250476e04171d0453a48c9131235a655a3"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/client/filters.proto",
@@ -57,7 +77,8 @@
       "sha256": "e2b4eef3d4e873cb5f0bc80896c19e538442182cddb54fa796d0ec640dcca6a5",
       "localAdaptation": {
         "kind": "target-filters-require",
-        "sha256": "6655d6d56b5e42d4e38bd630970aa2b43e52a1589dbbaed1c0d6ea4304adcc9e"
+        "sha256": "70bfca645ae864a2d6c4692eb6e1c4ba8f9c5a82353ab667a316b9935ab5cd57",
+        "removedTypeUrlPrefix": true
       }
     },
     {
@@ -67,7 +88,12 @@
       "upstreamPath": "client/src/main/proto/spine/client/query.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/query.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/client/src/main/proto/spine/client/query.proto",
-      "sha256": "98663447de7c4a7a453ad5aba74506f02289a7a64e1335da5f341f5ea3342b96"
+      "sha256": "98663447de7c4a7a453ad5aba74506f02289a7a64e1335da5f341f5ea3342b96",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "cea3ce4b9edf9529ca9e6f765a6f2bd4c6db5fb6199f43220f3fe651350513c9"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/client/query_service.proto",
@@ -79,7 +105,8 @@
       "sha256": "8ad31ac9e18d17c38ed3419f80210f60e7d1b4b1bfc94f0949ba993e19934f41",
       "localAdaptation": {
         "kind": "query-service-execute",
-        "sha256": "af2ad517cb1db9b415390e56573d553a040f3ce62a0fe12c13f535d363ad8636"
+        "sha256": "febbbf464e93e3a37afeb12e47747cfd234ee4673b3b10193d3778d3c1641347",
+        "removedTypeUrlPrefix": true
       }
     },
     {
@@ -89,7 +116,12 @@
       "upstreamPath": "client/src/main/proto/spine/client/subscription.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription.proto",
-      "sha256": "8d86c325c0541a51098179723812d0e698a413608c139238a5e5c9903c5db447"
+      "sha256": "8d86c325c0541a51098179723812d0e698a413608c139238a5e5c9903c5db447",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "418762fc6c60490018294bc964c11a4243c8a6e73a767360ab6dd978c393c434"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/client/subscription_service.proto",
@@ -98,7 +130,12 @@
       "upstreamPath": "client/src/main/proto/spine/client/subscription_service.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription_service.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/5436f869d3c74a16dfa838b7fe913abc969c2e38/client/src/main/proto/spine/client/subscription_service.proto",
-      "sha256": "46ee08983b5348bf6162394ae62657bd3845452b6743e7e18f756a3b279619e2"
+      "sha256": "46ee08983b5348bf6162394ae62657bd3845452b6743e7e18f756a3b279619e2",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "5280915bace94def50f4b61b028d793cd40fab7d8733be0026177911af4047fc"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/ack.proto",
@@ -107,7 +144,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/ack.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/ack.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/ack.proto",
-      "sha256": "e99abb5cfa3339e18c37b409a915d06027286e7eb72ff2c00e79f699f963cb44"
+      "sha256": "e99abb5cfa3339e18c37b409a915d06027286e7eb72ff2c00e79f699f963cb44",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "b9141cd2ef95d01b4de5d54bd4e1961921e6bafc62c7418d89eb9eccee1544fa"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/actor_context.proto",
@@ -116,7 +158,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/actor_context.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/actor_context.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/actor_context.proto",
-      "sha256": "cb046bd1e5ae223d68981183a36c42d33f59090f45e7cb1bf6e29a75988637cd"
+      "sha256": "cb046bd1e5ae223d68981183a36c42d33f59090f45e7cb1bf6e29a75988637cd",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "a8a6902048c25dec9f77688dcd1eab428b337722b7940764dd8365b7f8cfa99a"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/bounded_context.proto",
@@ -125,7 +172,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/bounded_context.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/core/src/main/proto/spine/core/bounded_context.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/core/src/main/proto/spine/core/bounded_context.proto",
-      "sha256": "3de46d3cd15321040a5090a7a56b457863b9b135bc2854de42f8c224091919d3"
+      "sha256": "3de46d3cd15321040a5090a7a56b457863b9b135bc2854de42f8c224091919d3",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "299d9f7e3c1f00a3416919e055f37a80544e81c156e357905c03f551e7d0c584"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/command.proto",
@@ -134,16 +186,21 @@
       "upstreamPath": "core/src/main/proto/spine/core/command.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/command.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/command.proto",
-      "sha256": "10539d9e143ba38d16298dbe62883d5ff1255bd14abcc5b3acc29fdc35a28328"
+      "sha256": "10539d9e143ba38d16298dbe62883d5ff1255bd14abcc5b3acc29fdc35a28328",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "2fe29ff90159cbddc8eb4ab0276d8b212371b774e71d7502aa8ffc37c156af04"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/diagnostics.proto",
-      "repository": "SpineEventEngine/core-java",
-      "commit": "a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b",
+      "repository": "SpineEventEngine/core-jvm",
+      "commit": "728d8525183bf90d9a88897ea8fc9e53b3553177",
       "upstreamPath": "core/src/main/proto/spine/core/diagnostics.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/diagnostics.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/diagnostics.proto",
-      "sha256": "dc6481abae28d22d767b91e3d47627e629218708ed34c22c25563954fa4e21a0"
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/728d8525183bf90d9a88897ea8fc9e53b3553177/core/src/main/proto/spine/core/diagnostics.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/728d8525183bf90d9a88897ea8fc9e53b3553177/core/src/main/proto/spine/core/diagnostics.proto",
+      "sha256": "a7a1812511a4183f60b0b4e1290fc6d461704196704aa9b773e1c64bc8405aa9"
     },
     {
       "localPath": "packages/proto/proto/spine/core/enrichment.proto",
@@ -152,7 +209,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/enrichment.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/enrichment.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/enrichment.proto",
-      "sha256": "0e48d3a5017d96a5808edde72c7e321b958e0f58296e30748dbb5a6983a343ab"
+      "sha256": "0e48d3a5017d96a5808edde72c7e321b958e0f58296e30748dbb5a6983a343ab",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "b323c0462da5d33d08b4642fbfabeb52f11781713f3098af921d6cb69eeda939"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/event.proto",
@@ -161,7 +223,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/event.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/event.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/event.proto",
-      "sha256": "0c385d3fd98d68d35ce1d7887bd564b590daba47b959b99d205c2be56a737d29"
+      "sha256": "0c385d3fd98d68d35ce1d7887bd564b590daba47b959b99d205c2be56a737d29",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "7b786982f9c93209f417f011bbe984f7c223c4f9727b831f7436c372d4de8d04"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/response.proto",
@@ -170,7 +237,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/response.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/response.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/response.proto",
-      "sha256": "8e568502faef9d04156f9544ee66e3245a3c058ecb57a740e4f7802693278579"
+      "sha256": "8e568502faef9d04156f9544ee66e3245a3c058ecb57a740e4f7802693278579",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "6e9c100b9ca44f51b6a90daf7da084ca65abcd764d36e15b6fc4063c23788c2c"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/tenant_id.proto",
@@ -179,7 +251,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/tenant_id.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/tenant_id.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/tenant_id.proto",
-      "sha256": "015ccf9ae0b20ce746f368016a8cf9d8c170b010bc89db35477a502ef06d73b8"
+      "sha256": "015ccf9ae0b20ce746f368016a8cf9d8c170b010bc89db35477a502ef06d73b8",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "9fe033c8ee835bb5e09697abeb5feda6bd547f1fd0e911efab146cb311439955"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/user_id.proto",
@@ -188,7 +265,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/user_id.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/user_id.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/user_id.proto",
-      "sha256": "146eabcf4ae4f17ac96ed358347c021a34e96dfc1bf1024eef788718bf00ec31"
+      "sha256": "146eabcf4ae4f17ac96ed358347c021a34e96dfc1bf1024eef788718bf00ec31",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "83621bd9b8e87c09b06ae5b45a6690190a65ccb87d73b05e0fa3136d54cf767b"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/core/version.proto",
@@ -197,7 +279,12 @@
       "upstreamPath": "core/src/main/proto/spine/core/version.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/version.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/core/src/main/proto/spine/core/version.proto",
-      "sha256": "9bf9de5bf28f27bb3db4e52e0fc10e17ce95fa67ef8757b7888998f03c0734e1"
+      "sha256": "9bf9de5bf28f27bb3db4e52e0fc10e17ce95fa67ef8757b7888998f03c0734e1",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "378bde70f7e6c7247bc1873294bd0c327bf64e4b0e946fb053ca12f5c6d7a7d4"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/delivery/admin/admin_service.proto",
@@ -206,7 +293,12 @@
       "upstreamPath": "grpc-api/src/main/proto/spine/delivery/admin/admin_service.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/delivery/blob/44213ec6437b10586e652d50b0a40f4e7535b30a/grpc-api/src/main/proto/spine/delivery/admin/admin_service.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/delivery/44213ec6437b10586e652d50b0a40f4e7535b30a/grpc-api/src/main/proto/spine/delivery/admin/admin_service.proto",
-      "sha256": "b644477a933216991db705db1a9bf1435570015e673c6c6c19a3ee889f8f0850"
+      "sha256": "b644477a933216991db705db1a9bf1435570015e673c6c6c19a3ee889f8f0850",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "499c7b849468feb43b49bd6c0eb0cb589266f934fedf7fa7a01cff94afccd5a2"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/delivery/commands.proto",
@@ -215,7 +307,12 @@
       "upstreamPath": "model/src/main/proto/spine/delivery/commands.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/delivery/blob/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/commands.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/delivery/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/commands.proto",
-      "sha256": "c12881f68b42453f7a92ac0151c1db9f7b07525743131e5f84e37efc9a7b23fa"
+      "sha256": "c12881f68b42453f7a92ac0151c1db9f7b07525743131e5f84e37efc9a7b23fa",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "108fef9c7093aaf071572b6f04911fe85f32137baccc85e3b41c12117d091420"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/delivery/events.proto",
@@ -224,7 +321,12 @@
       "upstreamPath": "model/src/main/proto/spine/delivery/events.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/delivery/blob/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/events.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/delivery/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/events.proto",
-      "sha256": "cd0b04ce56c652622da1d451e115fd092872bd777188c2eaf77bce851ae70062"
+      "sha256": "cd0b04ce56c652622da1d451e115fd092872bd777188c2eaf77bce851ae70062",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "aef79f19f61096ed5117a5430642035bfaf77294cbaaafc8ee87694e0a8d432e"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/delivery/message_delivery.proto",
@@ -236,7 +338,8 @@
       "sha256": "7fe3fcd26b97f824cc0913a1d71cf29f47ae0a582ff0f392ee8f30d0a3a38395",
       "localAdaptation": {
         "kind": "delivery-observation",
-        "sha256": "473f393f7beb88e29ff75600c22cc61b032472ca3d08d58491a33df127355813"
+        "sha256": "c331f37cbfd7c4165f5844fc47eaf9520ae49fe55a8139c26e6aa77c48fd469c",
+        "removedTypeUrlPrefix": true
       }
     },
     {
@@ -246,7 +349,12 @@
       "upstreamPath": "model/src/main/proto/spine/delivery/pick_up_outcome.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/delivery/blob/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/pick_up_outcome.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/delivery/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/pick_up_outcome.proto",
-      "sha256": "d0b4257606891fea1315c7c432550907c76ba66970a5538a775bd2223a128f8c"
+      "sha256": "d0b4257606891fea1315c7c432550907c76ba66970a5538a775bd2223a128f8c",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "5b20e88902504f364afb54a2a5b2710155fe798108eb29651b140a68f95d27d5"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/delivery/rejections.proto",
@@ -255,7 +363,12 @@
       "upstreamPath": "model/src/main/proto/spine/delivery/rejections.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/delivery/blob/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/rejections.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/delivery/44213ec6437b10586e652d50b0a40f4e7535b30a/model/src/main/proto/spine/delivery/rejections.proto",
-      "sha256": "fe35226aa6f18732016286106cd3dae3d3474404fd5218ab820c481b0709f62a"
+      "sha256": "fe35226aa6f18732016286106cd3dae3d3474404fd5218ab820c481b0709f62a",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "78cd1443f8066729cfa09d208a76d82c7bf2db6d4e34dc1fdbf16c1b0445ee37"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/net/email_address.proto",
@@ -264,7 +377,12 @@
       "upstreamPath": "base/src/main/proto/spine/net/email_address.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/net/email_address.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/net/email_address.proto",
-      "sha256": "d3fde13f40d61160933184b41a6221e06933191fb493c55778ce8e5789eb1ca6"
+      "sha256": "d3fde13f40d61160933184b41a6221e06933191fb493c55778ce8e5789eb1ca6",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "3b89fab6f3ebb32ef28f1122aa2b67f1a3054c094446abe4d99b0c49be55d0a6"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/net/internet_domain.proto",
@@ -273,7 +391,12 @@
       "upstreamPath": "base/src/main/proto/spine/net/internet_domain.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/net/internet_domain.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/net/internet_domain.proto",
-      "sha256": "7efff4e0cb9c0052f245565fc5ac643bb1196cd0ecbdaa98b342ebb9c8fcc092"
+      "sha256": "7efff4e0cb9c0052f245565fc5ac643bb1196cd0ecbdaa98b342ebb9c8fcc092",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "ac6e43a335ff7c51e399a7d6682bd03c952d4fdc1c924e5e3fe3c875b34a4889"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/options.proto",
@@ -282,7 +405,12 @@
       "upstreamPath": "base/src/main/proto/spine/options.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base-libraries/blob/51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base-libraries/51cb428771e5af8a944675fb8e26e9eb2c3d0dfe/base/src/main/proto/spine/options.proto",
-      "sha256": "894468a9ee427d4805accae79ef83cbdf5aacb09e41193b4d5cc965b3ede0ad9"
+      "sha256": "894468a9ee427d4805accae79ef83cbdf5aacb09e41193b4d5cc965b3ede0ad9",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "2e0ba3dc745af8029de76c3fdc3a1e172a77f3ef4b13f29b53517ae3afcb24bb"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/catchup/catch_up.proto",
@@ -291,7 +419,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/catchup/catch_up.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/catchup/catch_up.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/catchup/catch_up.proto",
-      "sha256": "a0f68b7a5884cf8c4eb7cbb6f5bb6a91089296ce9bb649f6b1d2d767a016fa56"
+      "sha256": "a0f68b7a5884cf8c4eb7cbb6f5bb6a91089296ce9bb649f6b1d2d767a016fa56",
+      "localAdaptation": {
+        "kind": "type-name-contract",
+        "removedTypeUrlPrefix": true,
+        "sha256": "377633c153cd9489ab761dba203f2f0659503a60af57d37d2110f22f1903338d"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/delivery/delivery.proto",
@@ -300,7 +433,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/delivery/delivery.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/delivery.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/delivery.proto",
-      "sha256": "63a2a97c2343d3c25736ae72fbab67d667948f8767402043b11caea043f0bae3"
+      "sha256": "63a2a97c2343d3c25736ae72fbab67d667948f8767402043b11caea043f0bae3",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "e09a0f956fe6615e4777a343121a55b750a7c70bc47f8e20c8707c003fa0923f"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/delivery/delivery_events.proto",
@@ -309,7 +447,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/delivery/delivery_events.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/delivery_events.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/delivery_events.proto",
-      "sha256": "2d4be8702fbea5532868e208a9237a41bf565287673fdd2205ac8deb7142eebc"
+      "sha256": "2d4be8702fbea5532868e208a9237a41bf565287673fdd2205ac8deb7142eebc",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "90b49e39a267e8e472b7a7874f0599c5bd05b6e0a738ff2fc131c49f586d51a7"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/delivery/inbox.proto",
@@ -318,7 +461,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/delivery/inbox.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/inbox.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/delivery/inbox.proto",
-      "sha256": "4859251c0d378cd3e944746f92c7c988d633d4040ee5ecd4cd332b12f17784f5"
+      "sha256": "4859251c0d378cd3e944746f92c7c988d633d4040ee5ecd4cd332b12f17784f5",
+      "localAdaptation": {
+        "kind": "type-name-contract",
+        "removedTypeUrlPrefix": true,
+        "sha256": "f677ccb3cfc92d3d3502085a0c8209a1e0e9df5ecc795713ca8975c5cf3658a9"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/entity/entity.proto",
@@ -327,7 +475,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/entity/entity.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/entity/entity.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/entity/entity.proto",
-      "sha256": "dee803dfca358b1e0c9a59ffa9385f6535a455ba466e35f0420b0b00175708b7"
+      "sha256": "dee803dfca358b1e0c9a59ffa9385f6535a455ba466e35f0420b0b00175708b7",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "c067690a6eea23f48ef8f37ba54e2de9046862ca5ea3fb7dad191ab2852253dd"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/entity/state_key.proto",
@@ -336,7 +489,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/entity/state_key.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/entity/state_key.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/entity/state_key.proto",
-      "sha256": "a93a91761171f87da5b3f9c269e4a23a41075d9cfc169922e52fadcacf6f3ffb"
+      "sha256": "a93a91761171f87da5b3f9c269e4a23a41075d9cfc169922e52fadcacf6f3ffb",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "190be0e9f2f528903e6a581d1e3a2cc346d6e0c9c5d24ebe1136ca23f24dc91c"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/integration/broker.proto",
@@ -345,7 +503,12 @@
       "upstreamPath": "server/src/main/proto/spine/server/integration/broker.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/integration/broker.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/integration/broker.proto",
-      "sha256": "76a3b965391d989d32a1a6dbc84a4465d2f8f2386be7ed266fd201483dc9865d"
+      "sha256": "76a3b965391d989d32a1a6dbc84a4465d2f8f2386be7ed266fd201483dc9865d",
+      "localAdaptation": {
+        "kind": "type-name-contract",
+        "removedTypeUrlPrefix": true,
+        "sha256": "99776bb6d8cc2be19f9b40f75de9585670ee886941a7a70e00bc1ee153c29411"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/server_environment.proto",
@@ -354,16 +517,21 @@
       "upstreamPath": "server/src/main/proto/spine/server/server_environment.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/server_environment.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b/server/src/main/proto/spine/server/server_environment.proto",
-      "sha256": "7d2dda37e838108b1594ca51730c945feed38d4478697c44639df221c3f370c7"
+      "sha256": "7d2dda37e838108b1594ca51730c945feed38d4478697c44639df221c3f370c7",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "cf8c52407fddd145e6ef8dac774c4cda732745ddd653288d7a199191b0c69190"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/server/transport/transport.proto",
       "repository": "SpineEventEngine/core-jvm",
-      "commit": "0779b5fa42ca5cebd0d2935fc3a3489ab47846dc",
+      "commit": "728d8525183bf90d9a88897ea8fc9e53b3553177",
       "upstreamPath": "server/src/main/proto/spine/server/transport/transport.proto",
-      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/transport/transport.proto",
-      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/0779b5fa42ca5cebd0d2935fc3a3489ab47846dc/server/src/main/proto/spine/server/transport/transport.proto",
-      "sha256": "92df339007d7dda01a6df5b87c38d988bfedebabd6ac28eb7fbb874bcd5f73bd"
+      "sourceUrl": "https://github.com/SpineEventEngine/core-jvm/blob/728d8525183bf90d9a88897ea8fc9e53b3553177/server/src/main/proto/spine/server/transport/transport.proto",
+      "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-jvm/728d8525183bf90d9a88897ea8fc9e53b3553177/server/src/main/proto/spine/server/transport/transport.proto",
+      "sha256": "7e9ed2c5be07cc008d75a04ce7262ec1db2054ab653dd4782e7d4d5198a6d418"
     },
     {
       "localPath": "packages/proto/proto/spine/string/template_string.proto",
@@ -372,7 +540,12 @@
       "upstreamPath": "base/src/main/proto/spine/string/template_string.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/string/template_string.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/43b55858c410eaf79fc594ca6f3f3eab0daca027/base/src/main/proto/spine/string/template_string.proto",
-      "sha256": "39a78ec2e712c990c4f3efc2c839ef50a870a76a8d2e6ef01bd89b61c6653073"
+      "sha256": "39a78ec2e712c990c4f3efc2c839ef50a870a76a8d2e6ef01bd89b61c6653073",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "9eb54fd130487c2de0c9556f86de62e0a8d746f820f878a4e6f385487d782d7c"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/system/server/entity_log_events.proto",
@@ -381,7 +554,12 @@
       "upstreamPath": "server/src/main/proto/spine/system/server/entity_log_events.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/461a8281e484c12636d8cf660a1d6c929fbbd7ec/server/src/main/proto/spine/system/server/entity_log_events.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/461a8281e484c12636d8cf660a1d6c929fbbd7ec/server/src/main/proto/spine/system/server/entity_log_events.proto",
-      "sha256": "2f8be499197294340eac652eb38bb14357ff93cabef957daee7f57109f1a07cc"
+      "sha256": "2f8be499197294340eac652eb38bb14357ff93cabef957daee7f57109f1a07cc",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "b85ddebff6e903438d742706ecd27fe551ea6c751af60743fac7fbe6a09c5ec9"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/system/server/entity_type.proto",
@@ -390,7 +568,12 @@
       "upstreamPath": "server/src/main/proto/spine/system/server/entity_type.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/core-java/blob/461a8281e484c12636d8cf660a1d6c929fbbd7ec/server/src/main/proto/spine/system/server/entity_type.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/core-java/461a8281e484c12636d8cf660a1d6c929fbbd7ec/server/src/main/proto/spine/system/server/entity_type.proto",
-      "sha256": "840c597d31c9cbcbd54709c42cba046e02d25523816476190e3966a624b90fc4"
+      "sha256": "840c597d31c9cbcbd54709c42cba046e02d25523816476190e3966a624b90fc4",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "41697d7b29b990907a6e7cccd8bd64e7d4f65e1e04570921ed3633ad0aa8be77"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/time/time.proto",
@@ -399,7 +582,12 @@
       "upstreamPath": "time/src/main/proto/spine/time/time.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/time/blob/0d0251c1495f4dc5a383ef2d6b8b2a0e405a327d/time/src/main/proto/spine/time/time.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/time/0d0251c1495f4dc5a383ef2d6b8b2a0e405a327d/time/src/main/proto/spine/time/time.proto",
-      "sha256": "ee8edc5e23c07ba24b9242fff0fd8b3b175d932dd92388b767cb813d9dcec33a"
+      "sha256": "ee8edc5e23c07ba24b9242fff0fd8b3b175d932dd92388b767cb813d9dcec33a",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "ffbdd84f12e170f70cc11863d87fe82322111a9a4d3f4811d73449f4bcbb55af"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/time_options.proto",
@@ -408,7 +596,12 @@
       "upstreamPath": "time/src/main/proto/spine/time_options.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/time/blob/57d3dd98fea8efcdc4a3843f91143acc2dce87dc/time/src/main/proto/spine/time_options.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/time/57d3dd98fea8efcdc4a3843f91143acc2dce87dc/time/src/main/proto/spine/time_options.proto",
-      "sha256": "70acff3da4ec7e3b0bba4f201948cd5ec2007e29b71c08a266b670be4271adfb"
+      "sha256": "70acff3da4ec7e3b0bba4f201948cd5ec2007e29b71c08a266b670be4271adfb",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "1fb5a0a33cdd7a939fcc9b5424412319e25f38f128f8f486923370947082fad0"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/ui/language.proto",
@@ -417,7 +610,12 @@
       "upstreamPath": "base/src/main/proto/spine/ui/language.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/base/blob/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/ui/language.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/base/4e5dc1e9f3f361d3ac283d366cf2b639b1f62c12/base/src/main/proto/spine/ui/language.proto",
-      "sha256": "197d6d89ba396a0e4654665af63f5dcf39061820378e8cbb71fb082a51475418"
+      "sha256": "197d6d89ba396a0e4654665af63f5dcf39061820378e8cbb71fb082a51475418",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "f9e23d9c0f124931f31f35da4ef13a81bf249b0e9294b4c1508f43dfd4267e1a"
+      }
     },
     {
       "localPath": "packages/proto/proto/spine/validation/validation_error.proto",
@@ -426,77 +624,82 @@
       "upstreamPath": "jvm-runtime/src/main/proto/spine/validation/validation_error.proto",
       "sourceUrl": "https://github.com/SpineEventEngine/validation/blob/6aec690168182866876584dab7c5a0b220b9b493/jvm-runtime/src/main/proto/spine/validation/validation_error.proto",
       "rawUrl": "https://raw.githubusercontent.com/SpineEventEngine/validation/6aec690168182866876584dab7c5a0b220b9b493/jvm-runtime/src/main/proto/spine/validation/validation_error.proto",
-      "sha256": "0ee2bddfb0c540e0f248cb091eced211e9830863fac2a7063901269c8dd62110"
+      "sha256": "0ee2bddfb0c540e0f248cb091eced211e9830863fac2a7063901269c8dd62110",
+      "localAdaptation": {
+        "kind": "prefix-removal",
+        "removedTypeUrlPrefix": true,
+        "sha256": "7e1ca4914f1dbc29b16cdf12eeaa7d8f8fc271ddfd676ce7ea4cb70bc03cc7f6"
+      }
     }
   ],
   "ownedSources": [
     {
       "localPath": "packages/proto/proto/spine/agent/agent_id.proto",
-      "sha256": "37ddd6bddde8828b38570c0cd34e8b82c77d5273dae7b9b128f865e187e8c356"
+      "sha256": "0f33943a0d811c000a5f5190a23954df1680b186e4fe1bcf43d42730e63aeec7"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/commands.proto",
-      "sha256": "1f3d080cd155411f040d9928259a54d92b06246376e228befa2ee1283c4b483a"
+      "sha256": "f2070ce329d9c30a4fceb9643f516367bb719edb5062d286df35f0826bd73346"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/content.proto",
-      "sha256": "b6af9ffb785e3539586a11462efa64b92a3a3b0d4e23ac4acbf93671c6741414"
+      "sha256": "cc3a5a2a54656db4f72fe3fba4ff992387bd246fd3da0ae5891abd58d2964232"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/events.proto",
-      "sha256": "81d27245c0bd022c5f38f0a68c0d5308cd5e20fd65534af1f9e33041dc14a0f8"
+      "sha256": "7b32e29e362085948a8d4ca1270abaa6411a05151e298f9747ed33bc39a1e930"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/history.proto",
-      "sha256": "17a95162fb28cbb981e87c1597342d488879203324251f76addeed182af740dd"
+      "sha256": "55c06fd4a0be600a610caa0f56bfc8d86c4647a10648b34d579a4fb6530cc725"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/interaction_events.proto",
-      "sha256": "a8c29e8c68b3254724bc85322c7dbd02f6e2fc7b6837bac7ab755edfd1b11291"
+      "sha256": "ec422c9206bb2773f651a0d1bb6305c667e1be48d4b02f30c62b3f973682f254"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model.proto",
-      "sha256": "7246f92ed272879121291aadb2c8891dc99b5437397bae1544899f58bc095e10"
+      "sha256": "9b35e22e56c39a5ac62d075db4fdfc174d8b9f1f54254fa85ca8ebad00868bc1"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model_call.proto",
-      "sha256": "400fcf0e9348ab1bdb85efc2bae143a1a6751e60dae6013d11bc52b1b7706898"
+      "sha256": "ef63b6a9e2bfea8f582189a6f2b271143ccfad386b229a3f48d4703108bbcea6"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/rejections.proto",
-      "sha256": "3fc883eb2fdcbee85d4c9f363ecd39a973b7c3b53b2a6c6d6700dddd1aa49a9c"
+      "sha256": "f38680b033d236c7612dc5f0c04a83b1768f2347a1ddee1732f9ec09dd8e004f"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/authenticated_principal.proto",
-      "sha256": "09a4c8d755293fd522e1ff4c8305d49ef6bdb681e0de6a4e1bf311db1c9412db"
+      "sha256": "e0f5ec2150ed3ffead8e0c1b1e01e597004251609d4e0afc8f2a32514b119825"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/authenticated_subscription.proto",
-      "sha256": "da3f4c1ff9a0b968bfed0193c8b43deb0bfd71d126b375ab8832532625d15553"
+      "sha256": "d08cba0ae573a2b5672cdd3d95b65d8a4cad4ed781d7bca141a2eb34c47a2e4d"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/authentication_service.proto",
-      "sha256": "dcd178e057a13d4d044ac9fb1ba487b5a27203b0686191d5955ee928852822d7"
+      "sha256": "a9f61871f7c23071e53cd69fa56f8836a4485e8d00de6e0687c6c04ebe4540b3"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/oidc_flow.proto",
-      "sha256": "30f35a0b3cc4f3e84b91af49b632ad71067e54ac34b618cfdaca0c6ab509c07a"
+      "sha256": "acdc6bfcd762c8610d0dac414cf935e9de55ff62e4c297f4e8595ec151992ba5"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/opaque_session.proto",
-      "sha256": "04aa832423e9595cdaa73e0689276803ff749e56d4a8d963f30729fa8780dfe6"
+      "sha256": "bac01ff66e02861c425aecf8e2075725ccf04ecb957d9999fb28b26dd7acc847"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/token_revocation.proto",
-      "sha256": "a13278fd19469a5e3cd542edf29ba7015570d4dc03e176ab2a365485b4e9982c"
+      "sha256": "e51214c6c7c9cac3157a237dac482429226344185c282d23c3a38221762d41fb"
     },
     {
       "localPath": "packages/proto/proto/spine/client/app_query.proto",
-      "sha256": "b5b334232dc724f7de606e6655aefde7856a8be1e9742311aa3c23a3ae206140"
+      "sha256": "ea13e39b1193300bb379545d60a0f574941f931bb387d0916bbcf16ae93c4de8"
     },
     {
       "localPath": "packages/proto/proto/spine/client/subscription_record.proto",
-      "sha256": "614caf2608bf3fc36a419f887305ae6b7b1cfad657800b5bc3a5d886d396bd86"
+      "sha256": "1a83078bb1231bbf556b97bb6fbfa539e652c647f66fa67aba31ca3175f2abbc"
     },
     {
       "localPath": "packages/proto/proto/spine/client/subscription_validation.proto",
@@ -504,15 +707,15 @@
     },
     {
       "localPath": "packages/proto/proto/spine/deployment/node_discovery.proto",
-      "sha256": "7c300d215a1757c17b7bd1a89cebb4825df28a58fcc119f2aa6d5535d7520073"
+      "sha256": "a17529f8c0cb9a3f9490fc598f40cffc78bdd92212f36975867ac7d208af51d0"
     },
     {
       "localPath": "packages/proto/proto/spine/server/agent/active_agent_record.proto",
-      "sha256": "d53b80992a8ca966e2984f468721d1bf999bdf34d55339ca2a91ba2d5484e8fc"
+      "sha256": "f7e72b878c2de702a5aaba4ea55aa73bd442f7ef18ee65872dce30d842df5737"
     },
     {
       "localPath": "packages/proto/proto/spine/server/tenant/tenant.proto",
-      "sha256": "f6d2785fd6dbeed03d40fcef4aec294e82df3557bac3d7e63c75d6344847462a"
+      "sha256": "fcc5d2218003d747f8f7a093654c74058252136137f22c0f54d2b98b7c5715c7"
     }
   ]
 }

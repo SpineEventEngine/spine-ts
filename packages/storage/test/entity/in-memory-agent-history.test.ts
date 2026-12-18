@@ -36,7 +36,7 @@ import {
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   SupportTicketFactsSchema,
   SupportTicketNumberSchema,
@@ -124,11 +124,11 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
         create(AgentModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeUrl: TypeUrl.from(SupportReplyAgentIdSchema),
+            typeName: SupportReplyAgentIdSchema.typeName,
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeUrl: TypeUrl.from(EventIdSchema),
+            typeName: EventIdSchema.typeName,
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,
@@ -217,7 +217,7 @@ describe("in-memory Agent history", () => {
     const factory = new InMemoryStorageFactory();
     const history = AgentHistoryStorageFactories.create(factory, {
       ...scope,
-      agent: (id) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+      agent: (id) => ({ ...scope.agent(id), stateTypeName: `${scope.stateTypeName}.Other` }),
     });
     try {
       await expect(
@@ -233,8 +233,11 @@ describe("in-memory Agent history", () => {
     const factory = new InMemoryStorageFactory();
     const secondScope = {
       ...scope,
-      stateTypeUrl: `${scope.stateTypeUrl}.Other`,
-      agent: (id: string) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+      stateTypeName: `${scope.stateTypeName}.Other`,
+      agent: (id: string) => ({
+        ...scope.agent(id),
+        stateTypeName: `${scope.stateTypeName}.Other`,
+      }),
     };
     const first = AgentHistoryStorageFactories.create(factory, scope);
     const second = AgentHistoryStorageFactories.create(factory, secondScope);

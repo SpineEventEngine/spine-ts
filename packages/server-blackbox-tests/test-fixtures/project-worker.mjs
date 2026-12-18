@@ -20,7 +20,7 @@ import { setTimeout } from "node:timers";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { create, equals, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { DeliveryClient, RemoteDelivery } from "@spine-event-engine/delivery-client";
 import {
   ActorContextSchema,
@@ -129,7 +129,7 @@ async function start(request) {
         candidate !== undefined &&
         entry.method === candidate.method &&
         entry.correlation === candidate.correlation &&
-        entry.recipientTypeUrl === candidate.recipientTypeUrl &&
+        entry.recipientTypeName === candidate.recipientTypeName &&
         entry.recipientIdBase64 === candidate.recipientIdBase64,
     );
     if (
@@ -253,7 +253,7 @@ async function inspect(request) {
   const events = await store.read();
   store.close();
   const created = events.filter(
-    (event) => event.message?.typeUrl === TypeUrl.from(ProjectCreatedSchema),
+    (event) => AnyPacker.typeName(event.message) === ProjectCreatedSchema.typeName,
   );
   return {
     projects,
@@ -262,7 +262,7 @@ async function inspect(request) {
       const binary = toBinary(EventSchema, event);
       return {
         id: event.id?.value,
-        typeUrl: event.message?.typeUrl,
+        typeName: AnyPacker.typeName(event.message),
         number: payload?.project?.number,
         organization: payload?.organization?.code,
         name: payload?.name,
@@ -293,10 +293,10 @@ async function inspectDelivery() {
           rows: messages.map((message) => ({
             messageId: message.id.value,
             signalId: message.signalId,
-            targetTypeUrl: message.inboxId.targetTypeUrl,
-            targetIdTypeUrl: message.inboxId.targetId.typeUrl,
+            targetTypeName: message.inboxId.targetTypeName,
+            targetIdTypeName: AnyPacker.typeName(message.inboxId.targetId),
             targetIdBase64: Buffer.from(message.inboxId.targetId.value).toString("base64"),
-            signalTypeUrl: message.signal?.typeUrl,
+            signalTypeName: AnyPacker.typeName(message.signal),
             signalValueSha256:
               message.signal === undefined
                 ? undefined

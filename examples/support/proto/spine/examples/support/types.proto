@@ -17,8 +17,6 @@ package spine.examples.support;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.support";
-
 // Identifies a warehouse support ticket.
 message SupportTicketId {
   // Identifier assigned when the ticket is opened.

@@ -24,8 +24,6 @@ import "spine/core/command.proto";
 import "spine/core/event.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Identifies one recorded model or tool request or response.
 message ConversationRecordId {
   // Identifier assigned when the exchange is recorded.

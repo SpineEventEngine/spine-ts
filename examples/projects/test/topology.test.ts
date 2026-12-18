@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { CommandService } from "@spine-event-engine/proto/client";
 import { TargetFiltersSchema, TargetSchema } from "@spine-event-engine/proto/client";
@@ -469,7 +469,7 @@ function createQuery(id: string, actorContext: ReturnType<typeof metadata.actorC
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `query-${id}-${String(Date.now())}` }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(ProjectSummarySchema),
+      type: ProjectSummarySchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -488,7 +488,7 @@ function createTopic(id: string, actorContext: ReturnType<typeof metadata.actorC
     id: create(TopicIdSchema, { value: `project-topic-${id}` }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectSummarySchema),
+        type: ProjectSummarySchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {

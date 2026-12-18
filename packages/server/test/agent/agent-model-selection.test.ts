@@ -17,7 +17,7 @@ import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import { backendDefinition, selectDeployment } from "@spine-event-engine/ai/spi/runtime";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -280,8 +280,10 @@ describe("Agent model authorization scope", () => {
       "generation",
       command.message,
     );
-    expect(scope.source.typeUrl).toBe(TypeUrl.from(DraftSupportReplySchema));
-    expect(scope.agent.typeUrl).toBe(TypeUrl.from(SupportReplyAgentStateSchema));
+    expect(AnyPacker.typeNameFrom(scope.source.typeName)).toBe(DraftSupportReplySchema.typeName);
+    expect(AnyPacker.typeNameFrom(scope.agent.typeName)).toBe(
+      SupportReplyAgentStateSchema.typeName,
+    );
     expect(selected.model).toEqual(preferred);
     expect(selected.connection).toBeUndefined();
     const connection = await connectSelected(
@@ -521,9 +523,9 @@ describe("Agent model authorization scope", () => {
         value.tenant.kind === "tenant" && value.tenant.id.kind.case === "domain"
           ? value.tenant.id.kind.value.value
           : undefined,
-      agent: value.agent.typeUrl,
+      agent: AnyPacker.typeNameFrom(value.agent.typeName),
       agentId: value.agent.id?.typeUrl,
-      source: value.source.typeUrl,
+      source: AnyPacker.typeNameFrom(value.source.typeName),
       sourceId: value.source.id?.typeUrl,
     });
     const acceptedFacts = facts(scope);
@@ -539,9 +541,9 @@ describe("Agent model authorization scope", () => {
             callbackScope.tenant.id.kind.case === "domain"
           )
             callbackScope.tenant.id.kind.value.value = "altered.test";
-          callbackScope.agent.typeUrl = "altered.agent";
+          callbackScope.agent.typeName = "altered.agent";
           if (callbackScope.agent.id) callbackScope.agent.id.typeUrl = "altered.agent.id";
-          callbackScope.source.typeUrl = "altered.source";
+          callbackScope.source.typeName = "altered.source";
           if (callbackScope.source.id) callbackScope.source.id.typeUrl = "altered.source.id";
           return preferred;
         },
@@ -819,14 +821,20 @@ describe("Agent model authorization scope", () => {
     });
     const scope = (signal: Parameters<typeof AgentModelSelection.scopeLive>[0]) =>
       AgentModelSelection.scopeLive(signal, ProjectStateSchema, new SignalMetadata());
-    expect(scope(accepted("command")).source.typeUrl).toBe(TypeUrl.from(AssignReviewTaskSchema));
-    expect(scope(accepted("event")).source.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(AnyPacker.typeNameFrom(scope(accepted("command")).source.typeName)).toBe(
+      AssignReviewTaskSchema.typeName,
+    );
+    expect(AnyPacker.typeNameFrom(scope(accepted("event")).source.typeName)).toBe(
+      ReviewTaskAssignedSchema.typeName,
+    );
     const rejection = accepted("event");
     if (rejection.source.case !== "event") throw new Error("Expected Event signal.");
     rejection.source.value.context = create(EventContextSchema, {
       rejection: create(RejectionEventContextSchema, { command }),
     });
-    expect(scope(rejection).source.typeUrl).toBe(TypeUrl.from(ReviewTaskAssignedSchema));
+    expect(AnyPacker.typeNameFrom(scope(rejection).source.typeName)).toBe(
+      ReviewTaskAssignedSchema.typeName,
+    );
     const incomplete = accepted("command");
     if (incomplete.source.case !== "command") throw new Error("Expected Command signal.");
     incomplete.source.value.message = undefined;

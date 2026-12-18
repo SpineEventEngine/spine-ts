@@ -337,6 +337,8 @@ export class Delivery {
 
   readonly #managedAttempts = new Map<string, Promise<DeliveryAttempt>>();
 
+  #releasedWork: ((shard: ShardIndex) => void) | undefined;
+
   #shardObserver: ((message: InboxMessage) => unknown) | undefined;
 
   readonly #directDrains = new Map<string, DeliveryDrain>();
@@ -377,6 +379,16 @@ export class Delivery {
    */
   setShardObserver(observer: ((message: InboxMessage) => unknown) | undefined): void {
     this.#shardObserver = observer;
+  }
+
+  /**
+   * Connects late work to the built-in remote observer after a shard is released.
+   *
+   * @internal
+   * @param onReleasedWork Starts another managed attempt under the usual concurrency policy.
+   */
+  setReleasedWorkObserver(onReleasedWork: (shard: ShardIndex) => void): void {
+    this.#releasedWork = onReleasedWork;
   }
 
   /**
@@ -509,7 +521,7 @@ export class Delivery {
   }
 
   /**
-   * Completes one managed attempt and checks for late custom-observed work.
+   * Completes one managed attempt and checks for work that arrived during release.
    *
    * @param shard Selects the admitted shard.
    * @param options Cancels the admitted run on shutdown or caller cancellation.
@@ -530,7 +542,9 @@ export class Delivery {
     if (run.terminalFailure !== undefined) throw run.terminalFailure;
     if (
       run.released &&
-      (run.status === "DRAINED" || run.status === "STOPPED") &&
+      (run.status === "DRAINED" ||
+        (run.status === "STOPPED" && this.#shardObserver !== undefined) ||
+        (run.status === "NO_WORK" && this.#releasedWork !== undefined)) &&
       !this.#closing &&
       !operation.signal?.aborted
     )
@@ -564,7 +578,7 @@ export class Delivery {
   }
 
   /**
-   * Passes the newest late pending row to the configured custom observer.
+   * Checks for pending work after the physical run and its reservation have ended.
    *
    * @param shard Selects the normally released shard.
    * @param options Pass the original cancellation and read budget to the inbox.
@@ -573,20 +587,56 @@ export class Delivery {
     shard: ShardIndex,
     options: import("./delivery-ports.js").DeliveryOperationOptions,
   ): Promise<void> {
-    const observer = this.#shardObserver;
-    if (observer === undefined) return;
+    if (this.#shardObserver === undefined && this.#releasedWork === undefined) return;
     const shutdown = this.#closeLookups.signal;
     const signal = options.signal ? AbortSignal.any([options.signal, shutdown]) : shutdown;
-    let pending: InboxMessage | undefined;
     try {
-      pending = await this.inbox.newestPending(shard, { ...options, signal });
+      const read = { ...options, signal };
+      const pending = await this.inbox.newestPending(shard, read);
+      signal.throwIfAborted();
+      if (pending === undefined) return;
+      if (this.#releasedWork === undefined) this.observePersisted(pending);
+      else if (await this.#hasLocalWork(shard, pending, read)) {
+        signal.throwIfAborted();
+        this.#releasedWork(shard);
+      }
     } catch (error) {
-      if (shutdown.aborted) return;
-      throw error;
+      if (!shutdown.aborted) throw error;
     }
-    if (shutdown.aborted) return;
-    signal.throwIfAborted();
-    if (pending !== undefined) this.observePersisted(pending);
+  }
+
+  /**
+   * Checks earlier pending rows only if this worker cannot deliver the newest one.
+   *
+   * @param shard The released shard.
+   * @param newest Last pending row returned by the Inbox.
+   * @param options Cancellation and deadline for the post-release read.
+   * @returns Whether this worker can deliver a pending row.
+   */
+  async #hasLocalWork(
+    shard: ShardIndex,
+    newest: InboxMessage,
+    options: DeliveryOperationOptions,
+  ): Promise<boolean> {
+    const accept = this.#directOptions().acceptMessage;
+    const eligible = (row: InboxMessage) =>
+      row.status === "TO_DELIVER" && isEndpointMessage(row) && accept?.(row) === true;
+    if (eligible(newest)) return true;
+    let sinceWhen: InboxMessage["whenReceived"] | undefined;
+    for (;;) {
+      options.signal?.throwIfAborted();
+      const page = await this.inbox.read(shard, {
+        ...options,
+        statuses: ["TO_DELIVER"],
+        limit: this.pageSize,
+        ...(sinceWhen === undefined ? {} : { sinceWhen }),
+      });
+      DeliveryDrain.requirePageAdvance(page, sinceWhen);
+      if (page.some(eligible)) return true;
+      if (page.length < this.pageSize || page.some((row) => row.id.value === newest.id.value))
+        return false;
+      sinceWhen = page.at(-1)?.whenReceived;
+    }
   }
 
   /**
@@ -1468,7 +1518,7 @@ class DeliveryDrain {
       if (this.#stopped || this.#ownershipLost || this.input.options.operation?.signal?.aborted)
         return this.#complete("STOPPED");
       const messages = await this.#readPage(sinceWhen);
-      this.#requirePageAdvance(messages, sinceWhen);
+      DeliveryDrain.requirePageAdvance(messages, sinceWhen);
       sawPending ||= messages.some((message) => message.status === "TO_DELIVER");
       if (messages.length === 0) {
         if (this.#emptyPageDrained(deliveredInScan, scanGeneration))
@@ -1499,7 +1549,7 @@ class DeliveryDrain {
    * @param messages Page returned by the inbox.
    * @param sinceWhen Previous page boundary, when present.
    */
-  #requirePageAdvance(
+  static requirePageAdvance(
     messages: readonly InboxMessage[],
     sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined,
   ): void {
@@ -1813,7 +1863,7 @@ class DeliveryDrain {
   #targetKey(message: InboxMessage): string {
     return JSON.stringify([
       deliveryTenantKey(message),
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
       InboxTargets.key(message.inboxId.targetId),
     ]);
   }
@@ -2545,7 +2595,7 @@ class RecentDeliveries {
       deliveryTenantKey(message),
       message.label === "HANDLE_COMMAND" ? "command" : "event",
       message.signalId,
-      message.inboxId.targetTypeUrl,
+      message.inboxId.targetTypeName,
       InboxTargets.key(message.inboxId.targetId),
     ]);
   }

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, equals } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type {
@@ -23,7 +23,8 @@ import type {
   ContextResolver,
   IncomingRequest,
 } from "@spine-event-engine/auth";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
 import { TargetSchema } from "@spine-event-engine/proto/client";
@@ -58,7 +59,7 @@ const commandTypes = new Set<string>([
   DeletePlaceSchema.typeName,
 ]);
 
-const outcomeTypes = new Set(
+const outcomeTypes = new Set<string>(
   [
     PlaceAddedSchema,
     PlaceRenamedSchema,
@@ -69,7 +70,7 @@ const outcomeTypes = new Set(
     PlaceAlreadyExistsSchema,
     PlaceRevisionConflictSchema,
     PlaceUnavailableSchema,
-  ].map((schema) => TypeUrl.from(schema)),
+  ].map((schema) => schema.typeName),
 );
 
 /**
@@ -148,17 +149,28 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     if (request.kind === "app-query") return Promise.resolve(false);
     if (request.kind === "query")
       return Promise.resolve(
-        request.target.type === TypeUrl.from(PlaceViewSchema) &&
+        request.target.type === PlaceViewSchema.typeName &&
           this.queryTarget(principal.id, request.target),
       );
     return Promise.resolve(
       request.targets.length > 0 &&
         request.targets.every((target) =>
-          target.type === TypeUrl.from(PlaceViewSchema)
-            ? equals(TargetSchema, target, this.authorTarget(principal.id))
+          target.type === PlaceViewSchema.typeName
+            ? this.matchesTarget(target, this.authorTarget(principal.id))
             : outcomeTypes.has(target.type),
         ),
     );
+  }
+
+  /**
+   * Compares the complete target including its packed author and other criteria.
+   *
+   * @param target Decoded target with its full type name.
+   * @param expected Target generated for the verified principal.
+   * @returns Whether the target and all filter values match regardless of packed ID prefixes.
+   */
+  private matchesTarget(target: Target, expected: Target): boolean {
+    return PackedIdentity.sameMessage(TargetSchema, target, expected);
   }
 
   /**
@@ -173,7 +185,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     const normalized = clone(TargetSchema, target);
     if (normalized.criterion.case !== "filters") return false;
     normalized.criterion.value.idFilter = undefined;
-    if (equals(TargetSchema, normalized, this.authorTarget(principalId))) return true;
+    if (this.matchesTarget(normalized, this.authorTarget(principalId))) return true;
     const visible = PlaceViewQuery.create()
       .author()
       .is(create(UserIdSchema, { value: principalId }))
@@ -181,7 +193,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
       .is(false)
       .build()
       .build().target;
-    if (visible !== undefined && equals(TargetSchema, normalized, visible)) return true;
+    if (visible !== undefined && this.matchesTarget(normalized, visible)) return true;
     return (
       target.criterion.value.idFilter === undefined && this.cursorTarget(principalId, normalized)
     );
@@ -209,7 +221,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
       .isLessThan(cursor)
       .build()
       .build().target;
-    return expected !== undefined && equals(TargetSchema, target, expected);
+    return expected !== undefined && this.matchesTarget(target, expected);
   }
 
   /**

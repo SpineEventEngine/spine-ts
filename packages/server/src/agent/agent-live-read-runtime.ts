@@ -13,7 +13,7 @@
  */
 
 import { toBinary, type MessageShape } from "@bufbuild/protobuf";
-import { TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/core";
 import type { HistoryPage, HistoryRead } from "@spine-event-engine/ai";
 import type { Query } from "@spine-event-engine/proto/client";
 import { AgentHistoryEntrySchema, type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
@@ -122,7 +122,7 @@ export class AgentLiveReadRuntime {
     live: () => Promise<readonly MessageShape<Schema>[]>,
   ): Promise<readonly MessageShape<Schema>[]> {
     return this.sequence(async () => {
-      if (query.target?.type !== TypeUrl.from(schema))
+      if (query.target?.type !== schema.typeName)
         throw new Error("Agent projection query target type changed.");
       this.budget.reserveRead();
       return live();

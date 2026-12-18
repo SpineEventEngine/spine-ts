@@ -48,7 +48,7 @@ export class BoardViewProjection extends Projection<MessageId, typeof BoardMessa
         author: event.author,
         username: event.username,
         text: event.text,
-        postedAt: event.postedAt,
+        whenPosted: event.whenPosted,
       })),
     );
   }
@@ -81,10 +81,10 @@ export class BoardStatisticsProjection extends Projection<
       if (!draft.authors.some((candidate) => candidate.value === author.value))
         draft.authors.push(clone(UserIdSchema, author));
       draft.authorCount = BigInt(draft.authors.length);
-      const first = draft.firstPostedAt;
+      const first = draft.whenFirstPosted;
       if (first === undefined || occurred.seconds < first.seconds ||
           (occurred.seconds === first.seconds && occurred.nanos < first.nanos))
-        draft.firstPostedAt = clone(TimestampSchema, occurred);
+        draft.whenFirstPosted = clone(TimestampSchema, occurred);
     });
   }
 }
@@ -119,10 +119,10 @@ export class AnnouncementBoardProjection extends Projection<
       if (!draft.authors.some((candidate) => candidate.value === author.value))
         draft.authors.push(clone(UserIdSchema, author));
       draft.authorCount = BigInt(draft.authors.length);
-      const first = draft.firstPostedAt;
+      const first = draft.whenFirstPosted;
       if (first === undefined || occurred.seconds < first.seconds ||
           (occurred.seconds === first.seconds && occurred.nanos < first.nanos))
-        draft.firstPostedAt = clone(TimestampSchema, occurred);
+        draft.whenFirstPosted = clone(TimestampSchema, occurred);
     });
   }
 }

@@ -182,7 +182,7 @@ An ordinary Entity query with `limit(25)` requests only 25.
 Providers retain indexed Agent history separately from Entity state. Memory
 groups history by the qualified Proto state name, for example
 `example.support.ReplyAssistant`. Within a tenant and group, the history
-index uses the full typed Agent identity, including its type URL and packed ID.
+index uses the full typed Agent identity, including its state type name and packed ID.
 The configured instance ID text serializes concurrent writes to the same Agent.
 Durable providers select a separate physical history family
 for each registered state type within the tenant. The provider-only `AgentHistoryStorage.appendAll()` commits one immutable audit
@@ -337,9 +337,9 @@ and time imply no application-visible Event ID ordering contract.
 
 Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
 to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
-and `type` from the packed message's full type URL. For example, an Event
-packed as `type.spine.examples.todo/spine.examples.todo.TaskCreated` matches that exact URL.
-The bare name `spine.examples.todo.TaskCreated` does not match it.
+and `type` from the packed message's full Protobuf name. For example, an Event
+packed as `p/spine.examples.todo.TaskCreated` matches the column value
+`spine.examples.todo.TaskCreated`. A received `Any` may use another prefix.
 
 `EventStore.append()` and `appendAll()` store immutable complete Events. An
 identical Event ID and envelope is a successful retry without rewriting; a

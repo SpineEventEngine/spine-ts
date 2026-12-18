@@ -110,9 +110,9 @@ export interface AgentHistoryStorageInput<Id> {
   readonly context: StorageContext;
 
   /**
-   * Registered Agent state type URL selecting one physical history family.
+   * Registered Agent state type name selecting one physical history family.
    */
-  readonly stateTypeUrl: string;
+  readonly stateTypeName: string;
 
   /**
    * Converts the repository identifier to stable storage text, unique for each

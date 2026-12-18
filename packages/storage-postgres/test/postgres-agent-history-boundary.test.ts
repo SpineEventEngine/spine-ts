@@ -159,7 +159,7 @@ describe("PostgreSQL Agent history native boundary", () => {
     await history.appendAll("ticket-a", []);
     expect(prepare).not.toHaveBeenCalled();
     const wrong = new PostgresAgentHistory(
-      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeUrl: "other" }) },
+      { ...scope, agent: (id) => ({ ...scope.agent(id), stateTypeName: "other" }) },
       historySpec,
       records as never,
       (work) => work(),

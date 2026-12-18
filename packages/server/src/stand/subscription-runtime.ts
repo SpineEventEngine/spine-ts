@@ -12,7 +12,14 @@
  * the License.
  */
 
-import { create, toBinary } from "@bufbuild/protobuf";
+import { create, equals, toBinary } from "@bufbuild/protobuf";
+import type { TenantId } from "@spine-event-engine/proto";
+import { TenantBoundary } from "@spine-event-engine/storage/provider";
+import {
+  SINGLE_TENANT,
+  type TenantIndexSetting,
+  type TenantIndexAttachment,
+} from "../context/tenant-index.js";
 import { SUBSCRIPTION_RECONCILIATION_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import { ReaderIdentities } from "@spine-event-engine/core/spi/trusted-reader";
 import type { ILogLayer } from "loglayer";
@@ -104,6 +111,8 @@ export class SubscriptionRuntime {
 
   #timerReconciliation: Promise<void> | undefined;
 
+  readonly #removalWork = new Set<Promise<void>>();
+
   #initialPass: Promise<void> | undefined;
 
   #initialSucceeded = false;
@@ -111,6 +120,10 @@ export class SubscriptionRuntime {
   #closing = false;
 
   #closed: Promise<void> | undefined;
+
+  readonly #tenantIndex: TenantIndexSetting;
+
+  readonly #tenantRemoval: TenantIndexAttachment | undefined;
 
   /**
    * Creates an unstarted runtime for a paired domain and System Stand.
@@ -120,6 +133,7 @@ export class SubscriptionRuntime {
    * @param domainEventBus Delivers domain-event subscription targets.
    * @param systemEventBus Delivers Entity state and lifecycle subscription targets.
    * @param registry Stores canonical subscription definitions in the domain namespace.
+   * @param tenantIndex Shared registration index for withdrawal checks.
    */
   constructor(
     domainStand: Stand,
@@ -127,6 +141,7 @@ export class SubscriptionRuntime {
     domainEventBus: EventBus,
     systemEventBus: EventBus,
     registry: StandSubscriptionRegistry,
+    tenantIndex: TenantIndexSetting = SINGLE_TENANT,
   ) {
     subscriptionRuntimes.add(this);
     this.#domainStand = domainStand;
@@ -134,6 +149,19 @@ export class SubscriptionRuntime {
     this.#domainEventBus = domainEventBus;
     this.#systemEventBus = systemEventBus;
     this.#registry = registry;
+    this.#tenantIndex = tenantIndex;
+    if (tenantIndex !== SINGLE_TENANT)
+      this.#tenantRemoval = tenantIndex.onRemoved((id) => {
+        const work = this.#withdrawTenant(id);
+        this.#removalWork.add(work);
+        void work
+          .catch((error: unknown) => {
+            this.#warnReconciliationFailure(error);
+          })
+          .finally(() => {
+            this.#removalWork.delete(work);
+          });
+      });
   }
 
   /**
@@ -211,10 +239,27 @@ export class SubscriptionRuntime {
    * @returns Resolves after the accepted snapshot is reconciled.
    */
   reconcile(): Promise<void> {
+    return this.#scheduleReconciliation(false);
+  }
+
+  /**
+   * Shares the same registry snapshot between tenant checks and local attachments.
+   *
+   * @param periodic Whether this pass also checks tenant registrations.
+   * @returns Completion of this serialized registry pass.
+   */
+  #scheduleReconciliation(periodic: boolean): Promise<void> {
     const cycle = this.#tail.then(async () => {
       if (this.#closing) return;
       await this.#registry.cleanup();
       const entries = await this.#registry.snapshot();
+      if (periodic) {
+        try {
+          await this.#reconcileTenants(entries);
+        } catch (error) {
+          this.#warnReconciliationFailure(error);
+        }
+      }
       const seen = new Set<string>();
       for (const entry of entries) {
         const id = entry.subscription.id?.value;
@@ -236,7 +281,7 @@ export class SubscriptionRuntime {
    */
   #reconcileTimer(): Promise<void> {
     if (this.#timerReconciliation !== undefined) return this.#timerReconciliation;
-    const reconciliation = this.reconcile().finally(() => {
+    const reconciliation = this.#scheduleReconciliation(true).finally(() => {
       this.#timerReconciliation = undefined;
     });
     this.#timerReconciliation = reconciliation;
@@ -245,6 +290,78 @@ export class SubscriptionRuntime {
       this.#warnReconciliationFailure(error);
     });
     return reconciliation;
+  }
+
+  /**
+   * Cancels local and durable subscriptions after a known removal.
+   */
+  async #withdrawTenant(id: TenantId): Promise<void> {
+    const removed = new Set([String(TenantBoundary.from(id).key)]);
+    this.#cancelTenantObservers(standAccess.captureTenantObservers(this.#domainStand), removed);
+    const entries = await this.#registry.snapshot();
+    await this.#removeTenantEntries(entries, removed);
+    await this.reconcile();
+  }
+
+  /**
+   * Removes only definitions captured before a tenant lookup.
+   */
+  async #removeTenantEntries(
+    entries: readonly StandSubscriptionEntry[],
+    removed: ReadonlySet<string>,
+  ): Promise<void> {
+    for (const entry of entries) {
+      const selected = entry.subscription.topic?.context?.tenantId;
+      const subscriptionId = entry.subscription.id;
+      if (
+        selected === undefined ||
+        subscriptionId === undefined ||
+        !removed.has(String(TenantBoundary.from(selected).key))
+      )
+        continue;
+      const current = await this.#registry.get(subscriptionId);
+      if (
+        current !== undefined &&
+        equals(SubscriptionSchema, current.subscription, entry.subscription)
+      )
+        await this.#registry.delete(subscriptionId);
+    }
+  }
+
+  /**
+   * Checks one bulk index snapshot per nonempty periodic pass.
+   */
+  async #reconcileTenants(entries: readonly StandSubscriptionEntry[]): Promise<void> {
+    if (this.#tenantIndex === SINGLE_TENANT || this.#closing) return;
+    const observers = standAccess.captureTenantObservers(this.#domainStand);
+    const ids = new Map<string, TenantId>();
+    for (const entry of entries) {
+      const id = entry.subscription.topic?.context?.tenantId;
+      if (id !== undefined) ids.set(String(TenantBoundary.from(id).key), id);
+    }
+    for (const observer of observers)
+      ids.set(String(TenantBoundary.from(observer.tenantId).key), observer.tenantId);
+    if (ids.size === 0) return;
+    const present = new Set(
+      (await this.#tenantIndex.registeredAmong([...ids.values()])).map((id) =>
+        String(TenantBoundary.from(id).key),
+      ),
+    );
+    const removed = new Set([...ids.keys()].filter((key) => !present.has(key)));
+    if (removed.size === 0) return;
+    this.#cancelTenantObservers(observers, removed);
+    await this.#removeTenantEntries(entries, removed);
+  }
+
+  /**
+   * Cancels only direct observers captured before membership was checked.
+   */
+  #cancelTenantObservers(
+    observers: ReturnType<typeof standAccess.captureTenantObservers>,
+    removed: ReadonlySet<string>,
+  ): void {
+    for (const observer of observers)
+      if (removed.has(String(TenantBoundary.from(observer.tenantId).key))) observer.cancel();
   }
 
   /**
@@ -335,6 +452,7 @@ export class SubscriptionRuntime {
    */
   beginClose(): void {
     this.#closing = true;
+    this.#tenantRemoval?.unsubscribe();
     if (this.#timer !== undefined) clearInterval(this.#timer);
     for (const [id, consumers] of this.#consumers)
       for (const consumer of [...consumers]) this.#invalidateConsumer(id, consumer);
@@ -347,6 +465,10 @@ export class SubscriptionRuntime {
    */
   async drainClose(): Promise<void> {
     this.beginClose();
+    await Promise.allSettled([
+      ...(this.#timerReconciliation === undefined ? [] : [this.#timerReconciliation]),
+      ...this.#removalWork,
+    ]);
     await this.#tail;
     const errors: unknown[] = [];
     for (const id of new Set([...this.#attachments.keys(), ...this.#consumers.keys()])) {
@@ -489,7 +611,11 @@ export class SubscriptionRuntime {
    */
   async #attach(id: string, expected: StandSubscriptionEntry): Promise<void> {
     const current = await this.#registry.get(create(SubscriptionIdSchema, { value: id }));
-    if (current?.phase !== "active" || !sameEntry(current, expected) || this.#closing) return;
+    if (current?.phase !== "active") {
+      this.#retireAttached(id);
+      return;
+    }
+    if (!sameEntry(current, expected) || this.#closing) return;
     const attached = this.#attachments.get(id);
     if (attached !== undefined && sameEntry(attached.entry, current)) return;
     if (attached !== undefined) this.#retireAttached(id, current);
@@ -514,21 +640,21 @@ export class SubscriptionRuntime {
    * Attaches one target to its local Event or state bus.
    * @param id Canonical subscription ID.
    * @param subscription Canonical definition.
-   * @param typeUrl Target type URL.
+   * @param typeName Target type name.
    * @param index Target index in the Topic.
    * @returns Local observer when this target can be attached.
    */
   #observeTarget(
     id: string,
     subscription: Subscription,
-    typeUrl: string,
+    typeName: string,
     index: number,
   ): StandSubscription | undefined {
-    const state = standAccess.observedState(this.#domainStand, typeUrl);
+    const state = standAccess.observedState(this.#domainStand, typeName);
     const onUpdate = (update: SubscriptionUpdate) => {
       this.#notify(id, update);
     };
-    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeUrl) === undefined)
+    if (state === undefined && eventBusAccess.schema(this.#domainEventBus, typeName) === undefined)
       return undefined;
     return state === undefined
       ? SubscriptionObservers.observeEvent(subscription, this.#domainEventBus, onUpdate, index)

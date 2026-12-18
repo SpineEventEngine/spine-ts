@@ -644,6 +644,38 @@ describe("ApplicationWorkObserver", () => {
     await core.close();
   });
 
+  it("drains work arriving during release without another server notice", async () => {
+    const { core, inbox, publicDelivery } = delivery();
+    const shard = new ShardIndex(0, 2);
+    const notices = new Notices();
+    const observer = new ApplicationWorkObserver(notices, publicDelivery, "local", undefined, 1);
+    core.setReleasedWorkObserver((index) => {
+      observer.offer(index);
+    });
+    const seen: string[] = [];
+    core.setDispatcher((message) => {
+      seen.push(message.id.value);
+    });
+    const original = core.shards.release.bind(core.shards);
+    const release = vi.spyOn(ShardedWorkRegistry.prototype, "release");
+    release.mockImplementationOnce(async (session, options) => {
+      await inbox.storage.write({ ...row("late", shard), version: 2n });
+      observer.offer(shard);
+      return original(session, options);
+    });
+    await inbox.storage.write(row("first", shard));
+    try {
+      observer.offer(shard);
+      await observer.whenIdle();
+      expect(seen).toEqual(["first", "late"]);
+      expect(await inbox.newestPending(shard)).toBeUndefined();
+    } finally {
+      release.mockRestore();
+      await observer.close();
+      await core.close();
+    }
+  });
+
   it("passes only the newest late pending row to a custom observer after release", async () => {
     const context = { name: "LateCustomObservation", multitenant: false } as const;
     const storageFactory = new InMemoryStorageFactory();

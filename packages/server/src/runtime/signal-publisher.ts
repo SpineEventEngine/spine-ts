@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { clone } from "@bufbuild/protobuf";
 import { CommandSchema, EventSchema, type Command, type Event } from "@spine-event-engine/proto";
 import type { ILogLayer } from "loglayer";
@@ -202,11 +203,11 @@ export class SignalPublisher {
         ...(event
           ? {
               eventId: SignalPublisher.signalId(signal),
-              eventType: signal?.message?.typeUrl ?? "unknown",
+              eventType: AnyPacker.typeName(signal?.message) || "unknown",
             }
           : {
               commandId: SignalPublisher.signalId(signal),
-              commandType: signal?.message?.typeUrl ?? "unknown",
+              commandType: AnyPacker.typeName(signal?.message) || "unknown",
             }),
         operation: "signal_publisher.handle",
         reasonCode: "handled_failure",

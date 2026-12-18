@@ -278,6 +278,17 @@ the selected record family separately before data access. Supply the index with
 admitted work finishes; it leaves the separately supplied storage factory open.
 Unknown tenants fail before reads or handlers run; input never registers them.
 
+Remove registration with `await application.tenantIndex().remove(tenantId)` using the
+complete `TenantId`. `keep()` and `remove()` notify listeners only when registration
+actually changes. Attach `onAdded(callback)` or `onRemoved(callback)` to observe
+local changes; each returned handle has `unsubscribe()` to detach that callback.
+Callbacks may return a Promise. The index starts them after the change without
+waiting for completion, and callback failures do not change the result of
+`keep()` or `remove()`. A storage failure still rejects the index operation.
+Other application nodes check registration periodically, so their active
+subscriptions may stop later. A removal followed quickly by registration can
+pass between their checks.
+
 The [Orders application](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/orders/README.md)
 demonstrates this setup with memory, PostgreSQL, and Datastore. Its PostgreSQL
 launch uses separate shared, Northwind, and Contoso databases, validates persisted

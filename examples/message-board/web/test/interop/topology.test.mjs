@@ -9,7 +9,7 @@ import {
   create,
   toBinary,
 } from "../../../../../packages/proto/node_modules/@bufbuild/protobuf/dist/esm/index.js";
-import { AnyPacker, TypeUrl } from "../../../../../packages/core/dist/index.js";
+import { AnyPacker } from "../../../../../packages/core/dist/index.js";
 import { TimestampSchema } from "../../../../../packages/proto/node_modules/@bufbuild/protobuf/dist/esm/wkt/gen/google/protobuf/timestamp_pb.js";
 import {
   CommandSchema,
@@ -63,7 +63,7 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
             author: create(BoardUserIdSchema, { value: "ada" }),
             username: "Ada",
             text: "interop",
-            postedAt: create(TimestampSchema, { seconds: 1n }),
+            whenPosted: create(TimestampSchema, { seconds: 1n }),
           }),
         ),
       }),
@@ -71,7 +71,7 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
     assert.equal(acknowledgement.status?.status.case, "ok", JSON.stringify(acknowledgement));
     const query = create(QuerySchema, {
       target: create(TargetSchema, {
-        type: TypeUrl.from(BoardMessageViewSchema),
+        type: BoardMessageViewSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -100,7 +100,7 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
       return response.message.length === 0 ? undefined : response;
     });
     const view = read.message[0]?.state;
-    assert.equal(view?.typeUrl, TypeUrl.from(BoardMessageViewSchema));
+    assert.equal(view?.typeName, BoardMessageViewSchema.typeName);
     const subscription = await subscriptions.subscribe(
       create(TopicSchema, {
         id: create(TopicIdSchema, { value: "interop-topic" }),
@@ -128,7 +128,7 @@ test("routes credential-free gRPC-Web commands, queries, and subscriptions throu
               author: create(BoardUserIdSchema, { value: "ada" }),
               username: "Ada",
               text: "subscription",
-              postedAt: create(TimestampSchema, { seconds: BigInt(probe) }),
+              whenPosted: create(TimestampSchema, { seconds: BigInt(probe) }),
             }),
           ),
         }),
@@ -213,7 +213,7 @@ test("keeps a direct native passive subscription alive for three sequential writ
     const context = create(ActorContextSchema, { actor: create(UserIdSchema, { value: "ada" }) });
     const query = create(QuerySchema, {
       target: create(TargetSchema, {
-        type: TypeUrl.from(BoardMessageViewSchema),
+        type: BoardMessageViewSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -259,7 +259,7 @@ test("keeps a direct native passive subscription alive for three sequential writ
               author: create(BoardUserIdSchema, { value: "bert" }),
               username: "Bert",
               text: "native passive",
-              postedAt: create(TimestampSchema, { seconds: BigInt(updateNumber) }),
+              whenPosted: create(TimestampSchema, { seconds: BigInt(updateNumber) }),
             }),
           ),
         }),

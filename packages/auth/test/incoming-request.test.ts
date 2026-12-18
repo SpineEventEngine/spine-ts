@@ -84,7 +84,7 @@ describe("IncomingRequests.decode", () => {
     expect(requests[0]).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: "type.example.test/Start",
+      messageType: "Start",
     });
     expect(transport).toEqual({
       service: "spine.client.CommandService",
@@ -95,7 +95,7 @@ describe("IncomingRequests.decode", () => {
 });
 
 describe("packed command decoding", () => {
-  it("decodes a catalog-known Command but preserves unknown and malformed Any as type-url-only facts", () => {
+  it("exposes the Command type name when the payload is unknown or malformed", () => {
     const context = create(ActorContextSchema);
     const transport = TransportFacts.from({
       service: "spine.client.CommandService",
@@ -139,7 +139,7 @@ describe("packed command decoding", () => {
     ).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: "type.example.test/Unknown",
+      messageType: "Unknown",
     });
     expect(
       IncomingRequests.decode({
@@ -150,7 +150,7 @@ describe("packed command decoding", () => {
     ).toMatchObject({
       kind: "command",
       message: undefined,
-      messageType: registered.message?.typeUrl,
+      messageType: CreateProjectSchema.typeName,
     });
   });
 });
@@ -176,7 +176,7 @@ describe("outer envelope decoding", () => {
       IncomingRequests.decode({ kind: "query", value: toBinary(QuerySchema, query), transport }),
     ).toMatchObject({
       kind: "query",
-      target: { type: "type.example.test/Query", criterion: { case: "includeAll", value: true } },
+      target: { type: "Query", criterion: { case: "includeAll", value: true } },
       requestedContext: { actor: { value: "query-actor" } },
     });
     expect(
@@ -187,9 +187,7 @@ describe("outer envelope decoding", () => {
       }),
     ).toMatchObject({
       kind: "subscribe",
-      targets: [
-        { type: "type.example.test/Topic", criterion: { case: "includeAll", value: true } },
-      ],
+      targets: [{ type: "Topic", criterion: { case: "includeAll", value: true } }],
       requestedContext: { actor: { value: "topic-actor" } },
     });
     for (const kind of ["activate", "cancel"] as const) {
@@ -201,6 +199,7 @@ describe("outer envelope decoding", () => {
         }),
       ).toMatchObject({
         kind,
+        subscription: { topic: { target: [{ type: "Topic" }] } },
         requestedContext: { actor: { value: "topic-actor" } },
       });
     }
@@ -209,6 +208,18 @@ describe("outer envelope decoding", () => {
         IncomingRequests.decode({ kind, value: new Uint8Array([255]), transport }),
       ).toBeUndefined();
     }
+  });
+
+  it("keeps forwarded bytes while rejecting invalid target names in policy facts", () => {
+    const transport = TransportFacts.from({ service: "spine.client.QueryService", method: "Read" });
+    const query = create(QuerySchema, {
+      target: create(TargetSchema, { type: "prefix/Bad-Name" }),
+    });
+    const bytes = toBinary(QuerySchema, query);
+    const decoded = IncomingRequests.decode({ kind: "query", value: bytes, transport });
+    expect(decoded).toMatchObject({ kind: "query", target: { type: "" } });
+    expect(query.target?.type).toBe("prefix/Bad-Name");
+    expect(bytes).toEqual(toBinary(QuerySchema, query));
   });
 });
 

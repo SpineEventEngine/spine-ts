@@ -86,7 +86,7 @@ describe("Event handler field filtering", () => {
 
   it("resolves oneof fields by their Proto source names", () => {
     const plan = EventHandlerFilters.compile([
-      candidate("payload", "context.past_message.message.type_url", "type.example/Message"),
+      candidate("payload", "context.past_message.message.type_name", "example.Message"),
     ]);
 
     expect(
@@ -95,7 +95,7 @@ describe("Event handler field filtering", () => {
           context: {
             origin: {
               case: "pastMessage",
-              value: { message: { typeUrl: "type.example/Message" } },
+              value: { message: { typeName: "example.Message" } },
             },
           },
         }),

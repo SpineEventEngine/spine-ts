@@ -157,7 +157,7 @@ describe("RecordSpec", () => {
       extractId: (event) => event.id ?? create(EventIdSchema),
       columns: [
         new RecordColumn<Event>(
-          "typeUrl",
+          "typeName",
           ColumnTypes.scalar(ScalarType.STRING),
           (event) => event.message?.typeUrl,
         ),
@@ -177,7 +177,7 @@ describe("RecordSpec", () => {
 
     expect(materialized.id.value).toBe("event-1");
     expect(materialized.record.message?.typeUrl).toBe("type.spine.io/tasks.TaskCreated");
-    expect(materialized.columns.get("typeUrl")).toBe("type.spine.io/tasks.TaskCreated");
+    expect(materialized.columns.get("typeName")).toBe("type.spine.io/tasks.TaskCreated");
   });
 
   it("uses clone methods for IDs, records, and column values when they exist", () => {

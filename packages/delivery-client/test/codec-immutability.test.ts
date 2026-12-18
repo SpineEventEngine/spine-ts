@@ -21,7 +21,7 @@ import {
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
 import { ShardIndex } from "@spine-event-engine/server";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
 import {
   EventContextSchema,
@@ -158,6 +158,22 @@ describe("delivery codec and immutable snapshots", () => {
     }
   });
 
+  it("rejects empty plain target names in remote rows and outgoing IDs", () => {
+    const source = domainMessage();
+    const wire = DeliveryMessageCodec.encode(source);
+    if (wire.inboxId === undefined) throw new Error("Expected inbox ID.");
+    wire.inboxId.typeName = "";
+    expect(() => DeliveryMessageCodec.decode(wire, ShardIndex.single())).toThrow(
+      DeliveryProtocolError,
+    );
+    expect(() =>
+      DeliveryMessageCodec.target({
+        ...source.inboxId,
+        targetTypeName: "",
+      }),
+    ).toThrow(TypeError);
+  });
+
   it("keeps malformed wire-message decoding on the public protocol-error identity", () => {
     const wire = create(InboxMessageSchema, {
       ...message("command"),
@@ -232,7 +248,7 @@ describe("delivery codec and immutable snapshots", () => {
                   targetId: subscriber
                     ? AnyPacker.pack(TaskListIdSchema, taskListId)
                     : AnyPacker.pack(TaskIdSchema, taskId),
-                  targetTypeUrl: TypeUrl.from(subscriber ? TaskListSchema : TaskSchema),
+                  targetTypeName: subscriber ? TaskListSchema.typeName : TaskSchema.typeName,
                 },
               };
         const encoded = DeliveryMessageCodec.encode(row);
@@ -305,12 +321,12 @@ describe("delivery codec and immutable snapshots", () => {
   });
 
   it("round-trips zero-valued numeric target identities", () => {
-    for (const [schema, typeUrl] of [
-      [Int32ValueSchema, "type.googleapis.com/google.protobuf.Int32Value"],
-      [Int64ValueSchema, "type.googleapis.com/google.protobuf.Int64Value"],
+    for (const [schema, typeName] of [
+      [Int32ValueSchema, Int32ValueSchema.typeName],
+      [Int64ValueSchema, Int64ValueSchema.typeName],
     ] as const) {
       const targetId = create(AnySchema, {
-        typeUrl,
+        typeUrl: `p/${typeName}`,
         value: toBinary(schema, create(schema)),
       });
       const source = domainMessage();

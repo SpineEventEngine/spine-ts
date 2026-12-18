@@ -18,8 +18,6 @@ package spine.server.blackbox.support;
 import "spine/options.proto";
 import "spine/server/testing/support_agent_states.proto";
 
-option (type_url_prefix) = "type.spine.server.blackbox.support";
-
 // Retains a support draft across a process interruption.
 message SupportRecoveryState {
   option (entity).kind = ENTITY;

@@ -30,7 +30,8 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, TypeUrl, KnownTypes } from "@spine-event-engine/core";
+import { SignalEnvelopes, AnyPacker, Time, KnownTypes } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -2421,7 +2422,7 @@ class TopicSubscription implements Subscription {
     if (schema === undefined) throw new ClientProtocolError("Event target schema is missing.");
     for (const event of update.update.value.event) {
       const packed = event.message;
-      if (packed?.typeUrl !== TypeUrl.from(schema))
+      if (packed === undefined || AnyPacker.typeName(packed) !== schema.typeName)
         throw new ClientProtocolError("Event update type does not match its Topic target.");
       const decoded = this.#decodeReceptor(schema, packed.value);
       for (const callback of receptor.callbacks)
@@ -2445,7 +2446,7 @@ class TopicSubscription implements Subscription {
     for (const entity of update.update.value.update) {
       if (entity.kind.case === "state") {
         const packed = entity.kind.value;
-        if (packed.typeUrl !== TypeUrl.from(receptor.schema))
+        if (AnyPacker.typeName(packed) !== receptor.schema.typeName)
           throw new ClientProtocolError("Entity update type does not match its Topic target.");
         const decoded = this.#decodeReceptor(receptor.schema, packed.value);
         for (const callback of receptor.callbacks)
@@ -2469,11 +2470,7 @@ class TopicSubscription implements Subscription {
     const field = receptor.schema.fields[0];
     if (field === undefined) throw new ClientProtocolError("Entity state ID field is missing.");
     if (field.fieldKind === "message" && field.message.typeName === AnySchema.typeName) {
-      if (
-        typeof packed.typeUrl !== "string" ||
-        packed.typeUrl.length === 0 ||
-        !(packed.value instanceof Uint8Array)
-      )
+      if (AnyPacker.typeName(packed).length === 0 || !(packed.value instanceof Uint8Array))
         throw new ClientProtocolError("Entity update Any ID is malformed.");
       return packed as never;
     }
@@ -2483,7 +2480,7 @@ class TopicSubscription implements Subscription {
         : field.fieldKind === "scalar"
           ? ReceptorWire.scalarSchema(field.scalar)
           : undefined;
-    if (schema === undefined || packed.typeUrl !== TypeUrl.from(schema))
+    if (AnyPacker.typeName(packed) !== schema?.typeName)
       throw new ClientProtocolError("Entity update ID type does not match its state schema.");
     const decoded = this.#decodeReceptor(schema, packed.value);
     return (field.fieldKind === "message" ? decoded : Reflect.get(decoded, "value")) as never;
@@ -2774,7 +2771,7 @@ class TopicSubscription implements Subscription {
     const decoded = responses.map(({ receptor, response }) => ({
       receptor,
       states: response.message.map(({ state }) => {
-        if (state?.typeUrl !== TypeUrl.from(receptor.schema))
+        if (state === undefined || AnyPacker.typeName(state) !== receptor.schema.typeName)
           throw new ClientProtocolError(
             "authoritative state type does not match its Topic target.",
           );
@@ -3424,14 +3421,14 @@ const BrowserClientValues = Object.freeze({
   },
 
   /**
-   * Returns distinct Event schemas by their canonical Spine type URL.
+   * Returns distinct Event schemas by their canonical Spine type name.
    *
    * @param schemas The selected generated Event and rejection schemas.
    * @returns Distinct schemas in application order.
    */
   uniqueSchemas(schemas: readonly GenMessage<Message>[]): readonly GenMessage<Message>[] {
     const unique = new Map<string, GenMessage<Message>>();
-    for (const schema of schemas) unique.set(TypeUrl.from(schema), schema);
+    for (const schema of schemas) unique.set(schema.typeName, schema);
     if (unique.size === 0)
       throw new TypeError("At least one Event or rejection schema is required.");
     return [...unique.values()];
@@ -3469,7 +3466,7 @@ const BrowserClientValues = Object.freeze({
    */
   eventTarget(schema: GenMessage<Message>, origin?: import("@spine-event-engine/proto").Origin) {
     return create(TargetSchema, {
-      type: TypeUrl.from(schema),
+      type: schema.typeName,
       criterion:
         origin === undefined
           ? { case: "includeAll", value: true }
@@ -3658,7 +3655,7 @@ const BrowserClientValues = Object.freeze({
     switch (update.update.case) {
       case "eventUpdates":
         return update.update.value.event.some(
-          (event) => event.message !== undefined && event.message.typeUrl.length > 0,
+          (event) => event.message !== undefined && AnyPacker.typeName(event.message).length > 0,
         );
       case "entityUpdates":
         return update.update.value.update.some(
@@ -3991,13 +3988,17 @@ const BrowserClientValues = Object.freeze({
    * @returns Whether topics match under the selected context rule.
    */
   sameTopic(left: Topic, right: Topic, ignoreContext = false): boolean {
-    if (ignoreContext) {
-      left = { ...left, context: undefined };
-      right = { ...right, context: undefined };
-    }
-    const a = toBinary(TopicSchema, left);
-    const b = toBinary(TopicSchema, right);
-    return a.length === b.length && a.every((value, index) => value === b[index]);
+    const a = {
+      ...left,
+      target: left.target.map(BrowserClientValues.normalizedTarget),
+      context: ignoreContext ? undefined : left.context,
+    };
+    const b = {
+      ...right,
+      target: right.target.map(BrowserClientValues.normalizedTarget),
+      context: ignoreContext ? undefined : right.context,
+    };
+    return PackedIdentity.sameMessage(TopicSchema, a, b);
   },
 
   /**
@@ -4009,9 +4010,21 @@ const BrowserClientValues = Object.freeze({
    */
   sameTarget(left: Query["target"], right: Topic["target"][number]): boolean {
     if (left === undefined) return false;
-    const a = toBinary(TargetSchema, left);
-    const b = toBinary(TargetSchema, right);
-    return a.length === b.length && a.every((value, index) => value === b[index]);
+    return PackedIdentity.sameMessage(
+      TargetSchema,
+      BrowserClientValues.normalizedTarget(left),
+      BrowserClientValues.normalizedTarget(right),
+    );
+  },
+
+  /**
+   * Returns a copy of the target with a full Protobuf name for comparison.
+   *
+   * @param target Target to prepare for comparison.
+   * @returns A detached target with a normalized type name.
+   */
+  normalizedTarget(target: Topic["target"][number]): Topic["target"][number] {
+    return { ...target, type: AnyPacker.typeNameFrom(target.type) || target.type };
   },
 
   /**

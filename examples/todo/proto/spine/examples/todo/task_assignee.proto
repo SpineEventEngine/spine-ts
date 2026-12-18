@@ -20,8 +20,6 @@ import "spine/core/user_id.proto";
 import "spine/examples/todo/task_id.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.todo";
-
 // A user's currently assigned tasks.
 message TaskAssignee {
   option (entity).kind = PROJECTION;

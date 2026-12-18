@@ -3,7 +3,8 @@
 `@spine-event-engine/core` provides the small Protobuf utilities shared by a
 Spine TS application. Use it when application code needs to validate a message,
 pack it into `google.protobuf.Any`, create a command or event envelope, or look
-up a generated message schema by its Spine type URL. It also supplies the shared
+up a generated message schema by its full Protobuf type name. It also supplies
+the shared
 `Time` API used by the framework and its applications.
 
 This is an experimental snapshot package. Use Node 24 or newer and generated
@@ -72,7 +73,7 @@ scope of timestamp ordering.
 ## 💡 Why use it?
 
 - ✅ Reads validation rules directly from generated Protobuf schemas.
-- ✅ Packs and unpacks `google.protobuf.Any` with Spine type URLs.
+- ✅ Packs and unpacks `google.protobuf.Any` using `p/` for new values.
 - ✅ Builds registries that understand framework and application messages.
 - ✅ Creates the common envelopes used by commands, events, and rejections.
 - ✅ Supplies one time API for Node, browser, framework and application code.
@@ -104,7 +105,7 @@ Validate.check(UserIdSchema, userId);
 
 Use `Validate.message(schema, message)` to read the violations. It looks up the
 payload of each annotated `Any` field in the application's `KnownTypes` catalog.
-Malformed bytes for a known type and missing members
+Invalid type URLs, malformed bytes for a known type, and missing members
 of required collections become sanitized violations. Validator failures throw
 a technical error.
 Selected oneof members on recursive `(validate)` edges receive declared
@@ -112,10 +113,10 @@ constraints, including inside known annotated `Any` payloads.
 
 ## 📦 Pack and unpack a message
 
-`AnyPacker.pack()` derives the type URL from the schema's Protobuf file and
+`AnyPacker.pack()` writes `p/` followed by the schema’s full Protobuf name and
 preserves unknown fields. It does not validate domain constraints; call
 `Validate.check()` at an input boundary when needed. `unpack()` requires the
-exact derived type URL and throws on a mismatch or malformed bytes;
+matching full type name and throws on a mismatch or malformed bytes;
 `tryUnpack()` returns `undefined` in those cases.
 
 ```ts
@@ -134,6 +135,35 @@ console.log(user.value); // ava
 
 `AnyPacker.pack(existingAny)` returns the same envelope unchanged.
 
+### Comparing packed identifiers in a query
+
+An access policy may need to compare a received filter with a filter built
+for the signed-in user. Different producers can pack the same ID with
+different type URL prefixes. The exported `PackedIdentity.sameMessage()`
+helper compares the complete messages while ignoring valid prefixes inside
+`Any` fields. It leaves both messages unchanged.
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { UserIdSchema } from "@spine-event-engine/proto";
+import { EntityIdSchema } from "@spine-event-engine/proto/client";
+
+const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "ava" }));
+const expected = create(EntityIdSchema, { id });
+const received = create(EntityIdSchema, {
+  id: { ...id, typeUrl: `other/${UserIdSchema.typeName}` },
+});
+
+console.log(PackedIdentity.sameMessage(EntityIdSchema, received, expected)); // true
+```
+
+A different user ID still fails the comparison. The
+[Fieldnotes policy](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/fieldnotes/server/src/fieldnotes-access.ts)
+applies this check to the entire query target, including the author filter.
+The gateway supplies the target type as a full Protobuf name.
+
 ## 🗂️ Application schemas
 
 The Spine build finds Proto files in the application and its installed model
@@ -146,11 +176,11 @@ import { KnownTypes } from "@spine-event-engine/core";
 
 const types = KnownTypes.instance();
 const user = types.getByFullName("spine.core.UserId");
-console.log(user.typeUrl);
+console.log(user.fullTypeName);
 ```
 
-Use `getByTypeUrl(packed.typeUrl)` when the input is a Protobuf `Any`. To read
-its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
+Use `getByFullName(AnyPacker.typeName(packed))` when the input is a Protobuf `Any`.
+To read its payload directly, `AnyPacker.unpack(packed)` performs the same lookup.
 The reference describes `TypeRegistry` for code that explicitly constructs a
 separate set of schemas.
 

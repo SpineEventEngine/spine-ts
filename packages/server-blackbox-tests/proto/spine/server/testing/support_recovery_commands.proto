@@ -18,8 +18,6 @@ package spine.server.blackbox.support;
 import "spine/options.proto";
 import "spine/server/testing/support_agent_states.proto";
 
-option (type_url_prefix) = "type.spine.server.blackbox.support";
-
 // Starts a support proposal whose execution is tested across process recovery.
 message DraftRecoverySupportReply {
   // Identifies the support ticket handled by the recovery Agent.

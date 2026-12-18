@@ -14,7 +14,7 @@ transport semantic tags.
 
 Import from `@spine-event-engine/core`. The package exports `Validate`,
 `ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeUrl`, `TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
+`TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
 `StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
 result, and metadata types.
 
@@ -166,7 +166,7 @@ columns and their query operands.
 `Validate.message(schema, message)` returns a `MessageValidationResult` whose
 `valid` discriminator controls access to either an empty violation list or a
 non-empty list and a `ValidationError`. Annotated `Any` fields use the generated
-application catalog. Known malformed payloads and missing-valued members of required
+application catalog. Invalid type URLs, malformed bytes for known types and missing-valued members of required
 collections produce sanitized violations. Unknown `Any` types retain the
 model's allowance, and unannotated fields remain opaque. Validator or
 configuration failures throw a sanitized technical `Error`.
@@ -191,17 +191,15 @@ route, persist, or publish themselves.
 
 ## Any and envelopes
 
-`TypeUrl.from(schema)` uses the file's `type_url_prefix` option, or
-`type.googleapis.com` when no prefix is present. The optional second argument has type
-`TypeUrlOptions`. For example, `{ fallbackPrefix: "type.example.org" }` supplies
-a prefix for files without that option. The prefix must be non-empty and
-whitespace-free. `AnyPacker.pack(schema, message)` preserves
-unknown fields and does not validate domain constraints; `pack(any)` returns
-the same envelope unchanged. `unpack(packed, schema)` requires the exact
-derived type URL. `unpack(packed)` resolves the exact URL through
-`KnownTypes.instance()`. Both throw on mismatch or malformed bytes.
-`tryUnpack()` returns `undefined` for mismatch, unregistered URL, or malformed
-bytes. Signal entry points
+`AnyPacker.pack(schema, message)` writes `p/<full Protobuf name>` and preserves
+unknown fields without validating domain constraints. `pack(any)` returns the
+same envelope unchanged. `AnyPacker.typeName(packed)` reads the full name after
+the final slash in an Any URL and returns an empty string for invalid syntax.
+`typeNameFrom(value)` also accepts a plain name for fields that are not Any.
+`unpack(packed, schema)` checks the full name, accepting any URL prefix.
+`unpack(packed)` resolves the name through `KnownTypes.instance()`. Both throw
+on mismatch or malformed bytes. `tryUnpack()` returns `undefined` for mismatch,
+unregistered names, or malformed bytes. Signal entry points
 continue to validate inputs unless explicitly configured otherwise.
 
 `SignalEnvelopes.command()` and `.event()` generate fresh secure UUID v4 IDs,
@@ -213,16 +211,15 @@ transport and storage continue to retain their supplied IDs without validating
 that those existing values have UUID format.
 
 `SignalEnvelopes.originFromCommand(command)` derives the immediate Origin from
-an existing Command envelope with a non-empty ID. It retains the packed Command ID and domain type
-URL, clones the actor context, and carries any preceding origin as `grandOrigin`.
+an existing Command envelope with a non-empty ID. It retains the packed Command ID and full Protobuf name of the Command message, clones the actor context, and carries any preceding origin as `grandOrigin`.
 It does not create or post another Command. Normal application code uses
 `postAndSubscribe` through its client request rather than constructing Origins
 or envelopes itself.
 
 ## Registry
 
-`TypeRegistry` maintains registrations by full Protobuf name, type URL, and
-schema identity. Duplicate full names, URLs, or conflicting schema identities
+`TypeRegistry` maintains registrations by full Protobuf name and
+schema identity. Duplicate full names or conflicting schema identities
 throw during `register()`. `getBy*()` throws for a missing registration;
 `findBy*()` returns `undefined`; `list()` preserves registration order.
 `TypeRegistry.from(...modules)` composes `ProtoModule` dependencies in

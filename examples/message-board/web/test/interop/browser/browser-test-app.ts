@@ -17,7 +17,7 @@ import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
 import { Client, eq, event, state, type Subscription } from "@spine-event-engine/client-web";
-import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilterSchema,
@@ -70,7 +70,7 @@ const request = client.onBehalfOf(actor);
 const query = create(QuerySchema, {
   id: create(QueryIdSchema, { value: "read-board" }),
   target: create(TargetSchema, {
-    type: TypeUrl.from(BoardMessageViewSchema),
+    type: BoardMessageViewSchema.typeName,
     criterion: {
       case: "filters",
       value: create(TargetFiltersSchema, {
@@ -144,7 +144,7 @@ const nextPost = () =>
     author: create(BoardUserIdSchema, { value: "ada" }),
     username: "Ada",
     text: "browser",
-    postedAt: create(TimestampSchema, { seconds: BigInt(sequence) }),
+    whenPosted: create(TimestampSchema, { seconds: BigInt(sequence) }),
   });
 
 const post = () => request.post(PostMessageSchema, nextPost());

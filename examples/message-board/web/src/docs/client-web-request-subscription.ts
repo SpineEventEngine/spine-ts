@@ -13,7 +13,6 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import { Client } from "@spine-event-engine/client-web";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
@@ -28,7 +27,7 @@ import { BoardMessageViewSchema } from "@spine-event-engine/example-message-boar
 const client = Client.forGrpcWeb("http://127.0.0.1:8080");
 const request = client.onBehalfOf("alice");
 const target = create(TargetSchema, {
-  type: TypeUrl.from(BoardMessageViewSchema),
+  type: BoardMessageViewSchema.typeName,
   criterion: { case: "includeAll", value: true },
 });
 const query = create(QuerySchema, { id: create(QueryIdSchema, { value: "messages" }), target });

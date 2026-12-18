@@ -401,11 +401,17 @@ function message(
   return create(InboxMessageSchema, {
     id: { uuid, index },
     signalId: { value: "signal" },
-    inboxId: { entityId: { id: { typeUrl: "example.Entity" } }, typeUrl: "example.State" },
+    inboxId: {
+      entityId: { id: { typeUrl: "p/spine.examples.todo.TaskId" } },
+      typeName: "spine.examples.todo.Task",
+    },
     payload: {
       case: "command",
       value: create(CommandSchema, {
-        message: { typeUrl: "example.Payload", value: new Uint8Array(payloadBytes) },
+        message: {
+          typeUrl: "p/spine.examples.todo.CreateTask",
+          value: new Uint8Array(payloadBytes),
+        },
       }),
     },
     label: 1,

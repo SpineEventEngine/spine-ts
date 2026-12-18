@@ -15,6 +15,7 @@
 import { ScalarType, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { Datastore } from "@google-cloud/datastore";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import type {
   ColumnMapping,
@@ -62,9 +63,11 @@ export class DatastoreColumnMapping implements ColumnMapping<unknown> {
         if (type.message.typeName === versionType)
           return (value) => Datastore.int(String((value as { readonly number: number }).number));
         return (value) =>
-          this.#stringifiers
-            .forMessage(type.message as GenMessage<Message>)
-            .toString(value as Message);
+          PackedIdentity.columnText(
+            this.#stringifiers,
+            type.message as GenMessage<Message>,
+            value as Message,
+          );
     }
   }
 

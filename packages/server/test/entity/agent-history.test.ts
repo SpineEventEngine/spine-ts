@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -280,11 +280,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
@@ -538,11 +538,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (id: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
         }),
     });
@@ -668,11 +668,11 @@ describe("Agent history binding", () => {
     const factory = new InMemoryStorageFactory();
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "Support", multitenant: false },
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       idText: (id: SupportReplyAgentId) => JSON.stringify({ ticketNumber: id.ticketNumber }),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -705,7 +705,7 @@ describe("Agent history binding", () => {
     const auditMessage = create(CommandDispatchedToHandlerSchema, {
       receiver: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-        typeUrl: "type.spine.server.testing/spine.server.testing.SupportReplyAgentState",
+        typeName: "type.spine.server.testing/spine.server.testing.SupportReplyAgentState",
       }),
       payload: command,
       whenDispatched: time,

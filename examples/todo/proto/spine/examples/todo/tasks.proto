@@ -15,11 +15,9 @@ syntax = "proto3";
 
 package spine.examples.todo;
 
-import "spine/examples/todo/task_id.proto";
 import "spine/core/user_id.proto";
+import "spine/examples/todo/task_id.proto";
 import "spine/options.proto";
-
-option (type_url_prefix) = "type.spine.examples.todo";
 
 // A task and its current state.
 message Task {
@@ -39,7 +37,10 @@ message Task {
   bool completed = 3;
 
   // Identifies the list that owns this task.
-  TaskListId task_list_id = 4 [(required) = true, (validate) = true];
+  TaskListId task_list_id = 4 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // Identifies the current assignee when the task is assigned.
   spine.core.UserId assignee = 5;

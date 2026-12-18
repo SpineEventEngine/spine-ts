@@ -17,8 +17,6 @@ package spine.server.testing;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Identifies a support reply drafting Agent for one ticket.
 message SupportReplyAgentId {
   // Identifies the support ticket handled by this Agent.

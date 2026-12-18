@@ -18,7 +18,7 @@ import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { Pool } from "pg";
-import { AnyPacker, SignalEnvelopes, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, StringifierRegistry } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -262,7 +262,7 @@ it
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(ProjectStateSchema),
+            type: ProjectStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],

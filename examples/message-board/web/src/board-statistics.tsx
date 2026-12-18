@@ -283,9 +283,9 @@ const Summary = (props: {
       ) : (
         <p>
           {value.messageCount.toString()} messages · {value.authorCount.toString()} distinct authors
-          {value.firstPostedAt === undefined
+          {value.whenFirstPosted === undefined
             ? ""
-            : ` · First post ${timestampDate(value.firstPostedAt).toLocaleString()}`}
+            : ` · First post ${timestampDate(value.whenFirstPosted).toLocaleString()}`}
         </p>
       )}
     </div>

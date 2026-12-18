@@ -126,7 +126,7 @@ describe("Agent attributes identity and pending calls", () => {
         }),
       ).modelPreferences,
     ).toHaveLength(2);
-    expect(() => AgentAttributes.text({ ...agent, stateTypeUrl: "" })).toThrow(
+    expect(() => AgentAttributes.text({ ...agent, stateTypeName: "" })).toThrow(
       "Message validation failed",
     );
     expect(() => AgentAttributes.text({ ...agent, entityId: undefined })).toThrow(

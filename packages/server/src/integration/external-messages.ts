@@ -15,7 +15,7 @@
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { clone, create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   BoundedContextOnlineSchema,
   EventIdSchema,
@@ -81,9 +81,12 @@ export function wrapBoundedContextOnline(online: BoundedContextOnline): WrappedE
  */
 export function unpackExternalEvent(message: ExternalMessage): Event {
   if (!message.boundedContextName?.value) throw new Error("External message requires an origin.");
-  if (message.id?.typeUrl !== spineTypeUrl(EventIdSchema))
+  if (!message.id || AnyPacker.typeName(message.id) !== EventIdSchema.typeName)
     throw new Error("External Event requires an EventId wrapper identity.");
-  if (message.originalMessage?.typeUrl !== spineTypeUrl(EventSchema))
+  if (
+    !message.originalMessage ||
+    AnyPacker.typeName(message.originalMessage) !== EventSchema.typeName
+  )
     throw new Error("External message does not contain an Event.");
   let event: Event;
   try {
@@ -130,7 +133,3 @@ function wrapControl(
  * An ExternalMessage constructed locally with its required wrapper identity.
  */
 type WrappedExternalMessage = ExternalMessage & { readonly id: Any };
-
-function spineTypeUrl(schema: MessageSchema): string {
-  return TypeUrl.from(schema);
-}

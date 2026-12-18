@@ -14,7 +14,7 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { Client } from "@spine-event-engine/client-node";
 import {
   CommandSchema,
@@ -379,7 +379,7 @@ describe("Fieldnotes Place domain", () => {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(schema),
+            type: schema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -537,7 +537,7 @@ describe("Fieldnotes Place domain", () => {
         id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(schema),
+            type: schema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],

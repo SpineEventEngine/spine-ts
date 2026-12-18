@@ -18,8 +18,6 @@ import "google/protobuf/timestamp.proto";
 import "spine/examples/messageboard/user.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.messageboard";
-
 // Identifies a board that contains messages.
 message BoardId {
   // The identifier assigned to the board.
@@ -61,7 +59,7 @@ message BoardMessage {
   string text = 5 [(required) = true];
 
   // The time at which the message was posted.
-  google.protobuf.Timestamp posted_at = 6 [(required) = true];
+  google.protobuf.Timestamp when_posted = 6 [(required) = true];
 }
 
 // A message displayed on a board.
@@ -95,7 +93,7 @@ message BoardMessageView {
   string text = 5 [(required) = true];
 
   // The time at which the message was posted.
-  google.protobuf.Timestamp posted_at = 6 [
+  google.protobuf.Timestamp when_posted = 6 [
     (required) = true,
     (column) = true
   ];
@@ -121,7 +119,7 @@ message BoardStatisticsView {
   repeated UserId authors = 4;
 
   // Earliest accepted Event occurrence time.
-  google.protobuf.Timestamp first_posted_at = 5;
+  google.protobuf.Timestamp when_first_posted = 5;
 }
 
 // Public summary of cumulative activity without author membership.
@@ -139,7 +137,7 @@ message BoardStatistics {
   uint64 author_count = 3;
 
   // Earliest accepted Event occurrence time.
-  google.protobuf.Timestamp first_posted_at = 4;
+  google.protobuf.Timestamp when_first_posted = 4;
 }
 
 // The most recent message posted to the announcements board.
@@ -171,5 +169,5 @@ message AnnouncementBoardView {
   repeated UserId authors = 6;
 
   // Earliest accepted Event occurrence time.
-  google.protobuf.Timestamp first_posted_at = 7;
+  google.protobuf.Timestamp when_first_posted = 7;
 }

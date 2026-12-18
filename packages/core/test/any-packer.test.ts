@@ -16,7 +16,7 @@ import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import { FieldPathSchema, UserIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, TypeUrl } from "../src/index.js";
+import { AnyPacker } from "../src/index.js";
 
 describe("AnyPacker", () => {
   it("returns an existing Any unchanged, including its URL, bytes, and unknown fields", () => {
@@ -55,38 +55,36 @@ describe("AnyPacker", () => {
       ]),
     );
     const packed = AnyPacker.pack(FieldPathSchema, message);
-    expect(packed.typeUrl).toBe(TypeUrl.from(FieldPathSchema));
+    expect(packed.typeUrl).toBe(`p/${FieldPathSchema.typeName}`);
     expect(packed.value).toEqual(toBinary(FieldPathSchema, message));
   });
 
-  it("requires the full schema URL and valid bytes, with optional alternatives", () => {
+  it("requires the full schema name and valid bytes, with optional alternatives", () => {
     const message = create(FieldPathSchema, { fieldName: ["task"] });
     const packed = AnyPacker.pack(FieldPathSchema, message);
     const wrongPrefix = create(AnySchema, { ...packed, typeUrl: "other/spine.base.FieldPath" });
     const malformed = create(AnySchema, { ...packed, value: new Uint8Array([0xff]) });
     expect(AnyPacker.unpack(packed, FieldPathSchema)).toEqual(message);
-    expect(() => AnyPacker.unpack(wrongPrefix, FieldPathSchema)).toThrow();
+    expect(AnyPacker.unpack(wrongPrefix, FieldPathSchema)).toEqual(message);
     expect(() => AnyPacker.unpack(malformed, FieldPathSchema)).toThrow();
-    expect(AnyPacker.tryUnpack(wrongPrefix, FieldPathSchema)).toBeUndefined();
+    expect(AnyPacker.tryUnpack(wrongPrefix, FieldPathSchema)).toEqual(message);
     expect(AnyPacker.tryUnpack(malformed, FieldPathSchema)).toBeUndefined();
     expect(AnyPacker.tryUnpack(undefined, FieldPathSchema)).toBeUndefined();
   });
 
-  it("unpacks a known exact URL without an explicit schema", () => {
+  it("unpacks a known full name without an explicit schema", () => {
     const user = create(UserIdSchema, { value: "u1" });
     const packed = AnyPacker.pack(UserIdSchema, user);
     expect(AnyPacker.unpack(packed)).toEqual(user);
     expect(AnyPacker.tryUnpack(packed)).toEqual(user);
     const unknown = create(AnySchema, { ...packed, typeUrl: "other/spine.core.UserId" });
-    expect(() => AnyPacker.unpack(unknown)).toThrow(
-      'Unregistered Any type URL "other/spine.core.UserId".',
-    );
-    expect(AnyPacker.tryUnpack(unknown)).toBeUndefined();
+    expect(AnyPacker.unpack(unknown)).toEqual(user);
+    expect(AnyPacker.tryUnpack(unknown)).toEqual(user);
   });
 
   it("rejects malformed bytes for a known URL", () => {
     const packed = create(AnySchema, {
-      typeUrl: TypeUrl.from(UserIdSchema),
+      typeUrl: `p/${UserIdSchema.typeName}`,
       value: new Uint8Array([0xff]),
     });
     expect(() => AnyPacker.unpack(packed)).toThrow();

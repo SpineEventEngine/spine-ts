@@ -30,7 +30,7 @@ import {
 } from "@spine-event-engine/proto";
 import { required, validate } from "@spine-event-engine/proto/generated/spine/options_pb.js";
 import type { ConstraintViolation } from "@spine-event-engine/proto";
-import type { MessageSchema, TypeRegistryLookup } from "../index.js";
+import { AnyPacker, type MessageSchema, type TypeRegistryLookup } from "../index.js";
 
 /**
  * List or map descriptor whose nested members need supplemental validation.
@@ -129,7 +129,7 @@ export const RegistryValidation = {
        */
       get(_target, property) {
         return property === "typeUrl" && packed.typeUrl
-          ? "type.spine.io/!validation-opaque"
+          ? "/!validation-opaque"
           : (Reflect.get(packed, property) as unknown);
       },
     });
@@ -253,9 +253,23 @@ export const RegistryValidation = {
     registry: TypeRegistryLookup | undefined,
     violations: ConstraintViolation[],
   ): void {
-    const name = packed.typeUrl.split("/").at(-1);
-    const local = name ? covered.getMessage(name) : undefined;
-    const schema = registry?.findByTypeUrl(packed.typeUrl)?.schema ?? local;
+    const name = AnyPacker.typeName(packed);
+    if (!name) {
+      // The upstream validator already handles absent required messages.
+      if (packed.typeUrl || packed.value.length)
+        violations.push(
+          create(ConstraintViolationSchema, {
+            typeName: root,
+            fieldPath: create(FieldPathSchema, { fieldName: path }),
+            message: create(TemplateStringSchema, {
+              withPlaceholders: "Any type URL is malformed.",
+            }),
+          }),
+        );
+      return;
+    }
+    const local = covered.getMessage(name);
+    const schema = registry?.findByFullName(name)?.schema ?? local;
     if (schema === undefined) return;
     const message = RegistryValidation.decode(schema, packed, root, path, violations);
     if (message === undefined) return;

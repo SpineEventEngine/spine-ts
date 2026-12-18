@@ -16,13 +16,7 @@ import { clone, create, isMessage, toBinary, type Message } from "@bufbuild/prot
 import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import {
-  AnyPacker,
-  RejectionThrowable,
-  SignalEnvelopes,
-  Time,
-  TypeUrl,
-} from "@spine-event-engine/core";
+import { AnyPacker, RejectionThrowable, SignalEnvelopes, Time } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   BoundedContextNameSchema,
@@ -328,7 +322,7 @@ function preparedModelCommand(
         id: create(AiOperationIdSchema, { value: callId }),
         replyContext: create(BoundedContextNameSchema, { value: replyContext }),
         agent: create(AgentIdSchema, {
-          stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+          stateTypeName: SupportReplyAgentStateSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
         }),
         capability: { value: proposal.definition.name },
@@ -375,14 +369,14 @@ async function seedPreparedRequest(
   });
   const history = AgentHistoryStorageFactories.create(factory, {
     context: { name: contextName, multitenant: false },
-    stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+    stateTypeName: SupportReplyAgentStateSchema.typeName,
     idText: (id: SupportReplyAgentId) =>
       Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
         "base64",
       ),
     agent: (entityId: SupportReplyAgentId) =>
       create(AgentIdSchema, {
-        stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+        stateTypeName: SupportReplyAgentStateSchema.typeName,
         entityId: AnyPacker.pack(SupportReplyAgentIdSchema, entityId),
       }),
   });
@@ -792,7 +786,7 @@ describe("Agent model Commands", () => {
       );
       const foreignState = clone(ModelCallSchema, payload.call);
       if (foreignState.agent === undefined) throw new Error("Missing Agent destination.");
-      foreignState.agent.stateTypeUrl = TypeUrl.from(SupportReplyReviewAgentStateSchema);
+      foreignState.agent.stateTypeName = SupportReplyReviewAgentStateSchema.typeName;
       await context.eventBus().post(eventFor(foreignState));
       await serverEnvironmentAccess.whenDeliveryIdle(environment);
       expect(ModelCommandAgent.replies).toBe(0);
@@ -857,7 +851,7 @@ describe("Agent model Commands", () => {
       const statePayload =
         foreignState.message && AnyPacker.tryUnpack(foreignState.message, CallModelSchema);
       if (statePayload?.call?.agent === undefined) throw new Error("Missing prepared Agent ID.");
-      statePayload.call.agent.stateTypeUrl = TypeUrl.from(SupportReplyReviewAgentStateSchema);
+      statePayload.call.agent.stateTypeName = SupportReplyReviewAgentStateSchema.typeName;
       foreignState.message = AnyPacker.pack(CallModelSchema, statePayload);
       await expect(context.commandBus().post(foreignState)).rejects.toThrow(
         "Agent state type is not registered here",
@@ -1301,7 +1295,7 @@ describe("Agent model Commands", () => {
           expect(ModelCommandAgent.failures).toBe(1);
         });
         expect(ModelCommandAgent.rejectedCommand).toMatchObject({
-          message: { typeUrl: "type.spine.io/spine.agent.CallModel" },
+          message: { typeUrl: "p/spine.agent.CallModel" },
         });
         expect(executed).not.toHaveBeenCalled();
       } finally {
@@ -1925,7 +1919,7 @@ describe("Agent model Commands", () => {
         expect(ModelCommandAgent.failures).toBe(1);
       });
       expect(ModelCommandAgent.rejectedCommand).toMatchObject({
-        message: { typeUrl: "type.spine.io/spine.agent.CallModel" },
+        message: { typeUrl: "p/spine.agent.CallModel" },
       });
       const beforeDiscard = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       const requestCount = beforeDiscard.items.filter(

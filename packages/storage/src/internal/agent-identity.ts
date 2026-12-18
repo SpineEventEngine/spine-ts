@@ -12,9 +12,10 @@
  * the License.
  */
 
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { AnyPacker } from "@spine-event-engine/core";
 import { create, type Message } from "@bufbuild/protobuf";
-import { base64Encode } from "@bufbuild/protobuf/wire";
-import { TypeUrl, Validate } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/core";
 import { AgentIdSchema, type AgentId } from "@spine-event-engine/proto/agent";
 
 import type { EntityStorageInput } from "./entity-history.js";
@@ -55,7 +56,7 @@ export const AgentIdentity: AgentIdentityAccess = Object.freeze({
    */
   id<I, S extends Message>(entity: EntityStorageInput<I, S>, entityId: I): AgentId {
     return create(AgentIdSchema, {
-      stateTypeUrl: TypeUrl.from(entity.stateSchema),
+      stateTypeName: entity.stateSchema.typeName,
       entityId: entity.id.pack(entity.id.clone(entityId)),
     });
   },
@@ -67,13 +68,9 @@ export const AgentIdentity: AgentIdentityAccess = Object.freeze({
    */
   text(agent: AgentId): string {
     Validate.check(AgentIdSchema, agent);
-    if (!agent.stateTypeUrl || !agent.entityId?.typeUrl)
+    const name = AnyPacker.typeNameFrom(agent.stateTypeName);
+    if (!name || agent.entityId === undefined || !AnyPacker.typeName(agent.entityId))
       throw new TypeError("Agent requires complete typed identity.");
-    return JSON.stringify([
-      "spine.agent.AgentId/v1",
-      agent.stateTypeUrl,
-      agent.entityId.typeUrl,
-      base64Encode(agent.entityId.value, "std"),
-    ]);
+    return JSON.stringify(["spine.agent.AgentId/v1", name, PackedIdentity.key(agent.entityId)]);
   },
 });

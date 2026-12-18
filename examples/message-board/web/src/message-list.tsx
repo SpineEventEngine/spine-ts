@@ -67,29 +67,7 @@ export const MessageList = (props: MessageListProps): ReactElement => {
           </div>
         ) : (
           <ol aria-label="Messages" className="divide-y divide-border/70">
-            {rows.map((row) => (
-              <li key={row.id?.value ?? `${row.username}-${row.text}`}>
-                <article className="flex gap-3 px-5 py-5 transition-colors hover:bg-muted/30 sm:px-6">
-                  <Avatar>{MessageRows.initial(row.username)}</Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                      <h3 className="font-semibold">{row.username}</h3>
-                      {row.postedAt !== undefined && (
-                        <time
-                          className="text-xs text-muted-foreground"
-                          dateTime={timestampDate(row.postedAt).toISOString()}
-                        >
-                          {RelativeTime.format(timestampDate(row.postedAt), now)}
-                        </time>
-                      )}
-                    </div>
-                    <p className="mt-1 whitespace-pre-wrap break-words leading-7 text-foreground/90">
-                      {row.text}
-                    </p>
-                  </div>
-                </article>
-              </li>
-            ))}
+            {rows.map((row) => MessageRows.render(row, now))}
           </ol>
         )}
       </CardContent>
@@ -101,10 +79,39 @@ export const MessageList = (props: MessageListProps): ReactElement => {
  * Presents compact values derived from message rows.
  */
 const MessageRows = Object.freeze({
-  // prettier-ignore
+  /**
+   * Creates a message list item with its posting time.
+   *
+   * @param row Current message from the board.
+   * @param now Current time used for relative labels.
+   * @returns One item of the message list.
+   */
+  render(row: BoardMessageView, now: Date): ReactElement {
+    const posted = row.whenPosted && timestampDate(row.whenPosted);
+    return (
+      <li key={row.id?.value ?? `${row.username}-${row.text}`}>
+        <article className="flex gap-3 px-5 py-5 transition-colors hover:bg-muted/30 sm:px-6">
+          <Avatar>{MessageRows.initial(row.username)}</Avatar>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <h3 className="font-semibold">{row.username}</h3>
+              {posted !== undefined && (
+                <time className="text-xs text-muted-foreground" dateTime={posted.toISOString()}>
+                  {RelativeTime.format(posted, now)}
+                </time>
+              )}
+            </div>
+            <p className="mt-1 whitespace-pre-wrap break-words leading-7 text-foreground/90">
+              {row.text}
+            </p>
+          </div>
+        </article>
+      </li>
+    );
+  },
 
   /**
-   * Obtains the avatar initial for a username.
+   * Returns the avatar initial for a username.
    *
    * @param username The displayed username.
    * @returns The uppercase first character, or a placeholder for blank input.

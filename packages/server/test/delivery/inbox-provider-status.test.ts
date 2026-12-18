@@ -15,7 +15,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
@@ -131,7 +131,7 @@ function statusMessage(index: number, status: DeliveryStatus, shard: ShardIndex)
     id: { value: `status-${String(index)}`, shard },
     inboxId: {
       targetId: AnyPacker.pack(TaskListIdSchema, taskListId),
-      targetTypeUrl: TypeUrl.from(TaskListSchema),
+      targetTypeName: TaskListSchema.typeName,
     },
     signalId: eventId.value,
     signal: AnyPacker.pack(EventSchema, event),

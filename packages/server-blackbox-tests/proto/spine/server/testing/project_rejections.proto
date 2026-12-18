@@ -18,10 +18,11 @@ package spine.server.testing;
 import "spine/options.proto";
 import "spine/server/testing/project_workflow.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Reports that a Project schedule request was rejected.
 message ProjectSchedulingRejected {
   // Identifies the Project whose schedule request was rejected.
-  ProjectId project = 1 [(required) = true, (validate) = true];
+  ProjectId project = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 }

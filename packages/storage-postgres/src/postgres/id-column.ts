@@ -14,6 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 
 import { PostgresDataTypes, type PostgresDdlType } from "./data-type.js";
@@ -65,7 +66,7 @@ export class PostgresIdColumn<I> {
    */
   value(id: I): PostgresParameter {
     if (typeof this.type !== "string")
-      return this.text(this.#stringifiers.forMessage(this.type).toString(id as never));
+      return this.text(PackedIdentity.columnText(this.#stringifiers, this.type, id as Message));
     if (this.type === "binary32") {
       PostgresIdTypes.validate(this.type, id);
       return Buffer.from(id as Uint8Array);

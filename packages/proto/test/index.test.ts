@@ -50,12 +50,7 @@ import {
   ValidationErrorSchema,
   VersionSchema,
   ZoneIdSchema,
-  actorContextFile,
   file_spine_core_command,
-  file_spine_core_event,
-  file_spine_options,
-  validationErrorFile,
-  type_url_prefix,
 } from "../src/index.js";
 import * as protoRoot from "../src/index.js";
 
@@ -94,7 +89,7 @@ describe("@spine-event-engine/proto", () => {
       expect(actual).toBe(source.localAdaptation?.sha256 ?? source.sha256);
       if (source.localAdaptation !== undefined) {
         expect(source.localAdaptation.kind).toMatch(
-          /^(target-filters-require|query-service-execute|delivery-observation)$/u,
+          /^(target-filters-require|query-service-execute|delivery-observation|type-name-contract|prefix-removal)$/u,
         );
         expect(source.localAdaptation.sha256).not.toBe(source.sha256);
       }
@@ -161,15 +156,6 @@ describe("@spine-event-engine/proto", () => {
     expect(create(CommandSchema).$typeName).toBe("spine.core.Command");
     expect(create(EventSchema).$typeName).toBe("spine.core.Event");
     expect(create(ActorContextSchema).$typeName).toBe("spine.core.ActorContext");
-  });
-
-  it("preserves the Spine type URL prefix custom option in generated descriptors", () => {
-    expect(hasOption(file_spine_options, type_url_prefix)).toBe(true);
-    expect(getOption(file_spine_options, type_url_prefix)).toBe("type.spine.io");
-    expect(getOption(file_spine_core_command, type_url_prefix)).toBe("type.spine.io");
-    expect(getOption(file_spine_core_event, type_url_prefix)).toBe("type.spine.io");
-    expect(getOption(actorContextFile, type_url_prefix)).toBe("type.spine.io");
-    expect(getOption(validationErrorFile, type_url_prefix)).toBe("type.spine.io");
   });
 
   it("exports the curated Spine option descriptors needed by entity metadata", () => {
@@ -285,7 +271,6 @@ describe("@spine-event-engine/proto", () => {
         "validationErrorFile",
         "internal_all",
         "internal_type",
-        "type_url_prefix",
       ].sort(),
     );
   });

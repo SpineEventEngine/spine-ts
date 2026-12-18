@@ -44,11 +44,11 @@ describe("MessageBoard PostMessage contract", () => {
     );
 
     expect(source).toContain("package spine.examples.messageboard;");
-    expect(source).toContain(
-      'string username = 4 [(required) = true, (if_missing).error_msg = "Enter a username."];',
+    expect(source).toMatch(
+      /string username = 4 \[\s*\(required\) = true,\s*\(if_missing\)\.error_msg = "Enter a username\."\s*\];/u,
     );
-    expect(source).toContain(
-      'string text = 5 [(required) = true, (if_missing).error_msg = "Enter a message."];',
+    expect(source).toMatch(
+      /string text = 5 \[\s*\(required\) = true,\s*\(if_missing\)\.error_msg = "Enter a message\."\s*\];/u,
     );
   });
 

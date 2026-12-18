@@ -20,8 +20,6 @@ import "google/protobuf/timestamp.proto";
 import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Reports an unsuccessful model operation through a rejected CallModel Command.
 message ModelCallFailed {
   // Metadata identifying the request and exact Agent destination.

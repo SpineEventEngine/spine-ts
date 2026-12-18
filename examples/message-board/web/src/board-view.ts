@@ -18,7 +18,7 @@ import {
   BoardMessageViewSchema,
   type BoardMessageView,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilterSchema,
@@ -65,7 +65,7 @@ export class BoardView {
       format: create(ResponseFormatSchema, {
         orderBy: [
           create(OrderBySchema, {
-            column: "posted_at",
+            column: "when_posted",
             direction: OrderBy_Direction.ASCENDING,
           }),
         ],
@@ -79,7 +79,7 @@ export class BoardView {
    */
   #target() {
     return create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -150,10 +150,10 @@ export const BoardRows: Readonly<{
    * @returns A negative number when the first row belongs before the second.
    */
   compare(left: BoardMessageView, right: BoardMessageView): number {
-    const leftTime = left.postedAt?.seconds ?? 0n;
-    const rightTime = right.postedAt?.seconds ?? 0n;
+    const leftTime = left.whenPosted?.seconds ?? 0n;
+    const rightTime = right.whenPosted?.seconds ?? 0n;
     const secondOrder = leftTime < rightTime ? -1 : leftTime > rightTime ? 1 : 0;
-    const nanosOrder = (left.postedAt?.nanos ?? 0) - (right.postedAt?.nanos ?? 0);
+    const nanosOrder = (left.whenPosted?.nanos ?? 0) - (right.whenPosted?.nanos ?? 0);
     return secondOrder || nanosOrder || (left.id?.value ?? "").localeCompare(right.id?.value ?? "");
   },
 });

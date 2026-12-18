@@ -221,7 +221,7 @@ Event to the store, then reads Events of that type in creation order.
 
 ```ts
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Ordering, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Ordering } from "@spine-event-engine/core";
 import { EventSchema } from "@spine-event-engine/proto";
 import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { TaskCreatedSchema } from "../generated/spine/examples/todo/task_events_pb.js";
@@ -247,7 +247,7 @@ try {
   const query = store
     .queryBuilder()
     .where(store.columns.type)
-    .isEqualTo(TypeUrl.from(TaskCreatedSchema))
+    .isEqualTo(TaskCreatedSchema.typeName)
     .orderBy(store.columns.created, Ordering.ascending)
     .build();
 
@@ -258,11 +258,10 @@ try {
 }
 ```
 
-The query returns the envelope with ID `event-1`. Both `AnyPacker.pack()`
-and `TypeUrl.from()` use the prefix declared in the Todo Proto. The
-`type` column therefore contains
-`type.spine.examples.todo/spine.examples.todo.TaskCreated`. A comparison
-with only `spine.examples.todo.TaskCreated` would miss this Event.
+The query returns the envelope with ID `event-1`. `AnyPacker.pack()` writes
+`p/spine.examples.todo.TaskCreated` into the Event’s `Any.type_url`. The
+`type` column stores `spine.examples.todo.TaskCreated`, so the query uses
+that full Protobuf name.
 The `created` column retains the Event timestamp including its 300 nanoseconds.
 
 ## 🧩 Keep compatible record families separate

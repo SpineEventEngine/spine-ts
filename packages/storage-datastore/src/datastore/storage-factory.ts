@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { and, Datastore, PropertyFilter } from "@google-cloud/datastore";
-import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   RecordStorage,
@@ -703,7 +703,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
     return this.admit(() => {
       TenantBoundary.of(input.context);
       const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
-      const group = AgentHistoryRecords.groupFor(input.stateTypeUrl);
+      const group = AgentHistoryRecords.groupFor(input.stateTypeName);
       return this.prepareNative(
         input.context,
         spec,
@@ -749,23 +749,23 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         mode,
         false,
       );
-      await this.prepareAgentMetadata(input.context, TypeUrl.from(input.stateSchema), mode);
+      await this.prepareAgentMetadata(input.context, input.stateSchema.typeName, mode);
     });
   }
 
   /**
    * Checks the two native Agent audit families after current Entity declarations.
    * @param context Complete tenant context.
-   * @param stateTypeUrl Registered Agent state type URL.
+   * @param stateTypeName Registered Agent state type name.
    * @param mode Creation or read-only metadata check.
    * @returns Completion after both families are accessible.
    */
   private async prepareAgentMetadata(
     context: StorageContext,
-    stateTypeUrl: string,
+    stateTypeName: string,
     mode: StoragePreparationMode,
   ): Promise<void> {
-    const group = AgentHistoryRecords.groupFor(stateTypeUrl);
+    const group = AgentHistoryRecords.groupFor(stateTypeName);
     await this.prepareNative(
       context,
       AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
@@ -1011,7 +1011,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       createAgentHistoryStorage: (input) => {
         if (!this.isOpen()) throw new Error("StorageFactory is closed.");
         const spec = AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value));
-        const group = AgentHistoryRecords.groupFor(input.stateTypeUrl);
+        const group = AgentHistoryRecords.groupFor(input.stateTypeName);
         return new DatastoreAgentHistory(
           input,
           this.openNative(input.context, spec, group, DatastoreAgentHistoryKinds.of(group.name)),

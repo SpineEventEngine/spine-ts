@@ -42,11 +42,25 @@ describe("InboxRecords", () => {
     expect(restored.id).not.toBe(source.id);
   });
 
+  it("rejects an empty target type name on write and read", () => {
+    const source = createMessage("empty-target", "signal", 1n);
+    expect(() =>
+      InboxRecords.write({
+        ...source,
+        inboxId: { ...source.inboxId, targetTypeName: "" },
+      }),
+    ).toThrow(InboxMessageError);
+    const wire = InboxRecords.write(source);
+    if (wire.inboxId === undefined) throw new Error("Expected inbox ID.");
+    wire.inboxId.typeName = "";
+    expect(() => InboxRecords.read(wire)).toThrow(DeliveryStorageCorruptionError);
+  });
+
   it("preserves a typed JVM EntityId Any without forcing StringValue", () => {
     const targetId = AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: 7 }));
     const source = {
       ...createMessage("typed-message", "typed-signal", 1n),
-      inboxId: { targetId, targetTypeUrl: "type.example.dev/TypedEntity" },
+      inboxId: { targetId, targetTypeName: "spine.example.TypedEntity" },
     } as never;
 
     const wire = InboxRecords.write(source);
@@ -68,7 +82,7 @@ describe("InboxRecords", () => {
         InboxRecords.read(
           InboxRecords.write({
             ...createMessage(`golden-${String(index)}`, `signal-${String(index)}`, 1n),
-            inboxId: { targetId, targetTypeUrl: "type.example.dev/TypedEntity" },
+            inboxId: { targetId, targetTypeName: "spine.example.TypedEntity" },
           }),
         ).inboxId.targetId,
     );
@@ -131,7 +145,7 @@ describe("InboxRecords", () => {
         ...wire,
         inboxId: {
           ...wire.inboxId,
-          entityId: { id: { typeUrl: "type.example.dev/Id", value: "not-bytes" } },
+          entityId: { id: { typeName: "type.example.dev/Id", value: "not-bytes" } },
         },
       } as never),
     ).toThrow(DeliveryStorageCorruptionError);

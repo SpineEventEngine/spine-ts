@@ -21,8 +21,6 @@ import "google/protobuf/timestamp.proto";
 import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Reports validated output from one model operation to its requesting Agent.
 message ModelReplied {
   // Metadata identifying the request and exact Agent destination.

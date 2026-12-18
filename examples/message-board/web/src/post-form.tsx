@@ -555,7 +555,7 @@ class BoardPost {
       author: create(UserIdSchema, { value: this.actor }),
       username,
       text,
-      postedAt: timestampFromDate(new Date()),
+      whenPosted: timestampFromDate(new Date()),
     });
   }
 }

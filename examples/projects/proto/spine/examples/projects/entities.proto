@@ -17,8 +17,6 @@ package spine.examples.projects;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.projects";
-
 // A project with its name.
 message Project {
   option (entity).kind = AGGREGATE;

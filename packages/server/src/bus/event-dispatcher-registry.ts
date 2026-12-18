@@ -12,27 +12,28 @@
  * the License.
  */
 
-import { type MessageSchema, TypeUrl } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/core";
 
 import type { EventDispatcher } from "./event-dispatcher.js";
+import { SchemaCompatibility } from "../shared/schema-compatibility.js";
 
 /**
- * Internal multicast registry keyed by canonical Spine event type URL.
+ * Internal multicast registry keyed by canonical Spine event type name.
  */
 export class EventDispatcherRegistry {
   readonly #dispatchers = new Set<EventDispatcher>();
 
   readonly #snapshots = new Map<EventDispatcher, DispatcherOriginSnapshot>();
 
-  readonly #byTypeUrl = new Map<string, EventDispatcher[]>();
+  readonly #byTypeName = new Map<string, EventDispatcher[]>();
 
-  readonly #domesticByTypeUrl = new Map<string, EventDispatcher[]>();
+  readonly #domesticByTypeName = new Map<string, EventDispatcher[]>();
 
-  readonly #externalByTypeUrl = new Map<string, EventDispatcher[]>();
+  readonly #externalByTypeName = new Map<string, EventDispatcher[]>();
 
-  readonly #dispatcherSchemasByTypeUrl = new Map<string, MessageSchema>();
+  readonly #dispatcherSchemasByTypeName = new Map<string, MessageSchema>();
 
-  readonly #schemasByTypeUrl = new Map<string, MessageSchema>();
+  readonly #schemasByTypeName = new Map<string, MessageSchema>();
 
   /**
    * Registers a dispatcher and all of its distinct event schemas.
@@ -40,41 +41,47 @@ export class EventDispatcherRegistry {
    * @param dispatcher the dispatcher to register.
    */
   register(dispatcher: EventDispatcher): void {
-    if (this.#dispatchers.has(dispatcher)) {
-      return;
-    }
+    if (this.#dispatchers.has(dispatcher)) return;
 
     const snapshot = EventDispatcherRegistry.#snapshot(dispatcher);
+    if (this.#dispatchers.has(dispatcher)) return;
 
-    if (this.#dispatchers.has(dispatcher)) {
-      return;
-    }
+    this.#checkRegisteredSchemas(snapshot.all);
 
     this.#dispatchers.add(dispatcher);
     this.#snapshots.set(dispatcher, snapshot);
+    this.#addRoutes(dispatcher, snapshot);
+  }
 
-    for (const { schema, typeUrl } of snapshot.all) {
-      const registered = this.#byTypeUrl.get(typeUrl);
+  /**
+   * Adds the domestic and external routes declared by one dispatcher.
+   *
+   * @param dispatcher The dispatcher to route.
+   * @param snapshot Its validated Event schema declarations.
+   */
+  #addRoutes(dispatcher: EventDispatcher, snapshot: DispatcherOriginSnapshot): void {
+    for (const { schema, typeName } of snapshot.all) {
+      const registered = this.#byTypeName.get(typeName);
 
       if (registered === undefined) {
-        this.#byTypeUrl.set(typeUrl, [dispatcher]);
-        this.#dispatcherSchemasByTypeUrl.set(typeUrl, schema);
-        this.#schemasByTypeUrl.set(typeUrl, this.#schemasByTypeUrl.get(typeUrl) ?? schema);
-        if (snapshot.external.has(typeUrl)) this.#externalByTypeUrl.set(typeUrl, [dispatcher]);
-        if (snapshot.domestic.has(typeUrl)) this.#domesticByTypeUrl.set(typeUrl, [dispatcher]);
+        this.#byTypeName.set(typeName, [dispatcher]);
+        this.#dispatcherSchemasByTypeName.set(typeName, schema);
+        this.#schemasByTypeName.set(typeName, this.#schemasByTypeName.get(typeName) ?? schema);
+        if (snapshot.external.has(typeName)) this.#externalByTypeName.set(typeName, [dispatcher]);
+        if (snapshot.domestic.has(typeName)) this.#domesticByTypeName.set(typeName, [dispatcher]);
         continue;
       }
 
       registered.push(dispatcher);
-      if (snapshot.external.has(typeUrl)) {
-        const externalDispatchers = this.#externalByTypeUrl.get(typeUrl) ?? [];
+      if (snapshot.external.has(typeName)) {
+        const externalDispatchers = this.#externalByTypeName.get(typeName) ?? [];
         externalDispatchers.push(dispatcher);
-        this.#externalByTypeUrl.set(typeUrl, externalDispatchers);
+        this.#externalByTypeName.set(typeName, externalDispatchers);
       }
-      if (snapshot.domestic.has(typeUrl)) {
-        const domesticDispatchers = this.#domesticByTypeUrl.get(typeUrl) ?? [];
+      if (snapshot.domestic.has(typeName)) {
+        const domesticDispatchers = this.#domesticByTypeName.get(typeName) ?? [];
         domesticDispatchers.push(dispatcher);
-        this.#domesticByTypeUrl.set(typeUrl, domesticDispatchers);
+        this.#domesticByTypeName.set(typeName, domesticDispatchers);
       }
     }
   }
@@ -89,14 +96,14 @@ export class EventDispatcherRegistry {
     if (snapshot === undefined) return;
     this.#dispatchers.delete(dispatcher);
     this.#snapshots.delete(dispatcher);
-    for (const { typeUrl } of snapshot.all) {
-      EventDispatcherRegistry.#remove(this.#byTypeUrl, typeUrl, dispatcher);
-      if (snapshot.domestic.has(typeUrl))
-        EventDispatcherRegistry.#remove(this.#domesticByTypeUrl, typeUrl, dispatcher);
-      if (snapshot.external.has(typeUrl))
-        EventDispatcherRegistry.#remove(this.#externalByTypeUrl, typeUrl, dispatcher);
-      if ((this.#byTypeUrl.get(typeUrl)?.length ?? 0) === 0)
-        this.#dispatcherSchemasByTypeUrl.delete(typeUrl);
+    for (const { typeName } of snapshot.all) {
+      EventDispatcherRegistry.#remove(this.#byTypeName, typeName, dispatcher);
+      if (snapshot.domestic.has(typeName))
+        EventDispatcherRegistry.#remove(this.#domesticByTypeName, typeName, dispatcher);
+      if (snapshot.external.has(typeName))
+        EventDispatcherRegistry.#remove(this.#externalByTypeName, typeName, dispatcher);
+      if ((this.#byTypeName.get(typeName)?.length ?? 0) === 0)
+        this.#dispatcherSchemasByTypeName.delete(typeName);
     }
   }
 
@@ -108,32 +115,34 @@ export class EventDispatcherRegistry {
   registerSchemas(schemas: Iterable<MessageSchema>): void {
     const registrations = EventDispatcherRegistry.#schemaRegistrations(schemas);
 
-    for (const { schema, typeUrl } of registrations) {
-      this.#schemasByTypeUrl.set(typeUrl, this.#schemasByTypeUrl.get(typeUrl) ?? schema);
+    this.#checkRegisteredSchemas(registrations);
+
+    for (const { schema, typeName } of registrations) {
+      this.#schemasByTypeName.set(typeName, this.#schemasByTypeName.get(typeName) ?? schema);
     }
   }
 
   /**
-   * Finds dispatchers registered for a canonical event type URL.
+   * Finds dispatchers registered for a canonical event type name.
    *
-   * @param typeUrl the canonical event type URL.
+   * @param typeName the canonical event type name.
    * @param external whether the event was imported from another context.
    * @returns a frozen dispatcher snapshot.
    */
-  find(typeUrl: string, external = false): readonly EventDispatcher[] {
+  find(typeName: string, external = false): readonly EventDispatcher[] {
     return Object.freeze([
-      ...((external ? this.#externalByTypeUrl : this.#domesticByTypeUrl).get(typeUrl) ?? []),
+      ...((external ? this.#externalByTypeName : this.#domesticByTypeName).get(typeName) ?? []),
     ]);
   }
 
   /**
-   * Finds the generated schema registered for an event type URL.
+   * Finds the generated schema registered for an event type name.
    *
-   * @param typeUrl the canonical event type URL.
+   * @param typeName the canonical event type name.
    * @returns the registered event schema, if one exists.
    */
-  schema(typeUrl: string): MessageSchema | undefined {
-    return this.#schemasByTypeUrl.get(typeUrl);
+  schema(typeName: string): MessageSchema | undefined {
+    return this.#schemasByTypeName.get(typeName);
   }
 
   /**
@@ -142,7 +151,19 @@ export class EventDispatcherRegistry {
    * @returns The registered schemas.
    */
   schemas(): readonly MessageSchema[] {
-    return Object.freeze([...this.#schemasByTypeUrl.values()]);
+    return Object.freeze([...this.#schemasByTypeName.values()]);
+  }
+
+  /**
+   * Checks incoming schemas against previously registered declarations.
+   *
+   * @param registrations The schemas to validate before changing registry maps.
+   */
+  #checkRegisteredSchemas(registrations: readonly EventDispatcherRegistration[]): void {
+    for (const { schema, typeName } of registrations) {
+      const registered = this.#schemasByTypeName.get(typeName);
+      if (registered !== undefined) SchemaCompatibility.requireCompatible(registered, schema);
+    }
   }
 
   /**
@@ -156,13 +177,15 @@ export class EventDispatcherRegistry {
     const externalRegistrations = EventDispatcherRegistry.#schemaRegistrations(
       dispatcher.externalEventSchemas?.() ?? [],
     );
-    const schemas = new Set(all.map(({ typeUrl }) => typeUrl));
+    const schemas = new Map(all.map(({ typeName, schema }) => [typeName, schema]));
     for (const external of externalRegistrations) {
-      if (!schemas.has(external.typeUrl)) {
+      const known = schemas.get(external.typeName);
+      if (known === undefined) {
         throw new Error(
           "EventDispatcher.externalEventSchemas() must be a subset of messageSchemas().",
         );
       }
+      SchemaCompatibility.requireCompatible(known, external.schema);
     }
     const effectiveExternal = EventDispatcherRegistry.#schemaRegistrations(
       dispatcher.takesEventsOfOtherContexts?.() === false
@@ -171,13 +194,13 @@ export class EventDispatcherRegistry {
     );
     const domesticRegistrations = all;
     for (const domestic of domesticRegistrations) {
-      if (!schemas.has(domestic.typeUrl))
+      if (!schemas.has(domestic.typeName))
         throw new Error("Event dispatcher origin schemas must be a subset of messageSchemas().");
     }
     return Object.freeze({
       all,
-      domestic: new Set(domesticRegistrations.map(({ typeUrl }) => typeUrl)),
-      external: new Set(effectiveExternal.map(({ typeUrl }) => typeUrl)),
+      domestic: new Set(domesticRegistrations.map(({ typeName }) => typeName)),
+      external: new Set(effectiveExternal.map(({ typeName }) => typeName)),
     });
   }
 
@@ -185,14 +208,16 @@ export class EventDispatcherRegistry {
     schemas: Iterable<MessageSchema>,
   ): readonly EventDispatcherRegistration[] {
     const registrations: EventDispatcherRegistration[] = [];
-    const seen = new Set<string>();
+    const seen = new Map<string, MessageSchema>();
 
     for (const schema of schemas) {
-      const typeUrl = TypeUrl.from(schema);
+      const typeName = schema.typeName;
 
-      if (!seen.has(typeUrl)) {
-        seen.add(typeUrl);
-        registrations.push({ schema, typeUrl });
+      const previous = seen.get(typeName);
+      if (previous !== undefined) SchemaCompatibility.requireCompatible(previous, schema);
+      else {
+        seen.set(typeName, schema);
+        registrations.push({ schema, typeName });
       }
     }
 
@@ -201,20 +226,20 @@ export class EventDispatcherRegistry {
 
   static #remove(
     routes: Map<string, EventDispatcher[]>,
-    typeUrl: string,
+    typeName: string,
     dispatcher: EventDispatcher,
   ): void {
-    const registered = routes.get(typeUrl);
+    const registered = routes.get(typeName);
     if (registered === undefined) return;
     const retained = registered.filter((candidate) => candidate !== dispatcher);
-    if (retained.length === 0) routes.delete(typeUrl);
-    else routes.set(typeUrl, retained);
+    if (retained.length === 0) routes.delete(typeName);
+    else routes.set(typeName, retained);
   }
 }
 
 interface EventDispatcherRegistration {
   readonly schema: MessageSchema;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 interface DispatcherOriginSnapshot {

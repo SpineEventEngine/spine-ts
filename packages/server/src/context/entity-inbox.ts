@@ -45,7 +45,7 @@ export class LocalEntityInbox implements EntityInbox {
 
   readonly #readiness: DeliveryReadiness;
 
-  readonly #onAdmit: (tenantId?: TenantId) => Promise<void>;
+  readonly #prepare: (tenantId?: TenantId) => Promise<void>;
 
   readonly #strategy: DeliveryStrategy;
 
@@ -59,19 +59,19 @@ export class LocalEntityInbox implements EntityInbox {
    * Creates a local Entity Inbox.
    * @param contextName Names the bounded context that owns this inbox.
    * @param readiness Coordinates delivery readiness after persistence.
-   * @param onAdmit Checks current tenant membership before persistence or delivery.
+   * @param prepare Prepares storage for previously accepted work.
    * @param strategy Derives shard ownership for Entity Inbox targets.
    */
   constructor(
     contextName: string,
     readiness: DeliveryReadiness | OnDeliveryReady = new DeliveryReadiness(),
-    onAdmit: (tenantId?: TenantId) => Promise<void> = () => Promise.resolve(),
+    prepare: (tenantId?: TenantId) => Promise<void> = () => Promise.resolve(),
     strategy: DeliveryStrategy = UniformAcrossAllShards.singleShard(),
   ) {
     this.#contextName = contextName;
     this.#readiness =
       readiness instanceof DeliveryReadiness ? readiness : new DeliveryReadiness(readiness);
-    this.#onAdmit = onAdmit;
+    this.#prepare = prepare;
     this.#strategy = strategy;
   }
 
@@ -80,15 +80,15 @@ export class LocalEntityInbox implements EntityInbox {
    * @param target Handles messages for one Entity type.
    */
   register(target: EntityInboxTarget): void {
-    this.#targets.set(target.targetTypeUrl, target);
+    this.#targets.set(target.targetTypeName, target);
     this.#endpoints.set(
-      target.targetTypeUrl,
+      target.targetTypeName,
       Object.freeze(
         target.labels.flatMap((label) =>
           Array.from({ length: this.#strategy.shardCount }, (_, index) =>
             InboxHandoff.endpoint({
               label,
-              inboxId: { targetTypeUrl: target.targetTypeUrl },
+              inboxId: { targetTypeName: target.targetTypeName },
               shard: new ShardIndex(index, this.#strategy.shardCount),
             }),
           ),
@@ -171,7 +171,7 @@ export class LocalEntityInbox implements EntityInbox {
     input: RoutedEntityInput,
     deliveryTenantId?: TenantId,
   ): Promise<InboxMessage> {
-    await this.#admitDeliveryTenant(deliveryTenantId);
+    await this.#prepare(deliveryTenantId);
     const written = await this.#writeInboxRow(
       delivery,
       input,
@@ -195,7 +195,7 @@ export class LocalEntityInbox implements EntityInbox {
     inputs: readonly RoutedEntityInput[],
     deliveryTenantId?: TenantId,
   ): Promise<readonly InboxMessage[]> {
-    await this.#admitDeliveryTenant(deliveryTenantId);
+    await this.#prepare(deliveryTenantId);
     const rows: BatchRow[] = [];
     let failure: unknown;
     for (const input of inputs) {
@@ -221,15 +221,6 @@ export class LocalEntityInbox implements EntityInbox {
         ? failure
         : new Error("Entity Inbox batch handoff failed.", { cause: failure });
     return Object.freeze(rows.map((row) => row.written.message));
-  }
-
-  /**
-   * Prepares the tenant before Inbox persistence.
-   *
-   * @param deliveryTenantId Tenant selected for the incoming work.
-   */
-  async #admitDeliveryTenant(deliveryTenantId: TenantId | undefined): Promise<void> {
-    await this.#onAdmit(deliveryTenantId);
   }
 
   /**
@@ -283,7 +274,7 @@ export class LocalEntityInbox implements EntityInbox {
 
     const endpoint = InboxHandoff.configuredEndpoint(
       written,
-      this.#endpoints.get(written.inboxId.targetTypeUrl) ?? [],
+      this.#endpoints.get(written.inboxId.targetTypeName) ?? [],
     );
 
     return {
@@ -333,7 +324,7 @@ export class LocalEntityInbox implements EntityInbox {
       deliveryTenantKey(next) === deliveryTenantKey(received) &&
       (InboxHandoff.sameMessageId(next.id, received.id) ||
         ((next.label === "HANDLE_COMMAND" || next.label === "REACT_UPON_EVENT") &&
-          this.#targets.get(next.inboxId.targetTypeUrl)?.labels.includes(next.label) === true))
+          this.#targets.get(next.inboxId.targetTypeName)?.labels.includes(next.label) === true))
     );
   }
 
@@ -364,7 +355,7 @@ export class LocalEntityInbox implements EntityInbox {
   #route(input: EntityInput): RoutedEntityInput {
     return Object.freeze({
       ...input,
-      shard: this.#strategy.shardFor(input.inboxId.targetId, input.inboxId.targetTypeUrl),
+      shard: this.#strategy.shardFor(input.inboxId.targetId, input.inboxId.targetTypeName),
     });
   }
 
@@ -375,13 +366,13 @@ export class LocalEntityInbox implements EntityInbox {
   ): Promise<void> {
     receptionObservation.markManaged();
     LocalEntityInbox.#assert(message);
-    await this.#admitDeliveryTenant(deliveryTenantId);
+    await this.#prepare(deliveryTenantId);
 
-    const target = this.#targets.get(message.inboxId.targetTypeUrl);
+    const target = this.#targets.get(message.inboxId.targetTypeName);
 
     if (target === undefined) {
       throw new Error(
-        `BoundedContext delivery has no Entity Inbox target for "${message.inboxId.targetTypeUrl}".`,
+        `BoundedContext delivery has no Entity Inbox target for "${message.inboxId.targetTypeName}".`,
       );
     }
 
@@ -395,7 +386,7 @@ export class LocalEntityInbox implements EntityInbox {
   }
 
   #expectedShard(message: InboxMessage): ShardIndex {
-    return this.#strategy.shardFor(message.inboxId.targetId, message.inboxId.targetTypeUrl);
+    return this.#strategy.shardFor(message.inboxId.targetId, message.inboxId.targetTypeName);
   }
 
   static #assert(message: InboxMessage): asserts message is EntityMessage {

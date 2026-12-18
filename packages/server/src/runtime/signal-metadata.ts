@@ -234,7 +234,7 @@ export class SignalMetadata {
     return create(OriginSchema, {
       message: this.#messageId(
         AnyPacker.pack(EventIdSchema, this.#eventId(event)),
-        event.message?.typeUrl,
+        AnyPacker.typeName(event.message),
       ),
       ...(actorContext === undefined ? {} : { actorContext }),
       ...(grandOrigin === undefined ? {} : { grandOrigin }),
@@ -363,10 +363,10 @@ export class SignalMetadata {
     };
   }
 
-  #messageId(id: Any, typeUrl: string | undefined) {
+  #messageId(id: Any, typeName: string | undefined) {
     return create(MessageIdSchema, {
       id,
-      typeUrl: typeUrl ?? "",
+      typeName: typeName ?? "",
     });
   }
 
