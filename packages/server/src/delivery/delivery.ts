@@ -384,6 +384,7 @@ export class Delivery {
   /**
    * Connects late work to the built-in remote observer after a shard is released.
    *
+   * @internal
    * @param onReleasedWork Starts another managed attempt under the usual concurrency policy.
    */
   setReleasedWorkObserver(onReleasedWork: (shard: ShardIndex) => void): void {
@@ -589,24 +590,53 @@ export class Delivery {
     if (this.#shardObserver === undefined && this.#releasedWork === undefined) return;
     const shutdown = this.#closeLookups.signal;
     const signal = options.signal ? AbortSignal.any([options.signal, shutdown]) : shutdown;
-    let pending: InboxMessage | undefined;
     try {
-      pending = await this.inbox.newestPending(shard, { ...options, signal });
-    } catch (error) {
-      if (shutdown.aborted) return;
-      throw error;
-    }
-    if (shutdown.aborted) return;
-    signal.throwIfAborted();
-    if (pending === undefined) return;
-    if (this.#releasedWork !== undefined) {
-      if (
-        this.#directOptions().acceptMessage?.(pending) === true &&
-        pending.status === "TO_DELIVER" &&
-        isEndpointMessage(pending)
-      )
+      const read = { ...options, signal };
+      const pending = await this.inbox.newestPending(shard, read);
+      signal.throwIfAborted();
+      if (pending === undefined) return;
+      if (this.#releasedWork === undefined) this.observePersisted(pending);
+      else if (await this.#hasLocalWork(shard, pending, read)) {
+        signal.throwIfAborted();
         this.#releasedWork(shard);
-    } else this.observePersisted(pending);
+      }
+    } catch (error) {
+      if (!shutdown.aborted) throw error;
+    }
+  }
+
+  /**
+   * Checks earlier pending rows only if this worker cannot deliver the newest one.
+   *
+   * @param shard The released shard.
+   * @param newest Last pending row returned by the Inbox.
+   * @param options Cancellation and deadline for the post-release read.
+   * @returns Whether this worker can deliver a pending row.
+   */
+  async #hasLocalWork(
+    shard: ShardIndex,
+    newest: InboxMessage,
+    options: DeliveryOperationOptions,
+  ): Promise<boolean> {
+    const accept = this.#directOptions().acceptMessage;
+    const eligible = (row: InboxMessage) =>
+      row.status === "TO_DELIVER" && isEndpointMessage(row) && accept?.(row) === true;
+    if (eligible(newest)) return true;
+    let sinceWhen: InboxMessage["whenReceived"] | undefined;
+    for (;;) {
+      options.signal?.throwIfAborted();
+      const page = await this.inbox.read(shard, {
+        ...options,
+        statuses: ["TO_DELIVER"],
+        limit: this.pageSize,
+        ...(sinceWhen === undefined ? {} : { sinceWhen }),
+      });
+      DeliveryDrain.requirePageAdvance(page, sinceWhen);
+      if (page.some(eligible)) return true;
+      if (page.length < this.pageSize || page.some((row) => row.id.value === newest.id.value))
+        return false;
+      sinceWhen = page.at(-1)?.whenReceived;
+    }
   }
 
   /**
@@ -1488,7 +1518,7 @@ class DeliveryDrain {
       if (this.#stopped || this.#ownershipLost || this.input.options.operation?.signal?.aborted)
         return this.#complete("STOPPED");
       const messages = await this.#readPage(sinceWhen);
-      this.#requirePageAdvance(messages, sinceWhen);
+      DeliveryDrain.requirePageAdvance(messages, sinceWhen);
       sawPending ||= messages.some((message) => message.status === "TO_DELIVER");
       if (messages.length === 0) {
         if (this.#emptyPageDrained(deliveredInScan, scanGeneration))
@@ -1519,7 +1549,7 @@ class DeliveryDrain {
    * @param messages Page returned by the inbox.
    * @param sinceWhen Previous page boundary, when present.
    */
-  #requirePageAdvance(
+  static requirePageAdvance(
     messages: readonly InboxMessage[],
     sinceWhen: import("@bufbuild/protobuf/wkt").Timestamp | undefined,
   ): void {

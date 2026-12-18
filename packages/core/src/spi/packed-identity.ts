@@ -31,6 +31,8 @@ import { AnyPacker, KnownTypes, type StringifierRegistry, type MessageSchema } f
  * Compares packed identifiers without treating an Any URL prefix as identity.
  */
 class PackedIdentityComparison {
+  readonly #packedFields = new WeakMap<DescMessage, readonly DescField[]>();
+
   /**
    * Returns a stable key containing the declared type name and payload bytes.
    * @param value Packed identifier.
@@ -63,10 +65,7 @@ class PackedIdentityComparison {
    */
   columnText(registry: StringifierRegistry, schema: MessageSchema, value: Message): string {
     const converter = registry.forMessage(schema);
-    if (
-      schema.typeName !== AnySchema.typeName &&
-      !schema.fields.some((field) => this.#hasAny(field))
-    )
+    if (schema.typeName !== AnySchema.typeName && this.#fieldsWithAny(schema).length === 0)
       return converter.toString(value);
     const copy = clone(schema, value);
     this.#normalizeValue(schema, copy);
@@ -83,7 +82,7 @@ class PackedIdentityComparison {
   sameMessage(schema: DescMessage, left: Message, right: Message): boolean {
     if (equals(schema, left, right)) return true;
     if (schema.typeName === AnySchema.typeName) return this.equal(left as Any, right as Any);
-    if (!schema.fields.some((field) => this.#hasAny(field))) return false;
+    if (this.#fieldsWithAny(schema).length === 0) return false;
     const a = clone(schema, left);
     const b = clone(schema, right);
     this.#normalizeNested(schema, a);
@@ -100,7 +99,7 @@ class PackedIdentityComparison {
    */
   #identityBytes(name: string, bytes: Uint8Array): Uint8Array {
     const schema = KnownTypes.instance().findByFullName(name)?.schema;
-    if (!schema?.fields.some((field) => this.#hasAny(field))) return bytes;
+    if (schema === undefined || this.#fieldsWithAny(schema).length === 0) return bytes;
     try {
       const decoded = fromBinary(schema, bytes);
       return this.#normalizeNested(schema, decoded) ? toBinary(schema, decoded) : bytes;
@@ -108,6 +107,21 @@ class PackedIdentityComparison {
       // Invalid payload bytes remain distinct by their original bytes.
       return bytes;
     }
+  }
+
+  /**
+   * Returns the fields that can contain packed IDs, computed once per descriptor.
+   * Only complete walks are reusable because a recursive edge may revisit a parent.
+   *
+   * @param schema Declared message type.
+   * @returns Fields to inspect in a value of this type.
+   */
+  #fieldsWithAny(schema: DescMessage): readonly DescField[] {
+    const previous = this.#packedFields.get(schema);
+    if (previous !== undefined) return previous;
+    const fields = schema.fields.filter((field) => this.#hasAny(field));
+    this.#packedFields.set(schema, fields);
+    return fields;
   }
 
   /**
@@ -142,8 +156,7 @@ class PackedIdentityComparison {
         changed = true;
       }
     }
-    for (const field of schema.fields) {
-      if (!this.#hasAny(field)) continue;
+    for (const field of this.#fieldsWithAny(schema)) {
       const value = this.#fieldValue(fields, field);
       if (field.fieldKind === "message")
         changed = this.#normalizeValue(field.message, value) || changed;

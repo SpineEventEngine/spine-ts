@@ -115,11 +115,11 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
       )
     )
       return true;
-    if (AnyPacker.typeNameFrom(target.type) === MessagePostedSchema.typeName)
+    if (target.type === MessagePostedSchema.typeName)
       return request.kind === "subscribe" && target.criterion.case === "includeAll";
     if (
-      AnyPacker.typeNameFrom(target.type) === AnnouncementBoardViewSchema.typeName ||
-      AnyPacker.typeNameFrom(target.type) === BoardStatisticsViewSchema.typeName
+      target.type === AnnouncementBoardViewSchema.typeName ||
+      target.type === BoardStatisticsViewSchema.typeName
     )
       return true;
     return this.authorizesBoard(target, boards);
@@ -174,8 +174,8 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
     actor: string | undefined,
   ): boolean {
     if (
-      AnyPacker.typeNameFrom(target.type) !== MessagePostedSchema.typeName &&
-      AnyPacker.typeNameFrom(target.type) !== MessageAlreadyPostedSchema.typeName
+      target.type !== MessagePostedSchema.typeName &&
+      target.type !== MessageAlreadyPostedSchema.typeName
     )
       return false;
     if (actor === undefined || target.criterion.case !== "filters") return false;
@@ -231,7 +231,7 @@ export class BoardAccessPolicy implements AuthorizationPolicy {
    * @returns Whether every visible result is confined to an allowed board.
    */
   private authorizesBoard(target: Target, boards: readonly string[]): boolean {
-    if (AnyPacker.typeNameFrom(target.type) !== BoardMessageViewSchema.typeName) return false;
+    if (target.type !== BoardMessageViewSchema.typeName) return false;
     if (target.criterion.case !== "filters") return false;
     let authorized = false;
     for (const filter of target.criterion.value.filter)

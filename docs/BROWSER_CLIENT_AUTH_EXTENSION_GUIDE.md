@@ -399,6 +399,11 @@ enter those facts or ordinary diagnostics. `TransportFacts.from()` drops
 unlisted headers. `IncomingRequests.decode()` looks up a Command payload in `KnownTypes`
 before it passes the decoded message to policy. For an unknown type or malformed payload, the policy still receives the original Command. Its request has no decoded `message`. The `messageType` field contains the full Protobuf name, or an empty string if the type URL is invalid.
 
+For entity Queries and subscription Topics, decoded targets expose the full
+Protobuf name in `target.type`. A received prefix does not change policy
+matching. Invalid names become empty strings. Forwarding retains the original
+request bytes, including received prefixes and packed `Any` values.
+
 | Gateway operation | Required gate                                     | Context rule                                                 | Forwarding rule                                                       |
 | ----------------- | ------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `resolve-context` | Valid session; no authorization-policy invocation | `resolveContext()` returns informational actor/tenant/expiry | No backend forward                                                    |

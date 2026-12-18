@@ -115,6 +115,7 @@ describe("persistent tenant index", () => {
     expect(lookup).not.toHaveBeenCalled();
     expect(await index.registeredAmong([value, domain, value])).toHaveLength(2);
     expect(lookup).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledWith({ ids: [value, domain] });
     firstAttachment.unsubscribe();
     await index.remove(value);
     await index.remove(value);

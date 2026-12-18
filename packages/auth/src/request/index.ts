@@ -93,6 +93,7 @@ const IncomingRequestValues = Object.freeze({
    */
   query(input: IncomingRequestInput): IncomingRequest {
     const query = fromBinary(QuerySchema, input.value);
+    if (query.target !== undefined) query.target.type = AnyPacker.typeNameFrom(query.target.type);
     return {
       kind: "query",
       query,
@@ -126,6 +127,7 @@ const IncomingRequestValues = Object.freeze({
    */
   subscribe(input: IncomingRequestInput): IncomingRequest {
     const topic = fromBinary(TopicSchema, input.value);
+    for (const target of topic.target) target.type = AnyPacker.typeNameFrom(target.type);
     return {
       kind: "subscribe",
       topic,
@@ -143,6 +145,8 @@ const IncomingRequestValues = Object.freeze({
    */
   subscription(input: IncomingRequestInput): IncomingRequest {
     const subscription = fromBinary(SubscriptionSchema, input.value);
+    for (const target of subscription.topic?.target ?? [])
+      target.type = AnyPacker.typeNameFrom(target.type);
     return {
       kind: input.kind as "activate" | "cancel",
       subscription,

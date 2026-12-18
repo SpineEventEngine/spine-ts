@@ -149,15 +149,15 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     if (request.kind === "app-query") return Promise.resolve(false);
     if (request.kind === "query")
       return Promise.resolve(
-        AnyPacker.typeNameFrom(request.target.type) === PlaceViewSchema.typeName &&
+        request.target.type === PlaceViewSchema.typeName &&
           this.queryTarget(principal.id, request.target),
       );
     return Promise.resolve(
       request.targets.length > 0 &&
         request.targets.every((target) =>
-          AnyPacker.typeNameFrom(target.type) === PlaceViewSchema.typeName
+          target.type === PlaceViewSchema.typeName
             ? this.matchesTarget(target, this.authorTarget(principal.id))
-            : outcomeTypes.has(AnyPacker.typeNameFrom(target.type)),
+            : outcomeTypes.has(target.type),
         ),
     );
   }
@@ -165,14 +165,12 @@ export class FieldnotesAccess implements AuthorizationPolicy {
   /**
    * Compares the complete target including its packed author and other criteria.
    *
-   * @param target Requested target as received by the gateway.
+   * @param target Decoded target with its full type name.
    * @param expected Target generated for the verified principal.
-   * @returns Whether the target and all filter values match regardless of URL prefixes.
+   * @returns Whether the target and all filter values match regardless of packed ID prefixes.
    */
   private matchesTarget(target: Target, expected: Target): boolean {
-    const type = AnyPacker.typeNameFrom(target.type);
-    const normalized = { ...target, type };
-    return PackedIdentity.sameMessage(TargetSchema, normalized, expected);
+    return PackedIdentity.sameMessage(TargetSchema, target, expected);
   }
 
   /**

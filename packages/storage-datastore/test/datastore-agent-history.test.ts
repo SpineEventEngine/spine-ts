@@ -251,16 +251,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
   it("rolls back a captured audit group when its later row conflicts", async () => {
     const client = new Datastore({ projectId: `spine-agent-batch-${randomUUID()}` });
     const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
-    const variant = randomUUID();
-    const input = {
-      ...scope,
-      stateTypeName: `${scope.stateTypeName}.batch.${variant}`,
-      agent: (id: string) => {
-        const agent = scope.agent(id);
-        return { ...agent, stateTypeName: `${agent.stateTypeName}.batch.${variant}` };
-      },
-    };
-    const history = AgentHistoryStorageFactories.create(factory, input);
+    const history = AgentHistoryStorageFactories.create(factory, scope);
     const first = event("batch-first", occurredAt(1_789_200_001n), false);
     const original = conversation("batch-conflict", "dialog", occurredAt(1_789_200_002n));
     const conflicting = response("batch-conflict", "dialog", occurredAt(1_789_200_002n));

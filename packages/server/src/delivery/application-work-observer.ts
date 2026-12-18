@@ -153,6 +153,7 @@ export class ApplicationWorkObserver {
    * Accepts stream notices and confirmed work found after release.
    * A previous attempt can still be finishing its lookup after releasing the shard.
    *
+   * @internal
    * @param shard Identifies the shard in the work notice.
    */
   offer(shard: ShardIndex): void {

@@ -164,7 +164,7 @@ export class PersistentTenantIndex implements TenantIndex {
   }
 
   /**
-   * Finds supplied IDs in one scan of current registration.
+   * Finds supplied IDs with one provider selection.
    *
    * @param ids Complete identities to inspect.
    * @returns Supplied identities that are currently registered.
@@ -178,8 +178,7 @@ export class PersistentTenantIndex implements TenantIndex {
     );
     return this.#run(async () => {
       if (requested.size === 0) return [];
-      // One provider query avoids per-tenant reads and Datastore IN cardinality limits.
-      const registered = await this.#storage.index();
+      const registered = await this.#storage.index({ ids: [...requested.values()] });
       const present = new Set(registered.map((id) => String(TenantBoundary.from(id).key)));
       return [...requested].filter(([key]) => present.has(key)).map(([, id]) => id);
     });

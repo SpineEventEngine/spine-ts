@@ -135,6 +135,35 @@ console.log(user.value); // ava
 
 `AnyPacker.pack(existingAny)` returns the same envelope unchanged.
 
+### Comparing packed identifiers in a query
+
+An access policy may need to compare a received filter with a filter built
+for the signed-in user. Different producers can pack the same ID with
+different type URL prefixes. The exported `PackedIdentity.sameMessage()`
+helper compares the complete messages while ignoring valid prefixes inside
+`Any` fields. It leaves both messages unchanged.
+
+```ts
+import { create } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { UserIdSchema } from "@spine-event-engine/proto";
+import { EntityIdSchema } from "@spine-event-engine/proto/client";
+
+const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "ava" }));
+const expected = create(EntityIdSchema, { id });
+const received = create(EntityIdSchema, {
+  id: { ...id, typeUrl: `other/${UserIdSchema.typeName}` },
+});
+
+console.log(PackedIdentity.sameMessage(EntityIdSchema, received, expected)); // true
+```
+
+A different user ID still fails the comparison. The
+[Fieldnotes policy](../../examples/fieldnotes/server/src/fieldnotes-access.ts)
+applies this check to the entire query target, including the author filter.
+The gateway supplies the target type as a full Protobuf name.
+
 ## 🗂️ Application schemas
 
 The Spine build finds Proto files in the application and its installed model

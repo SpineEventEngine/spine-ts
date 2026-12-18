@@ -77,6 +77,20 @@ describe("DatastoreRecordStorage", () => {
     expect(client.batches).toEqual([500, 1]);
   });
 
+  it("looks up unfiltered ID selections above native IN size without a table query", async () => {
+    const client = new FlatDatastore();
+    const records = storage(client);
+    const values = Array.from({ length: 1_001 }, (_, index) => `record-${String(index)}`);
+    await records.writeAll(values.map(message));
+
+    const found = await records.index({ ids: [...values, "record-0", "missing"] });
+
+    expect(found).toHaveLength(values.length);
+    expect(new Set(found)).toEqual(new Set(values));
+    expect(client.getBatches).toEqual([1_000, 2]);
+    expect(client.queries).toEqual([]);
+  });
+
   it("applies atomic create, replace, delete, and collision checks", async () => {
     const records = storage(new FlatDatastore());
     const one = create(StringValueSchema, { value: "one" });
@@ -748,6 +762,7 @@ class FlatDatastore {
   readonly KEY = Symbol("key");
   readonly #rows = new Map<string, Entity>();
   readonly batches: number[] = [];
+  readonly getBatches: number[] = [];
   lastData: Record<string, unknown> | undefined;
   readResponse: unknown = undefined;
   queryResponse: unknown = undefined;
@@ -772,10 +787,20 @@ class FlatDatastore {
     return Promise.resolve();
   }
 
-  get(key: Key): Promise<readonly [Entity | undefined]> {
+  get(key: Key): Promise<readonly [Entity | undefined]>;
+
+  get(keys: readonly Key[]): Promise<readonly [readonly Entity[]]>;
+
+  get(key: Key | readonly Key[]): Promise<readonly [Entity | undefined | readonly Entity[]]> {
     if (this.providerError !== undefined) return Promise.reject(this.providerError);
     if (this.readResponse !== undefined) return Promise.resolve(this.readResponse as never);
-    return Promise.resolve([this.#row(key)]);
+    if (Array.isArray(key)) {
+      this.getBatches.push(key.length);
+      return Promise.resolve([
+        (key as readonly Key[]).map((item) => this.#row(item)).filter((row) => row !== undefined),
+      ]);
+    }
+    return Promise.resolve([this.#row(key as Key)]);
   }
 
   delete(key: Key): Promise<void> {

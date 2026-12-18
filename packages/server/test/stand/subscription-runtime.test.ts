@@ -81,7 +81,9 @@ describe("SubscriptionRuntime", () => {
     try {
       await runtime.start();
       expect(lookup).not.toHaveBeenCalled();
+      const snapshot = vi.spyOn(registry, "snapshot");
       await vi.advanceTimersByTimeAsync(10_000);
+      expect(snapshot).toHaveBeenCalledOnce();
       expect(lookup).toHaveBeenCalledTimes(1);
       expect(lookup.mock.calls[0]?.[0]).toHaveLength(1);
       expect(await registry.get(ids[0])).toBeDefined();

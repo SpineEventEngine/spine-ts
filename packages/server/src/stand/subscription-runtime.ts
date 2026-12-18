@@ -239,10 +239,27 @@ export class SubscriptionRuntime {
    * @returns Resolves after the accepted snapshot is reconciled.
    */
   reconcile(): Promise<void> {
+    return this.#scheduleReconciliation(false);
+  }
+
+  /**
+   * Shares the same registry snapshot between tenant checks and local attachments.
+   *
+   * @param periodic Whether this pass also checks tenant registrations.
+   * @returns Completion of this serialized registry pass.
+   */
+  #scheduleReconciliation(periodic: boolean): Promise<void> {
     const cycle = this.#tail.then(async () => {
       if (this.#closing) return;
       await this.#registry.cleanup();
       const entries = await this.#registry.snapshot();
+      if (periodic) {
+        try {
+          await this.#reconcileTenants(entries);
+        } catch (error) {
+          this.#warnReconciliationFailure(error);
+        }
+      }
       const seen = new Set<string>();
       for (const entry of entries) {
         const id = entry.subscription.id?.value;
@@ -264,14 +281,9 @@ export class SubscriptionRuntime {
    */
   #reconcileTimer(): Promise<void> {
     if (this.#timerReconciliation !== undefined) return this.#timerReconciliation;
-    const reconciliation = this.#reconcileTenants()
-      .catch((error: unknown) => {
-        this.#warnReconciliationFailure(error);
-      })
-      .then(() => this.reconcile())
-      .finally(() => {
-        this.#timerReconciliation = undefined;
-      });
+    const reconciliation = this.#scheduleReconciliation(true).finally(() => {
+      this.#timerReconciliation = undefined;
+    });
     this.#timerReconciliation = reconciliation;
     // spine-log-boundary: server.subscription_timer_reconcile
     void reconciliation.catch((error: unknown) => {
@@ -319,9 +331,8 @@ export class SubscriptionRuntime {
   /**
    * Checks one bulk index snapshot per nonempty periodic pass.
    */
-  async #reconcileTenants(): Promise<void> {
+  async #reconcileTenants(entries: readonly StandSubscriptionEntry[]): Promise<void> {
     if (this.#tenantIndex === SINGLE_TENANT || this.#closing) return;
-    const entries = await this.#registry.snapshot();
     const observers = standAccess.captureTenantObservers(this.#domainStand);
     const ids = new Map<string, TenantId>();
     for (const entry of entries) {
@@ -600,7 +611,11 @@ export class SubscriptionRuntime {
    */
   async #attach(id: string, expected: StandSubscriptionEntry): Promise<void> {
     const current = await this.#registry.get(create(SubscriptionIdSchema, { value: id }));
-    if (current?.phase !== "active" || !sameEntry(current, expected) || this.#closing) return;
+    if (current?.phase !== "active") {
+      this.#retireAttached(id);
+      return;
+    }
+    if (!sameEntry(current, expected) || this.#closing) return;
     const attached = this.#attachments.get(id);
     if (attached !== undefined && sameEntry(attached.entry, current)) return;
     if (attached !== undefined) this.#retireAttached(id, current);

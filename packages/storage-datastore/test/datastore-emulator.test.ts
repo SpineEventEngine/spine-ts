@@ -49,6 +49,27 @@ const emulatorHost = process.env.DATASTORE_EMULATOR_HOST;
 const projectId = process.env.DATASTORE_PROJECT_ID ?? "spine-t0135-emulator";
 
 describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
+  it("looks up the requested records across the native key limit", async () => {
+    const client = datastore();
+    const kind = unique("BulkLookup");
+    const records = new DatastoreRecordStorage(
+      { name: kind, multitenant: false },
+      stringSpec(),
+      client,
+      undefined,
+      kind,
+    );
+    try {
+      const ids = Array.from({ length: 1_001 }, (_, i) => `id-${String(i)}`);
+      await records.writeAll(["id-0", "id-1000", "unrelated"].map(message));
+      const found = await records.index({ ids: [...ids, "id-0"] });
+      expect([...found].sort()).toEqual(["id-0", "id-1000"]);
+    } finally {
+      records.close();
+      await deleteKind(client, kind);
+    }
+  });
+
   it("pages indexed fixed bytes and equality buckets at the exact provider boundary", async () => {
     const client = datastore();
     const kind = unique("IndexedBytes");

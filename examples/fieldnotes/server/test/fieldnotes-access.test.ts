@@ -12,12 +12,18 @@
  * the License.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { IncomingRequest } from "@spine-event-engine/auth";
+import { IncomingRequests, TransportFacts } from "../../../../packages/auth/src/index.js";
 import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
-import { TopicSchema, TargetSchema, type Target } from "@spine-event-engine/proto/client";
+import {
+  QuerySchema,
+  TopicSchema,
+  TargetSchema,
+  type Target,
+} from "@spine-event-engine/proto/client";
 import { PlaceIdSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { describe, expect, it } from "vitest";
@@ -198,16 +204,21 @@ describe("Fieldnotes gateway access", () => {
       const name = target.type;
       for (const type of [name, `external/${name}`]) {
         target.type = type;
+        const transport = TransportFacts.from({ service: "test", method: "Read" });
         for (const request of [
-          { kind: "query", target },
-          { kind: "subscribe", targets: [target] },
+          IncomingRequests.decode({
+            kind: "query",
+            value: toBinary(QuerySchema, create(QuerySchema, { target })),
+            transport,
+          }),
+          IncomingRequests.decode({
+            kind: "subscribe",
+            value: toBinary(TopicSchema, create(TopicSchema, { target: [target] })),
+            transport,
+          }),
         ]) {
-          expect(
-            await policy.authorize(principal, {
-              ...request,
-              requestedContext: create(ActorContextSchema),
-            } as IncomingRequest),
-          ).toBe(expected);
+          if (request === undefined) throw new Error("Expected decoded request.");
+          expect(await policy.authorize(principal, request)).toBe(expected);
         }
         expect(target.type).toBe(type);
         expect(packed.typeUrl).toBe(`external/${UserIdSchema.typeName}`);

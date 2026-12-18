@@ -404,8 +404,10 @@ an operational error. Input never registers tenants implicitly.
 the tenant again. The server starts cancelling pending and active subscriptions
 on removal, including direct Stand subscriptions. Each Bounded Context with
 subscriptions periodically checks the distinct tenant IDs in one
-`registeredAmong(ids)` call. The persistent implementation reads the registration
-index once for the pass. A failed read does not count as a removal.
+`registeredAmong(ids)` call. The persistent implementation requests only those IDs in one storage operation.
+Datastore can split a large selection into multiple native
+[`Lookup` requests](https://docs.cloud.google.com/datastore/docs/concepts/limits)
+because a request accepts at most 1,000 keys. A failed read does not count as a removal.
 If a subscription finishes connecting after the removal callback has run,
 the next successful pass cancels it while the tenant remains absent.
 A node can miss a removal followed by registration between two passes.
@@ -416,28 +418,42 @@ the new subscription as well. Returning from `remove()` confirms the index
 change only.
 
 Register any number of local callbacks with `onAdded()` and `onRemoved()`.
-Each attachment has its own `unsubscribe()` method. Only successful changes
+Each attachment has an `unsubscribe()` method. Only successful changes
 trigger callbacks. The index never waits for a callback, and errors in one
 callback do not affect the change or the other callbacks.
 
-```ts
-import type { Application } from "@spine-event-engine/server";
-import type { TenantId } from "@spine-event-engine/proto";
+For example, attach a listener when the application starts and detach it
+when the audit service stops. The listener below records removals only for
+the selected tenant. The callback compares the complete ID, including its kind.
 
-export async function removeTenant(
+```ts
+import { clone, equals } from "@bufbuild/protobuf";
+import { TenantIdSchema, type TenantId } from "@spine-event-engine/proto";
+import type { Application, TenantIndexAttachment } from "@spine-event-engine/server";
+
+/**
+ * Records removals of one tenant until the caller detaches this listener.
+ *
+ * @param application Application whose registrations are observed.
+ * @param tenantId Complete tenant ID to watch.
+ * @param recordRemoval Writes one audit entry.
+ * @returns The attachment to unsubscribe at shutdown.
+ */
+export function watchTenantRemoval(
   application: Application,
   tenantId: TenantId,
   recordRemoval: (id: TenantId) => Promise<void>,
-) {
-  const index = application.tenantIndex();
-  const attachment = index.onRemoved(recordRemoval);
-  try {
-    await index.remove(tenantId);
-  } finally {
-    attachment.unsubscribe();
-  }
+): TenantIndexAttachment {
+  const selected = clone(TenantIdSchema, tenantId);
+  return application.tenantIndex().onRemoved(async (id) => {
+    if (equals(TenantIdSchema, selected, id)) await recordRemoval(id);
+  });
 }
 ```
+
+Keep the returned attachment and call `attachment.unsubscribe()` at shutdown.
+Calling `await application.tenantIndex().remove(tenantId)` is independent of
+the listener's lifetime.
 
 Application closes its index after accepted work finishes. Index close rejects new
 work and retries unfinished failed cleanup. A separately supplied StorageFactory
@@ -2001,6 +2017,9 @@ releases a shard. For example, a second Command can arrive while a worker is
 finishing the first one. The server may announce the second Command before
 the worker finishes the release. Once the release succeeds, the worker can
 start the next pass immediately, even on a single node with no further writes.
+If the newest pending row is for another recipient, the worker checks pending
+rows in pages for work it can deliver. A shard containing only work for other
+recipients does not keep the worker running.
 
 A consumer using application storage can pass an explicit deadline to
 `deliverMessagesFrom(shard, { timeoutMs })`. For example, a call with zero

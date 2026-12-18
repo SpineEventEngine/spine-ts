@@ -49,6 +49,7 @@ import {
 } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import { CreateTaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";
+import { TaskListSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_list_pb.js";
 import { TaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
 
 describe("Delivery direct worker", () => {
@@ -2019,6 +2020,88 @@ describe("Delivery direct worker", () => {
     try {
       await expect(delivery.deliverMessagesFrom(shard)).resolves.toEqual({ status: "noWork" });
       expect(offered).not.toHaveBeenCalled();
+    } finally {
+      await delivery.close();
+    }
+  });
+
+  it("offers deliverable work discovered after an exclusive no-work session releases", async () => {
+    const shard = ShardIndex.single();
+    const pending = message("remote-late", "target", shard);
+    const session = { kind: "EXCLUSIVE" as const, shard };
+    const offered = vi.fn();
+    const newestPending = vi.fn(() => Promise.resolve(pending));
+    const release = vi.fn(() => Promise.resolve(true));
+    const delivery = new Delivery({
+      context: { name: "ExclusiveLateWork", multitenant: false },
+      storageFactory: new InMemoryStorageFactory(),
+      inbox: {
+        read: () => Promise.resolve([]),
+        newestPending,
+      } as never,
+      workRegistry: {
+        sessionKind: "EXCLUSIVE",
+        pickUp: () => Promise.resolve(session),
+        validateOwnership: () => Promise.resolve(session),
+        release,
+      },
+    });
+    delivery.setDispatcher(
+      () => undefined,
+      () => true,
+    );
+    delivery.setReleasedWorkObserver(offered);
+    try {
+      await expect(delivery.deliverMessagesFrom(shard)).resolves.toEqual({ status: "noWork" });
+      expect(release).toHaveBeenCalledOnce();
+      expect(newestPending).toHaveBeenCalledOnce();
+      expect(offered).toHaveBeenCalledExactlyOnceWith(shard);
+    } finally {
+      await delivery.close();
+    }
+  });
+
+  it("finds eligible late work behind a newer row for another recipient", async () => {
+    const shard = ShardIndex.single();
+    const skipped = message("skipped", "other", shard, "CATCH_UP");
+    const earlier = message("earlier", "local", shard);
+    const latest = {
+      ...message("latest", "elsewhere", shard),
+      inboxId: {
+        targetTypeName: TaskListSchema.typeName,
+        targetId: Identifiers.pack(
+          TaskListIdSchema,
+          create(TaskListIdSchema, { value: "elsewhere" }),
+        ),
+      },
+    };
+    const offered = vi.fn();
+    let released = false;
+    const delivery = createDelivery({
+      pageSize: 1,
+      registry: {
+        pickUp: async () => session(shard),
+        release: async () => {
+          released = true;
+          return true;
+        },
+      },
+      newestPending: async () => (released ? latest : skipped),
+      read: async (options) => {
+        if (options?.sinceWhen === undefined) return [skipped];
+        if (!released) return [];
+        expect(options.sinceWhen).toEqual(skipped.whenReceived);
+        return [earlier];
+      },
+    });
+    delivery.setDispatcher(
+      () => undefined,
+      (row) => row.inboxId.targetTypeName === TaskSchema.typeName,
+    );
+    delivery.setReleasedWorkObserver(offered);
+    try {
+      await delivery.deliverMessagesFrom(shard);
+      expect(offered).toHaveBeenCalledExactlyOnceWith(shard);
     } finally {
       await delivery.close();
     }
