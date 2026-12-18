@@ -56,6 +56,38 @@ function preparationProbe(factory: InMemoryStorageFactory) {
 }
 
 describe("persistent tenant index", () => {
+  it("captures mutable complete IDs before asynchronous operations", async () => {
+    const index = await PersistentTenantIndex.create({
+      storageFactory: new InMemoryStorageFactory(),
+      group,
+    });
+    const a = tenant("a.example");
+    const b = tenant("b.example");
+    const registering = index.keep(a);
+    Object.assign(a, tenant("c.example"));
+    await registering;
+    await index.keep(b);
+    expect(await index.contains(tenant("a.example"))).toBe(true);
+    expect(await index.contains(a)).toBe(false);
+
+    const checking = tenant("b.example");
+    const present = index.contains(checking);
+    Object.assign(checking, tenant("c.example"));
+    expect(await present).toBe(true);
+
+    const removalId = tenant("a.example");
+    const removing = index.remove(removalId);
+    Object.assign(removalId, b);
+    await removing;
+    expect(await index.contains(tenant("a.example"))).toBe(false);
+    expect(await index.contains(b)).toBe(true);
+
+    const requested = tenant("b.example");
+    const lookup = index.registeredAmong([requested]);
+    Object.assign(requested, tenant("c.example"));
+    expect(await lookup).toEqual([b]);
+    await index.close();
+  });
   it("removes complete identities and reports only actual changes to independent callbacks", async () => {
     const factory = new InMemoryStorageFactory();
     const createStorage = vi.spyOn(factory, "createRecordStorage");

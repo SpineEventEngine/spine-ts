@@ -876,6 +876,27 @@ describe("IntegrationBroker module", () => {
     ]);
   });
 
+  it("drops a registered event sent on another registered event channel", async () => {
+    const factory = new RecordingTransportFactory();
+    const received: Event[] = [];
+    const broker = new IntegrationBroker({
+      contextName: create(BoundedContextNameSchema, { value: "channel-receiver" }),
+      transportFactory: factory,
+      eventBus: registeredEventBus(),
+      externalEventSchemas: [ReviewTaskAssignedSchema, ReviewStartedSchema],
+      postImported: (value) => Promise.resolve(received.push(value)).then(() => undefined),
+    });
+    brokers.push(broker);
+    await broker.open();
+    const original = create(EventSchema, {
+      id: create(EventIdSchema, { value: "wrong-channel" }),
+      context: validEventContext(),
+      message: AnyPacker.pack(ReviewStartedSchema, create(ReviewStartedSchema)),
+    });
+    await publishExternal(factory, original, "source");
+    expect(received).toEqual([]);
+  });
+
   it("drops corrupt external events with safe ERROR facts and continues with a valid frame", async () => {
     const errors: { readonly message: string; readonly facts: Record<string, unknown> }[] = [];
     const logger = {

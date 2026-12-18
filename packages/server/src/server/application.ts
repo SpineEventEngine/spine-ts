@@ -12,8 +12,9 @@
  * the License.
  */
 
+import { clone } from "@bufbuild/protobuf";
+import { TenantIdSchema, type TenantId } from "@spine-event-engine/proto";
 import { MessageAccess } from "../entity/entity-metadata.js";
-import type { TenantId } from "@spine-event-engine/proto";
 import { StorageGroup, type StorageFactory } from "@spine-event-engine/storage";
 import { TenantBoundary, type StoragePreparationMode } from "@spine-event-engine/storage/provider";
 
@@ -866,7 +867,8 @@ class LazyTenantIndex implements TenantIndex {
    * @returns Whether registration exists.
    */
   contains(tenantId: TenantId): Promise<boolean> {
-    return this.#run((index) => index.contains(tenantId));
+    const id = clone(TenantIdSchema, tenantId);
+    return this.#run((index) => index.contains(id));
   }
 
   /**
@@ -876,7 +878,8 @@ class LazyTenantIndex implements TenantIndex {
    * @returns Supplied IDs currently registered.
    */
   registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]> {
-    return this.#run((index) => index.registeredAmong(ids));
+    const captured = ids.map((id) => clone(TenantIdSchema, id));
+    return this.#run((index) => index.registeredAmong(captured));
   }
 
   /**
@@ -905,7 +908,8 @@ class LazyTenantIndex implements TenantIndex {
    * @returns Completion after registration becomes visible.
    */
   keep(tenantId: TenantId): Promise<void> {
-    return this.#run((index) => index.keep(tenantId));
+    const id = clone(TenantIdSchema, tenantId);
+    return this.#run((index) => index.keep(id));
   }
 
   /**
@@ -915,7 +919,8 @@ class LazyTenantIndex implements TenantIndex {
    * @returns Completion after removal.
    */
   remove(tenantId: TenantId): Promise<void> {
-    return this.#run((index) => index.remove(tenantId));
+    const id = clone(TenantIdSchema, tenantId);
+    return this.#run((index) => index.remove(id));
   }
 
   /**

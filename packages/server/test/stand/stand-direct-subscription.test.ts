@@ -74,12 +74,64 @@ describe("direct Stand subscription filtering", () => {
       { tenantId: selected },
     );
     expect(admit).toHaveBeenCalledTimes(1);
-    expect(stand.observedTenantIds()).toHaveLength(1);
-    stand.cancelTenant(selected);
+    expect(standAccess.captureTenantObservers(stand)).toHaveLength(1);
+    standAccess.captureTenantObservers(stand)[0]?.cancel();
     expect(handle.closed).toBe(true);
-    expect(stand.observedTenantIds()).toHaveLength(0);
+    expect(standAccess.captureTenantObservers(stand)).toHaveLength(0);
     await stand.close();
   });
+  it("captures direct subscriber facts before asynchronous admission", async () => {
+    const stand = new Stand({
+      context: { name: "Projects", multitenant: true },
+      storageFactory: new InMemoryStorageFactory(),
+    });
+    stand.register(ProjectOverviewStateSchema);
+    const policyReaders: string[] = [];
+    class Inspect extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+      constructor() {
+        super(ProjectOverviewStateSchema);
+      }
+      filter(value: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+        policyReaders.push(context.principal?.id ?? "missing");
+        return value;
+      }
+    }
+    standAccess.installReadFilters(stand, [new Inspect()]);
+    const entered = deferred();
+    const release = deferred();
+    standAccess.setAdmission(stand, async () => {
+      entered.resolve();
+      await release.promise;
+    });
+    const selected = tenant("tenant-a");
+    const reader = { principal: { id: "reader-a" } };
+    const options = { tenantId: selected, reader };
+    try {
+      const connecting = stand.subscribe(
+        ProjectOverviewStateSchema,
+        { next: vi.fn(), error: vi.fn() },
+        options,
+      );
+      await entered.promise;
+      options.tenantId = tenant("tenant-b");
+      reader.principal.id = "reader-b";
+      release.resolve();
+      const handle = await connecting;
+      expect(
+        standAccess.captureTenantObservers(stand).map((observer) => observer.tenantId),
+      ).toEqual([selected]);
+      await stand.update(ProjectOverviewStateSchema, state("captured"), { tenantId: selected });
+      await vi.waitFor(() => {
+        expect(policyReaders).toContain("reader-a");
+      });
+      expect(policyReaders).not.toContain("reader-b");
+      handle.unsubscribe();
+    } finally {
+      release.resolve();
+      await stand.close();
+    }
+  });
+
   it("uses configured zero capacity without Server setup", async () => {
     const stand = standWithState(0);
     const entered = deferred();

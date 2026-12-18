@@ -1188,15 +1188,19 @@ export class BoundedContext {
     commandBusAccess.bindEnvironment(this.#commandBus, this.#environment);
     eventBusAccess.bindEnvironment(this.#eventBus, this.#environment);
     eventBusAccess.bindEnvironment(this.#systemEventBus, this.#environment);
-    commandBusAccess.setAdmission(this.#commandBus, async (command, followUp) => {
+    commandBusAccess.setAdmission(this.#commandBus, async (command, followUp, route) => {
       const tenantId = command.context?.actorContext?.tenantId;
       if (followUp) await this.#prepareInput(tenantId);
       else await this.#admitTenant(tenantId, true);
       this.#modelCommandHandler?.admit(command);
+      await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
     });
-    eventBusAccess.setAdmission(this.#eventBus, (event) =>
-      this.#admitTenant(ContextParts.readCatchUpTenant(event), true),
-    );
+    eventBusAccess.setAdmission(this.#eventBus, async (event, followUp, route) => {
+      const tenantId = ContextParts.readCatchUpTenant(event);
+      if (!followUp) await this.#admitTenant(tenantId, true);
+      else await this.#prepareInput(tenantId);
+      await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
+    });
     standAccess.setAdmission(this.#stand, (tenantId, independent) =>
       this.#admitTenant(tenantId, independent),
     );

@@ -600,7 +600,12 @@ export class Delivery {
     signal.throwIfAborted();
     if (pending === undefined) return;
     if (this.#releasedWork !== undefined) {
-      if (this.#acceptDispatcher?.(pending) !== false) this.#releasedWork(shard);
+      if (
+        this.#directOptions().acceptMessage?.(pending) === true &&
+        pending.status === "TO_DELIVER" &&
+        isEndpointMessage(pending)
+      )
+        this.#releasedWork(shard);
     } else this.observePersisted(pending);
   }
 

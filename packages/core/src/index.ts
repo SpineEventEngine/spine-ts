@@ -50,6 +50,7 @@ import {
   type FileOptions,
 } from "@bufbuild/protobuf/wkt";
 import { validate as validateWithSpine } from "@spine-event-engine/validation";
+import { packedTypePrefix } from "./internal/packed-type-prefix.js";
 import { RegistryValidation } from "./validation/registry-validation.js";
 import { files as applicationProtoFiles } from "#spine-application-proto";
 import {
@@ -908,7 +909,7 @@ export class AnyPacker {
     if (schema.typeName === AnySchema.typeName && message.$typeName === AnySchema.typeName)
       return message as Any;
     return create(AnySchema, {
-      typeUrl: `p/${schema.typeName}`,
+      typeUrl: packedTypePrefix + schema.typeName,
       value: toBinary(schema, message),
     });
   }
@@ -2221,7 +2222,7 @@ const wellKnownProtoFiles: readonly DescFile[] = Object.freeze([
 ]);
 
 /**
- * Resolves application message schemas and their exact Spine type URLs.
+ * Resolves application message schemas by their full Protobuf names.
  */
 export const KnownTypes: Readonly<{
   /**

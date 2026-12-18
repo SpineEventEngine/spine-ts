@@ -279,6 +279,7 @@ export const InboxMessages: Readonly<{
     if (
       message.id.uuid.trim().length === 0 ||
       message.signalId.value.trim().length === 0 ||
+      message.inboxId.typeName.trim().length === 0 ||
       AnyPacker.typeNameFrom(message.inboxId.typeName) !== message.inboxId.typeName ||
       AnyPacker.typeName(message.inboxId.entityId.id).trim().length === 0 ||
       !InboxShards.valid(message.id.index) ||

@@ -94,6 +94,20 @@ describe("shared validation with application types", () => {
     expect(JSON.stringify(result.error)).not.toContain("255");
   });
 
+  it.each(["example.Unknown", "other/", "p/example..Search"])(
+    "reports malformed annotated Any URLs at the field for %s",
+    (typeUrl) => {
+      const query = create(FindProjectsSchema, {
+        criteria: create(AnySchema, { typeUrl }),
+        projectId: ["p1"],
+        tags: { team: "platform" },
+      });
+      const result = Validate.message(FindProjectsSchema, query);
+      expect(result.valid).toBe(false);
+      expect(result.violations[0]?.fieldPath?.fieldName).toEqual(["criteria"]);
+    },
+  );
+
   it("allows unknown annotated Any and leaves unannotated known Any opaque", () => {
     const query = create(FindProjectsSchema, {
       criteria: create(AnySchema, { typeUrl: "type.spine.io/example.Unknown" }),

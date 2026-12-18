@@ -95,7 +95,7 @@ describe("IncomingRequests.decode", () => {
 });
 
 describe("packed command decoding", () => {
-  it("decodes a catalog-known Command but preserves unknown and malformed Any as type-url-only facts", () => {
+  it("exposes the Command type name when the payload is unknown or malformed", () => {
     const context = create(ActorContextSchema);
     const transport = TransportFacts.from({
       service: "spine.client.CommandService",

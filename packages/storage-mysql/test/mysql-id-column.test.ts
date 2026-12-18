@@ -57,6 +57,15 @@ describe("MysqlIdColumn", () => {
     expect(text).toBe(defaultStringifierRegistry.forMessage(EntityStateKeySchema).toString(id));
     expect(column.read(text)).toEqual(id);
     expect(mapping(id)).toBe(text);
+
+    const external = create(EntityStateKeySchema, {
+      entityId: { ...packed, typeUrl: `external/${TaskIdSchema.typeName}` },
+      version: 1,
+    });
+    expect(column.value(external)).toBe(text);
+    expect(mapping(external)).toBe(text);
+    expect(column.read(column.value(external))).toEqual(id);
+    expect(external.entityId?.typeUrl).toBe(`external/${TaskIdSchema.typeName}`);
   });
 
   it("stores and reads message IDs as compact Proto JSON", () => {

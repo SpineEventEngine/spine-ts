@@ -255,7 +255,7 @@ describe("Inbox", () => {
           StringValueSchema,
           create(StringValueSchema, { value: "projection-1" }),
         ),
-        targetTypeName: "type.example.dev/tasks.Projection",
+        targetTypeName: "spine.example.tasks.Projection",
       },
     };
     await inbox.receive(value);

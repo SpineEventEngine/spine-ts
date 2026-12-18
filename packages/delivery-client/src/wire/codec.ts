@@ -453,6 +453,7 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
       message.whenReceived === undefined ||
       !DeliveryValues.hasText(id.uuid) ||
       !DeliveryValues.hasText(message.signalId.value) ||
+      !DeliveryValues.hasText(inboxId.typeName) ||
       AnyPacker.typeNameFrom(inboxId.typeName) !== inboxId.typeName ||
       !DeliveryValues.hasText(AnyPacker.typeName(entityId)) ||
       id.index === undefined
@@ -535,6 +536,7 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
       !DeliveryValues.hasText(AnyPacker.typeName(inbox.targetId)) ||
       !(inbox.targetId.value instanceof Uint8Array) ||
       typeof inbox.targetTypeName !== "string" ||
+      !DeliveryValues.hasText(inbox.targetTypeName) ||
       AnyPacker.typeNameFrom(inbox.targetTypeName) !== inbox.targetTypeName
     )
       throw new TypeError("Delivery inbox ID is invalid.");

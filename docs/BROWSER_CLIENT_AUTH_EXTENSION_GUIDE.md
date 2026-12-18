@@ -397,8 +397,7 @@ only allowlisted transport facts (`service`, `method`, optional origin,
 request/correlation IDs, peer address, and user agent). Credentials never
 enter those facts or ordinary diagnostics. `TransportFacts.from()` drops
 unlisted headers. `IncomingRequests.decode()` looks up a Command payload in `KnownTypes`
-before it passes the decoded message to policy. For an unknown type URL or malformed bytes,
-the policy receives the type URL alone.
+before it passes the decoded message to policy. For an unknown type or malformed payload, the policy still receives the original Command. Its request has no decoded `message`. The `messageType` field contains the full Protobuf name, or an empty string if the type URL is invalid.
 
 | Gateway operation | Required gate                                     | Context rule                                                 | Forwarding rule                                                       |
 | ----------------- | ------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- |

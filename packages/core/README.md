@@ -105,7 +105,7 @@ Validate.check(UserIdSchema, userId);
 
 Use `Validate.message(schema, message)` to read the violations. It looks up the
 payload of each annotated `Any` field in the application's `KnownTypes` catalog.
-Malformed bytes for a known type and missing members
+Invalid type URLs, malformed bytes for a known type, and missing members
 of required collections become sanitized violations. Validator failures throw
 a technical error.
 Selected oneof members on recursive `(validate)` edges receive declared

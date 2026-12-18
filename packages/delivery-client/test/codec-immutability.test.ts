@@ -158,6 +158,22 @@ describe("delivery codec and immutable snapshots", () => {
     }
   });
 
+  it("rejects empty plain target names in remote rows and outgoing IDs", () => {
+    const source = domainMessage();
+    const wire = DeliveryMessageCodec.encode(source);
+    if (wire.inboxId === undefined) throw new Error("Expected inbox ID.");
+    wire.inboxId.typeName = "";
+    expect(() => DeliveryMessageCodec.decode(wire, ShardIndex.single())).toThrow(
+      DeliveryProtocolError,
+    );
+    expect(() =>
+      DeliveryMessageCodec.target({
+        ...source.inboxId,
+        targetTypeName: "",
+      }),
+    ).toThrow(TypeError);
+  });
+
   it("keeps malformed wire-message decoding on the public protocol-error identity", () => {
     const wire = create(InboxMessageSchema, {
       ...message("command"),

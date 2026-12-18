@@ -159,9 +159,8 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Whether the registration exists.
    */
   contains(tenantId: TenantId): Promise<boolean> {
-    return this.#run(
-      async () => (await this.#storage.read(TenantIds.copy(tenantId))) !== undefined,
-    );
+    const id = TenantIds.copy(tenantId);
+    return this.#run(async () => (await this.#storage.read(id)) !== undefined);
   }
 
   /**
@@ -171,13 +170,13 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Supplied identities that are currently registered.
    */
   registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]> {
+    const requested = new Map(
+      ids.map((id) => {
+        const boundary = TenantBoundary.from(id);
+        return [String(boundary.key), boundary.tenantId] as const;
+      }),
+    );
     return this.#run(async () => {
-      const requested = new Map(
-        ids.map((id) => {
-          const boundary = TenantBoundary.from(id);
-          return [String(boundary.key), boundary.tenantId] as const;
-        }),
-      );
       if (requested.size === 0) return [];
       // One provider query avoids per-tenant reads and Datastore IN cardinality limits.
       const registered = await this.#storage.index();
@@ -193,8 +192,8 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Completion when the registration is durable.
    */
   keep(tenantId: TenantId): Promise<void> {
+    const id = TenantIds.copy(tenantId);
     return this.#run(async () => {
-      const id = TenantIds.copy(tenantId);
       const added = await this.#storage.compareAndSet(
         id,
         undefined,
@@ -214,8 +213,8 @@ export class PersistentTenantIndex implements TenantIndex {
    * @returns Completion when removal settles.
    */
   remove(tenantId: TenantId): Promise<void> {
+    const id = TenantIds.copy(tenantId);
     return this.#run(async () => {
-      const id = TenantIds.copy(tenantId);
       let current = await this.#storage.read(id);
       while (current !== undefined) {
         if (await this.#storage.compareAndSet(id, current, undefined)) {
@@ -431,7 +430,7 @@ const TenantIds = Object.freeze({
    * @returns Detached valid identity.
    */
   copy(id: TenantId): TenantId {
-    return clone(TenantIdSchema, TenantBoundary.from(id).tenantId);
+    return TenantBoundary.from(id).tenantId;
   },
 
   /**

@@ -218,7 +218,7 @@ export class IntegrationBroker {
       for (const schema of this.#externalSchemas) {
         const targetType = schema.typeName;
         this.#resources.push(
-          await this.#attach(factory, targetType, (message) => this.#onEvent(message)),
+          await this.#attach(factory, targetType, (message) => this.#onEvent(message, targetType)),
         );
       }
       for (const schema of this.#wantedStateSchemas()) {
@@ -309,7 +309,7 @@ export class IntegrationBroker {
    * Decodes and validates an external Event against its transport channel.
    *
    * @param message External transport envelope.
-   * @param channelType Typed state channel, when used.
+   * @param channelType Full Protobuf name selected by the channel, when specified.
    * @returns External Event and its System bus routing decision.
    */
   #decodeExternalEvent(
@@ -321,6 +321,8 @@ export class IntegrationBroker {
     const stateChannel =
       channelType !== undefined &&
       this.#wantedStateSchemas().some((schema) => schema.typeName === channelType);
+    if (channelType !== undefined && !stateChannel && messageTypeName !== channelType)
+      throw new Error("External event does not match its channel.");
     const schema = stateChannel
       ? EntityStateChangedSchema
       : !messageTypeName
@@ -333,19 +335,27 @@ export class IntegrationBroker {
           (messageTypeName === StringValueSchema.typeName ? StringValueSchema : undefined));
     if (schema === undefined || original.message === undefined)
       throw new Error("External event message type is not accepted.");
-    AnyPacker.unpack(original.message, schema);
-    if (stateChannel) {
-      const changed = AnyPacker.unpack(original.message, EntityStateChangedSchema);
-      if (
-        AnyPacker.typeName(changed.newState) !== channelType ||
-        AnyPacker.typeNameFrom(changed.entity?.typeName) !== channelType
-      )
-        throw new Error("External state update does not match its channel.");
-    }
+    if (stateChannel) this.#checkStateChannel(original.message, channelType);
+    else AnyPacker.unpack(original.message, schema);
     return {
       event: toExternalEvent(original),
       system: stateChannel || isSystemEventSchema(schema),
     };
+  }
+
+  /**
+   * Checks the Entity type carried by an external state change.
+   *
+   * @param message Packed state change received from the channel.
+   * @param channelType Full Protobuf name of the expected Entity state.
+   */
+  #checkStateChannel(message: Any, channelType: string): void {
+    const changed = AnyPacker.unpack(message, EntityStateChangedSchema);
+    if (
+      AnyPacker.typeName(changed.newState) !== channelType ||
+      AnyPacker.typeNameFrom(changed.entity?.typeName) !== channelType
+    )
+      throw new Error("External state update does not match its channel.");
   }
 
   async #replaceWanted(origin: string, next: ReadonlySet<string>): Promise<void> {

@@ -43,7 +43,7 @@ const commandBusWorkCounters = new WeakMap<CommandBus, () => number>();
 const commandBusRuntimes = new WeakMap<CommandBus, SingleProcessServerRuntime>();
 const commandAdmissions = new WeakMap<
   CommandBus,
-  (command: Command, followUp: boolean) => Promise<void>
+  (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>
 >();
 
 /**
@@ -65,7 +65,7 @@ interface CommandBusAccess {
    */
   setAdmission(
     commandBus: CommandBus,
-    onAdmit: (command: Command, followUp: boolean) => Promise<void>,
+    onAdmit: (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>,
   ): void;
 
   /**
@@ -315,8 +315,10 @@ export class CommandBus {
    */
   async #dispatch(command: Command, followUp = false): Promise<void> {
     const dispatcher = this.#checkedDispatcher(command);
-    await commandAdmissions.get(this)?.(command, followUp);
-    await dispatcher.dispatch(command);
+    const route = () => dispatcher.dispatch(command);
+    const admit = commandAdmissions.get(this);
+    if (admit) await admit(command, followUp, route);
+    else await route();
   }
 
   /**
@@ -396,7 +398,7 @@ export const commandBusAccess: CommandBusAccess = Object.freeze({
    */
   setAdmission(
     commandBus: CommandBus,
-    onAdmit: (command: Command, followUp: boolean) => Promise<void>,
+    onAdmit: (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>,
   ): void {
     if (!commandBusWorkCounters.has(commandBus))
       throw new TypeError("Command admission requires a CommandBus instance.");

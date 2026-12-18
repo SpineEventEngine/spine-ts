@@ -166,7 +166,7 @@ columns and their query operands.
 `Validate.message(schema, message)` returns a `MessageValidationResult` whose
 `valid` discriminator controls access to either an empty violation list or a
 non-empty list and a `ValidationError`. Annotated `Any` fields use the generated
-application catalog. Known malformed payloads and missing-valued members of required
+application catalog. Invalid type URLs, malformed bytes for known types and missing-valued members of required
 collections produce sanitized violations. Unknown `Any` types retain the
 model's allowance, and unannotated fields remain opaque. Validator or
 configuration failures throw a sanitized technical `Error`.
@@ -211,8 +211,7 @@ transport and storage continue to retain their supplied IDs without validating
 that those existing values have UUID format.
 
 `SignalEnvelopes.originFromCommand(command)` derives the immediate Origin from
-an existing Command envelope with a non-empty ID. It retains the packed Command ID and domain type
-URL, clones the actor context, and carries any preceding origin as `grandOrigin`.
+an existing Command envelope with a non-empty ID. It retains the packed Command ID and full Protobuf name of the Command message, clones the actor context, and carries any preceding origin as `grandOrigin`.
 It does not create or post another Command. Normal application code uses
 `postAndSubscribe` through its client request rather than constructing Origins
 or envelopes itself.
@@ -220,7 +219,7 @@ or envelopes itself.
 ## Registry
 
 `TypeRegistry` maintains registrations by full Protobuf name and
-schema identity. Duplicate full names, URLs, or conflicting schema identities
+schema identity. Duplicate full names or conflicting schema identities
 throw during `register()`. `getBy*()` throws for a missing registration;
 `findBy*()` returns `undefined`; `list()` preserves registration order.
 `TypeRegistry.from(...modules)` composes `ProtoModule` dependencies in

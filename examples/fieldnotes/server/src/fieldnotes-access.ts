@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, equals } from "@bufbuild/protobuf";
+import { clone, create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type {
@@ -23,6 +23,7 @@ import type {
   ContextResolver,
   IncomingRequest,
 } from "@spine-event-engine/auth";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { AnyPacker, Time } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
@@ -155,10 +156,23 @@ export class FieldnotesAccess implements AuthorizationPolicy {
       request.targets.length > 0 &&
         request.targets.every((target) =>
           AnyPacker.typeNameFrom(target.type) === PlaceViewSchema.typeName
-            ? equals(TargetSchema, target, this.authorTarget(principal.id))
+            ? this.matchesTarget(target, this.authorTarget(principal.id))
             : outcomeTypes.has(AnyPacker.typeNameFrom(target.type)),
         ),
     );
+  }
+
+  /**
+   * Compares the complete target including its packed author and other criteria.
+   *
+   * @param target Requested target as received by the gateway.
+   * @param expected Target generated for the verified principal.
+   * @returns Whether the target and all filter values match regardless of URL prefixes.
+   */
+  private matchesTarget(target: Target, expected: Target): boolean {
+    const type = AnyPacker.typeNameFrom(target.type);
+    const normalized = { ...target, type };
+    return PackedIdentity.sameMessage(TargetSchema, normalized, expected);
   }
 
   /**
@@ -173,7 +187,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
     const normalized = clone(TargetSchema, target);
     if (normalized.criterion.case !== "filters") return false;
     normalized.criterion.value.idFilter = undefined;
-    if (equals(TargetSchema, normalized, this.authorTarget(principalId))) return true;
+    if (this.matchesTarget(normalized, this.authorTarget(principalId))) return true;
     const visible = PlaceViewQuery.create()
       .author()
       .is(create(UserIdSchema, { value: principalId }))
@@ -181,7 +195,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
       .is(false)
       .build()
       .build().target;
-    if (visible !== undefined && equals(TargetSchema, normalized, visible)) return true;
+    if (visible !== undefined && this.matchesTarget(normalized, visible)) return true;
     return (
       target.criterion.value.idFilter === undefined && this.cursorTarget(principalId, normalized)
     );
@@ -209,7 +223,7 @@ export class FieldnotesAccess implements AuthorizationPolicy {
       .isLessThan(cursor)
       .build()
       .build().target;
-    return expected !== undefined && equals(TargetSchema, target, expected);
+    return expected !== undefined && this.matchesTarget(target, expected);
   }
 
   /**

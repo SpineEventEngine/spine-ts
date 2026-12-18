@@ -55,6 +55,19 @@ describe("PackedIdentity", () => {
     expect(AnyPacker.unpack(second, AgentIdSchema).entityId?.typeUrl).toBe(secondId.typeUrl);
   });
 
+  it("keeps a malformed bare name distinct from a packed identifier", () => {
+    const id = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
+    const valid = create(EntityIdSchema, { id });
+    const invalid = create(EntityIdSchema, { id: { ...id, typeUrl: UserIdSchema.typeName } });
+    expect(PackedIdentity.sameMessage(EntityIdSchema, valid, invalid)).toBe(false);
+    expect(
+      PackedIdentity.equal(
+        AnyPacker.pack(EntityIdSchema, valid),
+        AnyPacker.pack(EntityIdSchema, invalid),
+      ),
+    ).toBe(false);
+  });
+
   it("preserves different values and unrecognized payloads during comparison", () => {
     const alice = create(UserIdSchema, { value: "alice" });
     const bob = create(UserIdSchema, { value: "bob" });

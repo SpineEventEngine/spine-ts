@@ -256,8 +256,7 @@ map-key ordering. It does not claim fully canonical map ordering.
 
 `AnyPacker.unpack()` compares the full Protobuf name and throws for a
 mismatch or malformed payload. `AnyPacker.tryUnpack()` returns `undefined` for an absent, mismatched, or malformed
-payload. The registry variants apply the same strict and optional behavior to exact registered
-names. Packing does not validate domain constraints; signal entry points validate explicitly.
+payload. The registry variants look up schemas by full Protobuf name and follow the same rules. Packing does not validate domain constraints; signal entry points validate explicitly.
 Callers should not parse or concatenate type URL strings directly.
 
 `SignalEnvelopes.command()` and `SignalEnvelopes.event()` construct generated

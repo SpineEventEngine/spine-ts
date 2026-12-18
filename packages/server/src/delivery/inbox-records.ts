@@ -319,6 +319,7 @@ const Values = Object.freeze({
       !(inbox.targetId.value instanceof Uint8Array) ||
       typeof inbox.targetTypeName !== "string" ||
       inbox.targetTypeName.trim().length === 0 ||
+      AnyPacker.typeNameFrom(inbox.targetTypeName) !== inbox.targetTypeName ||
       typeof value.signalId !== "string" ||
       value.signalId.trim().length === 0 ||
       !Values.validReceiveTime(value.whenReceived) ||

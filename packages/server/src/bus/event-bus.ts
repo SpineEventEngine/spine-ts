@@ -72,7 +72,10 @@ const forgettingBus: unique symbol = Symbol("forgetting-bus");
 const forgettingBuses = new WeakSet<EventBus>();
 const eventBusRoles = new WeakMap<EventBus, EventBusRole>();
 const eventBusLoggers = new WeakMap<EventBus, ILogLayer>();
-const eventAdmissions = new WeakMap<EventBus, (event: Event) => Promise<void>>();
+const eventAdmissions = new WeakMap<
+  EventBus,
+  (event: Event, followUp: boolean, route: () => Promise<void>) => Promise<void>
+>();
 
 /**
  * Selects whether an EventBus accepts domain event schemas or framework System event schemas.
@@ -106,7 +109,10 @@ interface EventBusAccess {
    * @param eventBus Context Event bus.
    * @param onAdmit Checks current tenant membership.
    */
-  setAdmission(eventBus: EventBus, onAdmit: (event: Event) => Promise<void>): void;
+  setAdmission(
+    eventBus: EventBus,
+    onAdmit: (event: Event, followUp: boolean, route: () => Promise<void>) => Promise<void>,
+  ): void;
 
   /**
    * Creates a package-internal bus without an event store.
@@ -433,8 +439,20 @@ export class EventBus {
     }
 
     this.#validate(event, typeName);
-    if (!followUp) await eventAdmissions.get(this)?.(event);
+    const route = () => this.#routeAccepted(event, typeName);
+    const admit = eventAdmissions.get(this);
+    if (admit) await admit(event, followUp, route);
+    else await route();
+  }
 
+  /**
+   * Routes an admitted Event through storage, recipients, and subscribers.
+   *
+   * @param event Accepted Event.
+   * @param typeName Full Protobuf name of the Event message.
+   * @returns Completion of routing.
+   */
+  async #routeAccepted(event: Event, typeName: string): Promise<void> {
     const dispatchers = this.#registry.find(typeName, event.context?.external === true);
 
     if (forgettingBuses.has(this)) {
@@ -514,9 +532,13 @@ export class EventBus {
 
     const dispatchers = this.#registry.find(typeName, event.context?.external === true);
     this.#validate(event, typeName);
-    const accepted = await this.#accept(event, dispatchers);
-
-    await this.#deliverAccepted(event, accepted);
+    const route = async () => {
+      const accepted = await this.#accept(event, dispatchers);
+      await this.#deliverAccepted(event, accepted);
+    };
+    const admit = eventAdmissions.get(this);
+    if (admit) await admit(event, true, route);
+    else await route();
   }
 
   /**
@@ -894,7 +916,10 @@ export const eventBusAccess: EventBusAccess = Object.freeze({
    * @param eventBus Context Event bus.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(eventBus: EventBus, onAdmit: (event: Event) => Promise<void>): void {
+  setAdmission(
+    eventBus: EventBus,
+    onAdmit: (event: Event, followUp: boolean, route: () => Promise<void>) => Promise<void>,
+  ): void {
     if (!storedDispatchers.has(eventBus))
       throw new TypeError("Event admission requires an EventBus instance.");
     eventAdmissions.set(eventBus, onAdmit);

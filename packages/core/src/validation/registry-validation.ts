@@ -254,7 +254,21 @@ export const RegistryValidation = {
     violations: ConstraintViolation[],
   ): void {
     const name = AnyPacker.typeName(packed);
-    const local = name ? covered.getMessage(name) : undefined;
+    if (!name) {
+      // The upstream validator already handles absent required messages.
+      if (packed.typeUrl || packed.value.length)
+        violations.push(
+          create(ConstraintViolationSchema, {
+            typeName: root,
+            fieldPath: create(FieldPathSchema, { fieldName: path }),
+            message: create(TemplateStringSchema, {
+              withPlaceholders: "Any type URL is malformed.",
+            }),
+          }),
+        );
+      return;
+    }
+    const local = covered.getMessage(name);
     const schema = registry?.findByFullName(name)?.schema ?? local;
     if (schema === undefined) return;
     const message = RegistryValidation.decode(schema, packed, root, path, violations);

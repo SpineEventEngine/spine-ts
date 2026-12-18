@@ -149,7 +149,7 @@ function message() {
     id: { value: "provider-message", shard: new ShardIndex(0, 1) },
     inboxId: {
       targetId: Identifiers.pack("int32", 42),
-      targetTypeName: "type.spine.io/test.Entity",
+      targetTypeName: "spine.test.Entity",
     },
     signalId: "signal",
     signal: AnyPacker.pack(CommandSchema, create(CommandSchema)),

@@ -1992,6 +1992,56 @@ describe("Delivery direct worker", () => {
     expect(release).toBe(1);
   });
 
+  it("does not reoffer unsupported work after an exclusive no-work session", async () => {
+    const shard = ShardIndex.single();
+    const pending = message("remote-catch-up", "target", shard, "CATCH_UP");
+    const session = { kind: "EXCLUSIVE" as const, shard };
+    const offered = vi.fn();
+    const delivery = new Delivery({
+      context: { name: "ExclusiveNoWork", multitenant: false },
+      storageFactory: new InMemoryStorageFactory(),
+      inbox: {
+        read: () => Promise.resolve([]),
+        newestPending: () => Promise.resolve(pending),
+      } as never,
+      workRegistry: {
+        sessionKind: "EXCLUSIVE",
+        pickUp: () => Promise.resolve(session),
+        validateOwnership: () => Promise.resolve(session),
+        release: () => Promise.resolve(true),
+      },
+    });
+    delivery.setDispatcher(
+      () => undefined,
+      () => true,
+    );
+    delivery.setReleasedWorkObserver(offered);
+    try {
+      await expect(delivery.deliverMessagesFrom(shard)).resolves.toEqual({ status: "noWork" });
+      expect(offered).not.toHaveBeenCalled();
+    } finally {
+      await delivery.close();
+    }
+  });
+
+  it("does not reoffer unsupported pending work after managed shard release", async () => {
+    const shard = ShardIndex.single();
+    const pending = message("catch-up-late", "target", shard, "CATCH_UP");
+    const offered = vi.fn();
+    const delivery = createDelivery({ newestPending: async () => pending, read: async () => [] });
+    delivery.setDispatcher(
+      () => undefined,
+      () => true,
+    );
+    delivery.setReleasedWorkObserver(offered);
+    try {
+      await expect(delivery.deliverMessagesFrom(shard)).resolves.toEqual({ status: "completed" });
+      expect(offered).not.toHaveBeenCalled();
+    } finally {
+      await delivery.close();
+    }
+  });
+
   it("does not dispatch unsupported labels", async () => {
     const shard = ShardIndex.single();
     const rows = [message("catch-up", "target", shard, "CATCH_UP")];

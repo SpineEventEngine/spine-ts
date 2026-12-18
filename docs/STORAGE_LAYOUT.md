@@ -4263,9 +4263,13 @@ with an unknown-type error. A type URL alone cannot describe all the fields
 and their types. Import the generated module containing that type before using
 it in storage.
 
-`AnyPacker` preserves an existing type URL when unpacking and repacking a
-message. This matters for identifiers and query values: reading a message must
-not quietly change the string used to find it again.
+If a client sends `other/example.support.BrowserInfo`, the complete record in
+`bytes` retains that URL. Passing the existing `Any` to `AnyPacker.pack(any)`
+also preserves it. Packing a decoded `BrowserInfo` creates a new `Any` with
+`p/example.support.BrowserInfo`.
+
+For identifiers and query columns, the adapter uses `p/` in a separate copy
+of the value. A filter packed with either prefix matches the same column.
 
 #### Lists and maps: `tags` and `attributes`
 

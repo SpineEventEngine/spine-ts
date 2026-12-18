@@ -318,6 +318,7 @@ export class Stand {
    * @param options The storage context and factory used for state records.
    */
   constructor(options: StandOptions) {
+    tenantObserverCaptures.set(this, () => this.#captureTenantObservers());
     this.#subscriptionQueueCapacity = options.subscriptionQueueCapacity;
     this.#context = Stand.#cloneContext(options.context);
     this.#storageFactory = options.storageFactory;
@@ -971,54 +972,72 @@ export class Stand {
     const finish = this.#beginPublicOperation();
     try {
       Stand.#requireObserver(observer);
+      const captured = Stand.#snapshotRead(options);
+      const signal = options.signal;
       const registration = this.#registration(schema, "subscribe", true);
-      const selected = await this.#checkedTenantId(options.tenantId, true);
+      const selected = await this.#checkedTenantId(captured.tenantId, true);
       const tenantKey = this.#tenantKey(selected);
-      const delivery = this.#subscribeDelivery(schema, observer, options, registration, tenantKey);
+      const delivery = this.#subscribeDelivery(
+        schema,
+        observer,
+        captured,
+        signal,
+        registration,
+        tenantKey,
+      );
 
-      return Object.freeze({
-        /**
-         * Reports whether this subscription handle has stopped delivering.
-         */
-        get closed() {
-          return delivery.closed;
-        },
-
-        /**
-         * Detaches the subscriber and stops future local deliveries.
-         */
-        unsubscribe() {
-          delivery.close();
-        },
-      });
+      return Stand.#subscriptionHandle(delivery);
     } finally {
       finish();
     }
   }
 
   /**
-   * Stops direct observers for one complete tenant identity.
+   * Creates the public handle for one attached observer.
    *
-   * @param tenantId Complete identity to stop observing.
+   * @typeParam Schema The observed state schema.
+   * @param delivery The observer's delivery queue.
+   * @returns A handle that closes this queue.
    */
-  cancelTenant(tenantId: TenantId): void {
-    const key = this.#tenantKey(tenantId);
-    for (const registration of this.#registrations.values())
-      for (const subscriber of [...registration.subscribers])
-        if (subscriber.tenantKey === key) subscriber.delivery.close();
+  static #subscriptionHandle<Schema extends MessageSchema>(
+    delivery: StandDirectDelivery<Schema>,
+  ): StandSubscription {
+    return Object.freeze({
+      /**
+       * Reports whether this subscription handle has stopped delivering.
+       */
+      get closed() {
+        return delivery.closed;
+      },
+
+      /**
+       * Detaches the subscriber and stops future local deliveries.
+       */
+      unsubscribe() {
+        delivery.close();
+      },
+    });
   }
 
   /**
-   * Lists complete tenant IDs with active direct observers.
+   * Captures direct observers before an asynchronous tenant lookup.
    *
-   * @returns Distinct complete observed identities.
+   * @returns Detached cancellation actions for the current observers.
    */
-  observedTenantIds(): readonly TenantId[] {
-    const ids = new Map<string, TenantId>();
+  #captureTenantObservers(): readonly CapturedTenantObserver[] {
+    const observers: CapturedTenantObserver[] = [];
     for (const registration of this.#registrations.values())
       for (const subscriber of registration.subscribers)
-        if (subscriber.tenantId !== undefined) ids.set(subscriber.tenantKey, subscriber.tenantId);
-    return [...ids.values()];
+        if (subscriber.tenantId !== undefined)
+          observers.push(
+            Object.freeze({
+              tenantId: clone(TenantIdSchema, subscriber.tenantId),
+              cancel: () => {
+                subscriber.delivery.close();
+              },
+            }),
+          );
+    return Object.freeze(observers);
   }
 
   /**
@@ -1039,12 +1058,13 @@ export class Stand {
   }
 
   /**
-   * Captures the subscriber's read facts and attaches its independent delivery queue.
+   * Attaches an independent delivery queue with the admitted read facts.
    *
    * @typeParam Schema The registered state schema.
    * @param schema The state schema selected by the caller.
    * @param observer Receives visible updates or one terminal local fault.
-   * @param options Trusted reader, tenant, and cancellation at subscribe time.
+   * @param captured Detached tenant and reader facts captured before admission.
+   * @param signal Caller cancellation signal captured before admission.
    * @param registration The Stand registration for this state schema.
    * @param tenantKey The normalized tenant slice for delivery.
    * @returns The subscriber's serial delivery queue.
@@ -1052,11 +1072,11 @@ export class Stand {
   #subscribeDelivery<Schema extends MessageSchema>(
     schema: Schema,
     observer: StandObserver<Schema>,
-    options: StandSubscribeOptions,
+    captured: CapturedStandRead,
+    signal: AbortSignal | undefined,
     registration: Registration<Schema>,
     tenantKey: string,
   ): StandDirectDelivery<Schema> {
-    const captured = Stand.#snapshotRead(options);
     const producingContext = standProducingContexts.get(this);
     const attachment: { subscriber?: Subscriber<Schema> } = {};
     const delivery = new StandDirectDelivery(
@@ -1074,7 +1094,7 @@ export class Stand {
         if (attachment.subscriber !== undefined)
           registration.subscribers.delete(attachment.subscriber);
       },
-      options.signal,
+      signal,
     );
     attachment.subscriber = Object.freeze({
       tenantKey,
@@ -1586,6 +1606,14 @@ interface StandCurrentRecord<Schema extends MessageSchema> {
  */
 interface StandAccess {
   /**
+   * Captures internal direct observers for tenant reconciliation.
+   *
+   * @param stand Domain Stand to inspect.
+   * @returns Detached observer cancellation actions.
+   */
+  captureTenantObservers(stand: Stand): readonly CapturedTenantObserver[];
+
+  /**
    * Applies current-read registration and tenant checks before a combined Agent load.
    *
    * @param stand Producing Bounded Context Stand.
@@ -1756,11 +1784,41 @@ interface StandAccess {
 }
 
 /**
+ * A direct observer attached when a tenant check begins.
+ */
+interface CapturedTenantObserver {
+  /**
+   * Complete tenant identity for this observer.
+   */
+  readonly tenantId: TenantId;
+
+  /**
+   * Stops delivery for this observer only.
+   */
+  cancel(): void;
+}
+
+/**
+ * Gives internal subscription reconciliation access to the current observers.
+ */
+const tenantObserverCaptures = new WeakMap<Stand, () => readonly CapturedTenantObserver[]>();
+
+/**
  * Defines the repository-only persistence seam that defers subscriber delivery.
  *
  * @internal
  */
 export const standAccess: StandAccess = Object.freeze({
+  /**
+   * Captures currently attached direct observers.
+   *
+   * @param stand Domain Stand to inspect.
+   * @returns Detached observer cancellation actions.
+   */
+  captureTenantObservers(stand: Stand) {
+    return tenantObserverCaptures.get(stand)?.() ?? [];
+  },
+
   /**
    * Applies current-read admission without retrieving a second data record.
    *

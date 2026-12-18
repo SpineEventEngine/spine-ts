@@ -181,6 +181,40 @@ describe("Fieldnotes gateway access", () => {
     );
     expect(await admitted(stringCursor)).toBe(false);
   });
+  it("checks the author independently of the target and filter prefixes", async () => {
+    const policy = new FieldnotesAccess();
+    const principal = { id: "author-a" };
+    for (const author of [principal.id, "author-b"]) {
+      const target = PlaceViewQuery.create()
+        .author()
+        .is(create(UserIdSchema, { value: author }))
+        .build()
+        .build().target;
+      if (target?.criterion.case !== "filters") throw new Error("Missing author filter.");
+      const packed = target.criterion.value.filter[0]?.filter[0]?.value;
+      if (!packed) throw new Error("Missing author ID.");
+      packed.typeUrl = `external/${UserIdSchema.typeName}`;
+      const expected = author === principal.id;
+      const name = target.type;
+      for (const type of [name, `external/${name}`]) {
+        target.type = type;
+        for (const request of [
+          { kind: "query", target },
+          { kind: "subscribe", targets: [target] },
+        ]) {
+          expect(
+            await policy.authorize(principal, {
+              ...request,
+              requestedContext: create(ActorContextSchema),
+            } as IncomingRequest),
+          ).toBe(expected);
+        }
+        expect(target.type).toBe(type);
+        expect(packed.typeUrl).toBe(`external/${UserIdSchema.typeName}`);
+      }
+    }
+  });
+
   it("admits only the canonical author entity topic", async () => {
     const policy = new FieldnotesAccess();
     const principal = { id: "author-a" };

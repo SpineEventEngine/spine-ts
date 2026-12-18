@@ -14,6 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 
 /**
@@ -58,7 +59,7 @@ export class DatastoreIdColumn<I> {
     const value =
       typeof this.type === "string"
         ? DatastoreIds.primitive(this.type, id)
-        : this.#stringifiers.forMessage(this.type).toString(id as never);
+        : PackedIdentity.columnText(this.#stringifiers, this.type, id as Message);
     return DatastoreIds.keyName(value);
   }
 

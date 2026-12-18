@@ -111,6 +111,8 @@ export class SubscriptionRuntime {
 
   #timerReconciliation: Promise<void> | undefined;
 
+  readonly #removalWork = new Set<Promise<void>>();
+
   #initialPass: Promise<void> | undefined;
 
   #initialSucceeded = false;
@@ -149,7 +151,17 @@ export class SubscriptionRuntime {
     this.#registry = registry;
     this.#tenantIndex = tenantIndex;
     if (tenantIndex !== SINGLE_TENANT)
-      this.#tenantRemoval = tenantIndex.onRemoved((id) => this.#withdrawTenant(id));
+      this.#tenantRemoval = tenantIndex.onRemoved((id) => {
+        const work = this.#withdrawTenant(id);
+        this.#removalWork.add(work);
+        void work
+          .catch((error: unknown) => {
+            this.#warnReconciliationFailure(error);
+          })
+          .finally(() => {
+            this.#removalWork.delete(work);
+          });
+      });
   }
 
   /**
@@ -253,6 +265,9 @@ export class SubscriptionRuntime {
   #reconcileTimer(): Promise<void> {
     if (this.#timerReconciliation !== undefined) return this.#timerReconciliation;
     const reconciliation = this.#reconcileTenants()
+      .catch((error: unknown) => {
+        this.#warnReconciliationFailure(error);
+      })
       .then(() => this.reconcile())
       .finally(() => {
         this.#timerReconciliation = undefined;
@@ -269,9 +284,10 @@ export class SubscriptionRuntime {
    * Cancels local and durable subscriptions after a known removal.
    */
   async #withdrawTenant(id: TenantId): Promise<void> {
-    this.#domainStand.cancelTenant(id);
+    const removed = new Set([String(TenantBoundary.from(id).key)]);
+    this.#cancelTenantObservers(standAccess.captureTenantObservers(this.#domainStand), removed);
     const entries = await this.#registry.snapshot();
-    await this.#removeTenantEntries(entries, id);
+    await this.#removeTenantEntries(entries, removed);
     await this.reconcile();
   }
 
@@ -280,16 +296,15 @@ export class SubscriptionRuntime {
    */
   async #removeTenantEntries(
     entries: readonly StandSubscriptionEntry[],
-    id: TenantId,
+    removed: ReadonlySet<string>,
   ): Promise<void> {
-    const key = String(TenantBoundary.from(id).key);
     for (const entry of entries) {
       const selected = entry.subscription.topic?.context?.tenantId;
       const subscriptionId = entry.subscription.id;
       if (
         selected === undefined ||
         subscriptionId === undefined ||
-        String(TenantBoundary.from(selected).key) !== key
+        !removed.has(String(TenantBoundary.from(selected).key))
       )
         continue;
       const current = await this.#registry.get(subscriptionId);
@@ -307,24 +322,35 @@ export class SubscriptionRuntime {
   async #reconcileTenants(): Promise<void> {
     if (this.#tenantIndex === SINGLE_TENANT || this.#closing) return;
     const entries = await this.#registry.snapshot();
+    const observers = standAccess.captureTenantObservers(this.#domainStand);
     const ids = new Map<string, TenantId>();
     for (const entry of entries) {
       const id = entry.subscription.topic?.context?.tenantId;
       if (id !== undefined) ids.set(String(TenantBoundary.from(id).key), id);
     }
-    for (const id of this.#domainStand.observedTenantIds())
-      ids.set(String(TenantBoundary.from(id).key), id);
+    for (const observer of observers)
+      ids.set(String(TenantBoundary.from(observer.tenantId).key), observer.tenantId);
     if (ids.size === 0) return;
     const present = new Set(
       (await this.#tenantIndex.registeredAmong([...ids.values()])).map((id) =>
         String(TenantBoundary.from(id).key),
       ),
     );
-    for (const [key, id] of ids)
-      if (!present.has(key)) {
-        this.#domainStand.cancelTenant(id);
-        await this.#removeTenantEntries(entries, id);
-      }
+    const removed = new Set([...ids.keys()].filter((key) => !present.has(key)));
+    if (removed.size === 0) return;
+    this.#cancelTenantObservers(observers, removed);
+    await this.#removeTenantEntries(entries, removed);
+  }
+
+  /**
+   * Cancels only direct observers captured before membership was checked.
+   */
+  #cancelTenantObservers(
+    observers: ReturnType<typeof standAccess.captureTenantObservers>,
+    removed: ReadonlySet<string>,
+  ): void {
+    for (const observer of observers)
+      if (removed.has(String(TenantBoundary.from(observer.tenantId).key))) observer.cancel();
   }
 
   /**
@@ -428,6 +454,10 @@ export class SubscriptionRuntime {
    */
   async drainClose(): Promise<void> {
     this.beginClose();
+    await Promise.allSettled([
+      ...(this.#timerReconciliation === undefined ? [] : [this.#timerReconciliation]),
+      ...this.#removalWork,
+    ]);
     await this.#tail;
     const errors: unknown[] = [];
     for (const id of new Set([...this.#attachments.keys(), ...this.#consumers.keys()])) {

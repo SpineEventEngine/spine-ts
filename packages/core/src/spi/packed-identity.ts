@@ -24,7 +24,8 @@ import {
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { MessageIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, KnownTypes } from "../index.js";
+import { packedTypePrefix } from "../internal/packed-type-prefix.js";
+import { AnyPacker, KnownTypes, type StringifierRegistry, type MessageSchema } from "../index.js";
 
 /**
  * Compares packed identifiers without treating an Any URL prefix as identity.
@@ -50,6 +51,26 @@ class PackedIdentityComparison {
    */
   equal(left: Any, right: Any): boolean {
     return this.key(left) === this.key(right);
+  }
+
+  /**
+   * Encodes a provider key or query column without changing the stored record.
+   *
+   * @param registry Provider stringifiers for each message type.
+   * @param schema Declared column type.
+   * @param value Message used as a key or a query criterion.
+   * @returns Text shared by writes and lookups for the same typed value.
+   */
+  columnText(registry: StringifierRegistry, schema: MessageSchema, value: Message): string {
+    const converter = registry.forMessage(schema);
+    if (
+      schema.typeName !== AnySchema.typeName &&
+      !schema.fields.some((field) => this.#hasAny(field))
+    )
+      return converter.toString(value);
+    const copy = clone(schema, value);
+    this.#normalizeValue(schema, copy);
+    return converter.toString(copy);
   }
 
   /**
@@ -155,7 +176,7 @@ class PackedIdentityComparison {
   }
 
   /**
-   * Replaces the URL with the name inside a private comparison value.
+   * Replaces valid URLs in a detached key, leaving malformed URLs distinct.
    *
    * @param schema Descriptor of the nested value.
    * @param value Field value in the detached message.
@@ -168,7 +189,7 @@ class PackedIdentityComparison {
       const name = AnyPacker.typeName(packed);
       if (!name) return false;
       packed.value = this.#identityBytes(name, packed.value);
-      packed.typeUrl = name;
+      packed.typeUrl = packedTypePrefix + name;
       return true;
     }
     return this.#normalizeNested(schema, value as Message);
@@ -188,6 +209,11 @@ export const PackedIdentity: Readonly<{
    * Compares two packed IDs.
    */
   equal(left: Any, right: Any): boolean;
+
+  /**
+   * Converts a provider key or query column to prefix-independent text.
+   */
+  columnText(registry: StringifierRegistry, schema: MessageSchema, value: Message): string;
 
   /**
    * Compares messages that may contain packed IDs.

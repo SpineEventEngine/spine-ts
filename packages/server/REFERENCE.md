@@ -1278,7 +1278,7 @@ For `kind: "direct"`, check which operation the Stand supplied. For example,
 `stand.queryVersioned(schema, { ids: [id] })` exposes the explicit selection
 through `operation.query.ids`. Column comparisons in `operation.query` carry
 column names and encoded values. A normalized query supplies `operation.plan`.
-Subscription updates supply `operation.subscription.typeUrl`.
+Subscription updates supply `operation.subscription.typeName`.
 
 This filter uses the generated Project state and can be installed on the Bounded
 Context builder that contains its Repository:
