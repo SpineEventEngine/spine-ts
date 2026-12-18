@@ -151,6 +151,38 @@ function generatedStateRegistryRoot(
 }
 
 describe("Wave 13 ThirdPartyContext", () => {
+  it("checks source registration before publishing an imported Event", async () => {
+    const transport = new RecordingTransportFactory();
+    const index = new TestTenantIndex();
+    const source = DirectSourceThirdPartyContext.multiTenant("SourceAdmission");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(
+        DirectSourceServerEnvironment.newBuilder()
+          .under(EnvironmentType.Local, (setting) => {
+            setting.use({ integrationChannelFactory: transport });
+          })
+          .build(),
+      )
+      .setTenantIndex(index)
+      .add(source)
+      .build();
+    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "absent" } });
+    const actor = create(ActorContextSchema, {
+      actor: create(UserIdSchema, { value: "importer" }),
+      tenantId,
+    });
+    const publishedBeforeImport = transport.published.length;
+    try {
+      await expect(source.emittedEvent(reviewEvent("absent"), actor)).rejects.toMatchObject({
+        type: "TENANT_UNKNOWN",
+      });
+      expect(transport.published).toHaveLength(publishedBeforeImport);
+      await index.keep(tenantId);
+      await expect(source.emittedEvent(reviewEvent("present"), actor)).resolves.toBeUndefined();
+    } finally {
+      await application.close();
+    }
+  });
   it("allows a foreign typed state subscription to a public Aggregate", async () => {
     const server = await import("@spine-event-engine/server");
     const stateRegistry = generatedStateRegistryRoot(QueryStateSubscriber, QueryStateAggregate);

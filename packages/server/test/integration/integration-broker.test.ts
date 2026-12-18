@@ -645,6 +645,7 @@ describe("Wave 13 IntegrationBroker", () => {
       });
       await boundedContextAccess.postSystemEvent(producer, hidden);
       await boundedContextAccess.postSystemEvent(producer, emitted);
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(consumer));
       expect(local.map((event) => event.id)).toEqual([hidden.id, emitted.id]);
       expect(seen.map((event) => event.id)).toEqual([emitted.id]);
       expect(seen[0]?.context?.external).toBe(true);

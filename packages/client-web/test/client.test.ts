@@ -66,6 +66,8 @@ import {
   type SubscriptionUpdate,
   EntityUpdatesSchema,
   EntityStateUpdateSchema,
+  IdFilterSchema,
+  TargetFiltersSchema,
   type EntityStateUpdate,
   type Subscription,
   TopicIdSchema,
@@ -6812,6 +6814,115 @@ describe("Client", () => {
     const second = await client.asGuest().createSubscription(requested, eventSubscription);
     await second.activate();
     await expect(second.updates[Symbol.asyncIterator]().next()).rejects.toThrow("does not match");
+    await client.close();
+  });
+
+  it("accepts normalized subscription types and prefix-independent packed IDs", async () => {
+    const id = AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: "project-1" }));
+    const target = create(TargetSchema, {
+      type: `other/${RegisteredProjectStateSchema.typeName}`,
+      criterion: {
+        case: "filters",
+        value: create(TargetFiltersSchema, {
+          idFilter: create(IdFilterSchema, { id: [id] }),
+        }),
+      },
+    });
+    const topic = create(TopicSchema, { target: [target] });
+    let reads = 0;
+    let subscribes = 0;
+    let queryId = "project-1";
+    const client = Client.usingTransport(
+      {
+        transport: unaryTransport(
+          (method, input) => {
+            if (method.name !== "Subscribe") return create(ResponseSchema);
+            subscribes++;
+            const accepted = create(TopicSchema, input as Topic);
+            const acceptedTarget = requireValue(accepted.target[0], "accepted target");
+            acceptedTarget.type = RegisteredProjectStateSchema.typeName;
+            const packed = acceptedTarget.criterion;
+            if (packed.case !== "filters") throw new Error("Expected ID filters.");
+            requireValue(packed.value.idFilter?.id[0], "accepted ID").typeUrl =
+              `server/${ProjectIdSchema.typeName}`;
+            return create(SubscriptionSchema, {
+              id: create(SubscriptionIdSchema, { value: `accepted-${String(subscribes)}` }),
+              topic: accepted,
+            });
+          },
+          () => {
+            reads++;
+            return create(QueryResponseSchema, {
+              response: create(ResponseSchema, {
+                status: create(StatusSchema, { status: { case: "ok", value: {} } }),
+              }),
+            });
+          },
+          () => emptyUpdates(),
+        ),
+      },
+      {
+        subscriptions: {
+          retryPolicy: { maxAttempts: 1, maxElapsedMs: 1_000, delayMs: () => 1 },
+          scheduler: immediateScheduler(),
+        },
+      },
+    );
+    const subscription = await client.asGuest().createSubscription(topic, {
+      kind: "entity",
+      queryOnReconnect: () =>
+        create(QuerySchema, {
+          target: create(TargetSchema, {
+            ...target,
+            type: RegisteredProjectStateSchema.typeName,
+            criterion: {
+              case: "filters",
+              value: create(TargetFiltersSchema, {
+                idFilter: create(IdFilterSchema, {
+                  id: [
+                    {
+                      ...AnyPacker.pack(
+                        ProjectIdSchema,
+                        create(ProjectIdSchema, { value: queryId }),
+                      ),
+                      typeUrl: `query/${ProjectIdSchema.typeName}`,
+                    },
+                  ],
+                }),
+              }),
+            },
+          }),
+        }),
+    });
+    await subscription.activate();
+    await vi.waitFor(() => {
+      expect(reads).toBe(1);
+    });
+    expect(subscribes).toBe(2);
+    await subscription.cancel();
+    queryId = "project-2";
+    const differentId = await client.asGuest().createSubscription(topic, {
+      kind: "entity",
+      queryOnReconnect: () =>
+        create(QuerySchema, {
+          target: create(TargetSchema, {
+            ...target,
+            criterion: {
+              case: "filters",
+              value: create(TargetFiltersSchema, {
+                idFilter: create(IdFilterSchema, {
+                  id: [
+                    AnyPacker.pack(ProjectIdSchema, create(ProjectIdSchema, { value: queryId })),
+                  ],
+                }),
+              }),
+            },
+          }),
+        }),
+    });
+    await differentId.activate();
+    await expect(differentId.updates[Symbol.asyncIterator]().next()).rejects.toThrow();
+    expect(reads).toBe(1);
     await client.close();
   });
 

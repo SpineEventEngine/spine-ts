@@ -251,7 +251,7 @@ describe("DeliveryMonitor delivery", () => {
   });
 
   it.each([
-    [create(AnySchema), "type.example/Task", "Delivery target ID must be a non-default Any."],
+    [create(AnySchema), "example.Task", "Delivery target ID must be a non-default Any."],
     [Identifiers.pack("string", "task-1"), "", "Delivery target type must be a non-empty string."],
   ])("rejects incomplete shard coordinates", (targetId, targetType, message) => {
     expect(() => UniformAcrossAllShards.singleShard().shardFor(targetId, targetType)).toThrow(
@@ -269,7 +269,7 @@ describe("DeliveryMonitor delivery", () => {
   });
 
   it("keeps typed target shards stable across records and a fresh strategy", () => {
-    const targetType = "type.example.dev/Typed";
+    const targetType = "example.Typed";
     const first = UniformAcrossAllShards.forNumber(17);
     const second = UniformAcrossAllShards.forNumber(17);
     const targets = [
@@ -311,7 +311,7 @@ describe("DeliveryMonitor delivery", () => {
       .build();
 
     expect(() =>
-      delivery.strategy.shardFor(Identifiers.pack("string", "task-1"), "type.example/Task"),
+      delivery.strategy.shardFor(Identifiers.pack("string", "task-1"), "example.Task"),
     ).toThrow("Delivery strategy shard total must equal its resolved shard count.");
   });
 
@@ -328,7 +328,7 @@ describe("DeliveryMonitor delivery", () => {
       })
       .build();
 
-    expect(delivery.strategy.shardFor(targetId, "type.example/Task")).toEqual(ShardIndex.single());
+    expect(delivery.strategy.shardFor(targetId, "example.Task")).toEqual(ShardIndex.single());
     expect(targetId.value).toEqual(expected);
   });
 

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, type Message } from "@bufbuild/protobuf";
+import { clone, create, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, KnownTypes, Time } from "@spine-event-engine/core";
 import {
@@ -35,6 +35,7 @@ import {
 import { ServerEnvironment } from "../server/server-environment.js";
 import { InMemorySubscriptionRegistry } from "../stand/subscription-registry.js";
 import { DomainEventSchemas } from "../context/domain-event-schema.js";
+import { TenantAdmissions } from "../context/tenant-unknown-error.js";
 
 const declarations = new WeakMap<
   ThirdPartyContext,
@@ -138,7 +139,7 @@ export class ThirdPartyContext {
     if (context === undefined)
       throw new Error("ThirdPartyContext is not attached to an Application.");
     if (!this.isOpen()) throw new Error("ThirdPartyContext is closed.");
-    const actorContext = this.#actorContext(actor);
+    const actorContext = clone(ActorContextSchema, this.#actorContext(actor));
     const typeName = event.$typeName;
     if (typeof typeName !== "string" || typeName.length === 0) {
       throw new TypeError("ThirdPartyContext requires a generated event message.");
@@ -155,6 +156,12 @@ export class ThirdPartyContext {
         ),
       }),
     });
+    await TenantAdmissions.require(
+      context.tenantIndex,
+      context.name.value,
+      this.#multitenant,
+      actorContext.tenantId,
+    );
     await boundedContextIntegrationAccess.publishImported(context, envelope);
   }
   /* eslint-enable @typescript-eslint/unified-signatures */

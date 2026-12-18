@@ -223,11 +223,12 @@ With a configured transport the server logs the unresolved local source and
 listens for a peer.
 
 Incoming broker frames must contain a valid `ExternalMessage` wrapper and a
-complete `Event`. The server unpacks and validates the event, obtains the
-tenant from its explicit event origin, validates that tenant at the existing
-boundary, copies only `EventContext.external = true`, and posts the ordinary
-domain `EventBus`, whose admitted schemas are the destination's authority for
-incoming payload decoding. Unknown or malformed received payloads are logged safely,
+complete `Event`. For an Event channel, the packed Event message must match
+the channel's full Protobuf name. For a state channel, both the Entity type
+and the state inside `EntityStateChanged` must match the channel.
+The receiving Bounded Context obtains the tenant from the Event origin and
+sets `EventContext.external` on a copy. Domain and System Event handlers can
+read state for that tenant under the same admission. Unknown or malformed received payloads are logged safely,
 dropped, and do not stop the broker loop. Zero-byte control messages are valid
 where the Proto contract permits an empty payload.
 An external Event with no tenant is skipped by a multitenant receiver, and an
@@ -248,7 +249,10 @@ receiver during this drain. Failed provider cleanup remains retryable and
 concurrent close callers share one attempt.
 
 `ThirdPartyContext` is the sole public third-party import API. Its
-`singleTenant()` form forbids an actor tenant; `multiTenant()` requires one.
+`singleTenant()` form rejects an actor tenant. The `multiTenant()` form requires
+a tenant registered in the publishing Application. An import for an unknown
+tenant fails before the Event reaches the transport. Each receiving
+Application checks the tenant against its local index on arrival.
 Both factories synchronously create unattached declarations. Add the declaration
 to Application before publishing. Application attaches it after all Bounded
 Contexts and query routes are assembled, before startup can invoke handlers.
@@ -405,6 +409,11 @@ index once for the pass. A failed read does not count as a removal.
 If a subscription finishes connecting after the removal callback has run,
 the next successful pass cancels it while the tenant remains absent.
 A node can miss a removal followed by registration between two passes.
+The server identifies subscriptions by tenant ID across registrations.
+If you immediately register the same ID again and open a subscription while
+the previous cleanup is still reading the registry, that cleanup can cancel
+the new subscription as well. Returning from `remove()` confirms the index
+change only.
 
 Register any number of local callbacks with `onAdded()` and `onRemoved()`.
 Each attachment has its own `unsubscribe()` method. Only successful changes
@@ -1423,8 +1432,11 @@ offers in-process subscriptions. The local read-side reset helper
 the whole stored Event history through matching Projection subscribers.
 It reads Events in ascending order of the Event Store's `created` column.
 Two Events with the same timestamp may reach subscribers in either order.
-The helper does not append Events. Single-tenant contexts reject a tenant option; multitenant
-contexts require one. It cannot target a Projection repository, entity IDs, or
+The helper does not append Events. A single-tenant Bounded Context rejects a
+tenant option. A multitenant Bounded Context checks registration once before
+clearing any state or reading the Event Store, even with no Projections.
+An admitted reset can finish if the tenant is removed during replay.
+The helper cannot target a Projection repository, Entity IDs, or
 a starting time, and has no durable operation identity, progress, Inbox
 catch-up delivery, restart, resumption, or historical/live coordination. It is
 not JVM-equivalent Projection catch-up.

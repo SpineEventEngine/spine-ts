@@ -15,6 +15,7 @@
 import { type MessageSchema } from "@spine-event-engine/core";
 
 import type { EventDispatcher } from "./event-dispatcher.js";
+import { SchemaCompatibility } from "../shared/schema-compatibility.js";
 
 /**
  * Internal multicast registry keyed by canonical Spine event type name.
@@ -45,9 +46,20 @@ export class EventDispatcherRegistry {
     const snapshot = EventDispatcherRegistry.#snapshot(dispatcher);
     if (this.#dispatchers.has(dispatcher)) return;
 
+    this.#checkRegisteredSchemas(snapshot.all);
+
     this.#dispatchers.add(dispatcher);
     this.#snapshots.set(dispatcher, snapshot);
+    this.#addRoutes(dispatcher, snapshot);
+  }
 
+  /**
+   * Adds the domestic and external routes declared by one dispatcher.
+   *
+   * @param dispatcher The dispatcher to route.
+   * @param snapshot Its validated Event schema declarations.
+   */
+  #addRoutes(dispatcher: EventDispatcher, snapshot: DispatcherOriginSnapshot): void {
     for (const { schema, typeName } of snapshot.all) {
       const registered = this.#byTypeName.get(typeName);
 
@@ -103,6 +115,8 @@ export class EventDispatcherRegistry {
   registerSchemas(schemas: Iterable<MessageSchema>): void {
     const registrations = EventDispatcherRegistry.#schemaRegistrations(schemas);
 
+    this.#checkRegisteredSchemas(registrations);
+
     for (const { schema, typeName } of registrations) {
       this.#schemasByTypeName.set(typeName, this.#schemasByTypeName.get(typeName) ?? schema);
     }
@@ -141,6 +155,18 @@ export class EventDispatcherRegistry {
   }
 
   /**
+   * Checks incoming schemas against previously registered declarations.
+   *
+   * @param registrations The schemas to validate before changing registry maps.
+   */
+  #checkRegisteredSchemas(registrations: readonly EventDispatcherRegistration[]): void {
+    for (const { schema, typeName } of registrations) {
+      const registered = this.#schemasByTypeName.get(typeName);
+      if (registered !== undefined) SchemaCompatibility.requireCompatible(registered, schema);
+    }
+  }
+
+  /**
    * Captures the dispatcher's accepted schemas for local and external Events.
    *
    * @param dispatcher Event receiver to register.
@@ -151,13 +177,15 @@ export class EventDispatcherRegistry {
     const externalRegistrations = EventDispatcherRegistry.#schemaRegistrations(
       dispatcher.externalEventSchemas?.() ?? [],
     );
-    const schemas = new Set(all.map(({ typeName }) => typeName));
+    const schemas = new Map(all.map(({ typeName, schema }) => [typeName, schema]));
     for (const external of externalRegistrations) {
-      if (!schemas.has(external.typeName)) {
+      const known = schemas.get(external.typeName);
+      if (known === undefined) {
         throw new Error(
           "EventDispatcher.externalEventSchemas() must be a subset of messageSchemas().",
         );
       }
+      SchemaCompatibility.requireCompatible(known, external.schema);
     }
     const effectiveExternal = EventDispatcherRegistry.#schemaRegistrations(
       dispatcher.takesEventsOfOtherContexts?.() === false
@@ -180,13 +208,15 @@ export class EventDispatcherRegistry {
     schemas: Iterable<MessageSchema>,
   ): readonly EventDispatcherRegistration[] {
     const registrations: EventDispatcherRegistration[] = [];
-    const seen = new Set<string>();
+    const seen = new Map<string, MessageSchema>();
 
     for (const schema of schemas) {
       const typeName = schema.typeName;
 
-      if (!seen.has(typeName)) {
-        seen.add(typeName);
+      const previous = seen.get(typeName);
+      if (previous !== undefined) SchemaCompatibility.requireCompatible(previous, schema);
+      else {
+        seen.set(typeName, schema);
         registrations.push({ schema, typeName });
       }
     }

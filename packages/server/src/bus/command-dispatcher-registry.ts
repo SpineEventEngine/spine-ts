@@ -15,6 +15,7 @@
 import { type MessageSchema } from "@spine-event-engine/core";
 
 import type { CommandDispatcher } from "./command-dispatcher.js";
+import { SchemaCompatibility } from "../shared/schema-compatibility.js";
 
 interface RegisteredCommandDispatcher {
   readonly dispatcher: CommandDispatcher;
@@ -88,13 +89,15 @@ export class CommandDispatcherRegistry {
     dispatcher: CommandDispatcher,
   ): readonly { readonly typeName: string; readonly schema: MessageSchema }[] {
     const registrations: { typeName: string; schema: MessageSchema }[] = [];
-    const seen = new Set<string>();
+    const seen = new Map<string, MessageSchema>();
 
     for (const schema of dispatcher.messageSchemas()) {
       const typeName = schema.typeName;
 
-      if (!seen.has(typeName)) {
-        seen.add(typeName);
+      const previous = seen.get(typeName);
+      if (previous !== undefined) SchemaCompatibility.requireCompatible(previous, schema);
+      else {
+        seen.set(typeName, schema);
         registrations.push({ typeName, schema });
       }
     }

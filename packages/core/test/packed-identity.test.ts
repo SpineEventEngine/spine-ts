@@ -22,7 +22,7 @@ import {
   FindProjectsSchema,
   ProjectSearchTermSchema,
 } from "../test-fixtures/generated/project_types_pb.js";
-import { AnyPacker } from "../src/index.js";
+import { AnyPacker, StringifierRegistry } from "../src/index.js";
 import { PackedIdentity } from "../src/spi/packed-identity.js";
 
 describe("PackedIdentity", () => {
@@ -31,6 +31,22 @@ describe("PackedIdentity", () => {
     const second = create(AnySchema, { ...first, typeUrl: `other/${UserIdSchema.typeName}` });
     expect(PackedIdentity.equal(first, second)).toBe(true);
     expect(PackedIdentity.key(first)).toBe(PackedIdentity.key(second));
+  });
+
+  it("normalizes a packed column without rewriting the caller's payload or custom ID format", () => {
+    const registry = new StringifierRegistry();
+    registry.register(UserIdSchema, {
+      toString: (id) => id.value,
+      fromString: (value) => create(UserIdSchema, { value }),
+    });
+    const author = create(UserIdSchema, { value: "alice" });
+    const packed = AnyPacker.pack(UserIdSchema, author);
+    const received = create(AnySchema, { ...packed, typeUrl: `other/${UserIdSchema.typeName}` });
+    expect(PackedIdentity.columnText(registry, UserIdSchema, author)).toBe("alice");
+    expect(PackedIdentity.columnText(registry, AnySchema, received)).toBe(
+      PackedIdentity.columnText(registry, AnySchema, packed),
+    );
+    expect(received.typeUrl).toBe(`other/${UserIdSchema.typeName}`);
   });
 
   it("normalizes nested Any values in declared identifier messages", () => {

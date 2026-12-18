@@ -210,6 +210,32 @@ describe("SubscriptionRuntime", () => {
     }
   });
 
+  it("keeps a tenant removed when subscription cleanup fails and logs the failure", async () => {
+    const context = { name: "RemovalFailure", multitenant: true };
+    const storageFactory = new InMemoryStorageFactory();
+    const stand = new Stand({ context, storageFactory });
+    const bus = new EventBus(new EventStore(context, storageFactory));
+    const registry = new InMemorySubscriptionRegistry();
+    const index = new TestTenantIndex();
+    const selected = tenant("example.test");
+    await index.keep(selected);
+    const runtime = new SubscriptionRuntime(stand, stand, bus, bus, registry, index);
+    const warn = vi.fn();
+    subscriptionRuntimeAccess.installLogger(runtime, {
+      withMetadata: vi.fn(() => ({ warn })),
+    } as never);
+    vi.spyOn(registry, "snapshot").mockRejectedValueOnce(new Error("registry unavailable"));
+    try {
+      await index.remove(selected);
+      await expect(index.contains(selected)).resolves.toBe(false);
+      await runtime.close();
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      await bus.close();
+      await stand.close();
+    }
+  });
+
   it("waits for accepted removal cleanup before closing its registry", async () => {
     const context = { name: "RemovalShutdown", multitenant: true };
     const storageFactory = new InMemoryStorageFactory();

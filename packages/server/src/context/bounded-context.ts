@@ -1195,12 +1195,13 @@ export class BoundedContext {
       this.#modelCommandHandler?.admit(command);
       await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
     });
-    eventBusAccess.setAdmission(this.#eventBus, async (event, followUp, route) => {
-      const tenantId = ContextParts.readCatchUpTenant(event);
-      if (!followUp) await this.#admitTenant(tenantId, true);
-      else await this.#prepareInput(tenantId);
-      await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
-    });
+    for (const bus of [this.#eventBus, this.#systemEventBus]) {
+      eventBusAccess.setAdmission(bus, async (event, followUp, route) => {
+        const tenantId = ContextParts.readCatchUpTenant(event);
+        if (!followUp) await this.#admitTenant(tenantId, true);
+        await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
+      });
+    }
     standAccess.setAdmission(this.#stand, (tenantId, independent) =>
       this.#admitTenant(tenantId, independent),
     );
@@ -1886,6 +1887,18 @@ export class BoundedContext {
    */
   async #catchUpReadSideOnce(options: ReadCatchUpOptions): Promise<ReadCatchUpResult> {
     const storageContext = ContextParts.catchUpStorageContext(this.#snapshot.spec, options);
+    await this.#admitTenant(storageContext.tenantId, true);
+    return TenantAdmissions.withAccepted(this.tenantIndex, storageContext.tenantId, () =>
+      this.#catchUpReadSideAccepted(storageContext),
+    );
+  }
+
+  /**
+   * Rebuilds the selected read side after its tenant has been admitted.
+   * @param storageContext Captured tenant scope for this catch-up call.
+   * @returns Dispatch and clear counts for the selected slice.
+   */
+  async #catchUpReadSideAccepted(storageContext: StorageContext): Promise<ReadCatchUpResult> {
     const tenantOptions = ContextParts.catchUpStandOptions(storageContext);
     const projections = ContextParts.projectionDispatchers(this.#repositoryViews);
     const clearTargets = ContextParts.projectionStateClearTargets(projections);

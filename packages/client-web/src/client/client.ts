@@ -31,6 +31,7 @@ import {
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
 import { SignalEnvelopes, AnyPacker, Time, KnownTypes } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
@@ -3987,13 +3988,17 @@ const BrowserClientValues = Object.freeze({
    * @returns Whether topics match under the selected context rule.
    */
   sameTopic(left: Topic, right: Topic, ignoreContext = false): boolean {
-    if (ignoreContext) {
-      left = { ...left, context: undefined };
-      right = { ...right, context: undefined };
-    }
-    const a = toBinary(TopicSchema, left);
-    const b = toBinary(TopicSchema, right);
-    return a.length === b.length && a.every((value, index) => value === b[index]);
+    const a = {
+      ...left,
+      target: left.target.map(BrowserClientValues.normalizedTarget),
+      context: ignoreContext ? undefined : left.context,
+    };
+    const b = {
+      ...right,
+      target: right.target.map(BrowserClientValues.normalizedTarget),
+      context: ignoreContext ? undefined : right.context,
+    };
+    return PackedIdentity.sameMessage(TopicSchema, a, b);
   },
 
   /**
@@ -4005,9 +4010,21 @@ const BrowserClientValues = Object.freeze({
    */
   sameTarget(left: Query["target"], right: Topic["target"][number]): boolean {
     if (left === undefined) return false;
-    const a = toBinary(TargetSchema, left);
-    const b = toBinary(TargetSchema, right);
-    return a.length === b.length && a.every((value, index) => value === b[index]);
+    return PackedIdentity.sameMessage(
+      TargetSchema,
+      BrowserClientValues.normalizedTarget(left),
+      BrowserClientValues.normalizedTarget(right),
+    );
+  },
+
+  /**
+   * Returns a copy of the target with a full Protobuf name for comparison.
+   *
+   * @param target Target to prepare for comparison.
+   * @returns A detached target with a normalized type name.
+   */
+  normalizedTarget(target: Topic["target"][number]): Topic["target"][number] {
+    return { ...target, type: AnyPacker.typeNameFrom(target.type) || target.type };
   },
 
   /**

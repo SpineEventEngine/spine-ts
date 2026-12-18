@@ -358,6 +358,11 @@ it("coalesces default tenant index opening and supports keep, all, and finite pa
   const page = await index.page({ count: 1, signal: new AbortController().signal });
   expect(page.ids).toHaveLength(1);
   expect(page.hasMore).toBe(true);
+  const selected = tenant("alpha");
+  const removal = index.remove(selected);
+  selected.kind = second.kind;
+  await removal;
+  await expect(index.registeredAmong([first, second])).resolves.toEqual([second]);
   expect(
     createRecord.mock.calls.filter(([, spec]) => spec.recordType === TenantSchema),
   ).toHaveLength(1);

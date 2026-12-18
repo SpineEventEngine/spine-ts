@@ -1569,6 +1569,35 @@ describe("Server App Query execution", () => {
     }
   });
 
+  it("skips the handler when a request is canceled during tenant admission", async () => {
+    const setup = createTestSetup();
+    registerOverview(ProjectOverviewHandler);
+    await buildContext(BoundedContext.multiTenant("CancelDuringAdmission"), setup);
+    const handler = new ProjectOverviewHandler();
+    const invoked = vi.spyOn(handler, "execute");
+    const server = await attachApplication(new Server({ appQueries: [handler] }), setup);
+    const running = await server.start();
+    try {
+      const input = appQuery();
+      if (input.context === undefined) throw new Error("Expected ActorContext fixture.");
+      input.context.tenantId = create(TenantIdSchema, { kind: { case: "value", value: "active" } });
+      const controller = new AbortController();
+      vi.spyOn(setup.index, "contains").mockImplementationOnce(async () => {
+        await Promise.resolve();
+        controller.abort();
+        return true;
+      });
+      await expect(directQuery(server, input, { signal: controller.signal })).rejects.toMatchObject(
+        {
+          code: Code.Canceled,
+        },
+      );
+      expect(invoked).not.toHaveBeenCalled();
+    } finally {
+      await running.close();
+    }
+  });
+
   it("propagates cancellation into an active handler and rejects its late result", async () => {
     const setup = createTestSetup();
     let entered!: () => void;

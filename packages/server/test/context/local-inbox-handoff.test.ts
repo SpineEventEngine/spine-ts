@@ -451,7 +451,7 @@ function ready(tenantId?: string): DeliveryReady {
   return Object.freeze({
     ...(tenantId === undefined ? {} : { tenantId: tenant(tenantId) }),
     label: "HANDLE_COMMAND",
-    targetTypeName: "type.example.dev/Tasks.ProcessManager",
+    targetTypeName: "Tasks.ProcessManager",
     shard: ShardIndex.single(),
   });
 }

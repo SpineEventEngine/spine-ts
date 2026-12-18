@@ -642,7 +642,7 @@ describe("Delivery direct worker", () => {
       signalId: firstTarget.signalId,
       inboxId: {
         ...firstTarget.inboxId,
-        targetTypeName: "type.example.dev/tasks.OtherTarget",
+        targetTypeName: "tasks.OtherTarget",
       },
     };
     const rows = [firstTarget, secondTarget, secondTargetType];

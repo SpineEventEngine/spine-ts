@@ -49,6 +49,7 @@ import type { Subscription, SubscriptionUpdate } from "@spine-event-engine/proto
 import { ReadSideFilterEngine } from "./read-side-filter-engine.js";
 import { SubscriptionReadFilters } from "./subscription-read-filters.js";
 import { ReadSideMessages } from "./read-side-message.js";
+import { SchemaCompatibility } from "../shared/schema-compatibility.js";
 import {
   StandDirectDelivery,
   type StandObserver,
@@ -341,7 +342,9 @@ export class Stand {
   register(schema: MessageSchema, options: StandRegisterOptions = {}): void {
     this.#requireOpen();
     const typeName = schema.typeName;
-    if (this.#registrations.has(typeName)) {
+    const registered = this.#registrations.get(typeName);
+    if (registered !== undefined) {
+      SchemaCompatibility.requireCompatible(registered.schema, schema);
       return;
     }
 

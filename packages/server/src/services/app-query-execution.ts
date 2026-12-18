@@ -213,6 +213,7 @@ export class AppQueryExecution {
         throw error;
       }
       const execute = async () => {
+        this.#checkCanceled(signal);
         const result = await this.#invoke(route, request, context);
         this.#checkCanceled(signal);
         return this.#response(route, result, query, reader, signal, outward);

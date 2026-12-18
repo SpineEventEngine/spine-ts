@@ -9558,7 +9558,7 @@ describe("repository signal routing", () => {
       new Date("2026-07-08T09:02:00.000Z"),
       2n,
       {
-        targetTypeName: "type.example.dev/forged.ProcessManager",
+        targetTypeName: "forged.ProcessManager",
       },
     );
     const incompatibleId = await storeEntityInboxCommand(
@@ -11613,7 +11613,7 @@ describe("repository signal routing", () => {
       event,
       new Date("2026-07-08T09:05:01.000Z"),
       2n,
-      { signalId: "event-pm-delivery-type", targetTypeName: "type.example.dev/OtherPm" },
+      { signalId: "event-pm-delivery-type", targetTypeName: "OtherPm" },
     );
     await expect(
       storeEntityInboxEvent(delivery, event, new Date("2026-07-08T09:05:02.000Z"), 3n, {
@@ -14015,6 +14015,40 @@ describe("repository signal routing", () => {
     await expect(multitenant.catchUpReadSide({ tenantId: createTenantId(" \t ") })).rejects.toThrow(
       /non-empty TenantId/,
     );
+  });
+
+  it("checks registration before catch-up with no Projections", async () => {
+    const setup = createTestSetup(false);
+    const context = await buildContext(BoundedContext.multiTenant("Tasks"), setup);
+    const tenantId = createTenantId("unregistered");
+    await expect(context.catchUpReadSide({ tenantId })).rejects.toMatchObject({
+      type: "TENANT_UNKNOWN",
+    });
+    await setup.index.keep(tenantId);
+    await expect(context.catchUpReadSide({ tenantId })).resolves.toEqual({
+      processedEventCount: 0,
+      clearedEntityCount: 0,
+      clearedStateTypes: [],
+    });
+  });
+
+  it("checks registration once while clearing multiple Projection states", async () => {
+    const setup = createTestSetup(true);
+    const context = await buildContext(
+      BoundedContext.multiTenant("Tasks")
+        .add(createExecutingProjectionRepository())
+        .add(createAlternateCatchUpProjectionRepository()),
+      setup,
+    );
+    const contains = vi.spyOn(setup.index, "contains");
+    await expect(
+      context.catchUpReadSide({ tenantId: createTenantId("tenant-a") }),
+    ).resolves.toEqual({
+      processedEventCount: 0,
+      clearedEntityCount: 0,
+      clearedStateTypes: [ProjectOverviewStateSchema.typeName, TaskListSchema.typeName],
+    });
+    expect(contains).toHaveBeenCalledOnce();
   });
 
   it("delivers stored events only to matching projection dispatchers during catch-up", async () => {
@@ -19839,6 +19873,48 @@ describe("Projection state-update routing", () => {
         createSubscribedStateChangedEvent("source"),
       );
       expect(result?.entityIds).toEqual(["existing"]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("reuses admission for a query while routing an accepted external state update", async () => {
+    const setup = createTestSetup(false);
+    const tenantId = createTenantId("external");
+    await setup.index.keep(tenantId);
+    const handlers = EntityHandlers.define(
+      StateObservingProjection,
+      ProjectOverviewStateSchema,
+      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+    );
+    const routed = vi.fn();
+    const repository = new Repository({
+      entityType: StateObservingProjection,
+      schema: ProjectOverviewStateSchema,
+      handlers,
+      stateUpdateRouting: StateUpdateRouting.create(StateObservingProjection).route(
+        SubscribedProjectStateSchema,
+        async (_state, _context, reads) => {
+          const ids = await reads.findIds(ProjectOverviewStateQuery.create().build());
+          routed(ids);
+          return ids;
+        },
+      ),
+    });
+    const context = await buildStateContext(
+      BoundedContext.multiTenant("ImportedStateRoute").add(repository),
+      setup,
+    );
+    try {
+      const update = createSubscribedStateChangedEvent("source", undefined, "external");
+      if (update.context === undefined) throw new Error("Missing state update context.");
+      update.context.external = true;
+      // The receiving broker has admitted this Event. Dispatch must finish even after removal.
+      await setup.index.remove(tenantId);
+      const lookup = vi.spyOn(setup.index, "contains");
+      await boundedContextAccess.postSystemEvent(context, update);
+      expect(routed).toHaveBeenCalledWith([]);
+      expect(lookup).not.toHaveBeenCalled();
     } finally {
       await context.close();
     }
