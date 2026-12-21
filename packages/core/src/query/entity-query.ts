@@ -14,15 +14,7 @@
 
 import { Time } from "../time/index.js";
 import { AnyPacker } from "../index.js";
-import {
-  clone,
-  create,
-  getOption,
-  hasOption,
-  ScalarType,
-  type Message,
-  type MessageShape,
-} from "@bufbuild/protobuf";
+import { clone, create, ScalarType, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import {
   BoolValueSchema,
@@ -35,12 +27,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import {
-  ActorContextSchema,
-  VersionSchema,
-  type_url_prefix,
-  type ActorContext,
-} from "@spine-event-engine/proto";
+import { ActorContextSchema, VersionSchema, type ActorContext } from "@spine-event-engine/proto";
 import {
   CompositeFilterSchema,
   CompositeFilter_CompositeOperator,
@@ -423,7 +410,7 @@ export class EntityQueryBuilder<
     return create(QuerySchema, {
       id: create(QueryIdSchema, { value: EntityQueryWire.nextId() }),
       target: create(TargetSchema, {
-        type: EntityQueryWire.typeUrl(this.#schema),
+        type: this.#schema.typeName,
         criterion:
           filters === undefined
             ? { case: "includeAll", value: true }
@@ -1668,19 +1655,6 @@ const EntityQueryWire = Object.freeze({
    */
   nextId(): string {
     return `query-${Time.currentTimeMillis().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  },
-
-  /**
-   * Builds a type URL from a schema's configured prefix and type name.
-   *
-   * @param schema Message schema whose URL is required.
-   * @returns Fully qualified Protobuf type URL.
-   */
-  typeUrl(schema: GenMessage<Message>): string {
-    const prefix = hasOption(schema.file, type_url_prefix)
-      ? getOption(schema.file, type_url_prefix)
-      : "type.googleapis.com";
-    return `${prefix.replace(/\/+$/u, "")}/${schema.typeName}`;
   },
 
   /**

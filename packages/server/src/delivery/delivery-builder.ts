@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { StorageContext, StorageFactory } from "@spine-event-engine/storage";
 import type { WorkerId } from "@spine-event-engine/proto/delivery";
@@ -135,12 +136,12 @@ export interface DeliveryStrategy {
   /**
    * Returns the shard for one routed receiver ID and its Entity state type.
    *
-   * The supplied `Any` contains the typed ID's type URL and bytes. Treat it as
+   * The supplied `Any` contains the typed ID's type name and bytes. Treat it as
    * immutable typed identity, not as a display string. `targetType` is the
-   * receiver state message's type URL, rather than the incoming signal type.
+   * receiver state message's type name, rather than the incoming signal type.
    *
    * @param targetId The routed receiver identity.
-   * @param targetType The receiver Entity state type URL.
+   * @param targetType The receiver Entity state type name.
    * @returns The durable shard for the target.
    */
   shardFor(targetId: Any, targetType: string): ShardIndex;
@@ -193,18 +194,20 @@ export class UniformAcrossAllShards implements DeliveryStrategy {
    * Determines a stable shard from a target identity.
    *
    * @param targetId The routed receiver identity.
-   * @param targetType The receiver Entity state type URL.
+   * @param targetType The receiver Entity state type name.
    * @returns The stable shard for the target.
    */
   shardFor(targetId: Any, targetType: string): ShardIndex {
-    if (typeof targetId.typeUrl !== "string" || targetId.typeUrl.length === 0) {
+    if (AnyPacker.typeName(targetId).length === 0) {
       throw new Error("Delivery target ID must be a non-default Any.");
     }
-    if (typeof targetType !== "string" || targetType.length === 0) {
+    if (typeof targetType !== "string" || AnyPacker.typeNameFrom(targetType).length === 0) {
       throw new Error("Delivery target type must be a non-empty string.");
     }
     return new ShardIndex(
-      DeliveryValues.hash(`${targetType}:${InboxTargets.shardKey(targetId)}`) % this.shardCount,
+      DeliveryValues.hash(
+        `${AnyPacker.typeNameFrom(targetType)}:${InboxTargets.shardKey(targetId)}`,
+      ) % this.shardCount,
       this.shardCount,
     );
   }
@@ -705,7 +708,7 @@ const DeliveryValues = Object.freeze({
        * Maps a typed target to its configured shard.
        *
        * @param targetId Typed delivery target identifier.
-       * @param targetType Declared target type URL.
+       * @param targetType Declared target type name.
        * @returns Stable shard selected by the original strategy.
        */
       shardFor(targetId: Any, targetType: string): ShardIndex {

@@ -20,8 +20,6 @@ import "spine/core/user_id.proto";
 import "spine/examples/fieldnotes/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.fieldnotes";
-
 // Records creation of one private place.
 message PlaceAdded {
   // Identifies the created place.

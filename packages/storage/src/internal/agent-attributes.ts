@@ -126,7 +126,7 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   },
 
   /**
-   * Captures the exact state type URL and packed typed Agent identifier.
+   * Captures the exact state type name and packed typed Agent identifier.
    * @typeParam I Typed Agent identifier.
    * @typeParam S Agent state message.
    * @param entity Bound Entity layout and ID codec.

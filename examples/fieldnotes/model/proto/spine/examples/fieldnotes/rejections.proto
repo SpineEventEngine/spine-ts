@@ -18,8 +18,6 @@ package spine.examples.fieldnotes;
 import "spine/core/user_id.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.fieldnotes";
-
 // Refuses an unavailable place without exposing its state.
 message PlaceUnavailable {
   // Identifies the requester who may observe this refusal.

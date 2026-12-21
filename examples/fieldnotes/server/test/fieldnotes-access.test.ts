@@ -12,12 +12,18 @@
  * the License.
  */
 
-import { create } from "@bufbuild/protobuf";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { IncomingRequest } from "@spine-event-engine/auth";
+import { IncomingRequests, TransportFacts } from "../../../../packages/auth/src/index.js";
 import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
-import { TopicSchema, TargetSchema, type Target } from "@spine-event-engine/proto/client";
+import {
+  QuerySchema,
+  TopicSchema,
+  TargetSchema,
+  type Target,
+} from "@spine-event-engine/proto/client";
 import { PlaceIdSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/types_pb.js";
 import { PlaceViewQuery } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_query.js";
 import { describe, expect, it } from "vitest";
@@ -181,6 +187,45 @@ describe("Fieldnotes gateway access", () => {
     );
     expect(await admitted(stringCursor)).toBe(false);
   });
+  it("checks the author independently of the target and filter prefixes", async () => {
+    const policy = new FieldnotesAccess();
+    const principal = { id: "author-a" };
+    for (const author of [principal.id, "author-b"]) {
+      const target = PlaceViewQuery.create()
+        .author()
+        .is(create(UserIdSchema, { value: author }))
+        .build()
+        .build().target;
+      if (target?.criterion.case !== "filters") throw new Error("Missing author filter.");
+      const packed = target.criterion.value.filter[0]?.filter[0]?.value;
+      if (!packed) throw new Error("Missing author ID.");
+      packed.typeUrl = `external/${UserIdSchema.typeName}`;
+      const expected = author === principal.id;
+      const name = target.type;
+      for (const type of [name, `external/${name}`]) {
+        target.type = type;
+        const transport = TransportFacts.from({ service: "test", method: "Read" });
+        for (const request of [
+          IncomingRequests.decode({
+            kind: "query",
+            value: toBinary(QuerySchema, create(QuerySchema, { target })),
+            transport,
+          }),
+          IncomingRequests.decode({
+            kind: "subscribe",
+            value: toBinary(TopicSchema, create(TopicSchema, { target: [target] })),
+            transport,
+          }),
+        ]) {
+          if (request === undefined) throw new Error("Expected decoded request.");
+          expect(await policy.authorize(principal, request)).toBe(expected);
+        }
+        expect(target.type).toBe(type);
+        expect(packed.typeUrl).toBe(`external/${UserIdSchema.typeName}`);
+      }
+    }
+  });
+
   it("admits only the canonical author entity topic", async () => {
     const policy = new FieldnotesAccess();
     const principal = { id: "author-a" };

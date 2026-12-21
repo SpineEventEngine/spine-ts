@@ -12,9 +12,10 @@
  * the License.
  */
 
-import { type MessageSchema, TypeUrl } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/core";
 
 import type { CommandDispatcher } from "./command-dispatcher.js";
+import { SchemaCompatibility } from "../shared/schema-compatibility.js";
 
 interface RegisteredCommandDispatcher {
   readonly dispatcher: CommandDispatcher;
@@ -22,12 +23,12 @@ interface RegisteredCommandDispatcher {
 }
 
 /**
- * Internal unicast registry keyed by canonical Spine command type URL.
+ * Internal unicast registry keyed by canonical Spine command type name.
  */
 export class CommandDispatcherRegistry {
   readonly #dispatchers = new Set<CommandDispatcher>();
 
-  readonly #byTypeUrl = new Map<string, RegisteredCommandDispatcher>();
+  readonly #byTypeName = new Map<string, RegisteredCommandDispatcher>();
 
   /**
    * Registers a dispatcher and all of its distinct command schemas.
@@ -42,17 +43,17 @@ export class CommandDispatcherRegistry {
     const registrations = CommandDispatcherRegistry.#registrations(dispatcher);
 
     for (const registration of registrations) {
-      const registered = this.#byTypeUrl.get(registration.typeUrl);
+      const registered = this.#byTypeName.get(registration.typeName);
 
       if (registered !== undefined && registered.dispatcher !== dispatcher) {
-        throw new Error(`Duplicate command dispatcher for "${registration.typeUrl}".`);
+        throw new Error(`Duplicate command dispatcher for "${registration.typeName}".`);
       }
     }
 
     this.#dispatchers.add(dispatcher);
 
     for (const registration of registrations) {
-      this.#byTypeUrl.set(registration.typeUrl, {
+      this.#byTypeName.set(registration.typeName, {
         dispatcher,
         schema: registration.schema,
       });
@@ -60,42 +61,44 @@ export class CommandDispatcherRegistry {
   }
 
   /**
-   * Finds the dispatcher registered for a canonical command type URL.
+   * Finds the dispatcher registered for a canonical command type name.
    *
-   * @param typeUrl the canonical command type URL.
+   * @param typeName the canonical command type name.
    * @returns the registration, when one exists.
    */
-  find(typeUrl: string): RegisteredCommandDispatcher | undefined {
-    return this.#byTypeUrl.get(typeUrl);
+  find(typeName: string): RegisteredCommandDispatcher | undefined {
+    return this.#byTypeName.get(typeName);
   }
 
   /**
-   * Lists the canonical command type URLs accepted by this registry.
+   * Lists the canonical command type names accepted by this registry.
    *
-   * @returns the registered type URLs.
+   * @returns the registered type names.
    */
-  acceptedTypeUrls(): readonly string[] {
-    return Object.freeze([...this.#byTypeUrl.keys()]);
+  acceptedTypeNames(): readonly string[] {
+    return Object.freeze([...this.#byTypeName.keys()]);
   }
 
   /**
    * Builds one registration per Command type accepted by the dispatcher.
    *
    * @param dispatcher Dispatcher supplying the Command schemas.
-   * @returns Schemas and their type URLs.
+   * @returns Schemas and their type names.
    */
   static #registrations(
     dispatcher: CommandDispatcher,
-  ): readonly { readonly typeUrl: string; readonly schema: MessageSchema }[] {
-    const registrations: { typeUrl: string; schema: MessageSchema }[] = [];
-    const seen = new Set<string>();
+  ): readonly { readonly typeName: string; readonly schema: MessageSchema }[] {
+    const registrations: { typeName: string; schema: MessageSchema }[] = [];
+    const seen = new Map<string, MessageSchema>();
 
     for (const schema of dispatcher.messageSchemas()) {
-      const typeUrl = TypeUrl.from(schema);
+      const typeName = schema.typeName;
 
-      if (!seen.has(typeUrl)) {
-        seen.add(typeUrl);
-        registrations.push({ typeUrl, schema });
+      const previous = seen.get(typeName);
+      if (previous !== undefined) SchemaCompatibility.requireCompatible(previous, schema);
+      else {
+        seen.set(typeName, schema);
+        registrations.push({ typeName, schema });
       }
     }
 

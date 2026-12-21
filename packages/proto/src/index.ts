@@ -114,7 +114,6 @@ import {
   is as generatedIs,
   IsOptionSchema as generatedIsOptionSchema,
   set_once as generatedSetOnce,
-  type_url_prefix as generatedTypeUrlPrefix,
 } from "../generated/spine/options_pb.js";
 import type { EntityOption, EveryIsOption, IsOption } from "../generated/spine/options_pb.js";
 import {
@@ -321,11 +320,6 @@ export const file_spine_ui_language: GenFile = languageSource;
  * File descriptor for `spine/validation/validation_error.proto`.
  */
 export const validationErrorFile: GenFile = validationErrorSource;
-
-/**
- * Spine custom file option that stores the type URL prefix for file messages.
- */
-export const type_url_prefix: GenExtension<FileOptions, string> = generatedTypeUrlPrefix;
 
 /**
  * Spine custom message option that marks entity state metadata.

@@ -26,7 +26,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventSchema,
@@ -82,8 +82,8 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscription,
       bus,
-      (typeUrl) =>
-        typeUrl === TypeUrl.from(ProjectPortfolioStateSchema)
+      (typeName) =>
+        typeName === ProjectPortfolioStateSchema.typeName
           ? { schema: ProjectPortfolioStateSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
@@ -108,7 +108,7 @@ describe("SubscriptionObservers", () => {
     const bus = createBus();
     const updates: SubscriptionUpdate[] = [];
     const target = {
-      type: TypeUrl.from(ReviewTaskAssignedSchema),
+      type: ReviewTaskAssignedSchema.typeName,
       criterion: { case: "includeAll" as const, value: true },
     };
     const subscription = create(SubscriptionSchema, {
@@ -156,7 +156,7 @@ describe("SubscriptionObservers", () => {
   it("keeps independent state criteria and removals for two targets", async () => {
     const bus = createSystemBus();
     const updates: SubscriptionUpdate[] = [];
-    const type = TypeUrl.from(ProjectOverviewStateSchema);
+    const type = ProjectOverviewStateSchema.typeName;
     const subscription = create(SubscriptionSchema, {
       topic: {
         target: [
@@ -228,7 +228,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: TypeUrl.from(ProjectDraftStateSchema),
+            type: ProjectDraftStateSchema.typeName,
             criterion: {
               case: "filters",
               value: {
@@ -270,10 +270,8 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             EntityLog.EntityStateChangedSchema,
             create(EntityLog.EntityStateChangedSchema, {
-              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectDraftStateSchema) },
-              signalId: [
-                { id: packString(`signal-${id}`), typeUrl: TypeUrl.from(StringValueSchema) },
-              ],
+              entity: { id: packString(id), typeName: ProjectDraftStateSchema.typeName },
+              signalId: [{ id: packString(`signal-${id}`), typeName: StringValueSchema.typeName }],
               newState: AnyPacker.pack(
                 ProjectDraftStateSchema,
                 create(ProjectDraftStateSchema, { identifier }),
@@ -340,7 +338,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: {
               case: "filters",
               value: {
@@ -371,8 +369,8 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscription,
       bus,
-      (typeUrl) =>
-        typeUrl === TypeUrl.from(ProjectOverviewStateSchema)
+      (typeName) =>
+        typeName === ProjectOverviewStateSchema.typeName
           ? { schema: ProjectOverviewStateSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
@@ -410,7 +408,7 @@ describe("SubscriptionObservers", () => {
         topic: {
           target: [
             {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: {
                 case: "filters",
                 value: {
@@ -487,7 +485,7 @@ describe("SubscriptionObservers", () => {
           topic: {
             target: [
               {
-                type: TypeUrl.from(ProjectOverviewStateSchema),
+                type: ProjectOverviewStateSchema.typeName,
                 criterion: {
                   case: "filters",
                   value: {
@@ -534,7 +532,7 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         subscriptionFor(schema),
         bus,
-        (typeUrl) => (typeUrl === TypeUrl.from(schema) ? { schema, idField: "value" } : undefined),
+        (typeName) => (typeName === schema.typeName ? { schema, idField: "value" } : undefined),
         (update) => received.push(update),
       ),
     );
@@ -580,7 +578,7 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         filteredSubscription(schema, id),
         bus,
-        (typeUrl) => (typeUrl === TypeUrl.from(schema) ? { schema, idField: "value" } : undefined),
+        (typeName) => (typeName === schema.typeName ? { schema, idField: "value" } : undefined),
         (update) => received.push(update),
       ),
     );
@@ -614,7 +612,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -632,9 +630,9 @@ describe("SubscriptionObservers", () => {
         message: AnyPacker.pack(
           EntityLog.EntityStateChangedSchema,
           create(EntityLog.EntityStateChangedSchema, {
-            entity: { id: packString("task-1"), typeUrl: TypeUrl.from(StringValueSchema) },
+            entity: { id: packString("task-1"), typeName: StringValueSchema.typeName },
             newState: packString("not projection state"),
-            signalId: [{ id: packString("wrong-type"), typeUrl: TypeUrl.from(StringValueSchema) }],
+            signalId: [{ id: packString("wrong-type"), typeName: StringValueSchema.typeName }],
           }),
         ),
         context: tenantContext("tenant-a"),
@@ -677,11 +675,9 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("task-archived"),
-              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+              typeName: ProjectOverviewStateSchema.typeName,
             },
-            signalId: [
-              { id: packString("archive-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
-            ],
+            signalId: [{ id: packString("archive-signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             lastState: AnyPacker.pack(
               ProjectOverviewStateSchema,
@@ -700,11 +696,9 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityDeletedSchema, {
             entity: {
               id: packString("task-deleted"),
-              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+              typeName: ProjectOverviewStateSchema.typeName,
             },
-            signalId: [
-              { id: packString("delete-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
-            ],
+            signalId: [{ id: packString("delete-signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             deletion: { case: "markedAsDeleted", value: true },
             lastState: AnyPacker.pack(
@@ -718,7 +712,7 @@ describe("SubscriptionObservers", () => {
 
     expect(received).toHaveLength(2);
     expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(
-      TypeUrl.from(ProjectOverviewStateSchema),
+      ProjectOverviewStateSchema.typeName,
     );
     expect(
       received.map(
@@ -741,11 +735,9 @@ describe("SubscriptionObservers", () => {
     );
     const entity = {
       id: packString("task-without-state"),
-      typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+      typeName: ProjectOverviewStateSchema.typeName,
     };
-    const signalId = [
-      { id: packString("lifecycle-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
-    ];
+    const signalId = [{ id: packString("lifecycle-signal"), typeName: StringValueSchema.typeName }];
     await bus.post(
       create(EventSchema, {
         id: { value: "archive-without-state" },
@@ -779,7 +771,7 @@ describe("SubscriptionObservers", () => {
         context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -801,10 +793,10 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityRestoredSchema, {
               entity: {
                 id: packString("task-restored"),
-                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+                typeName: ProjectOverviewStateSchema.typeName,
               },
               signalId: [
-                { id: packString("restore-signal"), typeUrl: TypeUrl.from(StringValueSchema) },
+                { id: packString("restore-signal"), typeName: StringValueSchema.typeName },
               ],
               state: AnyPacker.pack(
                 ProjectOverviewStateSchema,
@@ -841,10 +833,8 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
-              signalId: [
-                { id: packString(`${id}-signal`), typeUrl: TypeUrl.from(StringValueSchema) },
-              ],
+              entity: { id: packString(id), typeName: ProjectOverviewStateSchema.typeName },
+              signalId: [{ id: packString(`${id}-signal`), typeName: StringValueSchema.typeName }],
               version: { number: 2 },
               state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
             }),
@@ -872,7 +862,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -892,9 +882,9 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityArchivedSchema, {
               entity: {
                 id: packString(tenant),
-                typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+                typeName: ProjectOverviewStateSchema.typeName,
               },
-              signalId: [{ id: packString(tenant), typeUrl: TypeUrl.from(StringValueSchema) }],
+              signalId: [{ id: packString(tenant), typeName: StringValueSchema.typeName }],
               version: { number: 1 },
               lastState: AnyPacker.pack(ProjectOverviewStateSchema, createState(tenant, tenant, 1)),
             }),
@@ -928,9 +918,9 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("archived-id"),
-              typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+              typeName: ProjectOverviewStateSchema.typeName,
             },
-            signalId: [{ id: packString("signal"), typeUrl: TypeUrl.from(StringValueSchema) }],
+            signalId: [{ id: packString("signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             lastState: AnyPacker.pack(
               ProjectOverviewStateSchema,
@@ -967,8 +957,8 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeUrl: TypeUrl.from(ProjectOverviewStateSchema) },
-              signalId: [{ id: packString(id), typeUrl: TypeUrl.from(StringValueSchema) }],
+              entity: { id: packString(id), typeName: ProjectOverviewStateSchema.typeName },
+              signalId: [{ id: packString(id), typeName: StringValueSchema.typeName }],
               version: { number: 1 },
               state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
             }),
@@ -995,7 +985,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: TypeUrl.from(ReviewTaskAssignedSchema),
+              type: ReviewTaskAssignedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -1058,7 +1048,7 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: domain },
           target: [
             {
-              type: TypeUrl.from(ReviewTaskAssignedSchema),
+              type: ReviewTaskAssignedSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -1105,13 +1095,13 @@ function observeSubscription(
   subscription: Subscription,
   bus: EventBus | undefined,
   findState: (
-    typeUrl: string,
+    typeName: string,
   ) => { readonly schema: MessageSchema; readonly idField: string } | undefined,
   onUpdate: (update: SubscriptionUpdate) => void,
 ) {
-  const typeUrl = subscription.topic?.target[0]?.type;
-  if (typeUrl === undefined || typeUrl.length === 0) return undefined;
-  const state = findState(typeUrl);
+  const typeName = subscription.topic?.target[0]?.type;
+  if (typeName === undefined || typeName.length === 0) return undefined;
+  const state = findState(typeName);
   return state === undefined
     ? SubscriptionObservers.observeEvent(subscription, bus, onUpdate)
     : SubscriptionObservers.observeState(subscription, state, bus, onUpdate);
@@ -1145,7 +1135,7 @@ function subscriptionFor(schema: MessageSchema) {
     topic: {
       target: [
         {
-          type: TypeUrl.from(schema),
+          type: schema.typeName,
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -1158,7 +1148,7 @@ function filteredSubscription(schema: MessageSchema, id: ReturnType<typeof AnyPa
     topic: {
       target: [
         {
-          type: TypeUrl.from(schema),
+          type: schema.typeName,
           criterion: {
             case: "filters",
             value: { idFilter: { id: [id] } },
@@ -1230,12 +1220,12 @@ async function postObservedStateChange(
       message: AnyPacker.pack(
         EntityLog.EntityStateChangedSchema,
         create(EntityLog.EntityStateChangedSchema, {
-          entity: { id, typeUrl: TypeUrl.from(schema) },
+          entity: { id, typeName: schema.typeName },
           newState: AnyPacker.pack(schema, state),
           signalId: [
             {
               id: packString(`scalar-signal-${String(eventSequence)}`),
-              typeUrl: TypeUrl.from(StringValueSchema),
+              typeName: StringValueSchema.typeName,
             },
           ],
         }),
@@ -1259,13 +1249,13 @@ async function postStateChange(
         create(EntityLog.EntityStateChangedSchema, {
           entity: {
             id: packString(state.id),
-            typeUrl: TypeUrl.from(ProjectOverviewStateSchema),
+            typeName: ProjectOverviewStateSchema.typeName,
           },
           newState: AnyPacker.pack(ProjectOverviewStateSchema, state),
           signalId: [
             {
               id: packString(`signal-${String(eventSequence)}`),
-              typeUrl: TypeUrl.from(StringValueSchema),
+              typeName: StringValueSchema.typeName,
             },
           ],
           ...(previousState === undefined

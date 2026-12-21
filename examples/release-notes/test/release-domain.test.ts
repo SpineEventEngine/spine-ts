@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -167,7 +167,7 @@ describe("release notes through BlackBox", () => {
         id: create(TopicIdSchema, { value: randomUUID() }),
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(ReleaseGenerationInputsConflictSchema),
+            type: ReleaseGenerationInputsConflictSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],

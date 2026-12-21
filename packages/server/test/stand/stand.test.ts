@@ -19,7 +19,7 @@ import {
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -84,8 +84,8 @@ vi.mock("../../src/bus/event-bus.js", async (importOriginal) => {
     ...actual,
     eventBusAccess: Object.freeze({
       ...actual.eventBusAccess,
-      subscribe(eventBus: EventBusType, typeUrl: string, subscriber: EventSubscriber) {
-        const subscription = actual.eventBusAccess.subscribe(eventBus, typeUrl, subscriber);
+      subscribe(eventBus: EventBusType, typeName: string, subscriber: EventSubscriber) {
+        const subscription = actual.eventBusAccess.subscribe(eventBus, typeName, subscriber);
         const observed = Object.freeze({
           get closed() {
             return subscription.closed;
@@ -147,7 +147,9 @@ describe("Stand", () => {
         /internal/,
       );
       const observer = { next: vi.fn(), error: vi.fn() };
-      expect(() => stand.subscribe(InternalProjectQueueSchema, observer)).toThrow(/internal/);
+      await expect(stand.subscribe(InternalProjectQueueSchema, observer)).rejects.toThrow(
+        /internal/,
+      );
       expect(observer.error).not.toHaveBeenCalled();
       await expect(
         stand
@@ -296,7 +298,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -337,7 +339,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -394,7 +396,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -462,7 +464,7 @@ describe("Stand", () => {
         id: create(SubscriptionIdSchema, { value: id }),
         topic: {
           id: { value: id },
-          target: [{ type: TypeUrl.from(ProjectOverviewStateSchema) }],
+          target: [{ type: ProjectOverviewStateSchema.typeName }],
         },
       });
       if (subscription.id === undefined) throw new Error("Expected subscription ID.");
@@ -506,7 +508,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -554,7 +556,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -603,7 +605,7 @@ describe("Stand", () => {
         id: { value: "first" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -640,7 +642,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -691,7 +693,7 @@ describe("Stand", () => {
         id: { value: "updates" },
         target: [
           {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -753,7 +755,7 @@ describe("Stand", () => {
         id: { value: "events" },
         target: [
           {
-            type: TypeUrl.from(ProjectCreatedSchema),
+            type: ProjectCreatedSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -794,16 +796,16 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
     stand.register(ProjectOverviewStateSchema);
 
-    expect(stand.stateTypes()).toEqual([TypeUrl.from(ProjectOverviewStateSchema)]);
+    expect(stand.stateTypes()).toEqual([ProjectOverviewStateSchema.typeName]);
     await expect(
       stand.queryVersioned(ProjectStateSchema, { ids: ["task-1"] }).then((rows) => rows[0]?.state),
     ).rejects.toThrow(StandStateTypeError);
-    expect(() =>
+    await expect(
       stand.subscribe(ProjectStateSchema, {
         next: () => undefined,
         error: () => undefined,
       }),
-    ).toThrow(StandStateTypeError);
+    ).rejects.toThrow(StandStateTypeError);
   });
 
   it("rejects registration when a schema has no inferred ID field", () => {
@@ -824,7 +826,7 @@ describe("Stand", () => {
     });
     const updates: StandUpdate<typeof ProjectOverviewStateSchema>[] = [];
     stand.register(ProjectOverviewStateSchema);
-    const subscription = stand.subscribe(ProjectOverviewStateSchema, {
+    const subscription = await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         updates.push(update);
       },
@@ -856,7 +858,7 @@ describe("Stand", () => {
     expect(stored).not.toBe(state);
     expect(updates).toHaveLength(1);
     expect(updates[0]?.id).toBe("task-1");
-    expect(updates[0]?.typeUrl).toBe(TypeUrl.from(ProjectOverviewStateSchema));
+    expect(updates[0]?.typeName).toBe(ProjectOverviewStateSchema.typeName);
     expect(updates[0]?.version).toEqual(create(VersionSchema, { number: 3 }));
     expect(updates[0]).toMatchObject({ kind: "state", state: stored });
     if (updates[0]?.kind !== "state") throw new Error("Expected state delivery.");
@@ -870,7 +872,7 @@ describe("Stand", () => {
     });
     const updates: StandUpdate<typeof ProjectOverviewStateSchema>[] = [];
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         updates.push(update);
       },
@@ -942,7 +944,7 @@ describe("Stand", () => {
     stand.register(ProjectOverviewStateSchema);
     const updates: { readonly name: string; readonly previous?: string }[] = [];
     for (const tenantId of [tenant("tenant-a"), tenant("tenant-b")])
-      stand.subscribe(
+      await stand.subscribe(
         ProjectOverviewStateSchema,
         {
           next: (update) => {
@@ -991,7 +993,7 @@ describe("Stand", () => {
     });
     stand.register(ProjectOverviewStateSchema);
     const updates: string[] = [];
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         if (update.kind === "state") updates.push(update.state.name);
       },
@@ -1064,7 +1066,7 @@ describe("Stand", () => {
       storageFactory,
     });
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: () => undefined,
@@ -1082,7 +1084,7 @@ describe("Stand", () => {
 
     expect(storageFactory.readCount).toBe(0);
 
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: () => undefined,
@@ -1451,7 +1453,7 @@ describe("Stand", () => {
     });
     let deliveries = 0;
     stand.register(ProjectOverviewStateSchema);
-    const subscription = stand.subscribe(ProjectOverviewStateSchema, {
+    const subscription = await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         deliveries += 1;
       },
@@ -1481,13 +1483,13 @@ describe("Stand", () => {
     let secondDeliveries = 0;
     firstStand.register(ProjectOverviewStateSchema);
     secondStand.register(ProjectOverviewStateSchema);
-    firstStand.subscribe(ProjectOverviewStateSchema, {
+    await firstStand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         firstDeliveries += 1;
       },
       error: () => undefined,
     });
-    secondStand.subscribe(ProjectOverviewStateSchema, {
+    await secondStand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         secondDeliveries += 1;
       },
@@ -1565,13 +1567,13 @@ describe("Stand", () => {
     const subscriptions: StandSubscription[] = [];
     let lateSubscribed = false;
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         deliveries.push("first");
         subscriptions[0]?.unsubscribe();
         if (!lateSubscribed) {
           lateSubscribed = true;
-          stand.subscribe(ProjectOverviewStateSchema, {
+          void stand.subscribe(ProjectOverviewStateSchema, {
             next: () => {
               deliveries.push("late");
             },
@@ -1582,7 +1584,7 @@ describe("Stand", () => {
       error: () => undefined,
     });
     subscriptions.push(
-      stand.subscribe(ProjectOverviewStateSchema, {
+      await stand.subscribe(ProjectOverviewStateSchema, {
         next: () => {
           deliveries.push("second");
         },
@@ -1745,7 +1747,7 @@ describe("Stand", () => {
     const tenantAUpdates: string[] = [];
     const tenantBUpdates: string[] = [];
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -1755,7 +1757,7 @@ describe("Stand", () => {
       },
       { tenantId: tenant("tenant-a") },
     );
-    stand.subscribe(
+    await stand.subscribe(
       ProjectOverviewStateSchema,
       {
         next: (update) => {
@@ -1819,7 +1821,7 @@ describe("Stand", () => {
         )
         .then((rows) => rows[0]?.state),
     ).rejects.toThrow(/single-tenant/i);
-    expect(() =>
+    await expect(
       stand.subscribe(
         ProjectOverviewStateSchema,
         { next: () => undefined, error: () => undefined },
@@ -1827,7 +1829,7 @@ describe("Stand", () => {
           tenantId: tenant("tenant-a"),
         },
       ),
-    ).toThrow(/single-tenant/i);
+    ).rejects.toThrow(/single-tenant/i);
   });
 
   it("returns cloned updates to each subscriber", async () => {
@@ -1838,7 +1840,7 @@ describe("Stand", () => {
     let firstUpdate: StandUpdate<typeof ProjectOverviewStateSchema> | undefined;
     let secondUpdate: StandUpdate<typeof ProjectOverviewStateSchema> | undefined;
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         if (update.kind !== "state") throw new Error("Expected state delivery.");
         firstUpdate = update;
@@ -1846,7 +1848,7 @@ describe("Stand", () => {
       },
       error: () => undefined,
     });
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         secondUpdate = update;
       },
@@ -1880,7 +1882,7 @@ describe("Stand", () => {
     let delivered = 0;
     const errors: Error[] = [];
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         throw new Error("first subscriber failed");
       },
@@ -1888,7 +1890,7 @@ describe("Stand", () => {
         errors.push(error);
       },
     });
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         delivered += 1;
       },
@@ -1916,7 +1918,7 @@ describe("Stand", () => {
     });
     stand.register(ProjectOverviewStateSchema);
     const errors: string[] = [];
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         throw new Error("first subscriber failed");
       },
@@ -1924,7 +1926,7 @@ describe("Stand", () => {
         errors.push(error.message);
       },
     });
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: () => {
         throw new Error("second subscriber failed");
       },
@@ -1948,7 +1950,7 @@ describe("Stand", () => {
     const expectedVersion = clone(VersionSchema, version);
     let observed: StandUpdate<typeof ProjectOverviewStateSchema> | undefined;
     stand.register(ProjectOverviewStateSchema);
-    stand.subscribe(ProjectOverviewStateSchema, {
+    await stand.subscribe(ProjectOverviewStateSchema, {
       next: (update) => {
         observed = update;
       },
@@ -2029,7 +2031,7 @@ async function postStateChange(
               ProjectIdSchema,
               create(ProjectIdSchema, { value: String((state as { id?: unknown }).id) }),
             ),
-            typeUrl: TypeUrl.from(schema),
+            typeName: schema.typeName,
           },
           newState: AnyPacker.pack(schema, state),
           signalId: [
@@ -2040,7 +2042,7 @@ async function postStateChange(
                   value: `state-change-${String((state as { id?: unknown }).id)}`,
                 }),
               ),
-              typeUrl: TypeUrl.from(EventIdSchema),
+              typeName: EventIdSchema.typeName,
             },
           ],
         }),

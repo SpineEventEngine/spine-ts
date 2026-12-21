@@ -17,22 +17,17 @@ import { resolve } from "node:path";
 import { getOption, type DescMessage } from "@bufbuild/protobuf";
 import { FeatureSet_FieldPresence } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
+import { GatewayAuthenticatedSubscriptionSchema } from "../generated/spine/auth/authenticated_subscription_pb.js";
 import {
-  file_spine_auth_authenticated_subscription,
-  GatewayAuthenticatedSubscriptionSchema,
-} from "../generated/spine/auth/authenticated_subscription_pb.js";
-import {
-  file_spine_client_subscription_record,
   SubscriptionRecordSchema,
   SubscriptionStatusSchema,
 } from "../generated/spine/client/subscription_record_pb.js";
 import {
   ApplicationNodeEndpointSchema,
   ApplicationNodeLeaseSchema,
-  file_spine_deployment_node_discovery,
   NodeRegistrationIdSchema,
 } from "../generated/spine/deployment/node_discovery_pb.js";
-import { required, type_url_prefix, validate } from "../generated/spine/options_pb.js";
+import { required, validate } from "../generated/spine/options_pb.js";
 import * as authFacet from "@spine-event-engine/proto/auth";
 import type { GatewayAuthenticatedSubscription } from "@spine-event-engine/proto/auth";
 import * as clientFacet from "@spine-event-engine/proto/client";
@@ -255,13 +250,6 @@ describe("approved framework record sources", () => {
       ["spine.client", "spine.client.SubscriptionRecord"],
       ["spine.auth", "spine.auth.GatewayAuthenticatedSubscription"],
     ]);
-    for (const file of [
-      file_spine_auth_authenticated_subscription,
-      file_spine_client_subscription_record,
-      file_spine_deployment_node_discovery,
-    ]) {
-      expect(getOption(file, type_url_prefix)).toBe("type.spine.io");
-    }
     expect(ApplicationNodeEndpointSchema.fields[1]?.presence).toBe(
       FeatureSet_FieldPresence.IMPLICIT,
     );

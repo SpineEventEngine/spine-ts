@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "4c01c42c-e1c1-4c97-9029-de407853bc68",
+  "generationId": "4f4cc146-392c-4f40-8f5b-df60647c6ae6",
   "packageName": "@spine-event-engine/core-test-fixtures",
-  "packageVersion": "2.0.0-snapshot.37",
+  "packageVersion": "2.0.0-snapshot.38",
   "protoFiles": [
     "criteria_types.proto",
     "project_commands.proto",

@@ -22,7 +22,7 @@ example) so TypeScript sees the Query-to-Response association. At runtime, `quer
 type without importing Server handlers into browser code. The return value has a
 `response` status and a readonly `message` array containing zero or one decoded R.
 An unassociated Q is a TypeScript error; a missing registered pair, extra result,
-wrong type URL, or undecodable result raises `ClientProtocolError`. Transport
+wrong Protobuf type name, or undecodable result raises `ClientProtocolError`. Transport
 errors retain their Connect status and typed details. The `abortOn` option cancels
 the call through the selected transport.
 
@@ -59,7 +59,10 @@ async function readOverview(client: ReturnType<typeof Client.usingTransport>) {
 
 For raw Entity subscriptions, `queryOnReconnect` may return a generated query value and is evaluated
 during authoritative reads, including recovery after reconnect. Its target must match one
-Topic target. The returned query response is delivered as `resynchronization` before held
+Topic target. When matching the initial subscription and the reconnect query,
+the client compares Protobuf type names. For example, `p/orders.OrderId` and
+`other/orders.OrderId` can identify the same packed ID. Changing its value from
+`42` to `43` still fails the comparison. The returned query response is delivered as `resynchronization` before held
 updates. For event subscriptions, reconnection reports `gapPossible`; events can be missing,
 duplicated, or differently ordered, and no replay, completeness, or cluster-complete guarantee is made.
 An RPC `NotFound` carrying `spine.client.SubscriptionValidationError` with

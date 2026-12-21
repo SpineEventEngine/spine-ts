@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -196,7 +196,7 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
   });
   const written = await new Inbox(inboxStorage).receive({
     inboxId: {
-      targetTypeUrl: TypeUrl.from(ProcessManagerStateSchema),
+      targetTypeName: ProcessManagerStateSchema.typeName,
       targetId: Identifiers.pack("string", "project-1"),
     },
     signalId: "retained-project-1",

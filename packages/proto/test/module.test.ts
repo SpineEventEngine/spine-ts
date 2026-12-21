@@ -112,7 +112,7 @@ describe("spineProtoModule", () => {
       "spine.agent.ModelCallFailed",
     ]);
     expect(AgentIdSchema.fields.map((field) => field.localName)).toEqual([
-      "stateTypeUrl",
+      "stateTypeName",
       "entityId",
     ]);
     expect(ModelCallSchema.fields.map((field) => field.localName)).toEqual([

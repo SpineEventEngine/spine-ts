@@ -20,7 +20,7 @@ import {
   type Subscription,
   type SubscriptionDelivery,
 } from "@spine-event-engine/client-node";
-import { KnownTypes, TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { KnownTypes, AnyPacker } from "@spine-event-engine/core";
 import {
   BoardMessageSchema,
   BoardMessageViewSchema,
@@ -83,7 +83,7 @@ describe("MessageBoard Projection backend", () => {
       author: user,
       username: "Ada",
       text: "hello",
-      postedAt: create(TimestampSchema, { seconds: 1n }),
+      whenPosted: create(TimestampSchema, { seconds: 1n }),
     });
     expect(AnyPacker.tryUnpack(AnyPacker.pack(BoardMessageSchema, message))?.$typeName).toBe(
       BoardMessageSchema.typeName,
@@ -303,7 +303,7 @@ describe("MessageBoard Projection backend", () => {
       );
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
+          (event) => AnyPacker.typeName(event.message) === MessageAlreadyPostedSchema.typeName,
         ),
       ).toHaveLength(1);
       await expectNoView(rejectedUpdate);
@@ -360,7 +360,7 @@ describe("MessageBoard Projection backend", () => {
       expect(["first", "second"]).toContain(winner?.text);
       expect(
         events.filter(
-          (event) => event.message?.typeUrl === TypeUrl.from(MessageAlreadyPostedSchema),
+          (event) => AnyPacker.typeName(event.message) === MessageAlreadyPostedSchema.typeName,
         ),
       ).toHaveLength(1);
       await expect(nextView(firstUpdate)).resolves.toMatchObject({ id: { value: "raced" } });
@@ -412,7 +412,7 @@ describe("MessageBoard Projection backend", () => {
           author: create(UserIdSchema, { value: "ada" }),
           username: "Ada",
           text: "hello",
-          postedAt: create(TimestampSchema, { seconds: 1n }),
+          whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
       expect(outcome).toMatchObject({
@@ -467,7 +467,7 @@ function post(
   board: string,
   author: UserId,
   text: string,
-  postedAt = create(TimestampSchema, { seconds: 1n }),
+  whenPosted = create(TimestampSchema, { seconds: 1n }),
 ) {
   return create(PostMessageSchema, {
     id: create(MessageIdSchema, { value: id }),
@@ -475,14 +475,14 @@ function post(
     author,
     username: "Ada",
     text,
-    postedAt,
+    whenPosted,
   });
 }
 function createBoardQuery(board: string): Query {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: `messages-${board}` }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(BoardMessageViewSchema),
+      type: BoardMessageViewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {

@@ -70,10 +70,10 @@ describe("LocalEntityInbox", () => {
         pageSize: 2,
       });
       const entityInbox = new LocalEntityInbox("BatchReceipt");
-      const targetTypeUrl = TaskSchema.typeName;
+      const targetTypeName = TaskSchema.typeName;
       const delivered: string[] = [];
       entityInbox.register({
-        targetTypeUrl,
+        targetTypeName,
         labels: ["HANDLE_COMMAND"],
         deliver(message) {
           delivered.push(message.signalId);
@@ -83,7 +83,7 @@ describe("LocalEntityInbox", () => {
       const inputs = ["first", "second", "third"].map((target) => ({
         inboxId: {
           targetId: AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: target })),
-          targetTypeUrl,
+          targetTypeName,
         },
         signalId: `command-${target}`,
         signal: AnyPacker.pack(
@@ -129,15 +129,15 @@ describe("LocalEntityInbox", () => {
 
   it("exposes the shared entity inbox for Aggregate command labels", () => {
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
 
     expect(inbox.endpoints()).toContainEqual(
-      expect.objectContaining({ label: "HANDLE_COMMAND", targetTypeUrl }),
+      expect.objectContaining({ label: "HANDLE_COMMAND", targetTypeName }),
     );
   });
 
@@ -148,17 +148,17 @@ describe("LocalEntityInbox", () => {
     });
     const admitted = Promise.withResolvers<undefined>();
     const onAdmit = vi.fn(() => admitted.promise);
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const inbox = new LocalEntityInbox("Tasks", undefined, onAdmit);
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
 
     const receiving = inbox.receiveAll(
       delivery,
-      ["first", "second"].map((targetId) => processInput(targetTypeUrl, targetId)),
+      ["first", "second"].map((targetId) => processInput(targetTypeName, targetId)),
       tenant("tenant-dynamic"),
     );
     await Promise.resolve(undefined);
@@ -179,14 +179,14 @@ describe("LocalEntityInbox", () => {
     });
     const admitted = Promise.withResolvers<undefined>();
     const onAdmit = vi.fn(() => admitted.promise);
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const inbox = new LocalEntityInbox("Tasks", undefined, onAdmit);
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
-    const receiving = inbox.receiveAll(delivery, [processInput(targetTypeUrl, "first")]);
+    const receiving = inbox.receiveAll(delivery, [processInput(targetTypeName, "first")]);
     await Promise.resolve();
     expect(onAdmit).toHaveBeenCalledExactlyOnceWith(undefined);
     await expect(delivery.inbox.read(ShardIndex.single())).resolves.toEqual([]);
@@ -230,14 +230,14 @@ describe("LocalEntityInbox", () => {
     const onWake = vi.fn();
     const readiness = new DeliveryReadiness(undefined, delivery, onWake, false);
     const inbox = new LocalEntityInbox("Tasks", readiness);
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
-    const firstInput = processInput(targetTypeUrl, "first");
-    const secondInput = processInput(targetTypeUrl, "second");
+    const firstInput = processInput(targetTypeName, "first");
+    const secondInput = processInput(targetTypeName, "second");
     const first = inbox.receive(delivery, firstInput);
     await firstWriteStarted.promise;
     const batch = inbox.receiveAll(delivery, [firstInput, secondInput]);
@@ -278,12 +278,12 @@ describe("LocalEntityInbox", () => {
     const failure = new Error("tenant removed");
     let admitted = true;
     const deliverTarget = vi.fn(() => Promise.resolve(undefined));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const inbox = new LocalEntityInbox("Tasks", undefined, () =>
       admitted ? Promise.resolve() : Promise.reject(failure),
     );
-    inbox.register({ targetTypeUrl, labels: ["HANDLE_COMMAND"], deliver: deliverTarget });
-    const saved = writtenResult(processInput(targetTypeUrl, "saved"), 1n);
+    inbox.register({ targetTypeName, labels: ["HANDLE_COMMAND"], deliver: deliverTarget });
+    const saved = writtenResult(processInput(targetTypeName, "saved"), 1n);
 
     await inbox.deliver(saved, tenant("tenant-a"));
     admitted = false;
@@ -292,9 +292,9 @@ describe("LocalEntityInbox", () => {
   });
 
   it("schedules persisted batch rows before propagating a later write failure", async () => {
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const inputs = ["persisted", "rejected"].map((targetId) =>
-      processInput(targetTypeUrl, targetId),
+      processInput(targetTypeName, targetId),
     );
     const first = inputs[0];
     if (first === undefined) {
@@ -326,7 +326,7 @@ describe("LocalEntityInbox", () => {
     } as unknown as Delivery;
     const inbox = new LocalEntityInbox("Tasks");
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
@@ -340,8 +340,8 @@ describe("LocalEntityInbox", () => {
   });
 
   it("returns the stored inbox message while its delivery is still in progress", async () => {
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
-    const input = processInput(targetTypeUrl, "pending-delivery");
+    const targetTypeName = "Tasks.ProcessManager";
+    const input = processInput(targetTypeName, "pending-delivery");
     const persisted = writtenResult(input, 1n);
     const completion = Promise.withResolvers<{ acknowledged: true }>();
     const drainMessage = vi.fn(() => completion.promise);
@@ -358,7 +358,7 @@ describe("LocalEntityInbox", () => {
     const readiness = new DeliveryReadiness();
     const inbox = new LocalEntityInbox("Tasks", readiness);
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
@@ -373,8 +373,8 @@ describe("LocalEntityInbox", () => {
   });
 
   it("accepts a persisted row despite an unrelated delivery result", async () => {
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
-    const input = processInput(targetTypeUrl, "failed-target");
+    const targetTypeName = "Tasks.ProcessManager";
+    const input = processInput(targetTypeName, "failed-target");
     const persisted = writtenResult(input, 1n);
     const failure = new Error("exact acknowledgement failed");
     const delivery = {
@@ -401,7 +401,7 @@ describe("LocalEntityInbox", () => {
     const readiness = new DeliveryReadiness();
     const inbox = new LocalEntityInbox("Tasks", readiness);
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
@@ -425,12 +425,12 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
       monitor: new ObservingMonitor(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const drainFailure = new Error("first drain failed");
     const delivered: string[] = [];
     const inbox = new LocalEntityInbox("Tasks");
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver(message) {
         delivered.push(targetValue(message));
@@ -443,7 +443,7 @@ describe("LocalEntityInbox", () => {
     await expect(
       inbox.receiveAll(
         delivery,
-        ["first", "second"].map((targetId) => processInput(targetTypeUrl, targetId)),
+        ["first", "second"].map((targetId) => processInput(targetTypeName, targetId)),
       ),
     ).resolves.toHaveLength(2);
     await expect(delivery.whenIdle()).rejects.toBe(drainFailure);
@@ -467,7 +467,7 @@ describe("LocalEntityInbox", () => {
     const inbox = new LocalEntityInbox("Tasks", readiness);
     const deliverTarget = vi.fn(() => Promise.resolve(undefined));
     inbox.register({
-      targetTypeUrl: TaskSchema.typeName,
+      targetTypeName: TaskSchema.typeName,
       labels: ["HANDLE_COMMAND"],
       deliver: deliverTarget,
     });
@@ -497,7 +497,7 @@ describe("LocalEntityInbox", () => {
     const inbox = new LocalEntityInbox("CustomTasks", readiness);
     const deliverTarget = vi.fn(() => Promise.resolve(undefined));
     inbox.register({
-      targetTypeUrl: TaskSchema.typeName,
+      targetTypeName: TaskSchema.typeName,
       labels: ["HANDLE_COMMAND"],
       deliver: deliverTarget,
     });
@@ -542,7 +542,7 @@ describe("LocalEntityInbox", () => {
       return undefined;
     });
     inbox.register({
-      targetTypeUrl: TaskSchema.typeName,
+      targetTypeName: TaskSchema.typeName,
       labels: ["HANDLE_COMMAND"],
       deliver: deliverTarget,
     });
@@ -576,7 +576,7 @@ describe("LocalEntityInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     let startDelivery!: () => void;
     let releaseDelivery!: () => void;
     const deliveryStarted = new Promise<void>((resolve) => {
@@ -587,7 +587,7 @@ describe("LocalEntityInbox", () => {
     });
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       async deliver() {
         startDelivery();
@@ -598,7 +598,7 @@ describe("LocalEntityInbox", () => {
     const receive = inbox.receive(
       delivery,
       {
-        inboxId: { targetId: typedTarget("pm-ready"), targetTypeUrl },
+        inboxId: { targetId: typedTarget("pm-ready"), targetTypeName },
         signalId: "signal-ready",
         signal: commandSignal(),
         label: "HANDLE_COMMAND",
@@ -612,7 +612,7 @@ describe("LocalEntityInbox", () => {
       {
         tenantId: tenant("tenant-a"),
         label: "HANDLE_COMMAND",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -622,9 +622,9 @@ describe("LocalEntityInbox", () => {
   });
 
   it("emits for each persisted batch row before a later persistence rejection", async () => {
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const inputs = ["first", "second", "unattempted"].map((targetId) => ({
-      inboxId: { targetId: typedTarget(targetId), targetTypeUrl },
+      inboxId: { targetId: typedTarget(targetId), targetTypeName },
       signalId: "event-partial",
       label: "REACT_UPON_EVENT" as const,
       status: "TO_DELIVER" as const,
@@ -645,7 +645,7 @@ describe("LocalEntityInbox", () => {
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["REACT_UPON_EVENT"],
       deliver: () => Promise.resolve(undefined),
     });
@@ -659,7 +659,7 @@ describe("LocalEntityInbox", () => {
       {
         tenantId: tenant("tenant-a"),
         label: "REACT_UPON_EVENT",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -670,11 +670,11 @@ describe("LocalEntityInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.resolve(undefined),
     });
@@ -683,7 +683,7 @@ describe("LocalEntityInbox", () => {
     await inbox.receiveAll(
       delivery,
       ["first", "second"].map((targetId) => ({
-        inboxId: { targetId: typedTarget(targetId), targetTypeUrl },
+        inboxId: { targetId: typedTarget(targetId), targetTypeName },
         signalId: `command-${targetId}`,
         signal: commandSignal(),
         label: "HANDLE_COMMAND" as const,
@@ -698,13 +698,13 @@ describe("LocalEntityInbox", () => {
       {
         tenantId: tenant("tenant-a"),
         label: "HANDLE_COMMAND",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 0, ofTotal: 1 },
       },
       {
         tenantId: tenant("tenant-a"),
         label: "HANDLE_COMMAND",
-        targetTypeUrl,
+        targetTypeName,
         shard: { index: 0, ofTotal: 1 },
       },
     ]);
@@ -715,7 +715,7 @@ describe("LocalEntityInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const seen: string[] = [];
     let notifications = 0;
     const inbox = new LocalEntityInbox("Tasks", () => {
@@ -723,7 +723,7 @@ describe("LocalEntityInbox", () => {
       throw new Error("observer failed");
     });
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(targetValue(message));
@@ -735,7 +735,7 @@ describe("LocalEntityInbox", () => {
       inbox.receiveAll(
         delivery,
         ["first", "second"].map((targetId) => ({
-          inboxId: { targetId: typedTarget(targetId), targetTypeUrl },
+          inboxId: { targetId: typedTarget(targetId), targetTypeName },
           signalId: "event-observer-failure",
           signal: eventSignal(),
           label: "REACT_UPON_EVENT" as const,
@@ -754,7 +754,7 @@ describe("LocalEntityInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const foreign = runInNewContext(`
       (() => {
         let reject;
@@ -774,13 +774,13 @@ describe("LocalEntityInbox", () => {
       return foreign.promise;
     });
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.resolve(undefined),
     });
 
     const receive = inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-foreign-observer"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-foreign-observer"), targetTypeName },
       signalId: "foreign-observer-failure",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -795,7 +795,7 @@ describe("LocalEntityInbox", () => {
   });
 
   it("emits no readiness for a rejected write or a duplicate without new persistence", async () => {
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
     const rejectedDelivery = {
@@ -804,7 +804,7 @@ describe("LocalEntityInbox", () => {
       inbox: { receive: () => Promise.reject(new Error("write rejected")) },
     } as unknown as Delivery;
     const input = {
-      inboxId: { targetId: typedTarget("pm-dedup"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-dedup"), targetTypeName },
       signalId: "signal-dedup",
       signal: commandSignal(),
       label: "HANDLE_COMMAND" as const,
@@ -846,12 +846,12 @@ describe("LocalEntityInbox", () => {
       context: { name: "Tasks", multitenant: false },
       storageFactory: new InMemoryStorageFactory(),
     });
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const drainFailure = new Error("batch delivery failed");
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.reject(drainFailure),
     });
@@ -859,7 +859,7 @@ describe("LocalEntityInbox", () => {
     const accepted = await inbox.receiveAll(
       delivery,
       ["first", "second"].map((targetId) => ({
-        inboxId: { targetId: typedTarget(targetId), targetTypeUrl },
+        inboxId: { targetId: typedTarget(targetId), targetTypeName },
         signalId: "event-drain-failure",
         signal: eventSignal(),
         label: "REACT_UPON_EVENT" as const,
@@ -878,11 +878,11 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -891,7 +891,7 @@ describe("LocalEntityInbox", () => {
     });
 
     await delivery.inbox.receive({
-      inboxId: { targetId: typedTarget("pm-command"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-command"), targetTypeName },
       signalId: "command-1",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -901,7 +901,7 @@ describe("LocalEntityInbox", () => {
       version: 1n,
     });
     await delivery.inbox.receive({
-      inboxId: { targetId: typedTarget("pm-event"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-event"), targetTypeName },
       signalId: "event-1",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT",
@@ -939,8 +939,8 @@ describe("LocalEntityInbox", () => {
     });
     const inbox = new LocalEntityInbox("RecoveredFollowUp");
     const shard = ShardIndex.single();
-    const commandTypeUrl = "type.example.dev/Tasks.Aggregate";
-    const eventTypeUrl = "type.example.dev/Tasks.Projection";
+    const commandTypeName = "Tasks.Aggregate";
+    const eventTypeName = "Tasks.Projection";
     const recipientEntered = Promise.withResolvers<undefined>();
     const recipientReleased = Promise.withResolvers<undefined>();
     const publicationAttempted = Promise.withResolvers<undefined>();
@@ -950,7 +950,7 @@ describe("LocalEntityInbox", () => {
     const validate = vi.spyOn(ShardedWorkRegistry.prototype, "validateOwnership");
     const pickUp = vi.spyOn(ShardedWorkRegistry.prototype, "pickUp");
     inbox.register({
-      targetTypeUrl: commandTypeUrl,
+      targetTypeName: commandTypeName,
       labels: ["HANDLE_COMMAND"],
       async deliver(message) {
         seen.push(message.signalId);
@@ -967,7 +967,7 @@ describe("LocalEntityInbox", () => {
           }
           expect(validate.mock.calls.length).toBe(priorValidations);
           await inbox.receive(delivery, {
-            inboxId: { targetId: typedTarget("recipient"), targetTypeUrl: eventTypeUrl },
+            inboxId: { targetId: typedTarget("recipient"), targetTypeName: eventTypeName },
             signalId: "event-from-recovered-command",
             signal: eventSignal(),
             label: "REACT_UPON_EVENT",
@@ -977,7 +977,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: eventTypeUrl,
+      targetTypeName: eventTypeName,
       labels: ["REACT_UPON_EVENT"],
       async deliver(message) {
         seen.push(message.signalId);
@@ -992,7 +992,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     const source = await delivery.inbox.receive({
-      ...processInput(commandTypeUrl, "recovered"),
+      ...processInput(commandTypeName, "recovered"),
       shard,
       whenReceived: timestampFromDate(new Date("2026-07-08T09:00:00.000Z")),
       version: 1n,
@@ -1062,11 +1062,11 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1075,7 +1075,7 @@ describe("LocalEntityInbox", () => {
     });
 
     const delivered = await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-1"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-1"), targetTypeName },
       signalId: "signal-1",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -1111,16 +1111,16 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.resolve(undefined),
     });
 
     const first = await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-cleaned"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-cleaned"), targetTypeName },
       signalId: "signal-cleaned",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -1128,7 +1128,7 @@ describe("LocalEntityInbox", () => {
     });
 
     const second = await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-cleaned"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-cleaned"), targetTypeName },
       signalId: "signal-cleaned-2",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -1149,17 +1149,17 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const receivedAt = Date.now();
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.resolve(undefined),
     });
 
     const received = await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-protected"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-protected"), targetTypeName },
       signalId: "signal-protected",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -1180,11 +1180,11 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const seen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1193,7 +1193,7 @@ describe("LocalEntityInbox", () => {
     });
 
     await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-event-1"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-event-1"), targetTypeName },
       signalId: "event-1",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT",
@@ -1220,7 +1220,7 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     let followUps = 0;
@@ -1233,7 +1233,7 @@ describe("LocalEntityInbox", () => {
       releaseDelivery = resolve;
     });
     const input = {
-      inboxId: { targetId: typedTarget("pm-duplicate"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-duplicate"), targetTypeName },
       signalId: "signal-duplicate",
       signal: commandSignal(),
       label: "HANDLE_COMMAND" as const,
@@ -1241,7 +1241,7 @@ describe("LocalEntityInbox", () => {
     };
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       async deliver(message) {
         seen.push(message);
@@ -1270,8 +1270,8 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const firstTypeUrl = "type.example.dev/Tasks.FirstProcessManager";
-    const secondTypeUrl = "type.example.dev/Tasks.SecondProcessManager";
+    const firstTypeName = "Tasks.FirstProcessManager";
+    const secondTypeName = "Tasks.SecondProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     let startDelivery!: () => void;
@@ -1284,7 +1284,7 @@ describe("LocalEntityInbox", () => {
     });
     const inputs = [
       {
-        inboxId: { targetId: typedTarget("pm-first"), targetTypeUrl: firstTypeUrl },
+        inboxId: { targetId: typedTarget("pm-first"), targetTypeName: firstTypeName },
         signalId: "event-duplicate-batch",
         signal: eventSignal(),
         label: "REACT_UPON_EVENT" as const,
@@ -1292,7 +1292,7 @@ describe("LocalEntityInbox", () => {
         shard,
       },
       {
-        inboxId: { targetId: typedTarget("pm-second"), targetTypeUrl: secondTypeUrl },
+        inboxId: { targetId: typedTarget("pm-second"), targetTypeName: secondTypeName },
         signalId: "event-duplicate-batch",
         signal: eventSignal(),
         label: "REACT_UPON_EVENT" as const,
@@ -1301,7 +1301,7 @@ describe("LocalEntityInbox", () => {
       },
     ];
     inbox.register({
-      targetTypeUrl: firstTypeUrl,
+      targetTypeName: firstTypeName,
       labels: processManagerLabels,
       async deliver(message) {
         seen.push(message);
@@ -1310,7 +1310,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: secondTypeUrl,
+      targetTypeName: secondTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1339,8 +1339,8 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const firstTypeUrl = "type.example.dev/Tasks.FirstProcessManager";
-    const secondTypeUrl = "type.example.dev/Tasks.SecondProcessManager";
+    const firstTypeName = "Tasks.FirstProcessManager";
+    const secondTypeName = "Tasks.SecondProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     let startDelivery!: () => void;
@@ -1352,14 +1352,14 @@ describe("LocalEntityInbox", () => {
       releaseDelivery = resolve;
     });
     const firstInput = {
-      inboxId: { targetId: typedTarget("pm-first"), targetTypeUrl: firstTypeUrl },
+      inboxId: { targetId: typedTarget("pm-first"), targetTypeName: firstTypeName },
       signalId: "event-mixed-batch-to-single",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT" as const,
       status: "TO_DELIVER" as const,
     };
     const secondInput = {
-      inboxId: { targetId: typedTarget("pm-second"), targetTypeUrl: secondTypeUrl },
+      inboxId: { targetId: typedTarget("pm-second"), targetTypeName: secondTypeName },
       signalId: "event-mixed-batch-to-single",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT" as const,
@@ -1368,7 +1368,7 @@ describe("LocalEntityInbox", () => {
     const inputs = [firstInput, secondInput];
 
     inbox.register({
-      targetTypeUrl: firstTypeUrl,
+      targetTypeName: firstTypeName,
       labels: processManagerLabels,
       async deliver(message) {
         seen.push(message);
@@ -1377,7 +1377,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: secondTypeUrl,
+      targetTypeName: secondTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1406,8 +1406,8 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const firstTypeUrl = "type.example.dev/Tasks.FirstProcessManager";
-    const secondTypeUrl = "type.example.dev/Tasks.SecondProcessManager";
+    const firstTypeName = "Tasks.FirstProcessManager";
+    const secondTypeName = "Tasks.SecondProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     let startDelivery!: () => void;
@@ -1419,7 +1419,7 @@ describe("LocalEntityInbox", () => {
       releaseDelivery = resolve;
     });
     const firstInput = {
-      inboxId: { targetId: typedTarget("pm-first"), targetTypeUrl: firstTypeUrl },
+      inboxId: { targetId: typedTarget("pm-first"), targetTypeName: firstTypeName },
       signalId: "event-mixed-single-to-batch",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT" as const,
@@ -1427,7 +1427,7 @@ describe("LocalEntityInbox", () => {
       shard,
     };
     const secondInput = {
-      inboxId: { targetId: typedTarget("pm-second"), targetTypeUrl: secondTypeUrl },
+      inboxId: { targetId: typedTarget("pm-second"), targetTypeName: secondTypeName },
       signalId: "event-mixed-single-to-batch",
       signal: eventSignal(),
       label: "REACT_UPON_EVENT" as const,
@@ -1437,7 +1437,7 @@ describe("LocalEntityInbox", () => {
     const inputs = [firstInput, secondInput];
 
     inbox.register({
-      targetTypeUrl: firstTypeUrl,
+      targetTypeName: firstTypeName,
       labels: processManagerLabels,
       async deliver(message) {
         seen.push(message);
@@ -1446,7 +1446,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: secondTypeUrl,
+      targetTypeName: secondTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1477,14 +1477,14 @@ describe("LocalEntityInbox", () => {
     const readiness = new DeliveryReadiness();
     const inbox = new LocalEntityInbox("Tasks", readiness);
     readiness.configureDirect((message) => inbox.deliver(message));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     const earlierSignal = commandSignal();
     const laterSignal = commandSignal();
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1493,7 +1493,7 @@ describe("LocalEntityInbox", () => {
     });
 
     await delivery.inbox.receive({
-      inboxId: { targetId: typedTarget("pm-0"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-0"), targetTypeName },
       signalId: "signal-0",
       signal: earlierSignal,
       label: "HANDLE_COMMAND",
@@ -1507,7 +1507,7 @@ describe("LocalEntityInbox", () => {
       inbox.receive(
         delivery,
         corruptedInput({
-          inboxId: { targetId: typedTarget("pm-1"), targetTypeUrl },
+          inboxId: { targetId: typedTarget("pm-1"), targetTypeName },
           signalId: "signal-1",
           signal: laterSignal,
           label: "HANDLE_COMMAND",
@@ -1544,14 +1544,14 @@ describe("LocalEntityInbox", () => {
     const readiness = new DeliveryReadiness();
     const inbox = new LocalEntityInbox("Tasks", readiness);
     readiness.configureDirect((message) => inbox.deliver(message));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
-    const unrelatedProcessManagerTypeUrl = "type.example.dev/Tasks.OtherProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
+    const unrelatedProcessManagerTypeName = "Tasks.OtherProcessManager";
     const shard = ShardIndex.single();
     const seen: InboxMessage[] = [];
     const unrelatedSeen: InboxMessage[] = [];
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver(message) {
         seen.push(message);
@@ -1559,7 +1559,7 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: unrelatedProcessManagerTypeUrl,
+      targetTypeName: unrelatedProcessManagerTypeName,
       labels: processManagerLabels,
       deliver(message) {
         unrelatedSeen.push(message);
@@ -1570,7 +1570,7 @@ describe("LocalEntityInbox", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: typedTarget("pm-0"),
-        targetTypeUrl: unrelatedProcessManagerTypeUrl,
+        targetTypeName: unrelatedProcessManagerTypeName,
       },
       signalId: "signal-0",
       signal: commandSignal(),
@@ -1582,7 +1582,7 @@ describe("LocalEntityInbox", () => {
     });
 
     await inbox.receive(delivery, {
-      inboxId: { targetId: typedTarget("pm-1"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-1"), targetTypeName },
       signalId: "signal-1",
       signal: commandSignal(),
       label: "HANDLE_COMMAND",
@@ -1609,17 +1609,17 @@ describe("LocalEntityInbox", () => {
     const readiness = new DeliveryReadiness();
     const inbox = new LocalEntityInbox("DirectBacklogFollowUp", readiness);
     readiness.configureDirect((message) => inbox.deliver(message));
-    const sourceTypeUrl = "type.example.dev/Tasks.BacklogAggregate";
-    const triggerTypeUrl = "type.example.dev/Tasks.TriggerAggregate";
-    const recipientTypeUrl = "type.example.dev/Tasks.BacklogProjection";
+    const sourceTypeName = "Tasks.BacklogAggregate";
+    const triggerTypeName = "Tasks.TriggerAggregate";
+    const recipientTypeName = "Tasks.BacklogProjection";
     const seen: string[] = [];
     inbox.register({
-      targetTypeUrl: sourceTypeUrl,
+      targetTypeName: sourceTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver() {
         return inbox
           .receive(delivery, {
-            inboxId: { targetId: typedTarget("recipient"), targetTypeUrl: recipientTypeUrl },
+            inboxId: { targetId: typedTarget("recipient"), targetTypeName: recipientTypeName },
             signalId: "backlog-event",
             signal: eventSignal(),
             label: "REACT_UPON_EVENT",
@@ -1629,12 +1629,12 @@ describe("LocalEntityInbox", () => {
       },
     });
     inbox.register({
-      targetTypeUrl: triggerTypeUrl,
+      targetTypeName: triggerTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
     inbox.register({
-      targetTypeUrl: recipientTypeUrl,
+      targetTypeName: recipientTypeName,
       labels: ["REACT_UPON_EVENT"],
       deliver(message) {
         seen.push(message.signalId);
@@ -1642,13 +1642,13 @@ describe("LocalEntityInbox", () => {
       },
     });
     await delivery.inbox.receive({
-      ...processInput(sourceTypeUrl, "backlog"),
+      ...processInput(sourceTypeName, "backlog"),
       shard: ShardIndex.single(),
       whenReceived: timestampFromDate(new Date("2026-07-08T09:00:00.000Z")),
       version: 1n,
     });
 
-    await inbox.receive(delivery, processInput(triggerTypeUrl, "trigger"));
+    await inbox.receive(delivery, processInput(triggerTypeName, "trigger"));
     await delivery.whenIdle();
     await delivery.whenIdle();
     expect(seen).toEqual(["backlog-event"]);
@@ -1663,10 +1663,10 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver() {
         return Promise.reject(new Error("target failed"));
@@ -1675,7 +1675,7 @@ describe("LocalEntityInbox", () => {
 
     await expect(
       inbox.receive(delivery, {
-        inboxId: { targetId: typedTarget("pm-2"), targetTypeUrl },
+        inboxId: { targetId: typedTarget("pm-2"), targetTypeName },
         signalId: "signal-2",
         signal: commandSignal(),
         label: "HANDLE_COMMAND",
@@ -1694,11 +1694,11 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const reason = "not-an-error";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver() {
         // The primitive rejection is intentional: the delivery result retains the original value.
@@ -1709,7 +1709,7 @@ describe("LocalEntityInbox", () => {
 
     await expect(
       inbox.receive(delivery, {
-        inboxId: { targetId: typedTarget("pm-3"), targetTypeUrl },
+        inboxId: { targetId: typedTarget("pm-3"), targetTypeName },
         signalId: "signal-3",
         signal: commandSignal(),
         label: "HANDLE_COMMAND",
@@ -1729,16 +1729,16 @@ describe("LocalEntityInbox", () => {
     });
     const inbox = new LocalEntityInbox("Tasks");
     const shard = ShardIndex.single();
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const input = {
-      inboxId: { targetId: typedTarget("pm-4"), targetTypeUrl },
+      inboxId: { targetId: typedTarget("pm-4"), targetTypeName },
       signalId: "signal-4",
       signal: commandSignal(),
       label: "HANDLE_COMMAND" as const,
       status: "TO_DELIVER" as const,
     };
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
@@ -1774,10 +1774,10 @@ describe("LocalEntityInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver() {
         return Promise.reject(new Error("scheduled rows should not delivery"));
@@ -1788,7 +1788,7 @@ describe("LocalEntityInbox", () => {
       inbox.receive(
         delivery,
         corruptedInput({
-          inboxId: { targetId: typedTarget("pm-5"), targetTypeUrl },
+          inboxId: { targetId: typedTarget("pm-5"), targetTypeName },
           signalId: "signal-5",
           signal: commandSignal(),
           label: "HANDLE_COMMAND",
@@ -1816,10 +1816,10 @@ describe("LocalEntityInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
 
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver() {
         return Promise.reject(new Error("unexpected delivery"));
@@ -1830,7 +1830,7 @@ describe("LocalEntityInbox", () => {
       inbox.receive(
         delivery,
         corruptedInput({
-          inboxId: { targetId: typedTarget("pm-6"), targetTypeUrl },
+          inboxId: { targetId: typedTarget("pm-6"), targetTypeName },
           signalId: "signal-6",
           signal: eventSignal(),
           label: "UPDATE_SUBSCRIBER",
@@ -1852,17 +1852,17 @@ describe("LocalEntityInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.CommandOnlyProcessManager";
+    const targetTypeName = "Tasks.CommandOnlyProcessManager";
     const deliveryFailure = new Error("unconfigured event label should not delivery");
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.reject(deliveryFailure),
     });
 
     await expect(
       inbox.receive(delivery, {
-        inboxId: { targetId: typedTarget("pm-label-mismatch"), targetTypeUrl },
+        inboxId: { targetId: typedTarget("pm-label-mismatch"), targetTypeName },
         signalId: "event-label-mismatch",
         signal: eventSignal(),
         label: "REACT_UPON_EVENT",
@@ -1882,17 +1882,17 @@ describe("LocalEntityInbox", () => {
     });
     const ready: unknown[] = [];
     const inbox = new LocalEntityInbox("Tasks", (scope) => ready.push(scope));
-    const targetTypeUrl = "type.example.dev/Tasks.ProcessManager";
+    const targetTypeName = "Tasks.ProcessManager";
     const deliveryFailure = new Error("non-configured shard should preserve drain failure");
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: processManagerLabels,
       deliver: () => Promise.reject(deliveryFailure),
     });
 
     await expect(
       inbox.receive(delivery, {
-        inboxId: { targetId: typedTarget("pm-shard-mismatch"), targetTypeUrl },
+        inboxId: { targetId: typedTarget("pm-shard-mismatch"), targetTypeName },
         signalId: "command-shard-mismatch",
         signal: commandSignal(),
         label: "HANDLE_COMMAND",
@@ -1902,7 +1902,7 @@ describe("LocalEntityInbox", () => {
     await expect(
       delivery.inbox.read(ShardIndex.single(), { statuses: ["TO_DELIVER"] }),
     ).resolves.toMatchObject([{ signalId: "command-shard-mismatch", status: "TO_DELIVER" }]);
-    expect(ready).toMatchObject([{ label: "HANDLE_COMMAND", targetTypeUrl }]);
+    expect(ready).toMatchObject([{ label: "HANDLE_COMMAND", targetTypeName }]);
   });
 
   it("rejects a missing process-manager target and retains the pending row", async () => {
@@ -1917,7 +1917,7 @@ describe("LocalEntityInbox", () => {
       inbox.receive(delivery, {
         inboxId: {
           targetId: typedTarget("pm-7"),
-          targetTypeUrl: "type.example.dev/Tasks.ProcessManager",
+          targetTypeName: "Tasks.ProcessManager",
         },
         signalId: "signal-7",
         signal: commandSignal(),
@@ -1937,12 +1937,12 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks");
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     const firstStarted = Promise.withResolvers<undefined>();
     const releaseFirst = Promise.withResolvers<undefined>();
     const delivered: string[] = [];
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       async deliver(message) {
         const targetId = targetValue(message);
@@ -1954,13 +1954,13 @@ describe("LocalEntityInbox", () => {
       },
     });
 
-    await inbox.receive(delivery, processInput(targetTypeUrl, "first"));
+    await inbox.receive(delivery, processInput(targetTypeName, "first"));
     await firstStarted.promise;
     await expect(
-      inbox.receive(delivery, processInput(targetTypeUrl, "second")),
+      inbox.receive(delivery, processInput(targetTypeName, "second")),
     ).resolves.toBeDefined();
     await expect(
-      inbox.receive(delivery, processInput(targetTypeUrl, "later")),
+      inbox.receive(delivery, processInput(targetTypeName, "later")),
     ).resolves.toBeDefined();
     expect(delivered).toEqual(["first"]);
     releaseFirst.resolve(undefined);
@@ -1975,10 +1975,10 @@ describe("LocalEntityInbox", () => {
       pageSize: 2,
     });
     const inbox = new LocalEntityInbox("FollowUpBatch");
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     const published: string[] = [];
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver(message) {
         published.push(message.signalId);
@@ -1986,8 +1986,8 @@ describe("LocalEntityInbox", () => {
       },
     });
     await inbox.receiveAll(delivery, [
-      processInput(targetTypeUrl, "first"),
-      processInput(targetTypeUrl, "second"),
+      processInput(targetTypeName, "first"),
+      processInput(targetTypeName, "second"),
     ]);
     await delivery.whenIdle();
     expect(published).toEqual(["signal-first", "signal-second"]);
@@ -2000,11 +2000,11 @@ describe("LocalEntityInbox", () => {
       pageSize: 2,
     });
     const inbox = new LocalEntityInbox("FollowUpFailure");
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     const attempted: string[] = [];
     let unavailable = true;
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver(message) {
         attempted.push(message.signalId);
@@ -2014,8 +2014,8 @@ describe("LocalEntityInbox", () => {
       },
     });
     await inbox.receiveAll(delivery, [
-      processInput(targetTypeUrl, "first"),
-      processInput(targetTypeUrl, "second"),
+      processInput(targetTypeName, "first"),
+      processInput(targetTypeName, "second"),
     ]);
     await expect(delivery.whenIdle()).rejects.toThrow("first publication unavailable");
     expect(attempted).toEqual(["signal-first"]);
@@ -2023,7 +2023,7 @@ describe("LocalEntityInbox", () => {
       delivery.inbox.read(ShardIndex.single(), { statuses: ["TO_DELIVER"] }),
     ).resolves.toHaveLength(2);
     unavailable = false;
-    await inbox.receive(delivery, processInput(targetTypeUrl, "later"));
+    await inbox.receive(delivery, processInput(targetTypeName, "later"));
     await delivery.whenIdle();
     expect(attempted).toEqual(["signal-first", "signal-later"]);
     await expect(
@@ -2038,12 +2038,12 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks", undefined, undefined, strategy);
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     const entered = Promise.withResolvers<undefined>();
     const gate = Promise.withResolvers<undefined>();
     const delivered: string[] = [];
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       async deliver(message) {
         const targetId = targetValue(message);
@@ -2055,10 +2055,10 @@ describe("LocalEntityInbox", () => {
       },
     });
 
-    await inbox.receive(delivery, processInput(targetTypeUrl, "even"), tenant("tenant-a"));
+    await inbox.receive(delivery, processInput(targetTypeName, "even"), tenant("tenant-a"));
     await entered.promise;
     await expect(
-      inbox.receive(delivery, processInput(targetTypeUrl, "odd"), tenant("tenant-b")),
+      inbox.receive(delivery, processInput(targetTypeName, "odd"), tenant("tenant-b")),
     ).resolves.toMatchObject({ shard: { index: 1, ofTotal: 2 } });
     gate.resolve(undefined);
     await delivery.whenIdle();
@@ -2077,17 +2077,17 @@ describe("LocalEntityInbox", () => {
       storageFactory: new InMemoryStorageFactory(),
     });
     const inbox = new LocalEntityInbox("Tasks", undefined, undefined, strategy);
-    const targetTypeUrl = "type.example.dev/Tasks.Aggregate";
+    const targetTypeName = "Tasks.Aggregate";
     inbox.register({
-      targetTypeUrl,
+      targetTypeName,
       labels: ["HANDLE_COMMAND"],
       deliver: () => Promise.resolve(undefined),
     });
 
-    const single = await inbox.receive(delivery, processInput(targetTypeUrl, "odd"));
+    const single = await inbox.receive(delivery, processInput(targetTypeName, "odd"));
     const batch = await inbox.receiveAll(delivery, [
-      processInput(targetTypeUrl, "even"),
-      processInput(targetTypeUrl, "three"),
+      processInput(targetTypeName, "even"),
+      processInput(targetTypeName, "three"),
     ]);
 
     expect(shardFor).toHaveBeenCalledTimes(3);
@@ -2099,9 +2099,9 @@ describe("LocalEntityInbox", () => {
   });
 });
 
-function processInput(targetTypeUrl: string, targetId: string): ReceiveInput {
+function processInput(targetTypeName: string, targetId: string): ReceiveInput {
   return {
-    inboxId: { targetId: typedTarget(targetId), targetTypeUrl },
+    inboxId: { targetId: typedTarget(targetId), targetTypeName },
     signalId: `signal-${targetId}`,
     signal: commandSignal(),
     label: "HANDLE_COMMAND",
@@ -2112,7 +2112,10 @@ function processInput(targetTypeUrl: string, targetId: string): ReceiveInput {
 function taskCommandInput(id: string): ReceiveInput {
   const taskId = create(TaskIdSchema, { value: id });
   return {
-    inboxId: { targetId: AnyPacker.pack(TaskIdSchema, taskId), targetTypeUrl: TaskSchema.typeName },
+    inboxId: {
+      targetId: AnyPacker.pack(TaskIdSchema, taskId),
+      targetTypeName: TaskSchema.typeName,
+    },
     signalId: `command-${id}`,
     signal: AnyPacker.pack(
       CommandSchema,

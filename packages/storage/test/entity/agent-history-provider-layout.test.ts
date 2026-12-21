@@ -52,15 +52,15 @@ function materialized(name: string, entry: ReturnType<typeof event>) {
 
 describe("Agent history provider layout", () => {
   it("maps each registered state type to a distinct stable physical group", () => {
-    const first = AgentHistoryRecords.groupFor(scope.stateTypeUrl);
-    expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name);
-    expect(first.name).toBe(scope.stateTypeUrl.split("/").at(-1));
+    const first = AgentHistoryRecords.groupFor(scope.stateTypeName);
+    expect(first.name).toBe(AgentHistoryRecords.groupFor(scope.stateTypeName).name);
+    expect(first.name).toBe(scope.stateTypeName.split("/").at(-1));
     expect(
       AgentHistoryRecords.groupFor("types.example.org/models/example.support.ReplyAssistant").name,
     ).toBe("example.support.ReplyAssistant");
-    expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeUrl}.Other`).name);
-    expect(() => AgentHistoryRecords.groupFor("invalid")).toThrow("state type URL");
-    expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type URL");
+    expect(first.name).not.toBe(AgentHistoryRecords.groupFor(`${scope.stateTypeName}.Other`).name);
+    expect(() => AgentHistoryRecords.groupFor("1invalid")).toThrow("state type name");
+    expect(() => AgentHistoryRecords.groupFor("prefix/")).toThrow("state type name");
   });
 
   it("stores direct entries with complete typed identity and indexed keys", () => {
@@ -92,7 +92,7 @@ describe("Agent history provider layout", () => {
     expect(AgentHistoryRecords.slot(record)).not.toBe(
       AgentHistoryRecords.slot(
         AgentHistoryRecords.capture(
-          { ...scope.agent("ticket"), stateTypeUrl: "type.spine.example/OtherAgentState" },
+          { ...scope.agent("ticket"), stateTypeName: "type.spine.example/OtherAgentState" },
           domain,
         ),
       ),
@@ -179,7 +179,7 @@ describe("Agent history provider layout", () => {
     expect(() =>
       AgentHistoryRecords.requestEntry(
         stored,
-        { ...scope.agent("ticket"), stateTypeUrl: "other.State" },
+        { ...scope.agent("ticket"), stateTypeName: "other.State" },
         "scoped-call",
       ),
     ).toThrow("identity conflict");

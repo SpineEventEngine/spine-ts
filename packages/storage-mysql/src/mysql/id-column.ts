@@ -14,6 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 
 /**
@@ -61,7 +62,9 @@ export class MysqlIdColumn<I> {
    */
   value(id: I): unknown {
     if (typeof this.type !== "string")
-      return MysqlIdTypes.text(this.#stringifiers.forMessage(this.type).toString(id as never));
+      return MysqlIdTypes.text(
+        PackedIdentity.columnText(this.#stringifiers, this.type, id as Message),
+      );
     MysqlIdTypes.validate(this.type, id);
     return this.type === "binary32"
       ? Buffer.from(id as Uint8Array)

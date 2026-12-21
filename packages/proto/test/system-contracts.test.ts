@@ -17,14 +17,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { getOption } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
-import { type_url_prefix } from "../src/index.js";
 import * as curatedSchemas from "../src/index.js";
 import { InboxLabel } from "../generated/spine/server/delivery/inbox_pb.js";
 import { required, validate } from "../generated/spine/options_pb.js";
-import {
-  EntityStateChangedSchema,
-  file_spine_system_server_entity_log_events,
-} from "../generated/spine/system/server/entity_log_events_pb.js";
+import { EntityStateChangedSchema } from "../generated/spine/system/server/entity_log_events_pb.js";
 import { EntityTypeNameSchema } from "../generated/spine/system/server/entity_type_pb.js";
 
 interface SourceEntry {
@@ -32,6 +28,7 @@ interface SourceEntry {
   readonly commit: string;
   readonly upstreamPath: string;
   readonly sha256: string;
+  readonly localAdaptation?: { readonly sha256: string };
 }
 
 interface SourceManifest {
@@ -86,7 +83,7 @@ describe("distributed delivery system contracts", () => {
         createHash("sha256")
           .update(readFileSync(resolve(localPath)))
           .digest("hex"),
-      ).toBe(entry.sha256);
+      ).toBe(entry.localAdaptation?.sha256 ?? entry.sha256);
     }
   });
 
@@ -97,7 +94,7 @@ describe("distributed delivery system contracts", () => {
     );
 
     expect(eventSource).toContain("package spine.system.server;");
-    expect(eventSource).toContain('option (type_url_prefix) = "type.spine.io";');
+    expect(eventSource).not.toContain("option (type_url_prefix)");
     expect(eventSource).toMatch(/core\.MessageId entity = 1 \[\(required\) = true\];/u);
     expect(eventSource).toMatch(/google\.protobuf\.Any new_state = 2 \[\(required\) = true\];/u);
     expect(eventSource).toMatch(
@@ -108,12 +105,9 @@ describe("distributed delivery system contracts", () => {
     expect(eventSource).toMatch(/google\.protobuf\.Any old_state = 6;/u);
   });
 
-  it("generates internal schemas with the exact field numbers and type URL prefix", () => {
+  it("generates internal schemas with the exact field numbers", () => {
     expect(EntityStateChangedSchema.typeName).toBe("spine.system.server.EntityStateChanged");
     expect(EntityTypeNameSchema.typeName).toBe("spine.system.server.EntityTypeName");
-    expect(getOption(file_spine_system_server_entity_log_events, type_url_prefix)).toBe(
-      "type.spine.io",
-    );
     expect(EntityStateChangedSchema.fields.map((field) => [field.name, field.number])).toEqual([
       ["entity", 1],
       ["old_state", 6],

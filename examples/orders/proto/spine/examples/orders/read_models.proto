@@ -17,8 +17,6 @@ package spine.examples.orders;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.orders";
-
 // A compact record of an order and its SKU.
 message OrderSummary {
   option (entity).kind = PROJECTION;

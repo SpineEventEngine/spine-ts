@@ -17,8 +17,6 @@ package spine.server.blackbox.support;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.server.blackbox.support";
-
 // Model proposal for a support person to review after recovery.
 message SupportReplyProposal {
   // Exact proposed text, before the Agent records a domain Event.

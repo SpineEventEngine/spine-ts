@@ -360,7 +360,7 @@ describe("PostgreSQL Entity commit", () => {
       expect(audit).toEqual(
         AgentHistoryRecords.capture(AgentAttributes.id(layout, id), historyEntry),
       );
-      expect(preferences.agent?.stateTypeUrl).toBe(AgentAttributes.id(layout, id).stateTypeUrl);
+      expect(preferences.agent?.stateTypeName).toBe(AgentAttributes.id(layout, id).stateTypeName);
       expect(preferences.agent?.entityId).toEqual(AnyPacker.pack(SupportReplyAgentIdSchema, id));
       const current = create(EntityRecordSchema, {
         entityId: layout.id.pack(id),

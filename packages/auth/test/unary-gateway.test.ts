@@ -312,13 +312,13 @@ describe("UnaryGateway", () => {
     expect(forwardedCommand.message).toEqual(command.message);
   });
 
-  it("keeps missing, unknown, and malformed application content undecoded while retaining type URLs", async () => {
+  it("keeps missing, unknown, and malformed application content undecoded while retaining type names", async () => {
     const base = create(CommandSchema, {
       context: create(CommandContextSchema, { actorContext: requestedContext }),
     });
-    const knownTypeUrl = AnyPacker.pack(CreateProjectSchema, create(CreateProjectSchema)).typeUrl;
+    const knownTypeName = AnyPacker.pack(CreateProjectSchema, create(CreateProjectSchema)).typeUrl;
     for (const entry of [
-      { value: toBinary(CommandSchema, base), typeUrl: "" },
+      { value: toBinary(CommandSchema, base), typeName: "" },
       {
         value: toBinary(
           CommandSchema,
@@ -330,17 +330,17 @@ describe("UnaryGateway", () => {
             }),
           }),
         ),
-        typeUrl: "type.spine.io/unknown",
+        typeName: "unknown",
       },
       {
         value: toBinary(
           CommandSchema,
           create(CommandSchema, {
             ...base,
-            message: create(AnySchema, { typeUrl: knownTypeUrl, value: new Uint8Array([255]) }),
+            message: create(AnySchema, { typeUrl: knownTypeName, value: new Uint8Array([255]) }),
           }),
         ),
-        typeUrl: knownTypeUrl,
+        typeName: CreateProjectSchema.typeName,
       },
     ]) {
       let message: unknown = "not-called";
@@ -358,7 +358,7 @@ describe("UnaryGateway", () => {
         gateway.handle(request("spine.client.CommandService", "Post", entry.value)),
       ).resolves.toMatchObject({ kind: "forwarded" });
       expect(message).toBeUndefined();
-      expect(messageType).toBe(entry.typeUrl);
+      expect(messageType).toBe(entry.typeName);
     }
   });
   it("forwards downstream abort capability and cancels noncooperative unary work", async () => {

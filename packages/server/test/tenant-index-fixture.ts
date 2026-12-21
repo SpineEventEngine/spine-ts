@@ -23,6 +23,8 @@ import {
 import {
   SINGLE_TENANT,
   type TenantIndex,
+  type TenantIndexAttachment,
+  type OnTenantChange,
   type TenantIndexPage,
   type TenantIndexRead,
   type TenantIndexSetting,
@@ -43,6 +45,12 @@ export function requireTenantDirectory(setting: TenantIndexSetting): TenantIndex
  * Explicit test directory backed by a selected in-memory catalog.
  */
 export class TestTenantIndex implements TenantIndex {
+  readonly #removedIds = new Set<string>();
+
+  readonly #added = new Set<OnTenantChange>();
+
+  readonly #removed = new Set<OnTenantChange>();
+
   /**
    * Selects a dedicated catalog unless a test supplies one explicitly.
    *
@@ -59,7 +67,20 @@ export class TestTenantIndex implements TenantIndex {
    * @returns Whether the catalog contains the tenant.
    */
   async contains(tenantId: TenantId): Promise<boolean> {
-    return this.catalog.contains(TenantBoundary.from(tenantId));
+    const boundary = TenantBoundary.from(tenantId);
+    return !this.#removedIds.has(String(boundary.key)) && this.catalog.contains(boundary);
+  }
+
+  /**
+   * Finds supplied IDs with one catalog snapshot.
+   */
+  async registeredAmong(ids: readonly TenantId[]): Promise<readonly TenantId[]> {
+    const present = new Set(
+      (await this.catalog.all())
+        .filter((boundary) => !this.#removedIds.has(String(boundary.key)))
+        .map((boundary) => boundary.key),
+    );
+    return ids.filter((id) => present.has(TenantBoundary.from(id).key));
   }
 
   /**
@@ -68,7 +89,9 @@ export class TestTenantIndex implements TenantIndex {
    * @returns Current complete tenant identities.
    */
   async all(): Promise<readonly TenantId[]> {
-    return (await this.catalog.all()).map((boundary) => this.named(boundary));
+    return (await this.catalog.all())
+      .filter((boundary) => !this.#removedIds.has(String(boundary.key)))
+      .map((boundary) => this.named(boundary));
   }
 
   /**
@@ -82,7 +105,9 @@ export class TestTenantIndex implements TenantIndex {
     const page = await this.catalog.page(request);
     request.signal.throwIfAborted();
     return {
-      ids: page.boundaries.map((boundary) => this.named(boundary)),
+      ids: page.boundaries
+        .filter((boundary) => !this.#removedIds.has(String(boundary.key)))
+        .map((boundary) => this.named(boundary)),
       ...(page.after === undefined ? {} : { after: page.after }),
       hasMore: page.hasMore,
     };
@@ -95,7 +120,61 @@ export class TestTenantIndex implements TenantIndex {
    * @returns Catalog completion.
    */
   async keep(tenantId: TenantId): Promise<void> {
-    return this.catalog.keep(TenantBoundary.from(tenantId));
+    const boundary = TenantBoundary.from(tenantId);
+    const present =
+      !this.#removedIds.has(String(boundary.key)) && (await this.catalog.contains(boundary));
+    await this.catalog.keep(boundary);
+    this.#removedIds.delete(String(boundary.key));
+    if (!present) this.#notify(this.#added, tenantId);
+  }
+
+  /**
+   * Removes one complete tenant identity.
+   */
+  async remove(tenantId: TenantId): Promise<void> {
+    const boundary = TenantBoundary.from(tenantId);
+    if (!this.#removedIds.has(String(boundary.key)) && (await this.catalog.contains(boundary))) {
+      this.#removedIds.add(String(boundary.key));
+      this.#notify(this.#removed, tenantId);
+    }
+  }
+
+  /**
+   * Attaches an independent addition callback.
+   */
+  onAdded(callback: OnTenantChange): TenantIndexAttachment {
+    return this.#attach(this.#added, callback);
+  }
+
+  /**
+   * Attaches an independent removal callback.
+   */
+  onRemoved(callback: OnTenantChange): TenantIndexAttachment {
+    return this.#attach(this.#removed, callback);
+  }
+
+  /**
+   * Attaches one callback with independent detachment.
+   */
+  #attach(callbacks: Set<OnTenantChange>, callback: OnTenantChange): TenantIndexAttachment {
+    const attached: OnTenantChange = (id) => callback(id);
+    callbacks.add(attached);
+    return {
+      unsubscribe: () => {
+        callbacks.delete(attached);
+      },
+    };
+  }
+
+  /**
+   * Starts callbacks without waiting or propagating failures.
+   */
+  #notify(callbacks: Set<OnTenantChange>, id: TenantId): void {
+    for (const callback of [...callbacks]) {
+      void Promise.resolve()
+        .then(() => callback(id))
+        .catch(() => undefined);
+    }
   }
 
   /**

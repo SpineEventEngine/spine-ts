@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import {
   AgentAiOperationStartedSchema,
   AgentOperationRefSchema,
@@ -151,6 +151,38 @@ function generatedStateRegistryRoot(
 }
 
 describe("Wave 13 ThirdPartyContext", () => {
+  it("checks source registration before publishing an imported Event", async () => {
+    const transport = new RecordingTransportFactory();
+    const index = new TestTenantIndex();
+    const source = DirectSourceThirdPartyContext.multiTenant("SourceAdmission");
+    const application = await DirectSourceApplication.newBuilder()
+      .setServerEnvironment(
+        DirectSourceServerEnvironment.newBuilder()
+          .under(EnvironmentType.Local, (setting) => {
+            setting.use({ integrationChannelFactory: transport });
+          })
+          .build(),
+      )
+      .setTenantIndex(index)
+      .add(source)
+      .build();
+    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "absent" } });
+    const actor = create(ActorContextSchema, {
+      actor: create(UserIdSchema, { value: "importer" }),
+      tenantId,
+    });
+    const publishedBeforeImport = transport.published.length;
+    try {
+      await expect(source.emittedEvent(reviewEvent("absent"), actor)).rejects.toMatchObject({
+        type: "TENANT_UNKNOWN",
+      });
+      expect(transport.published).toHaveLength(publishedBeforeImport);
+      await index.keep(tenantId);
+      await expect(source.emittedEvent(reviewEvent("present"), actor)).resolves.toBeUndefined();
+    } finally {
+      await application.close();
+    }
+  });
   it("allows a foreign typed state subscription to a public Aggregate", async () => {
     const server = await import("@spine-event-engine/server");
     const stateRegistry = generatedStateRegistryRoot(QueryStateSubscriber, QueryStateAggregate);
@@ -212,15 +244,14 @@ describe("Wave 13 ThirdPartyContext", () => {
         expect(withMetadata).toHaveBeenCalledWith(
           expect.objectContaining({
             contextName: "RemoteStateReceiver",
-            entityType: TypeUrl.from(SubscribedStateSchema),
+            entityType: SubscribedStateSchema.typeName,
             reasonCode: "external_source_unresolved",
           }),
         );
         expect(
           transport.created.some(
             ({ channel }) =>
-              (channel as { targetType?: string }).targetType ===
-              TypeUrl.from(SubscribedStateSchema),
+              (channel as { targetType?: string }).targetType === SubscribedStateSchema.typeName,
           ),
         ).toBe(true);
       } finally {
@@ -276,7 +307,7 @@ describe("Wave 13 ThirdPartyContext", () => {
           create(AgentAiOperationStartedSchema, {
             operation: create(AgentOperationRefSchema, {
               agent: create(MessageIdSchema, {
-                typeUrl: TypeUrl.from(InternalProjectQueueSchema),
+                typeName: InternalProjectQueueSchema.typeName,
               }),
             }),
           }),
@@ -337,7 +368,7 @@ describe("Wave 13 ThirdPartyContext", () => {
     let imported = 0;
     const factory = new InMemoryTransportFactory();
     const preceding = await factory.createSubscriber(
-      create(ChannelIdSchema, { targetType: TypeUrl.from(ReviewTaskAssignedSchema) }),
+      create(ChannelIdSchema, { targetType: ReviewTaskAssignedSchema.typeName }),
     );
     await preceding.addConsumer(async () => {
       started.resolve(undefined);
@@ -659,7 +690,7 @@ describe("Wave 13 ThirdPartyContext", () => {
         const original = (message as { originalMessage?: { typeUrl?: string; value?: Uint8Array } })
           .originalMessage;
         if (
-          original?.typeUrl !== "type.spine.io/spine.server.integration.ExternalEventsWanted" ||
+          original?.typeUrl !== "p/spine.server.integration.ExternalEventsWanted" ||
           original.value === undefined
         )
           return [];
@@ -667,7 +698,7 @@ describe("Wave 13 ThirdPartyContext", () => {
       });
       const wantedTypes = wanted.flatMap((document) => document.type);
       expect(wantedTypes).toContainEqual(
-        expect.objectContaining({ typeUrl: TypeUrl.from(SubscribedStateSchema) }),
+        expect.objectContaining({ typeName: SubscribedStateSchema.typeName }),
       );
     } finally {
       await application.close();

@@ -18,8 +18,6 @@ package spine.server.blackbox.support;
 import "spine/options.proto";
 import "spine/server/testing/support_agent_states.proto";
 
-option (type_url_prefix) = "type.spine.server.blackbox.support";
-
 // Records that an Agent proposed a reply for human review.
 message SupportReplyDrafted {
   // Identifies the support ticket.

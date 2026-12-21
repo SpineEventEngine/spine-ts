@@ -198,7 +198,7 @@ describe("InMemoryRecordStorage", () => {
     expect(() => spec.column("context.timestamp.seconds.unreachable")).toThrow(
       /Unknown record column/,
     );
-    expect(() => spec.column("message.typeUrl")).toThrow(/Unknown record column/);
+    expect(() => spec.column("message.typeName")).toThrow(/Unknown record column/);
   });
 
   it("conforms to the shared normalized query provider fixture", async () => {
@@ -267,7 +267,7 @@ describe("InMemoryRecordStorage", () => {
 
     const ids = await storage.index(
       recordQuery(storage, {
-        filters: [{ column: "typeUrl", value: "type.spine.io/tasks.TaskClosed" }],
+        filters: [{ column: "typeName", value: "type.spine.io/tasks.TaskClosed" }],
         sort: [{ field: "timestamp", direction: "desc" }],
         limit: 1,
       }),
@@ -357,7 +357,7 @@ describe("InMemoryRecordStorage", () => {
         recordQuery(storage, {
           filters: [
             {
-              column: "typeUrl",
+              column: "typeName",
               value: ["type.spine.io/tasks.TaskCreated", "type.spine.io/tasks.TaskClosed"],
             },
           ],
@@ -439,7 +439,7 @@ describe("InMemoryRecordStorage", () => {
     ]);
     const values = ["type.spine.io/tasks.TaskClosed"];
     const query = {
-      filters: [{ column: "typeUrl", value: values }],
+      filters: [{ column: "typeName", value: values }],
       limit: 1,
     };
 
@@ -781,7 +781,7 @@ describe("InMemoryRecordStorage", () => {
         },
         columns: [
           new RecordColumn<Event>(
-            "typeUrl",
+            "typeName",
             ColumnTypes.scalar(ScalarType.STRING),
             (event) => event.message?.typeUrl,
           ),
@@ -1086,7 +1086,7 @@ function createSpec() {
     },
     columns: [
       new RecordColumn<Event>(
-        "typeUrl",
+        "typeName",
         ColumnTypes.scalar(ScalarType.STRING),
         (event) => event.message?.typeUrl,
       ),

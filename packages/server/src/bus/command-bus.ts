@@ -41,7 +41,10 @@ const commandBusCloseFinishers = new WeakMap<CommandBus, () => Promise<void>>();
 const commandBusAborters = new WeakMap<CommandBus, () => void>();
 const commandBusWorkCounters = new WeakMap<CommandBus, () => number>();
 const commandBusRuntimes = new WeakMap<CommandBus, SingleProcessServerRuntime>();
-const commandAdmissions = new WeakMap<CommandBus, (command: Command) => Promise<void>>();
+const commandAdmissions = new WeakMap<
+  CommandBus,
+  (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>
+>();
 
 /**
  * Framework-only operations for coordinating a CommandBus with its runtime and environment.
@@ -60,7 +63,10 @@ interface CommandBusAccess {
    * @param commandBus Context command bus.
    * @param onAdmit Checks current tenant membership.
    */
-  setAdmission(commandBus: CommandBus, onAdmit: (command: Command) => Promise<void>): void;
+  setAdmission(
+    commandBus: CommandBus,
+    onAdmit: (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>,
+  ): void;
 
   /**
    * Posts an accepted internal command.
@@ -128,7 +134,7 @@ type CommandBusIntakeState = "open" | "closing" | "closed";
  * Small single-process unicast command bus.
  *
  * Commands are accepted asynchronously through `post()` and routed by enclosed
- * message type URL to exactly one registered dispatcher.
+ * message type name to exactly one registered dispatcher.
  */
 export class CommandBus {
   readonly #registry = new CommandDispatcherRegistry();
@@ -183,12 +189,12 @@ export class CommandBus {
   }
 
   /**
-   * Lists command type URLs accepted by registered dispatchers.
+   * Lists command type names accepted by registered dispatchers.
    *
-   * @returns the accepted command type URLs.
+   * @returns the accepted command type names.
    */
   acceptedCommandTypes(): readonly string[] {
-    return this.#registry.acceptedTypeUrls();
+    return this.#registry.acceptedTypeNames();
   }
 
   /**
@@ -249,7 +255,7 @@ export class CommandBus {
     }
     this.#acceptedWorkCount++;
     return this.#started.then(() =>
-      runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatch(accepted)),
+      runtimeAccess.enqueueFollowUp(this.#runtime, () => this.#dispatch(accepted, true)),
     );
   }
 
@@ -307,10 +313,12 @@ export class CommandBus {
   /**
    * Checks tenant admission and dispatches a validated command.
    */
-  async #dispatch(command: Command): Promise<void> {
+  async #dispatch(command: Command, followUp = false): Promise<void> {
     const dispatcher = this.#checkedDispatcher(command);
-    await commandAdmissions.get(this)?.(command);
-    await dispatcher.dispatch(command);
+    const route = () => dispatcher.dispatch(command);
+    const admit = commandAdmissions.get(this);
+    if (admit) await admit(command, followUp, route);
+    else await route();
   }
 
   /**
@@ -319,12 +327,12 @@ export class CommandBus {
   #checkedDispatcher(command: Command): CommandDispatcher {
     CommandValidationError.checkEnvelope(command);
     const packed = command.message;
-    const typeUrl = packed.typeUrl;
+    const typeName = AnyPacker.typeName(packed);
 
-    const registration = this.#registry.find(typeUrl);
+    const registration = this.#registry.find(typeName);
 
     if (registration === undefined) {
-      throw new Error(`No command dispatcher registered for "${typeUrl}".`);
+      throw new Error(`No command dispatcher registered for "${typeName}".`);
     }
 
     this.#validatePayload(packed, registration.schema);
@@ -388,7 +396,10 @@ export const commandBusAccess: CommandBusAccess = Object.freeze({
    * @param commandBus Context command bus.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(commandBus: CommandBus, onAdmit: (command: Command) => Promise<void>): void {
+  setAdmission(
+    commandBus: CommandBus,
+    onAdmit: (command: Command, followUp: boolean, route: () => Promise<void>) => Promise<void>,
+  ): void {
     if (!commandBusWorkCounters.has(commandBus))
       throw new TypeError("Command admission requires a CommandBus instance.");
     commandAdmissions.set(commandBus, onAdmit);

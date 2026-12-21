@@ -17,8 +17,6 @@ package spine.examples.projects;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.projects";
-
 // Requests a new project.
 message CreateProject {
   // Uniquely identifies the new project.

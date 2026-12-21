@@ -19,8 +19,6 @@ import "spine/agent/model.proto";
 import "spine/examples/support/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.support";
-
 // Opens the warehouse incident as a support ticket.
 message OpenSupportTicket {
   // Identifier assigned to the warehouse incident being opened.

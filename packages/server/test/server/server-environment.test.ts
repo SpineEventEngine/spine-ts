@@ -14,9 +14,12 @@
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { create, type Message } from "@bufbuild/protobuf";
-import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   EventContextSchema,
+  EventIdSchema,
+  EventSchema,
   TenantSchema,
   VersionSchema,
   type TenantId,
@@ -41,6 +44,7 @@ import {
 import { DeliveryBuilder, type PublicDelivery } from "../../src/delivery/delivery-builder.js";
 import { Delivery as CoreDelivery } from "../../src/delivery/delivery.js";
 import { Inbox } from "../../src/delivery/inbox.js";
+import { InboxStorage } from "../../src/delivery/inbox-storage.js";
 import { deliveryPortAccess } from "../../src/delivery/delivery-port-access.js";
 import { IntegrationBroker } from "../../src/integration/integration-broker.js";
 import { ShardIndex } from "../../src/delivery/shard-index.js";
@@ -57,6 +61,7 @@ import {
 import { Server } from "../../src/server/server.js";
 import { emitServerError, emitServerWarning } from "../../src/server/server-log.js";
 import { ServerStartedSchema } from "../../test-fixtures/generated/server-lifecycle/events_pb.js";
+import { ServerStatusSchema } from "../../test-fixtures/generated/server-lifecycle/states_pb.js";
 import {
   serverStatusRegistry,
   ServerStatusProjection,
@@ -1125,6 +1130,101 @@ describe("ServerEnvironment delivery lifecycle", () => {
     expect(observations).toBe(1);
   });
 
+  it("delivers late remote work after an empty scan without another source notice", async () => {
+    const storageFactory = new InMemoryStorageFactory();
+    const inbox = new Inbox(
+      new InboxStorage({
+        context: { name: "LateRemoteProjection", multitenant: false },
+        storageFactory,
+      }),
+    );
+    const ports = new CoreDelivery({
+      context: { name: "LateRemoteProjection", multitenant: false },
+      storageFactory,
+      inbox,
+    });
+    const shard = ShardIndex.single();
+    const session = { kind: "EXCLUSIVE" as const, shard };
+    const started = create(ServerStartedSchema, { id: "late-remote", name: "Test" });
+    const event = create(EventSchema, {
+      id: create(EventIdSchema, { value: "late-remote" }),
+      message: AnyPacker.pack(ServerStartedSchema, started),
+      context: create(EventContextSchema, {
+        producerId: Identifiers.pack("string", "source-node"),
+        version: create(VersionSchema, { number: 1 }),
+      }),
+    });
+    let releases = 0;
+    let notices = 0;
+    const environment = environmentWith(EnvironmentType.Local, {
+      storageFactory,
+      delivery: {
+        open: () => undefined,
+        close: () => ports.close(),
+        inbox,
+        workRegistry: {
+          sessionKind: "EXCLUSIVE",
+          pickUp: () => Promise.resolve(session),
+          validateOwnership: () => Promise.resolve(session),
+          release: async () => {
+            releases += 1;
+            if (releases === 1) {
+              await inbox.storage.write({
+                id: { value: "late-remote", shard },
+                inboxId: {
+                  targetId: Identifiers.pack("string", "late-remote"),
+                  targetTypeName: ServerStatusSchema.typeName,
+                },
+                signalId: "late-remote",
+                signal: AnyPacker.pack(EventSchema, event),
+                label: "UPDATE_SUBSCRIBER",
+                status: "TO_DELIVER",
+                shard,
+                whenReceived: timestampFromDate(new Date("2026-07-02T08:00:00.000Z")),
+                version: 1n,
+              });
+            }
+            return true;
+          },
+        },
+        source: {
+          observeAvailableShards: async function* ({ signal }: { signal?: AbortSignal } = {}) {
+            notices += 1;
+            yield shard;
+            await new Promise<void>((resolve) => {
+              signal?.addEventListener(
+                "abort",
+                () => {
+                  resolve();
+                },
+                { once: true },
+              );
+            });
+          },
+        },
+      },
+    });
+    serverStatusRegistry();
+    const receive = vi.spyOn(ServerStatusProjection.prototype, "onServerStarted");
+    await serverEnvironmentAccess.setup(environment);
+    const context = await buildContext(
+      BoundedContext.singleTenant("LateRemoteProjection").add(ServerStatusProjection),
+      environment,
+    );
+    try {
+      await vi.waitFor(() => {
+        expect(receive).toHaveBeenCalledWith(expect.objectContaining({ id: "late-remote" }));
+      });
+      await serverEnvironmentAccess.whenDeliveryIdle(environment);
+      expect(notices).toBe(1);
+      expect(releases).toBe(2);
+      expect(await inbox.newestPending(shard)).toBeUndefined();
+    } finally {
+      await context.close();
+      await environment.close();
+    }
+  });
+
   it("logs one custom observer failure without reversing the persisted row", async () => {
     const portsFactory = new InMemoryStorageFactory();
     const ports = new CoreDelivery({
@@ -1425,11 +1525,37 @@ describe("ServerEnvironment delivery lifecycle", () => {
 
 function tenantIndex(): TenantIndex {
   const entries = new Map<string, TenantId>();
+  const added = new Set<(id: TenantId) => void | Promise<void>>();
+  const removed = new Set<(id: TenantId) => void | Promise<void>>();
   return {
     contains: (id) => Promise.resolve(entries.has(JSON.stringify(id))),
+    registeredAmong: (ids) => Promise.resolve(ids.filter((id) => entries.has(JSON.stringify(id)))),
     keep: (id) => {
+      const prior = entries.has(JSON.stringify(id));
       entries.set(JSON.stringify(id), id);
+      if (!prior) for (const callback of added) void Promise.resolve().then(() => callback(id));
       return Promise.resolve();
+    },
+    remove: (id) => {
+      if (entries.delete(JSON.stringify(id)))
+        for (const callback of removed) void Promise.resolve().then(() => callback(id));
+      return Promise.resolve();
+    },
+    onAdded: (callback) => {
+      added.add(callback);
+      return {
+        unsubscribe: () => {
+          added.delete(callback);
+        },
+      };
+    },
+    onRemoved: (callback) => {
+      removed.add(callback);
+      return {
+        unsubscribe: () => {
+          removed.delete(callback);
+        },
+      };
     },
     all: () => Promise.resolve([...entries.values()]),
     close: () => Promise.resolve(),

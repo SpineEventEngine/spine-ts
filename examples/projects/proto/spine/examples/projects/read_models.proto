@@ -17,8 +17,6 @@ package spine.examples.projects;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.projects";
-
 // A summary of one project.
 message ProjectSummary {
   option (entity).kind = PROJECTION;

@@ -20,7 +20,7 @@ import {
   createBackendRegistration,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, EntityQuery, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, EntityQuery } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryCursorSchema,
@@ -317,7 +317,7 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
     const storage = this.agentCommitStorage;
     if (storage === undefined) throw new Error("Agent storage is absent.");
     const agent = create(AgentIdSchema, {
-      stateTypeUrl: TypeUrl.from(SupportReplyAgentStateSchema),
+      stateTypeName: SupportReplyAgentStateSchema.typeName,
       entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
     });
     const call = create(ModelCallSchema, {
@@ -841,8 +841,7 @@ describe("Agent scripted execution through BlackBox", () => {
       });
       const preferenceEvents = preferenceHistory.items.flatMap((entry) =>
         entry.item.case === "systemEvent" &&
-        entry.item.value.message?.typeUrl ===
-          `type.spine.io/${AgentModelSelectionChangedSchema.typeName}`
+        entry.item.value.message?.typeUrl === `p/${AgentModelSelectionChangedSchema.typeName}`
           ? [entry.item.value]
           : [],
       );
@@ -908,12 +907,8 @@ describe("Agent scripted execution through BlackBox", () => {
           ? [entry.item.value.content]
           : [],
       );
-      expect(contents.map((content) => content.typeUrl)).toContain(
-        "type.spine.io/spine.agent.ToolRequest",
-      );
-      expect(contents.map((content) => content.typeUrl)).toContain(
-        "type.spine.io/spine.agent.ToolResponse",
-      );
+      expect(contents.map((content) => content.typeUrl)).toContain("p/spine.agent.ToolRequest");
+      expect(contents.map((content) => content.typeUrl)).toContain("p/spine.agent.ToolResponse");
       const request = contents
         .map((content) => AnyPacker.tryUnpack(content, ToolRequestSchema))
         .find((message) => message !== undefined);
@@ -933,9 +928,7 @@ describe("Agent scripted execution through BlackBox", () => {
         (events) => events.length === originals.length,
       );
       for (const schema of [AgentToolCallStartedSchema, AgentToolCallFinishedSchema])
-        expect(copies.map((event) => event.message?.typeUrl)).toContain(
-          `type.spine.io/${schema.typeName}`,
-        );
+        expect(copies.map((event) => event.message?.typeUrl)).toContain(`p/${schema.typeName}`);
       expect(
         copies.every(
           (event, index) =>
@@ -1025,10 +1018,7 @@ describe("Agent scripted execution through BlackBox", () => {
         exchanges.map(
           (entry) => entry.item.case === "conversationRecord" && entry.item.value.content?.typeUrl,
         ),
-      ).toEqual([
-        "type.spine.io/spine.agent.GenerationRequest",
-        "type.spine.io/spine.agent.GenerationResponse",
-      ]);
+      ).toEqual(["p/spine.agent.GenerationRequest", "p/spine.agent.GenerationResponse"]);
       if (
         exchanges[0]?.item.case === "conversationRecord" &&
         exchanges[0].item.value.content !== undefined
@@ -1074,7 +1064,7 @@ describe("Agent scripted execution through BlackBox", () => {
         AgentModelAttemptFinishedSchema,
         AgentAiResultAdmittedSchema,
       ])
-        expect(interactionTypes.has(`type.spine.io/${schema.typeName}`)).toBe(true);
+        expect(interactionTypes.has(`p/${schema.typeName}`)).toBe(true);
       expect(
         systemEvents.every(
           (event, index) =>
@@ -1163,7 +1153,7 @@ describe("Agent scripted execution through BlackBox", () => {
         (events) => events.length === original.length,
       );
       expect(system.map((event) => event.message?.typeUrl)).toContain(
-        `type.spine.io/${AgentAiOperationFailedSchema.typeName}`,
+        `p/${AgentAiOperationFailedSchema.typeName}`,
       );
       const failure = system
         .flatMap((event) =>

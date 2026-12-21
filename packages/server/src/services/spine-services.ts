@@ -48,7 +48,7 @@ import {
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import type { MessageSchema } from "@spine-event-engine/core";
-import { TypeUrl, AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
+import { AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -302,14 +302,14 @@ export class SpineServices {
    */
   #registerSignalRoutes(): void {
     for (const context of this.#contexts) {
-      for (const typeUrl of context.commandBus().acceptedCommandTypes()) {
-        const prior = this.#commandRoutes.get(typeUrl);
+      for (const typeName of context.commandBus().acceptedCommandTypes()) {
+        const prior = this.#commandRoutes.get(typeName);
         if (prior !== undefined)
           throw new Error(
-            `Command handler ${typeUrl} is registered in both ` +
+            `Command handler ${typeName} is registered in both ` +
               `${prior.context.name.value} and ${context.name.value}.`,
           );
-        this.#commandRoutes.set(typeUrl, { context, typeUrl });
+        this.#commandRoutes.set(typeName, { context, typeName });
       }
     }
     this.#registerEventRoutes();
@@ -321,24 +321,24 @@ export class SpineServices {
   #registerEventRoutes(): void {
     const known = new Map<string, MessageSchema | undefined>();
     for (const context of this.#contexts) {
-      for (const typeUrl of context.eventBus().acceptedEventTypes()) {
+      for (const typeName of context.eventBus().acceptedEventTypes()) {
         const schema =
           context instanceof BoundedContext
-            ? boundedContextAccess.eventSchema(context, typeUrl)
+            ? boundedContextAccess.eventSchema(context, typeName)
             : undefined;
-        known.set(typeUrl, schema ?? known.get(typeUrl));
+        known.set(typeName, schema ?? known.get(typeName));
       }
     }
-    for (const [typeUrl, schema] of known) {
+    for (const [typeName, schema] of known) {
       this.#eventRoutes.set(
-        typeUrl,
+        typeName,
         ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
           context,
           kind: "event",
-          typeUrl,
+          typeName,
           schema:
             context instanceof BoundedContext
-              ? (boundedContextAccess.eventSchema(context, typeUrl) ?? schema)
+              ? (boundedContextAccess.eventSchema(context, typeName) ?? schema)
               : schema,
         })),
       );
@@ -347,11 +347,11 @@ export class SpineServices {
 
   /**
    * Finds a generated domain Event visible to this application even without a registered handler.
-   * @param typeUrl Requested payload type URL.
+   * @param typeName Requested payload type name.
    * @returns Routes for every application Bounded Context, or none for another message kind.
    */
-  #knownEventRoutes(typeUrl: string): readonly EventRoute[] {
-    const schema = KnownTypes.instance().findByTypeUrl(typeUrl)?.schema;
+  #knownEventRoutes(typeName: string): readonly EventRoute[] {
+    const schema = KnownTypes.instance().findByFullName(typeName)?.schema;
     if (
       schema === undefined ||
       !DomainEventSchemas.isVisible(schema) ||
@@ -361,10 +361,10 @@ export class SpineServices {
     const routes: EventRoute[] = ServiceValues.uniqueContexts(this.#contexts).map((context) => ({
       context,
       kind: "event",
-      typeUrl,
+      typeName,
       schema,
     }));
-    this.#eventRoutes.set(typeUrl, routes);
+    this.#eventRoutes.set(typeName, routes);
     return routes;
   }
 
@@ -374,11 +374,11 @@ export class SpineServices {
    * @param targets Validated state registrations.
    */
   #registerStateRoutes(targets: RegisteredTargets): void {
-    for (const { context, repository, typeUrl } of targets.all()) {
+    for (const { context, repository, typeName } of targets.all()) {
       const schema = repository.stateSchema;
       const declaredColumns = repository.metadata.columns.map((column) => column.name);
       const systemColumns = ["version", "archived", "deleted"];
-      this.#stateRoutes.set(typeUrl, {
+      this.#stateRoutes.set(typeName, {
         allowedColumnNames: new Set([...declaredColumns, ...systemColumns]),
         columnFields: new Map(
           repository.metadata.columns.flatMap((column) => {
@@ -391,7 +391,7 @@ export class SpineServices {
         idField: ServiceValues.stateRouteIdField(schema, repository.idField),
         kind: "state",
         schema,
-        typeUrl,
+        typeName,
         internal: repository.metadata.internal,
       });
     }
@@ -766,8 +766,8 @@ export class SpineServices {
         failure.details,
       );
     }
-    const typeUrl = command.message.typeUrl;
-    const admission = this.#commandAdmission(command, messageId, typeUrl);
+    const typeName = AnyPacker.typeName(command.message);
+    const admission = this.#commandAdmission(command, messageId, typeName);
     if ("ack" in admission) return admission.ack;
     return this.#dispatchCommand(admission.route, command, messageId);
   }
@@ -812,15 +812,15 @@ export class SpineServices {
    *
    * @param command The public Command request.
    * @param messageId The packed Command ID returned in the Ack.
-   * @param typeUrl The validated Command message type.
+   * @param typeName The validated Command message type.
    * @returns A selected route or a stable rejection Ack.
    */
   #commandAdmission(
     command: Command,
     messageId: Any | undefined,
-    typeUrl: string,
+    typeName: string,
   ): { route: CommandRoute } | { ack: Ack } {
-    const route = this.#commandRoutes.get(typeUrl);
+    const route = this.#commandRoutes.get(typeName);
     if (route === undefined) {
       return {
         ack: ServiceValues.commandErrorAck(
@@ -860,7 +860,7 @@ export class SpineServices {
     emitServerError(logger, "Command post failed.", {
       contextName: route.context.name.value,
       commandId: command.id?.uuid,
-      commandType: route.typeUrl,
+      commandType: route.typeName,
       operation: "command.post",
       errorName: InternalErrorFacts.name(error),
       errorCode: InternalErrorFacts.code(error),
@@ -882,16 +882,19 @@ export class SpineServices {
     signal?: AbortSignal,
   ): Promise<QueryResponse> {
     ReadRequestStatus.check("query", () => Validate.check(QuerySchema, query));
-    const target = query.target;
+    const normalized = clone(QuerySchema, query);
+    if (normalized.target !== undefined)
+      normalized.target.type = AnyPacker.typeNameFrom(normalized.target.type);
+    const target = normalized.target;
     const route = this.#readRoute(target);
     if (target === undefined || route === undefined || route.internal) {
       throw ReadRequestStatus.invalid("query", true, "Unsupported Entity query target.");
     }
-    const queryError = ServiceValues.validateReadQuery(query, target, route);
+    const queryError = ServiceValues.validateReadQuery(normalized, target, route);
     if (queryError !== undefined) {
       throw ReadRequestStatus.invalid("query", false, queryError.message);
     }
-    return this.#readValidated(query, target, route, reader, signal);
+    return this.#readValidated(normalized, target, route, reader, signal);
   }
 
   /**
@@ -1021,10 +1024,12 @@ export class SpineServices {
    */
   #subscribe(topic: Topic, reader: ReaderIdentity): Promise<Subscription> {
     ReadRequestStatus.check("topic", () => Validate.check(TopicSchema, topic));
-    const routes = this.#subscriptionRoutes(topic);
+    const normalized = clone(TopicSchema, topic);
+    for (const target of normalized.target) target.type = AnyPacker.typeNameFrom(target.type);
+    const routes = this.#subscriptionRoutes(normalized);
     ServiceValues.checkPublicTargets(routes);
-    ServiceValues.checkTopicSemantics(topic, routes);
-    const tenantId = ServiceValues.topicTenant(topic);
+    ServiceValues.checkTopicSemantics(normalized, routes);
+    const tenantId = ServiceValues.topicTenant(normalized);
     for (const context of ServiceValues.routeContexts(routes)) {
       const error = ServiceValues.tenantMismatch(context.isMultitenant, tenantId, "subscription");
       if (error !== undefined) throw ReadRequestStatus.tenant(error.type, error.message);
@@ -1032,7 +1037,7 @@ export class SpineServices {
 
     const subscription = create(SubscriptionSchema, {
       id: create(SubscriptionIdSchema, { value: `s-${randomUUID()}` }),
-      topic: clone(TopicSchema, topic),
+      topic: normalized,
     });
     const id = subscription.id?.value;
 
@@ -1059,20 +1064,13 @@ export class SpineServices {
   ): Promise<Subscription> {
     const contexts = ServiceValues.routeContexts(routes);
     const created: BoundedContext[] = [];
-    let missing: ConnectError | undefined;
     try {
+      const admission = contexts[0];
+      if (admission === undefined) throw ReadRequestStatus.unknownSubscription();
       for (const context of contexts) {
-        const skipped = await this.#createInContext(
-          context,
-          routes,
-          subscription,
-          tenantId,
-          reader,
-        );
-        if (skipped === undefined) created.push(context);
-        else missing = skipped;
+        await this.#createInContext(context, subscription, tenantId, reader, context === admission);
+        created.push(context);
       }
-      if (created.length === 0) throw missing ?? ReadRequestStatus.unknownSubscription();
     } catch (error) {
       const failures = await this.#deleteFromContexts(
         subscription.id?.value ?? "",
@@ -1086,38 +1084,34 @@ export class SpineServices {
   }
 
   /**
-   * Retains a definition in one eligible context or skips a missing Event tenant.
+   * Retains a definition in one target context after shared membership admission.
    * @param context Candidate target context.
-   * @param routes Validated target routes.
    * @param subscription Canonical definition.
    * @param tenantId Effective Topic tenant.
    * @param reader Admitted reader.
-   * @returns Missing-tenant status when this Event-only context is skipped.
+   * @param checkMembership Whether this context performs the shared index lookup.
+   * @returns Completion after this registry retains the definition.
    */
   async #createInContext(
     context: BoundedContext,
-    routes: readonly TargetRoute[],
     subscription: Subscription,
     tenantId: TenantId | undefined,
     reader: ReaderIdentity,
-  ): Promise<ConnectError | undefined> {
-    try {
-      await TenantStatuses.require(context, tenantId, async () => {
-        await boundedContextAccess.subscriptionRegistry(context).create(subscription, reader);
-      });
-      return undefined;
-    } catch (error) {
-      const stateTarget = routes.some(
-        ({ route }) => route.context === context && route.kind === "state",
+    checkMembership: boolean,
+  ): Promise<void> {
+    const create = () =>
+      boundedContextAccess
+        .subscriptionRegistry(context)
+        .create(subscription, reader)
+        .then(() => undefined);
+    if (checkMembership) await TenantStatuses.require(context, tenantId, create);
+    else
+      await boundedContextAccess.admitServiceInput(
+        context,
+        tenantId,
+        () => Promise.resolve(),
+        create,
       );
-      if (
-        stateTarget ||
-        !(error instanceof ConnectError) ||
-        !(error.cause instanceof TenantUnknownError)
-      )
-        throw error;
-      return error;
-    }
   }
 
   /**
@@ -1441,8 +1435,8 @@ export class SpineServices {
     const record = live ?? (await this.#findSubscription(id, reader));
     if (record === undefined) return ServiceValues.okResponse();
     if (!ReaderIdentities.matches(record.reader, reader)) throw this.#readerDenied();
-    await this.#requireSubscriptionTenant(record, async () => {
-      if (live !== undefined) return this.#removeSubscription(id, reader);
+    if (live !== undefined) await this.#removeSubscription(id, reader);
+    else {
       const failures = await this.#deleteFromContexts(
         id,
         ServiceValues.routeContexts(record.routes),
@@ -1450,7 +1444,7 @@ export class SpineServices {
         record.subscription,
       );
       if (failures.length > 0) throw ServiceValues.cleanupFailure(failures);
-    });
+    }
     return ServiceValues.okResponse();
   }
 
@@ -1474,8 +1468,9 @@ export class SpineServices {
     record: SubscriptionRecord,
     onReady?: () => Promise<void>,
   ): Promise<void> {
-    for (const context of ServiceValues.routeContexts(record.routes))
-      await TenantStatuses.require(context, record.tenantId);
+    const first = ServiceValues.routeContexts(record.routes)[0];
+    if (first === undefined) throw ReadRequestStatus.unknownSubscription();
+    await TenantStatuses.require(first, record.tenantId);
     await onReady?.();
   }
 
@@ -2055,11 +2050,11 @@ export interface SpineServicesOptions {
 }
 
 /**
- * Bounded Context selected to receive one registered Command type URL.
+ * Bounded Context selected to receive one registered Command type name.
  */
 interface CommandRoute {
   readonly context: BoundedContext;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 /**
@@ -2073,7 +2068,7 @@ interface StateRoute {
   readonly idField: MessageFieldInfo;
   readonly kind: "state";
   readonly schema: MessageSchema;
-  readonly typeUrl: string;
+  readonly typeName: string;
 
   /**
    * Whether the Entity state is internal to the serving Bounded Context.
@@ -2091,12 +2086,12 @@ interface MessageFieldInfo {
 }
 
 /**
- * Event type URL and the Bounded Context that publishes it.
+ * Event type name and the Bounded Context that publishes it.
  */
 interface EventRoute {
   readonly context: BoundedContext;
   readonly kind: "event";
-  readonly typeUrl: string;
+  readonly typeName: string;
   readonly schema: MessageSchema | undefined;
 }
 
@@ -2399,7 +2394,7 @@ function okStatus(): Status {
 /**
  * Builds a structured status from a public validation error.
  *
- * @param type Registered target type URL.
+ * @param type Registered target type name.
  * @param message Public validation or error message.
  * @param details Structured validation details.
  * @param code Public status code.
@@ -2790,7 +2785,7 @@ function createReadPlan(
   const schema = filterValueSchema(field);
   if (
     schema === undefined ||
-    (schema.typeName !== AnySchema.typeName && value.typeUrl !== TypeUrl.from(schema))
+    (schema.typeName !== AnySchema.typeName && AnyPacker.typeName(value) !== schema.typeName)
   )
     return false;
   const decoded =
@@ -2854,13 +2849,13 @@ function createReadPlan(
  */ function systemValueMatches(column: string, value: Any): boolean {
   if (column === "version") {
     return (
-      value.typeUrl === TypeUrl.from(VersionSchema) &&
+      AnyPacker.typeName(value) === VersionSchema.typeName &&
       AnyPacker.tryUnpack(value, VersionSchema) !== undefined
     );
   }
   if (column === "archived" || column === "deleted") {
     return (
-      value.typeUrl === TypeUrl.from(BoolValueSchema) &&
+      AnyPacker.typeName(value) === BoolValueSchema.typeName &&
       AnyPacker.tryUnpack(value, BoolValueSchema) !== undefined
     );
   }

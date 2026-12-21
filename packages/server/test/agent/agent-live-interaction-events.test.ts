@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   AgentModelSelectionChangedSchema,
@@ -70,9 +70,13 @@ describe("live Agent interaction facts", () => {
       SupportReplyAgentStateSchema,
       selected,
     );
-    expect(reference.agent?.typeUrl).toBe(TypeUrl.from(SupportReplyAgentStateSchema));
-    expect(reference.sourceSignal?.typeUrl).toBe(TypeUrl.from(DraftSupportReplySchema));
-    expect(reference.sourceSignal?.id?.typeUrl).toBe(TypeUrl.from(CommandIdSchema));
+    expect(AnyPacker.typeNameFrom(reference.agent?.typeName)).toBe(
+      SupportReplyAgentStateSchema.typeName,
+    );
+    expect(AnyPacker.typeNameFrom(reference.sourceSignal?.typeName)).toBe(
+      DraftSupportReplySchema.typeName,
+    );
+    expect(AnyPacker.typeName(reference.sourceSignal?.id)).toBe(CommandIdSchema.typeName);
     expect(reference.operation).toEqual(operation.operation);
     expect(reference.conversation).toEqual(operation.conversation);
     expect(toBinary(CommandIdSchema, source.id ?? create(CommandIdSchema))).toEqual(sourceBytes);

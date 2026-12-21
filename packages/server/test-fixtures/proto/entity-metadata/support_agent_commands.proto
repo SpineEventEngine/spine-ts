@@ -18,8 +18,6 @@ package spine.server.testing;
 import "entity-metadata/support_agent_states.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.server.testing";
-
 // Asks the Agent to prepare a reply for human review.
 message DraftSupportReply {
   // Identifies the support ticket.

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { equals, ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
+import { ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
 import {
   BoolValueSchema,
   BytesValueSchema,
@@ -26,7 +26,8 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
 import { EventIdSchema, OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,
@@ -194,7 +195,7 @@ export class EventOriginFilters {
       throw this.#invalid("Event filters require supported EQUAL criteria.");
     if (path.length !== 2 || path[0] !== "context" || path[1] !== "past_message")
       return this.#compilePayload(filter, path, schema);
-    if (filter.value?.typeUrl !== TypeUrl.from(OriginSchema))
+    if (!filter.value || AnyPacker.typeName(filter.value) !== OriginSchema.typeName)
       throw this.#invalid("Event origin filter must pack spine.core.Origin.");
     let expected: Origin;
     try {
@@ -209,7 +210,7 @@ export class EventOriginFilters {
       return (
         origin?.case === "pastMessage" &&
         !this.#hasUnknown(origin.value) &&
-        equals(OriginSchema, origin.value, expected)
+        PackedIdentity.sameMessage(OriginSchema, origin.value, expected)
       );
     };
   }
@@ -272,7 +273,7 @@ export class EventOriginFilters {
   static #decodePayloadValue(field: DescField, filter: Filter): unknown {
     if (filter.value === undefined) throw this.#invalid("Event payload filter value is required.");
     const valueSchema = this.#valueSchema(field);
-    if (valueSchema === undefined || filter.value.typeUrl !== TypeUrl.from(valueSchema))
+    if (AnyPacker.typeName(filter.value) !== valueSchema?.typeName)
       throw this.#invalid("Event payload filter value has the wrong type.");
     const unpacked = AnyPacker.tryUnpack(filter.value, valueSchema);
     if (unpacked === undefined) throw this.#invalid("Event payload filter value is malformed.");
@@ -312,7 +313,10 @@ export class EventOriginFilters {
       }
     }
     if (field.fieldKind === "message")
-      return actual !== undefined && equals(field.message, actual as Message, expected as Message);
+      return (
+        actual !== undefined &&
+        PackedIdentity.sameMessage(field.message, actual as Message, expected as Message)
+      );
     if (actual instanceof Uint8Array && expected instanceof Uint8Array)
       return (
         actual.length === expected.length && actual.every((byte, index) => byte === expected[index])

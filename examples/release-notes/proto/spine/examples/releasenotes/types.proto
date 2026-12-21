@@ -19,7 +19,6 @@ import "spine/agent/model.proto";
 import "spine/core/version.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.releasenotes";
 
 // Identifies one editable release draft.
 message ReleaseDraftId {

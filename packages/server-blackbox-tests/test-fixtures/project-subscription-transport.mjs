@@ -27,7 +27,7 @@ import { fileURLToPath, URL } from "node:url";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
 import {
   QueryIdSchema,
   QuerySchema,
@@ -493,7 +493,7 @@ try {
       id: create(TopicIdSchema, { value: `topic-${database}` }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectCreatedSchema),
+          type: ProjectCreatedSchema.typeName,
           criterion: { case: "includeAll", value: true },
         }),
       ],
@@ -828,7 +828,7 @@ try {
           id: create(TopicIdSchema, { value: `state-topic-${database}` }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(ProjectStateSchema),
+              type: ProjectStateSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -839,7 +839,7 @@ try {
             create(QuerySchema, {
               id: create(QueryIdSchema, { value: `query-${database}` }),
               target: create(TargetSchema, {
-                type: TypeUrl.from(ProjectStateSchema),
+                type: ProjectStateSchema.typeName,
                 criterion: {
                   case: "filters",
                   value: create(TargetFiltersSchema, {
@@ -940,7 +940,7 @@ try {
             id: create(TopicIdSchema, { value: `observer-${database}` }),
             target: [
               create(TargetSchema, {
-                type: TypeUrl.from(ProjectCreatedSchema),
+                type: ProjectCreatedSchema.typeName,
                 criterion: { case: "includeAll", value: true },
               }),
             ],

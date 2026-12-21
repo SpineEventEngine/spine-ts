@@ -32,12 +32,7 @@ import {
   UInt64ValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
-import {
-  ValidationException,
-  type MessageSchema,
-  TypeUrl,
-  AnyPacker,
-} from "@spine-event-engine/core";
+import { ValidationException, type MessageSchema, AnyPacker } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import {
   ActorContextSchema,
@@ -704,7 +699,7 @@ describe("SpineServices", () => {
     const topic = createTopic();
     topic.target.push(
       create(TargetSchema, {
-        type: TypeUrl.from(InternalProjectQueueSchema),
+        type: InternalProjectQueueSchema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     );
@@ -962,7 +957,7 @@ describe("SpineServices", () => {
     await iterator.return?.();
   });
 
-  it("skips application contexts without the Event Topic tenant", async () => {
+  it("checks a shared tenant index once for all Event Topic contexts", async () => {
     const directory = new TestTenantIndex();
     const contexts = await buildTestContexts(
       [
@@ -978,19 +973,18 @@ describe("SpineServices", () => {
     );
     const present = required(contexts[0]);
     const absent = required(contexts[1]);
-    const contains = vi
-      .spyOn(directory, "contains")
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false);
+    await directory.keep(tenantValue("tenant-a"));
+    const contains = vi.spyOn(directory, "contains");
     const handlers = registeredSubscriptionHandlers(present);
     const subscription = await handlers.subscribe(createEventTopic("tenant-a"));
     const id = required(subscription.id);
     expect(await boundedContextAccess.subscriptionRegistry(present).get(id)).toBeDefined();
-    expect(await boundedContextAccess.subscriptionRegistry(absent).get(id)).toBeUndefined();
-    contains.mockResolvedValue(true);
+    expect(await boundedContextAccess.subscriptionRegistry(absent).get(id)).toBeDefined();
+    expect(contains).toHaveBeenCalledTimes(1);
 
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     await iterator.next();
+    expect(contains).toHaveBeenCalledTimes(2);
     const next = iterator.next();
     await present
       .eventBus()
@@ -1006,7 +1000,7 @@ describe("SpineServices", () => {
   it("rejects forged reader headers before a query reaches Stand", async () => {
     let reads = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       queryVersioned: () => {
         reads += 1;
         return Promise.resolve([]);
@@ -1204,7 +1198,7 @@ describe("SpineServices", () => {
 
       expect(ack.status?.status.case).toBe("ok");
       expect(ack.status?.status.value).toEqual(create(EmptySchema));
-      expect(ack.messageId?.typeUrl).toBe(TypeUrl.from(CommandIdSchema));
+      expect(ack.messageId?.typeUrl).toBe(`p/${CommandIdSchema.typeName}`);
       expect(observed).toEqual(["command-1"]);
     } finally {
       await server.close();
@@ -1575,7 +1569,7 @@ describe("SpineServices", () => {
       const query = create(QuerySchema, {
         id: create(QueryIdSchema, { value: "q-network-complete" }),
         target: create(TargetSchema, {
-          type: TypeUrl.from(ProjectOverviewStateSchema),
+          type: ProjectOverviewStateSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -1745,7 +1739,7 @@ describe("SpineServices", () => {
       for (const [column, packed] of checks) {
         const query = createColumnFilterQuery(column, packed);
         if (query.target === undefined) throw new Error("Expected metrics target.");
-        query.target.type = TypeUrl.from(ProjectOverviewWithMetricsStateSchema);
+        query.target.type = ProjectOverviewWithMetricsStateSchema.typeName;
         const response = await client.read(query);
         expect(response.response?.status?.status.case).toBe("ok");
         expect(
@@ -1830,7 +1824,7 @@ describe("SpineServices", () => {
       for (const [column, packed] of checks) {
         const query = createColumnFilterQuery(column, packed);
         if (query.target === undefined) throw new Error("Expected typed column target.");
-        query.target.type = TypeUrl.from(CoreProjectOverviewStateSchema);
+        query.target.type = CoreProjectOverviewStateSchema.typeName;
         const response = await client.read(query);
         expect(response.response?.status?.status.case).toBe("ok");
         expect(
@@ -1846,7 +1840,7 @@ describe("SpineServices", () => {
         { operator: Filter_Operator.GREATER_THAN },
       );
       if (dateRange.target === undefined) throw new Error("Expected date target.");
-      dateRange.target.type = TypeUrl.from(CoreProjectOverviewStateSchema);
+      dateRange.target.type = CoreProjectOverviewStateSchema.typeName;
       const dated = await client.read(dateRange);
       expect(dated.message).toHaveLength(1);
       expect(
@@ -1868,7 +1862,7 @@ describe("SpineServices", () => {
           { operator },
         );
         if (query.target === undefined) throw new Error("Expected byte range target.");
-        query.target.type = TypeUrl.from(CoreProjectOverviewStateSchema);
+        query.target.type = CoreProjectOverviewStateSchema.typeName;
         const ranged = await client.read(query);
         expect(
           ranged.message.map(
@@ -1890,7 +1884,7 @@ describe("SpineServices", () => {
           { operator: Filter_Operator.GREATER_THAN },
         );
         if (query.target === undefined) throw new Error("Expected byte order target.");
-        query.target.type = TypeUrl.from(CoreProjectOverviewStateSchema);
+        query.target.type = CoreProjectOverviewStateSchema.typeName;
         query.format = create(ResponseFormatSchema, {
           orderBy: [create(OrderBySchema, { column: "fingerprint", direction })],
           limit: 2,
@@ -1908,7 +1902,7 @@ describe("SpineServices", () => {
           operator: Filter_Operator.GREATER_THAN,
         });
         if (unsupported.target === undefined) throw new Error("Expected typed column target.");
-        unsupported.target.type = TypeUrl.from(CoreProjectOverviewStateSchema);
+        unsupported.target.type = CoreProjectOverviewStateSchema.typeName;
         const failure = await queryFailure(client.read(unsupported));
         expect(failure.code).toBe(Code.InvalidArgument);
         expect(responseErrorMessage(failure)).toContain("does not support range comparison");
@@ -2246,7 +2240,7 @@ describe("SpineServices", () => {
       expect(withMetadata).toHaveBeenCalledWith({
         contextName: "Tasks",
         commandId: "command-diagnostic",
-        commandType: TypeUrl.from(CreateReviewProjectSchema),
+        commandType: CreateReviewProjectSchema.typeName,
         operation: "command.post",
         errorName: "Error",
         errorCode: "ER_LOCK_DEADLOCK",
@@ -2352,7 +2346,7 @@ describe("SpineServices", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "q-empty-filter" }),
             target: create(TargetSchema, {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: {
                 case: "filters",
                 value: create(TargetFiltersSchema),
@@ -2934,7 +2928,7 @@ describe("SpineServices", () => {
   it("rejects malformed ID-filter entries before storage query execution", async () => {
     let observedQuery: { readonly ids?: readonly unknown[] } | undefined;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       queryVersioned: (_schema, query) => {
         observedQuery = query as { readonly ids?: readonly unknown[] };
         return Promise.resolve([]);
@@ -3320,7 +3314,7 @@ describe("SpineServices", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "q-missing-criterion" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
           }),
           context: createActorContext(),
         }),
@@ -3331,7 +3325,7 @@ describe("SpineServices", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "q-false-include-all" }),
           target: create(TargetSchema, {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
             criterion: {
               case: "includeAll",
               value: false,
@@ -3350,7 +3344,7 @@ describe("SpineServices", () => {
 
   it("returns stable errors for invalid command envelopes and read failures", async () => {
     const readFailureContext = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       readVersioned: () => Promise.reject(new Error("storage details")),
     });
     const commandHandlers = registeredCommandHandlers(readFailureContext);
@@ -3367,7 +3361,7 @@ describe("SpineServices", () => {
 
   it("returns stable errors for include-all read failures", async () => {
     const readFailureContext = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       readAllVersioned: () => Promise.reject(new Error("storage details")),
     });
     const handlers = registeredQueryHandlers(readFailureContext);
@@ -3381,7 +3375,7 @@ describe("SpineServices", () => {
   it("sanitizes private Connect errors from Stand reads", async () => {
     const privateDetail = create(ErrorSchema, { type: "PRIVATE_STORAGE", message: "secret" });
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       readVersioned: () =>
         Promise.reject(
           new ConnectError(
@@ -3445,7 +3439,7 @@ describe("SpineServices", () => {
     const [event] = await waitForStoredEvents(eventStore, 1);
 
     expect(ack.status?.status.case).toBe("ok");
-    expect(event?.message?.typeUrl).toBe(TypeUrl.from(TaskAlreadyDoneSchema));
+    expect(event?.message?.typeUrl).toBe(`p/${TaskAlreadyDoneSchema.typeName}`);
     expect(
       event?.message === undefined
         ? undefined
@@ -3462,7 +3456,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("DeclaredRejections").add(createRejectingRepository()),
     );
-    expect(context.eventBus().acceptedEventTypes()).toContain(TypeUrl.from(TaskAlreadyDoneSchema));
+    expect(context.eventBus().acceptedEventTypes()).toContain(TaskAlreadyDoneSchema.typeName);
     const subscriptions = registeredSubscriptionHandlers(context);
     const commands = registeredCommandHandlers(context);
     const subscription = await subscriptions.subscribe(
@@ -3795,9 +3789,9 @@ describe("SpineServices", () => {
     removed = true;
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     await expect(iterator.next()).rejects.toMatchObject({ code: Code.NotFound });
-    await expect(Promise.resolve(handlers.cancel(subscription))).rejects.toMatchObject({
-      code: Code.NotFound,
-    });
+    const checksBeforeCancel = lookup.mock.calls.length;
+    await expect(Promise.resolve(handlers.cancel(subscription))).resolves.toBeDefined();
+    expect(lookup).toHaveBeenCalledTimes(checksBeforeCancel);
     removed = false;
     await handlers.cancel(subscription);
     await context.close();
@@ -4315,7 +4309,7 @@ describe("SpineServices", () => {
   it("treats query tenant domain and email variants as present", async () => {
     const capturedTenantKeys: (TenantId | undefined)[] = [];
     const singleTenant = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       isMultitenant: false,
     });
     const { context: multitenant, stand } = await createRoutedFakeContext({
@@ -4352,7 +4346,7 @@ describe("SpineServices", () => {
   it("treats include-all query tenant domain and email variants as present", async () => {
     const capturedTenantKeys: (TenantId | undefined)[] = [];
     const singleTenant = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       isMultitenant: false,
     });
     const { context: multitenant, stand } = await createRoutedFakeContext({
@@ -4422,7 +4416,7 @@ describe("SpineServices", () => {
       const update = delivered.value as SubscriptionUpdate | undefined;
 
       expect(subscription.id?.value).toMatch(/^s-/u);
-      expect(subscription.topic?.target[0]?.type).toBe(TypeUrl.from(ProjectOverviewStateSchema));
+      expect(subscription.topic?.target[0]?.type).toBe(ProjectOverviewStateSchema.typeName);
       expect(delivered.done).toBe(false);
       expect(update?.response?.status?.status.case).toBe("ok");
       expect(update?.subscription?.id).toEqual(subscription.id);
@@ -5539,7 +5533,7 @@ describe("SpineServices", () => {
     const update = delivered.value as SubscriptionUpdate | undefined;
 
     expect(delivered.done).toBe(false);
-    expect(subscription.topic?.target[0]?.type).toBe(TypeUrl.from(TaskCreatedSchema));
+    expect(subscription.topic?.target[0]?.type).toBe(TaskCreatedSchema.typeName);
     expect(update?.response?.status?.status.case).toBe("ok");
     expect(update?.subscription?.id).toEqual(subscription.id);
     if (update?.update.case !== "eventUpdates") {
@@ -5564,7 +5558,7 @@ describe("SpineServices", () => {
 
   it("admits a registry-declared Event without a producer or consumer and rejects Commands", async () => {
     const context = await buildTestContext(BoundedContext.singleTenant("RegistryOnlyEvents"));
-    expect(context.eventBus().acceptedEventTypes()).not.toContain(TypeUrl.from(TaskCreatedSchema));
+    expect(context.eventBus().acceptedEventTypes()).not.toContain(TaskCreatedSchema.typeName);
     const handlers = registeredSubscriptionHandlers(context);
 
     const topic = createEventTopic();
@@ -5589,7 +5583,7 @@ describe("SpineServices", () => {
       }),
     };
     const subscription = await handlers.subscribe(topic);
-    expect(subscription.topic?.target[0]?.type).toBe(TypeUrl.from(TaskCreatedSchema));
+    expect(subscription.topic?.target[0]?.type).toBe(TaskCreatedSchema.typeName);
     expect(() => handlers.subscribe(createEventTopic(undefined, CreateTaskSchema))).toThrow(
       "Unsupported subscription target.",
     );
@@ -5614,7 +5608,7 @@ describe("SpineServices", () => {
     expect(
       local?.update.case === "eventUpdates" ? local.update.value.event[0]?.id?.value : undefined,
     ).toBe("after-external");
-    expect(context.eventBus().acceptedEventTypes()).not.toContain(TypeUrl.from(TaskCreatedSchema));
+    expect(context.eventBus().acceptedEventTypes()).not.toContain(TaskCreatedSchema.typeName);
     await iterator.return?.();
   });
 
@@ -5891,7 +5885,7 @@ describe("SpineServices", () => {
     topic.context = createActorContext();
     topic.target = [
       create(TargetSchema, {
-        type: TypeUrl.from(TaskCreatedSchema),
+        type: TaskCreatedSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, { idFilter: { id: [packStringId("task-1")] } }),
@@ -6139,7 +6133,7 @@ describe("SpineServices", () => {
   it("rejects unsupported subscription filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6167,7 +6161,7 @@ describe("SpineServices", () => {
 
   it("rejects malformed subscription topics before activation attaches Stand delivery", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
     );
     const cases = [
       {
@@ -6188,7 +6182,7 @@ describe("SpineServices", () => {
       {
         topic: create(TopicSchema, {
           id: create(TopicIdSchema, { value: "t-missing-criterion" }),
-          target: [create(TargetSchema, { type: TypeUrl.from(ProjectOverviewStateSchema) })],
+          target: [create(TargetSchema, { type: ProjectOverviewStateSchema.typeName })],
           context: createActorContext(),
         }),
         message: "topic validation failed.",
@@ -6198,7 +6192,7 @@ describe("SpineServices", () => {
           id: create(TopicIdSchema, { value: "t-include-none" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
               criterion: { case: "includeAll", value: false },
             }),
           ],
@@ -6216,7 +6210,7 @@ describe("SpineServices", () => {
   it("rejects empty subscription target filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6230,7 +6224,7 @@ describe("SpineServices", () => {
       id: create(TopicIdSchema, { value: "t-empty-filters" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectOverviewStateSchema),
+          type: ProjectOverviewStateSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema),
@@ -6301,7 +6295,7 @@ describe("SpineServices", () => {
 
   it("rejects invalid subscription field filters before activation attaches Stand delivery", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
     );
     const longName = "n".repeat(129);
     const longPath = Array.from({ length: 17 }, () => "name");
@@ -6466,7 +6460,7 @@ describe("SpineServices", () => {
 
   it("rejects missing subscription IDs before lifecycle lookup", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
     );
     const iterator = handlers.activate(create(SubscriptionSchema))[Symbol.asyncIterator]();
 
@@ -6545,7 +6539,7 @@ describe("SpineServices", () => {
   it("rejects empty subscription ID filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6559,7 +6553,7 @@ describe("SpineServices", () => {
       id: create(TopicIdSchema, { value: "t-empty-id-filter" }),
       target: [
         create(TargetSchema, {
-          type: TypeUrl.from(ProjectOverviewStateSchema),
+          type: ProjectOverviewStateSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -6687,7 +6681,7 @@ describe("SpineServices", () => {
         id: create(TopicIdSchema, { value: "t-envelope-id" }),
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(ProjectEnvelopeStateSchema),
+            type: ProjectEnvelopeStateSchema.typeName,
             criterion: {
               case: "filters",
               value: create(TargetFiltersSchema, {
@@ -6841,7 +6835,7 @@ describe("SpineServices", () => {
   it("rejects malformed subscription ID filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6852,7 +6846,7 @@ describe("SpineServices", () => {
     });
     const handlers = registeredSubscriptionHandlers(context);
     const id = create(AnySchema, {
-      typeUrl: TypeUrl.from(UserIdSchema),
+      typeUrl: `p/${UserIdSchema.typeName}`,
       value: new Uint8Array([0xff]),
     });
     const topic = createFilteredTopicWithCriteria({
@@ -6871,7 +6865,7 @@ describe("SpineServices", () => {
 
   it("accepts a subscription ID filter with more than 100 IDs", async () => {
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         return {
           closed: false,
@@ -6898,7 +6892,7 @@ describe("SpineServices", () => {
   it("accepts deep subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6921,7 +6915,7 @@ describe("SpineServices", () => {
   it("accepts wide nested subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6959,7 +6953,7 @@ describe("SpineServices", () => {
 
   it("validates fields in wide top-level subscription composites", async () => {
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         throw new Error("over-broad filters must not attach delivery.");
       },
@@ -6986,7 +6980,7 @@ describe("SpineServices", () => {
   it("rejects empty undefined-operator subscription composites before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -7353,7 +7347,7 @@ describe("SpineServices", () => {
   it("rejects unknown subscription targets before attaching Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+      stateTypes: [ProjectOverviewStateSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -7397,7 +7391,7 @@ describe("SpineServices", () => {
       const malformed = create(TopicSchema, {
         target: [
           create(TargetSchema, {
-            type: TypeUrl.from(ProjectOverviewStateSchema),
+            type: ProjectOverviewStateSchema.typeName,
           }),
         ],
       });
@@ -7418,7 +7412,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
     const handlers = registeredSubscriptionHandlers(context);
     const target = create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewStateSchema),
+      type: ProjectOverviewStateSchema.typeName,
       criterion: {
         case: "includeAll",
         value: true,
@@ -7439,7 +7433,7 @@ describe("SpineServices", () => {
           id: create(TopicIdSchema, { value: "t-missing-criterion" }),
           target: [
             create(TargetSchema, {
-              type: TypeUrl.from(ProjectOverviewStateSchema),
+              type: ProjectOverviewStateSchema.typeName,
             }),
           ],
           context: createActorContext(),
@@ -7677,7 +7671,7 @@ function createCommandOrigin(commandId: string, actor: string, tenantId: string)
   return create(OriginSchema, {
     message: create(MessageIdSchema, {
       id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: commandId })),
-      typeUrl: TypeUrl.from(CreateTaskSchema),
+      typeName: CreateTaskSchema.typeName,
     }),
     actorContext: create(ActorContextSchema, {
       tenantId: tenantValue(tenantId),
@@ -7698,7 +7692,7 @@ function createOriginEventTopic(id: string, origin: Origin, tenantId: string): T
   topic.id = create(TopicIdSchema, { value: id });
   topic.target = [
     create(TargetSchema, {
-      type: TypeUrl.from(TaskCreatedSchema),
+      type: TaskCreatedSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -7831,7 +7825,7 @@ function createQueryWithIds(ids: ReturnType<typeof AnyPacker.pack>[], tenantId?:
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-1" }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewStateSchema),
+      type: ProjectOverviewStateSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -7847,7 +7841,7 @@ function createMessageIdQuery(id: TaskId, incompatibleId?: ReturnType<typeof Any
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-message-id" }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(TaskSchema),
+      type: TaskSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -7872,7 +7866,7 @@ function createColumnFilterQuery(
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-column-filter" }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(schema),
+      type: schema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -7978,7 +7972,7 @@ function createIncludeAllQuery(
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-empty" }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(schema),
+      type: schema.typeName,
       criterion: {
         case: "includeAll",
         value: true,
@@ -8007,7 +8001,7 @@ function createIncludeAllTopic(schema: MessageSchema): Topic {
   const topic = createTopic();
   topic.target = [
     create(TargetSchema, {
-      type: TypeUrl.from(schema),
+      type: schema.typeName,
       criterion: { case: "includeAll", value: true },
     }),
   ];
@@ -8024,7 +8018,7 @@ function createEventTopic(tenantId?: TenantInput, schema: MessageSchema = TaskCr
 
 function createSubscriptionTarget() {
   return create(TargetSchema, {
-    type: TypeUrl.from(ProjectOverviewStateSchema),
+    type: ProjectOverviewStateSchema.typeName,
     criterion: {
       case: "includeAll",
       value: true,
@@ -8034,7 +8028,7 @@ function createSubscriptionTarget() {
 
 function createEventSubscriptionTarget(schema: MessageSchema = ProjectStateSchema) {
   return create(TargetSchema, {
-    type: TypeUrl.from(schema),
+    type: schema.typeName,
     criterion: {
       case: "includeAll",
       value: true,
@@ -8074,7 +8068,7 @@ function createFilteredTopic(options: {
     id: create(TopicIdSchema, { value: "t-filtered" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectOverviewStateSchema),
+        type: ProjectOverviewStateSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -8106,7 +8100,7 @@ function createFilteredTopicWithCriteria(
     id: create(TopicIdSchema, { value: "t-filtered" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectOverviewStateSchema),
+        type: ProjectOverviewStateSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, filters),
@@ -8127,7 +8121,7 @@ function createFilteredTopicForPortfolio(
     id: create(TopicIdSchema, { value: "t-task-filtered" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(ProjectPortfolioStateSchema),
+        type: ProjectPortfolioStateSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, filters),
@@ -8253,7 +8247,7 @@ async function postEntityStateChanged(
       message: AnyPacker.pack(
         EntityLog.EntityStateChangedSchema,
         create(EntityLog.EntityStateChangedSchema, {
-          entity: { id: packedId, typeUrl: TypeUrl.from(schema) },
+          entity: { id: packedId, typeName: schema.typeName },
           newState: AnyPacker.pack(schema, state),
           ...(oldState === undefined ? {} : { oldState: AnyPacker.pack(schema, oldState) }),
           signalId: [
@@ -8262,7 +8256,7 @@ async function postEntityStateChanged(
                 StringValueSchema,
                 create(StringValueSchema, { value: "test-signal" }),
               ),
-              typeUrl: TypeUrl.from(StringValueSchema),
+              typeName: StringValueSchema.typeName,
             },
           ],
         }),
@@ -8403,7 +8397,7 @@ async function queryFailure(request: Promise<QueryResponse>): Promise<ConnectErr
 
 async function createRejectingReadContext(): Promise<BoundedContext> {
   return await createFakeContext({
-    stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+    stateTypes: [ProjectOverviewStateSchema.typeName],
     queryVersioned: () => {
       throw new Error("unsupported query must not query storage.");
     },
@@ -8510,7 +8504,7 @@ async function createFakeContext(options: {
   readonly subscribe?: (
     schema: typeof ProjectOverviewStateSchema,
     callback: (update: {
-      readonly typeUrl: string;
+      readonly typeName: string;
       readonly id: unknown;
       readonly previousState?: ProjectOverviewState;
       readonly state: ProjectOverviewState;
@@ -8545,14 +8539,14 @@ async function createFakeContext(options: {
         post: () => Promise.resolve(),
       }),
     registeredRepositories: () =>
-      stateTypes.map((typeUrl) =>
+      stateTypes.map((typeName) =>
         Object.freeze({
           entityFamily: "projection",
           metadata: {
             columns: [{ name: "name" }, { name: "priority" }],
           },
           stateSchema: ProjectOverviewStateSchema,
-          typeUrl,
+          typeName,
         }),
       ),
     stand: () =>
@@ -8569,7 +8563,7 @@ async function createFakeContext(options: {
   const builder = options.isMultitenant
     ? BoundedContext.multiTenant(`FakeContext${String(++fakeContextSequence)}`)
     : BoundedContext.singleTenant(`FakeContext${String(++fakeContextSequence)}`);
-  if (stateTypes.includes(TypeUrl.from(ProjectOverviewStateSchema)))
+  if (stateTypes.includes(ProjectOverviewStateSchema.typeName))
     builder.add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }));
   const context = await buildTestContext(builder, undefined, index);
   installFakePorts();
@@ -8605,7 +8599,7 @@ async function createRoutedFakeContext(options: {
   const fake = await createFakeContext({
     ...(options.isMultitenant === undefined ? {} : { isMultitenant: options.isMultitenant }),
     ...(options.admittedTenants === undefined ? {} : { admittedTenants: options.admittedTenants }),
-    stateTypes: [TypeUrl.from(ProjectOverviewStateSchema)],
+    stateTypes: [ProjectOverviewStateSchema.typeName],
   });
   const replacement = fakeContexts.get(fake);
   if (replacement !== undefined)

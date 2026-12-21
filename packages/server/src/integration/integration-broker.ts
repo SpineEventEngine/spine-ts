@@ -16,7 +16,7 @@ import { InternalEntityEvents, type FindRegisteredState } from "./internal-entit
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, TypeUrl, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
 import {
   BoundedContextOnlineSchema,
   ChannelIdSchema,
@@ -50,9 +50,9 @@ import {
   wrapExternalEventsWanted,
 } from "./external-messages.js";
 
-const onlineType = typeUrl(BoundedContextOnlineSchema);
-const wantedType = typeUrl(ExternalEventsWantedSchema);
-const stateUpdateType = typeUrl(EntityStateChangedSchema);
+const onlineType = BoundedContextOnlineSchema.typeName;
+const wantedType = ExternalEventsWantedSchema.typeName;
+const stateUpdateType = EntityStateChangedSchema.typeName;
 
 /**
  * Coordinates private context-owned integration exchanges.
@@ -105,7 +105,7 @@ export class IntegrationBroker {
   /**
    * Entity state types served by this context.
    */
-  readonly #providedStateTypeUrls: ReadonlySet<string>;
+  readonly #providedStateTypeNames: ReadonlySet<string>;
 
   /**
    * Serialized lifecycle transition.
@@ -147,16 +147,15 @@ export class IntegrationBroker {
     this.#externalSchemas = Object.freeze(
       [...input.externalEventSchemas].filter(
         (schema, index, schemas) =>
-          schemas.findIndex((candidate) => TypeUrl.from(candidate) === TypeUrl.from(schema)) ===
-          index,
+          schemas.findIndex((candidate) => candidate.typeName === schema.typeName) === index,
       ),
     );
     this.#stateUpdateSchemas = Object.freeze([
       ...new Map(
-        [...(input.stateUpdateSchemas ?? [])].map((schema) => [typeUrl(schema), schema]),
+        [...(input.stateUpdateSchemas ?? [])].map((schema) => [schema.typeName, schema]),
       ).values(),
     ]);
-    this.#providedStateTypeUrls = new Set(input.providedStateTypeUrls ?? []);
+    this.#providedStateTypeNames = new Set(input.providedStateTypeNames ?? []);
   }
 
   /**
@@ -186,14 +185,14 @@ export class IntegrationBroker {
    *
    * @param event Contains the original event envelope to publish.
    * @returns Completes after publication is accepted or rejects when the broker is closed or the
-   * event has no message type URL.
+   * event has no message type name.
    * @internal
    */
   async publishImported(event: Event): Promise<void> {
     if (this.#closing) throw new Error("IntegrationBroker is closed.");
-    const targetType = event.message?.typeUrl;
-    if (targetType === undefined || targetType.length === 0) {
-      throw new Error("Imported event requires event.message.typeUrl.");
+    const targetType = AnyPacker.typeName(event.message);
+    if (!targetType) {
+      throw new Error("Imported event requires a valid event.message.typeUrl.");
     }
     if (![...this.#wantedByOrigin.values()].some((types) => types.has(targetType))) {
       return;
@@ -217,13 +216,13 @@ export class IntegrationBroker {
       const config = await this.#attach(factory, wantedType, (message) => this.#onWanted(message));
       this.#resources.push(config);
       for (const schema of this.#externalSchemas) {
-        const targetType = typeUrl(schema);
+        const targetType = schema.typeName;
         this.#resources.push(
-          await this.#attach(factory, targetType, (message) => this.#onEvent(message)),
+          await this.#attach(factory, targetType, (message) => this.#onEvent(message, targetType)),
         );
       }
       for (const schema of this.#wantedStateSchemas()) {
-        const targetType = typeUrl(schema);
+        const targetType = schema.typeName;
         this.#resources.push(
           await this.#attach(factory, targetType, (message) => this.#onEvent(message, targetType)),
         );
@@ -272,7 +271,9 @@ export class IntegrationBroker {
     if (!this.#accepts(message.boundedContextName)) return;
     const wanted = unpackWanted(message);
     const requested = new Set<string>(
-      wanted.type.map((entry: { typeUrl: string }) => entry.typeUrl).filter(Boolean),
+      wanted.type
+        .map((entry: { typeName: string }) => AnyPacker.typeNameFrom(entry.typeName))
+        .filter(Boolean),
     );
     const origin = message.boundedContextName.value;
     await this.#enqueueTransition(async () => this.#replaceWanted(origin, requested));
@@ -288,7 +289,7 @@ export class IntegrationBroker {
       if (this.#input.logger !== undefined)
         emitServerError(this.#input.logger, "Dropped corrupt external event.", {
           contextName: message.boundedContextName.value,
-          eventType: message.originalMessage?.typeUrl ?? "unknown",
+          eventType: AnyPacker.typeName(message.originalMessage) || "unknown",
           operation: "external-event-intake",
           reasonCode: "corrupt_external_event",
         });
@@ -308,7 +309,7 @@ export class IntegrationBroker {
    * Decodes and validates an external Event against its transport channel.
    *
    * @param message External transport envelope.
-   * @param channelType Typed state channel, when used.
+   * @param channelType Full Protobuf name selected by the channel, when specified.
    * @returns External Event and its System bus routing decision.
    */
   #decodeExternalEvent(
@@ -316,32 +317,45 @@ export class IntegrationBroker {
     channelType?: string,
   ): { readonly event: Event; readonly system: boolean } {
     const original = unpackExternalEvent(message);
-    const messageTypeUrl = original.message?.typeUrl;
+    const messageTypeName = AnyPacker.typeName(original.message);
     const stateChannel =
       channelType !== undefined &&
-      this.#wantedStateSchemas().some((schema) => typeUrl(schema) === channelType);
+      this.#wantedStateSchemas().some((schema) => schema.typeName === channelType);
+    if (channelType !== undefined && !stateChannel && messageTypeName !== channelType)
+      throw new Error("External event does not match its channel.");
     const schema = stateChannel
       ? EntityStateChangedSchema
-      : messageTypeUrl === undefined
+      : !messageTypeName
         ? undefined
-        : (eventBusAccess.schema(this.#input.eventBus, messageTypeUrl) ??
+        : (eventBusAccess.schema(this.#input.eventBus, messageTypeName) ??
           (this.#input.systemEventBus === undefined
             ? undefined
-            : eventBusAccess.schema(this.#input.systemEventBus, messageTypeUrl)) ??
-          (messageTypeUrl === stateUpdateType ? EntityStateChangedSchema : undefined) ??
-          (messageTypeUrl === TypeUrl.from(StringValueSchema) ? StringValueSchema : undefined));
+            : eventBusAccess.schema(this.#input.systemEventBus, messageTypeName)) ??
+          (messageTypeName === stateUpdateType ? EntityStateChangedSchema : undefined) ??
+          (messageTypeName === StringValueSchema.typeName ? StringValueSchema : undefined));
     if (schema === undefined || original.message === undefined)
       throw new Error("External event message type is not accepted.");
-    AnyPacker.unpack(original.message, schema);
-    if (stateChannel) {
-      const changed = AnyPacker.unpack(original.message, EntityStateChangedSchema);
-      if (changed.newState?.typeUrl !== channelType || changed.entity?.typeUrl !== channelType)
-        throw new Error("External state update does not match its channel.");
-    }
+    if (stateChannel) this.#checkStateChannel(original.message, channelType);
+    else AnyPacker.unpack(original.message, schema);
     return {
       event: toExternalEvent(original),
       system: stateChannel || isSystemEventSchema(schema),
     };
+  }
+
+  /**
+   * Checks the Entity type carried by an external state change.
+   *
+   * @param message Packed state change received from the channel.
+   * @param channelType Full Protobuf name of the expected Entity state.
+   */
+  #checkStateChannel(message: Any, channelType: string): void {
+    const changed = AnyPacker.unpack(message, EntityStateChangedSchema);
+    if (
+      AnyPacker.typeName(changed.newState) !== channelType ||
+      AnyPacker.typeNameFrom(changed.entity?.typeName) !== channelType
+    )
+      throw new Error("External state update does not match its channel.");
   }
 
   async #replaceWanted(origin: string, next: ReadonlySet<string>): Promise<void> {
@@ -366,8 +380,8 @@ export class IntegrationBroker {
    * Selects requested Event and typed state publishers that no other receiver needs.
    *
    * @param origin Requesting Bounded Context name.
-   * @param next Latest requested type URLs.
-   * @param previous Prior requested type URLs.
+   * @param next Latest requested type names.
+   * @param previous Prior requested type names.
    * @returns Publisher targets and their source schemas.
    */
   #publishersToAdd(
@@ -376,14 +390,14 @@ export class IntegrationBroker {
     previous: ReadonlySet<string>,
   ): readonly (readonly [string, MessageSchema, string | undefined])[] {
     return [...next].flatMap((type) => {
-      const stateType = this.#providedStateTypeUrls.has(type) ? type : undefined;
+      const stateType = this.#providedStateTypeNames.has(type) ? type : undefined;
       const schema =
         stateType === undefined
           ? (eventBusAccess.registeredSchema(this.#input.eventBus, type) ??
             (this.#input.systemEventBus === undefined
               ? undefined
               : eventBusAccess.registeredSchema(this.#input.systemEventBus, type)) ??
-            (type === stateUpdateType && this.#providedStateTypeUrls.size > 0
+            (type === stateUpdateType && this.#providedStateTypeNames.size > 0
               ? EntityStateChangedSchema
               : undefined))
           : EntityStateChangedSchema;
@@ -475,14 +489,14 @@ export class IntegrationBroker {
   async #publishWanted(): Promise<void> {
     const types = [
       ...new Set([
-        ...this.#externalSchemas.map(typeUrl),
-        ...this.#wantedStateSchemas().map(typeUrl),
+        ...this.#externalSchemas.map((schema) => schema.typeName),
+        ...this.#wantedStateSchemas().map((schema) => schema.typeName),
       ]),
     ].sort();
     const publisher = await this.#input.transportFactory.createPublisher(channel(wantedType));
     try {
       const frame = wrapExternalEventsWanted(
-        create(ExternalEventsWantedSchema, { type: types.map((typeUrl) => ({ typeUrl })) }),
+        create(ExternalEventsWantedSchema, { type: types.map((typeName) => ({ typeName })) }),
         this.#input.contextName,
       );
       await publisher.publish(frame.id, frame);
@@ -497,7 +511,7 @@ export class IntegrationBroker {
    * @returns State schemas that need individual transport channels.
    */
   #wantedStateSchemas(): readonly MessageSchema[] {
-    return this.#externalSchemas.some((schema) => typeUrl(schema) === stateUpdateType)
+    return this.#externalSchemas.some((schema) => schema.typeName === stateUpdateType)
       ? []
       : this.#stateUpdateSchemas;
   }
@@ -620,9 +634,9 @@ export interface IntegrationBrokerInput {
   readonly stateUpdateSchemas?: Iterable<MessageSchema>;
 
   /**
-   * State type URLs served by this Bounded Context.
+   * State type names served by this Bounded Context.
    */
-  readonly providedStateTypeUrls?: Iterable<string>;
+  readonly providedStateTypeNames?: Iterable<string>;
 
   /**
    * Looks up a registered Entity state when deciding whether a System Event can leave.
@@ -724,18 +738,27 @@ class DomesticPublisher implements Closeable {
           InternalEntityEvents.contains(event, registered, schema)
         )
           return;
-        if (stateType !== undefined) {
-          const changed =
-            event.message === undefined
-              ? undefined
-              : AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
-          if (changed?.newState?.typeUrl !== stateType || changed.entity?.typeUrl !== stateType)
-            return;
-        }
+        if (stateType !== undefined && !DomesticPublisher.#matchesState(event, stateType)) return;
         const frame = wrapExternalEvent(event, origin);
         await publisher.publish(frame.id, frame);
       },
     };
+  }
+
+  /**
+   * Checks that both the Entity reference and its updated state match the channel.
+   *
+   * @param event Event offered to the publisher.
+   * @param stateType Full type name selected by the channel.
+   * @returns Whether this change updates the selected Entity type.
+   */
+  static #matchesState(event: Event, stateType: string): boolean {
+    if (event.message === undefined) return false;
+    const changed = AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
+    return (
+      AnyPacker.typeName(changed?.newState) === stateType &&
+      AnyPacker.typeNameFrom(changed?.entity?.typeName) === stateType
+    );
   }
 
   /**
@@ -859,9 +882,6 @@ async function collect(work: () => Promise<void>, errors: unknown[]): Promise<vo
 function channel(targetType: string) {
   return create(ChannelIdSchema, { targetType });
 }
-function typeUrl(schema: MessageSchema): string {
-  return TypeUrl.from(schema);
-}
 function unpackOnline(message: ExternalMessage): BoundedContextOnline {
   const originalMessage = controlPayload(BoundedContextOnlineSchema, message);
   try {
@@ -884,7 +904,8 @@ function controlPayload(schema: MessageSchema, message: ExternalMessage): Any {
   const originalMessage = message.originalMessage;
   if (
     !message.boundedContextName?.value ||
-    originalMessage?.typeUrl !== typeUrl(schema) ||
+    !originalMessage ||
+    AnyPacker.typeName(originalMessage) !== schema.typeName ||
     !isControlIdentity(message.id)
   )
     throw new Error("Malformed integration control message.");
@@ -892,7 +913,7 @@ function controlPayload(schema: MessageSchema, message: ExternalMessage): Any {
 }
 
 function isControlIdentity(identity: Any | undefined): boolean {
-  if (identity?.typeUrl !== typeUrl(StringValueSchema)) return false;
+  if (!identity || AnyPacker.typeName(identity) !== StringValueSchema.typeName) return false;
   try {
     return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
       AnyPacker.unpack(identity, StringValueSchema).value,

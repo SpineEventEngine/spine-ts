@@ -14,7 +14,6 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { TypeUrl } from "@spine-event-engine/core";
 import { QuerySchema } from "@spine-event-engine/proto/client";
 import { describe, expect, it, vi } from "vitest";
 import { AgentLiveBudget } from "../../src/agent/agent-live-budget.js";
@@ -95,7 +94,7 @@ describe("live Agent reads", () => {
   it("validates typed query target and returns domain states without a saved snapshot", async () => {
     const reads = new AgentLiveReadRuntime(scope, new AgentLiveBudget({ recordedReads: 1 }));
     const query = create(QuerySchema, {
-      target: { type: TypeUrl.from(ProjectOverviewStateSchema) },
+      target: { type: ProjectOverviewStateSchema.typeName },
     });
     const states = [create(ProjectOverviewStateSchema, { name: "current" })];
     const live = vi.fn(() => Promise.resolve(states));

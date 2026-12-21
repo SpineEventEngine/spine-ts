@@ -97,7 +97,7 @@ export type ReadSideOperation =
         /**
          * State schema URL registered for this direct subscription.
          */
-        typeUrl: string;
+        typeName: string;
       }>;
     }>
   | Readonly<{
@@ -259,7 +259,7 @@ export interface ReadSideContext extends TrustedReaderContext {
  */
 export abstract class ReadSideFilter<Schema extends GenMessage<Message>> {
   /**
-   * Generated schema used for exact registered type-URL matching.
+   * Generated schema matched by full Protobuf name.
    */
   readonly schema: Schema;
 

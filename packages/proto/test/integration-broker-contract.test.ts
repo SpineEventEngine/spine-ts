@@ -81,7 +81,7 @@ describe("Wave 13 integration broker protobuf contract", () => {
     expect(externalType.typeName).toBe("spine.server.integration.ExternalEventType");
     expect(
       externalType.fields.map((field) => [field.localName, field.number, field.scalar]),
-    ).toEqual([["typeUrl", 1, 9]]);
+    ).toEqual([["typeName", 1, 9]]);
     expect(online.typeName).toBe("spine.server.integration.BoundedContextOnline");
     expect(online.fields).toHaveLength(1);
     expect(online.field.context.number).toBe(1);
@@ -130,15 +130,15 @@ describe("Wave 13 integration broker protobuf contract", () => {
     expect(fromBinary(wrapper, protobufBytes)).toEqual(roundTripped);
     await expectPinnedSource(
       "../proto/spine/server/integration/broker.proto",
-      "76a3b965391d989d32a1a6dbc84a4465d2f8f2386be7ed266fd201483dc9865d",
+      "99776bb6d8cc2be19f9b40f75de9585670ee886941a7a70e00bc1ee153c29411",
     );
     await expectPinnedSource(
       "../proto/spine/server/transport/transport.proto",
-      "92df339007d7dda01a6df5b87c38d988bfedebabd6ac28eb7fbb874bcd5f73bd",
+      "7e9ed2c5be07cc008d75a04ce7262ec1db2054ab653dd4782e7d4d5198a6d418",
     );
     await expectPinnedSource(
       "../proto/spine/core/event.proto",
-      "0c385d3fd98d68d35ce1d7887bd564b590daba47b959b99d205c2be56a737d29",
+      "7b786982f9c93209f417f011bbe984f7c223c4f9727b831f7436c372d4de8d04",
     );
   });
 });

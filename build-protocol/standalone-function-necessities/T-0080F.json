@@ -1189,15 +1189,6 @@
   },
   {
     "rule": "standalone-function",
-    "file": "packages/server/src/integration/external-messages.ts",
-    "kind": "function-declaration",
-    "identity": "spineTypeUrl()#1",
-    "name": "spineTypeUrl",
-    "disposition": "necessity",
-    "reason": "Spine JVM Protobuf boundary: spineTypeUrl derives the canonical generated message type URL."
-  },
-  {
-    "rule": "standalone-function",
     "file": "packages/server/src/integration/integration-broker.ts",
     "kind": "function-declaration",
     "identity": "closeRetained()#1",
@@ -1222,15 +1213,6 @@
     "name": "channel",
     "disposition": "necessity",
     "reason": "TypeScript Protobuf boundary: channel builds a generated ChannelId from one canonical target type URL."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/server/src/integration/integration-broker.ts",
-    "kind": "function-declaration",
-    "identity": "typeUrl()#1",
-    "name": "typeUrl",
-    "disposition": "necessity",
-    "reason": "Spine JVM Protobuf boundary: typeUrl derives one canonical event URL for broker channel matching."
   },
   {
     "rule": "standalone-function",

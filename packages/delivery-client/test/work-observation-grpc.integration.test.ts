@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema } from "@spine-event-engine/proto";
 import { CreateTaskSchema } from "../../../examples/todo/generated/spine/examples/todo/task_commands_pb.js";
 import {
@@ -85,7 +85,7 @@ it("streams a free pending shard to each real gRPC client and reports service he
           signalId: { value: "signal" },
           inboxId: {
             entityId: { id: AnyPacker.pack(TaskIdSchema, taskId) },
-            typeUrl: TypeUrl.from(TaskSchema),
+            typeName: TaskSchema.typeName,
           },
           payload: { case: "command", value: command },
           label: InboxLabel.HANDLE_COMMAND,

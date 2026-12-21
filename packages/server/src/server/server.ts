@@ -576,7 +576,18 @@ export class Server {
       this.#readFilters.length === 0
         ? undefined
         : new ReadSideFilterEngine(this.#readFilters, KnownTypes.instance());
-    const queries = new AppQueryExecution(this.#appQueries, routes, filters);
+    const queries = new AppQueryExecution(
+      this.#appQueries,
+      routes,
+      filters,
+      this.#requireApplication().tenantIndex(),
+      this.#requireApplication()
+        .contexts()
+        .some((context) => context.isMultitenant),
+      this.#requireApplication()
+        .contexts()
+        .every((context) => context.isMultitenant),
+    );
     const services = new SpineServices({
       application: this.#requireApplication(),
       readMaxBytes: this.#readMaxBytes,

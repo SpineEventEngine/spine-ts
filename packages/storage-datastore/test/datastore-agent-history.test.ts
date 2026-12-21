@@ -164,8 +164,11 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
     const otherScope = {
       ...scope,
-      stateTypeUrl: `${scope.stateTypeUrl}.Other`,
-      agent: (id: string) => ({ ...scope.agent(id), stateTypeUrl: `${scope.stateTypeUrl}.Other` }),
+      stateTypeName: `${scope.stateTypeName}.Other`,
+      agent: (id: string) => ({
+        ...scope.agent(id),
+        stateTypeName: `${scope.stateTypeName}.Other`,
+      }),
     };
     const first = AgentHistoryStorageFactories.create(factory, scope);
     const second = AgentHistoryStorageFactories.create(factory, otherScope);
@@ -201,10 +204,10 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     const client = new Datastore({ projectId: `spine-agent-reopen-${randomUUID()}` });
     const input = {
       ...scope,
-      stateTypeUrl: `${scope.stateTypeUrl}.datastore.reopen`,
+      stateTypeName: `${scope.stateTypeName}.datastore.reopen`,
       agent: (id: string) => {
         const agent = scope.agent(id);
-        return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.datastore.reopen` };
+        return { ...agent, stateTypeName: `${agent.stateTypeName}.datastore.reopen` };
       },
     };
     const entry = event("reopen-datastore", occurredAt(1_789_000_001n, 123_456_789), false);
@@ -234,7 +237,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
       const [stored] = await client.runQuery(
         client
           .createQuery(
-            DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(input.stateTypeUrl).name),
+            DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(input.stateTypeName).name),
           )
           .filter("scope_digest", "=", digest),
       );
@@ -248,16 +251,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
   it("rolls back a captured audit group when its later row conflicts", async () => {
     const client = new Datastore({ projectId: `spine-agent-batch-${randomUUID()}` });
     const factory = DatastoreStorageFactory.newBuilder().setClient(client).build();
-    const variant = randomUUID();
-    const input = {
-      ...scope,
-      stateTypeUrl: `${scope.stateTypeUrl}.batch.${variant}`,
-      agent: (id: string) => {
-        const agent = scope.agent(id);
-        return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.batch.${variant}` };
-      },
-    };
-    const history = AgentHistoryStorageFactories.create(factory, input);
+    const history = AgentHistoryStorageFactories.create(factory, scope);
     const first = event("batch-first", occurredAt(1_789_200_001n), false);
     const original = conversation("batch-conflict", "dialog", occurredAt(1_789_200_002n));
     const conflicting = response("batch-conflict", "dialog", occurredAt(1_789_200_002n));
@@ -358,7 +352,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     try {
       await client.save({
         key: client.key([
-          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name),
+          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeName).name),
           randomUUID(),
         ]),
         data: {
@@ -389,7 +383,7 @@ describe.runIf(emulatorHost !== undefined)("Datastore Agent history", () => {
     try {
       await client.save({
         key: client.key([
-          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeUrl).name),
+          DatastoreAgentHistoryKinds.of(AgentHistoryRecords.groupFor(scope.stateTypeName).name),
           randomUUID(),
         ]),
         data: {

@@ -139,15 +139,15 @@ const DeliveryTargetIds = Object.freeze({
    */
   validate(typeUrl: string, value: Uint8Array): void {
     const target = create(AnySchema, { typeUrl, value });
-    switch (typeUrl) {
-      case "type.googleapis.com/google.protobuf.StringValue":
+    switch (AnyPacker.typeName(target)) {
+      case StringValueSchema.typeName:
         if (!DeliveryValues.hasText(AnyPacker.unpack(target, StringValueSchema).value))
           throw new TypeError("String target ID is blank.");
         break;
-      case "type.googleapis.com/google.protobuf.Int32Value":
+      case Int32ValueSchema.typeName:
         AnyPacker.unpack(target, Int32ValueSchema);
         break;
-      case "type.googleapis.com/google.protobuf.Int64Value":
+      case Int64ValueSchema.typeName:
         AnyPacker.unpack(target, Int64ValueSchema);
         break;
     }
@@ -239,7 +239,7 @@ type DeliveryMessageCodecApi = Readonly<{
    * Parses an inbox target identifier.
    *
    * @param inbox Supplies the inbox identifier.
-   * @returns The type URL and serialized target ID.
+   * @returns The Any type URL and serialized target ID.
    */
   target(inbox: InboxMessage["inboxId"]): { typeUrl: string; value: Uint8Array };
 
@@ -366,7 +366,7 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
       signalId: create(InboxSignalIdSchema, { value: message.signalId }),
       inboxId: create(InboxIdSchema, {
         entityId: { id: { typeUrl: target.typeUrl, value: target.value } },
-        typeUrl: message.inboxId.targetTypeUrl,
+        typeName: message.inboxId.targetTypeName,
       }),
       payload: DeliveryMessageCodec.payload(message.signal),
       label: DeliveryMessageCodec.label(message.label),
@@ -400,7 +400,10 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
     }
     const decoded = DeliveryValues.freeze({
       id: DeliveryValues.freeze({ value: id.uuid, shard }),
-      inboxId: DeliveryValues.freeze({ targetId, targetTypeUrl: inboxId.typeUrl }),
+      inboxId: DeliveryValues.freeze({
+        targetId,
+        targetTypeName: inboxId.typeName,
+      }),
       signalId: signalId.value,
       signal: DeliveryMessageCodec.decodePayload(message),
       label: DeliveryMessageCodec.decodeLabel(message.label),
@@ -450,8 +453,9 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
       message.whenReceived === undefined ||
       !DeliveryValues.hasText(id.uuid) ||
       !DeliveryValues.hasText(message.signalId.value) ||
-      !DeliveryValues.hasText(inboxId.typeUrl) ||
-      !DeliveryValues.hasText(entityId.typeUrl) ||
+      !DeliveryValues.hasText(inboxId.typeName) ||
+      AnyPacker.typeNameFrom(inboxId.typeName) !== inboxId.typeName ||
+      !DeliveryValues.hasText(AnyPacker.typeName(entityId)) ||
       id.index === undefined
     )
       throw DeliveryRequestCodec.protocol();
@@ -499,7 +503,7 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
             value: new Uint8Array(value.inboxId.targetId.value),
           }),
         ),
-        targetTypeUrl: value.inboxId.targetTypeUrl,
+        targetTypeName: value.inboxId.targetTypeName,
       }),
       signalId: value.signalId,
       ...(value.signal === undefined
@@ -525,15 +529,15 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
    * Parses an inbox target identifier.
    *
    * @param inbox Supplies the inbox identifier.
-   * @returns The type URL and serialized target ID.
+   * @returns The Any type URL and serialized target ID.
    */
   target(inbox: InboxMessage["inboxId"]): { typeUrl: string; value: Uint8Array } {
     if (
-      typeof inbox.targetId.typeUrl !== "string" ||
-      !DeliveryValues.hasText(inbox.targetId.typeUrl) ||
+      !DeliveryValues.hasText(AnyPacker.typeName(inbox.targetId)) ||
       !(inbox.targetId.value instanceof Uint8Array) ||
-      typeof inbox.targetTypeUrl !== "string" ||
-      !DeliveryValues.hasText(inbox.targetTypeUrl)
+      typeof inbox.targetTypeName !== "string" ||
+      !DeliveryValues.hasText(inbox.targetTypeName) ||
+      AnyPacker.typeNameFrom(inbox.targetTypeName) !== inbox.targetTypeName
     )
       throw new TypeError("Delivery inbox ID is invalid.");
     try {
@@ -572,9 +576,9 @@ const DeliveryMessageCodec: DeliveryMessageCodecApi = Object.freeze({
    */
   payload(signal: InboxMessage["signal"]): WireInboxMessage["payload"] {
     if (signal === undefined) return { case: undefined };
-    if (signal.typeUrl === "type.spine.io/spine.core.Command")
+    if (AnyPacker.typeName(signal) === CommandSchema.typeName)
       return { case: "command", value: AnyPacker.unpack(signal, CommandSchema) };
-    if (signal.typeUrl === "type.spine.io/spine.core.Event")
+    if (AnyPacker.typeName(signal) === EventSchema.typeName)
       return { case: "event", value: AnyPacker.unpack(signal, EventSchema) };
     throw new TypeError("Delivery inbox message payload is invalid.");
   },

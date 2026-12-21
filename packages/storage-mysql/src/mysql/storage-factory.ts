@@ -16,7 +16,7 @@ import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
 import { toBinary, type Message } from "@bufbuild/protobuf";
 import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import {
   StorageFactory,
   type RecordStorage,
@@ -514,7 +514,7 @@ export class MysqlStorageFactory extends StorageFactory {
           this.createMysqlRecordStorage(
             input.context,
             spec,
-            AgentHistoryRecords.groupFor(input.stateTypeUrl),
+            AgentHistoryRecords.groupFor(input.stateTypeName),
             boundary,
             true,
             false,
@@ -523,7 +523,7 @@ export class MysqlStorageFactory extends StorageFactory {
           ),
           this.admitPublic,
           new MysqlAgentTransaction(this.connections(boundary)),
-          (mode) => this.prepareNativeAgentHistory(input.context, input.stateTypeUrl, mode),
+          (mode) => this.prepareNativeAgentHistory(input.context, input.stateTypeName, mode),
         );
       },
     });
@@ -909,7 +909,7 @@ export class MysqlStorageFactory extends StorageFactory {
     mode: StoragePreparationMode,
   ): Promise<void> {
     return this.admitPublic(() =>
-      this.prepareNativeAgentHistory(input.context, input.stateTypeUrl, mode),
+      this.prepareNativeAgentHistory(input.context, input.stateTypeName, mode),
     );
   }
 
@@ -917,19 +917,19 @@ export class MysqlStorageFactory extends StorageFactory {
    * Prepares the per-type native Agent table without generic record columns.
    *
    * @param context Selects the tenant database.
-   * @param stateTypeUrl Selects the registered Agent state type.
+   * @param stateTypeName Selects the registered Agent state type.
    * @param mode Creates or checks the physical table.
    * @returns Completion after the table is validated.
    */
   private prepareNativeAgentHistory(
     context: StorageContext,
-    stateTypeUrl: string,
+    stateTypeName: string,
     mode: StoragePreparationMode,
   ): Promise<void> {
     const boundary = this.database(context);
     const spec = AgentHistoryRecords.sqlSpec((agent) => AgentHistoryRecords.scope(agent));
     const table = this.nativeAgentHistoryTable(
-      this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeUrl)),
+      this.tableSpec(spec, AgentHistoryRecords.groupFor(stateTypeName)),
     );
     return this.prepareRequirement(boundary, table.tableName, "agent-history-sql-v1", mode, () =>
       this.attemptPreparation(boundary, table.tableName, (connection) =>
@@ -962,12 +962,12 @@ export class MysqlStorageFactory extends StorageFactory {
       for (const [spec, group] of specs)
         await this.prepareRecordAdmitted(input.context, spec, group, mode);
       const boundary = this.database(input.context);
-      const stateTypeUrl = TypeUrl.from(input.stateSchema);
-      await this.prepareNativeAgentHistory(input.context, stateTypeUrl, mode);
+      const stateTypeName = input.stateSchema.typeName;
+      await this.prepareNativeAgentHistory(input.context, stateTypeName, mode);
       const audit = AgentHistoryRecords.sqlSpec(
         AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
       );
-      const auditTable = this.tableSpec(audit, AgentHistoryRecords.groupFor(stateTypeUrl));
+      const auditTable = this.tableSpec(audit, AgentHistoryRecords.groupFor(stateTypeName));
       await new MysqlAgentTransaction(this.connections(boundary)).check([
         ...specs.map(([spec, group]) => this.tableSpec(spec, group).tableName),
         auditTable.tableName,
@@ -1078,8 +1078,7 @@ export class MysqlStorageFactory extends StorageFactory {
           boundary,
           false,
         ),
-      () =>
-        this.prepareNativeAgentHistory(input.context, TypeUrl.from(input.stateSchema), "create"),
+      () => this.prepareNativeAgentHistory(input.context, input.stateSchema.typeName, "create"),
       new MysqlAgentTransaction(this.connections(boundary)),
       () => this.#commits.delete(handle as MysqlEntityCommitStorage<unknown, Message>),
     );
@@ -1102,7 +1101,7 @@ export class MysqlStorageFactory extends StorageFactory {
     return this.createMysqlRecordStorage(
       input.context,
       AgentHistoryRecords.sqlSpec(text),
-      AgentHistoryRecords.groupFor(TypeUrl.from(input.stateSchema)),
+      AgentHistoryRecords.groupFor(input.stateSchema.typeName),
       boundary,
       false,
       false,

@@ -24,7 +24,6 @@ import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { toBinary } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import { classifyCrashReplay, completeInboxRows } from "./project-process-fault-observations.mjs";
 import {
   PlanningIdSchema,
@@ -334,7 +333,7 @@ function expectedEntry(method, number) {
   return {
     method,
     correlation: `${organization}:${number}`,
-    recipientTypeUrl: TypeUrl.from(schema),
+    recipientTypeName: schema.typeName,
     recipientIdBase64: Buffer.from(toBinary(schema, id)).toString("base64"),
   };
 }
@@ -437,7 +436,7 @@ async function beforeEffect(settings) {
       shardCount: count,
       entries: allEntries,
       method,
-      recipientTypeUrl: TypeUrl.from(schema),
+      recipientTypeName: schema.typeName,
       originalEventId: original.id,
       priorPids,
       freshPids,
@@ -499,7 +498,7 @@ async function afterSaveBeforeAck(settings) {
     return completeInboxRows(inbox, count).find(
       (row) =>
         row.signalId === original.id &&
-        row.targetIdTypeUrl === gated.recipientTypeUrl &&
+        row.targetIdTypeName === gated.recipientTypeName &&
         row.targetIdBase64 === gated.recipientIdBase64 &&
         row.status === "TO_DELIVER",
     );
@@ -797,8 +796,8 @@ async function sharedVolatileLoss(settings) {
     return completeInboxRows(inbox, count).find(
       (row) =>
         row.signalId === commandIds[1] &&
-        row.signalTypeUrl === "type.spine.io/spine.core.Command" &&
-        row.targetIdTypeUrl === gated.recipientTypeUrl &&
+        row.signalTypeName === "spine.core.Command" &&
+        row.targetIdTypeName === gated.recipientTypeName &&
         row.targetIdBase64 === gated.recipientIdBase64 &&
         row.status === "TO_DELIVER",
     );

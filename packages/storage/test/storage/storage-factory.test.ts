@@ -165,7 +165,7 @@ describe("StorageFactory", () => {
     const context = { name: "Tasks", multitenant: false } as const;
     const columns = [
       new RecordColumn<Event>(
-        "typeUrl",
+        "typeName",
         ColumnTypes.scalar(ScalarType.STRING),
         (event) => event.message?.typeUrl,
       ),
@@ -189,7 +189,7 @@ describe("StorageFactory", () => {
     await expect(
       preparation.prepareRecord(context, spec([...columns].reverse()), undefined, "create"),
     ).resolves.toBeUndefined();
-    expect(columns.map((column) => column.name)).toEqual(["typeUrl", "eventId"]);
+    expect(columns.map((column) => column.name)).toEqual(["typeName", "eventId"]);
   });
 
   it("rejects unsupported or closed preparation instead of reporting false success", async () => {
@@ -527,7 +527,7 @@ function createEventSpec(sourceType: GenMessage<Message> = EventSchema) {
     },
     columns: [
       new RecordColumn<Event>(
-        "typeUrl",
+        "typeName",
         ColumnTypes.scalar(ScalarType.STRING),
         (event) => event.message?.typeUrl,
       ),
@@ -543,10 +543,10 @@ function sourceType(typeName: string): GenMessage<Message> {
   return { typeName } as GenMessage<Message>;
 }
 
-function createEvent(id: string, typeUrl: string) {
+function createEvent(id: string, typeName: string) {
   return create(EventSchema, {
     id: create(EventIdSchema, { value: id }),
-    message: create(AnySchema, { typeUrl }),
+    message: create(AnySchema, { typeUrl: `p/${typeName}` }),
   });
 }
 

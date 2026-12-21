@@ -130,7 +130,9 @@ Suppose the first subscriber connects at noon and receives a notice for a Comman
 written at 11:59:51. The first reminder is due at 12:00:10. A second Command
 written to that shard at 12:00:03 leaves that reminder due at 12:00:10.
 Pickup stops the reminders. If the worker releases shard 4 with a Command
-still waiting, the server reports it again.
+still waiting, the server reports it again. The built-in application worker
+also checks the Inbox after release. If the notice reached the worker while it
+was still busy, the worker can start the next pass without waiting ten seconds.
 A reconnect starts with the shards available at that time.
 
 ## ⚠️ In-memory means temporary

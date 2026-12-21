@@ -19,19 +19,25 @@ import "spine/examples/messageboard/message_board.proto";
 import "spine/examples/messageboard/user.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.messageboard";
-
 // Records a message posted on a board.
 message MessagePosted {
-
   // The identifier assigned to the posted message.
-  MessageId id = 1 [(required) = true, (validate) = true];
+  MessageId id = 1 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // The board that received the message.
-  BoardId board = 2 [(required) = true, (validate) = true];
+  BoardId board = 2 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // The account that posted the message.
-  UserId author = 3 [(required) = true, (validate) = true];
+  UserId author = 3 [
+    (required) = true,
+    (validate) = true
+  ];
 
   // The username shown beside the message.
   string username = 4 [(required) = true];
@@ -40,5 +46,5 @@ message MessagePosted {
   string text = 5 [(required) = true];
 
   // The time at which the message was posted.
-  google.protobuf.Timestamp posted_at = 6 [(required) = true];
+  google.protobuf.Timestamp when_posted = 6 [(required) = true];
 }

@@ -19,7 +19,7 @@ The root `@spine-event-engine/proto` export provides the curated Spine schemas,
 message types, enums, file descriptors, `spineProtoModule`, and option
 extensions. It includes command/event envelopes and contexts, actor/tenant/user
 identities, validation messages, time/network/UI support types, and options
-such as `type_url_prefix`, `entity`, `column`, and `set_once`.
+such as `entity`, `column`, and `set_once`.
 
 The root exports `Tenant`, `TenantSchema`, and `tenantFile` for
 `spine.server.tenant.Tenant`. The message contains a complete `TenantId` and
@@ -92,11 +92,9 @@ and `original_message` packs the complete original `Event`; control messages
 use a generated UUID packed as `StringValue`. Valid control messages may have a
 zero-byte serialized payload.
 
-The copied-source [`spine-sources.json`](proto/spine-sources.json) manifest is
-the provenance authority. The three exact broker
-contracts are `broker.proto` (`core-jvm@0779b5fa42ca5cebd0d2935fc3a3489ab47846dc`,
-SHA-256 `76a3b965391d989d32a1a6dbc84a4465d2f8f2386be7ed266fd201483dc9865d`),
-`transport.proto` (same revision, SHA-256
-`92df339007d7dda01a6df5b87c38d988bfedebabd6ac28eb7fbb874bcd5f73bd`), and
-`core/event.proto` (`core-java@a408b0d70dafd603efc55b89c8b4b6f3e8c19d3b`,
-SHA-256 `0c385d3fd98d68d35ce1d7887bd564b590daba47b959b99d205c2be56a737d29`).
+The [source manifest](proto/spine-sources.json) records the revisions and
+checksums for the integration contracts. The local `broker.proto` uses type
+names and `core/event.proto` omits the prefix option. Their entries include a
+separate checksum for each adapted file. The transport contract in
+`transport.proto` matches its upstream source byte for byte.
+See [source verification](proto/README.md) for how both checksums are verified.

@@ -390,7 +390,7 @@ contracts.
 The exact package manager and build tooling are deferred to the build protocol, but the framework should be split conceptually into these packages:
 
 - `proto`: copied Spine `.proto` definitions, Buf configuration, and generated Protobuf-ES schemas.
-- `core`: signal envelopes, type URL registry, metadata registry, validation facade, actor/tenant context, and common errors.
+- `core`: signal envelopes, type name registry, metadata registry, validation facade, actor/tenant context, and common errors.
 - `server`: bounded context, repositories, entities, buses, delivery, read-side stand, lifecycle, and gRPC service implementations.
 - `transport`: typed integration message-channel interfaces with an in-memory
   implementation.

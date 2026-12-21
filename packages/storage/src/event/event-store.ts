@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { clone, create, equals, ScalarType } from "@bufbuild/protobuf";
 import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { Event, EventId, TenantId } from "@spine-event-engine/proto";
@@ -271,7 +272,7 @@ export class EventStore {
   }
 
   /**
-   * Returns the complete type URL and creation timestamp columns for Event queries.
+   * Returns the complete type name and creation timestamp columns for Event queries.
    * @returns The same column objects used to store each Event.
    */
   get columns(): EventStoreColumns {
@@ -680,10 +681,8 @@ export const eventStoreRecordSpec: RecordSpec<EventId, Event, EventStoreColumns>
       ColumnTypes.message(TimestampSchema),
       (event) => event.context?.timestamp ?? create(TimestampSchema),
     ),
-    type: new RecordColumn(
-      "type",
-      ColumnTypes.scalar(ScalarType.STRING),
-      (event) => event.message?.typeUrl,
+    type: new RecordColumn("type", ColumnTypes.scalar(ScalarType.STRING), (event) =>
+      AnyPacker.typeName(event.message),
     ),
   },
 });

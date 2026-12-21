@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { TypeUrl, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -30,6 +30,9 @@ import { CommandBus, type CommandDispatcher } from "../../src/index.js";
 import { commandBusAccess } from "../../src/bus/command-bus.js";
 import { eventBusAccess } from "../../src/bus/event-bus.js";
 import { CommandValidationError } from "../../src/bus/command-errors.js";
+import { TenantAdmissions } from "../../src/context/tenant-unknown-error.js";
+import { TestTenantIndex } from "../tenant-index-fixture.js";
+import { tenant } from "../tenant-fixture.js";
 import { SignalPublisher } from "../../src/runtime/signal-publisher.js";
 import {
   AssignReviewTaskSchema,
@@ -39,6 +42,25 @@ import { CreateReviewProjectSchema } from "../../test-fixtures/generated/validat
 import { CreateNumberedProjectSchema } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
 
 describe("CommandBus", () => {
+  it("keeps routing reads admitted after tenant withdrawal", async () => {
+    const index = new TestTenantIndex();
+    const id = tenant("routing.example");
+    await index.keep(id);
+    let reads = 0;
+    const bus = new CommandBus([
+      createCommandDispatcher([AssignReviewTaskSchema], async () => {
+        await TenantAdmissions.requireRead(index, "Tasks", true, id);
+        reads++;
+      }),
+    ]);
+    commandBusAccess.setAdmission(bus, async (_command, _followUp, route) => {
+      await TenantAdmissions.require(index, "Tasks", true, id);
+      await index.remove(id);
+      await TenantAdmissions.withAccepted(index, id, route);
+    });
+    await bus.post(createAssignReviewTask("accepted-before-withdrawal"));
+    expect(reads).toBe(1);
+  });
   it("posts commands asynchronously to exactly one matching dispatcher", async () => {
     const observed: string[] = [];
     const matching = createCommandDispatcher([AssignReviewTaskSchema], (command) => {
@@ -67,7 +89,7 @@ describe("CommandBus", () => {
     bus.register(first);
 
     expect(() => bus.register(second)).toThrow(
-      `Duplicate command dispatcher for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
+      `Duplicate command dispatcher for "${AssignReviewTaskSchema.typeName}".`,
     );
   });
 
@@ -107,7 +129,7 @@ describe("CommandBus", () => {
     );
     const bus = new CommandBus([dispatcher]);
 
-    expect(bus.acceptedCommandTypes()).toEqual([TypeUrl.from(AssignReviewTaskSchema)]);
+    expect(bus.acceptedCommandTypes()).toEqual([AssignReviewTaskSchema.typeName]);
 
     await bus.post(createAssignReviewTask("command-deduplicated"));
 
@@ -156,7 +178,7 @@ describe("CommandBus", () => {
     const bus = new CommandBus();
 
     await expect(bus.post(createAssignReviewTask("command-2"))).rejects.toThrow(
-      `No command dispatcher registered for "${TypeUrl.from(AssignReviewTaskSchema)}".`,
+      `No command dispatcher registered for "${AssignReviewTaskSchema.typeName}".`,
     );
   });
 
@@ -172,7 +194,7 @@ describe("CommandBus", () => {
     ).rejects.toBeInstanceOf(CommandValidationError);
   });
 
-  it("rejects commands with a blank message type URL", async () => {
+  it("rejects commands with a blank message type name", async () => {
     const command = createAssignReviewTask("command-blank-message");
     const bus = new CommandBus();
 
@@ -235,9 +257,9 @@ describe("CommandBus", () => {
         observed.push("dispatch");
       }),
     ]);
-    commandBusAccess.setAdmission(bus, () => {
+    commandBusAccess.setAdmission(bus, async (_command, _followUp, route) => {
       observed.push("admit");
-      return Promise.resolve();
+      await route();
     });
     for (const id of [undefined, create(CommandIdSchema)]) {
       const command = createAssignReviewTask("valid-non-uuid-id");

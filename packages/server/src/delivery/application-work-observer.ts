@@ -41,7 +41,7 @@ export interface ApplicationWorkSource {
 export class ApplicationWorkObserver {
   readonly #controller = new AbortController();
 
-  readonly #active = new Map<string, Promise<unknown>>();
+  readonly #active = new Set<Promise<unknown>>();
 
   #reader: Promise<void> | undefined;
 
@@ -102,7 +102,7 @@ export class ApplicationWorkObserver {
    * @returns Completion after all admitted attempts settle.
    */
   async whenIdle(): Promise<void> {
-    while (this.#active.size > 0) await Promise.allSettled([...this.#active.values()]);
+    while (this.#active.size > 0) await Promise.allSettled(this.#active);
   }
 
   /**
@@ -129,7 +129,7 @@ export class ApplicationWorkObserver {
           if (this.#controller.signal.aborted) return;
           this.#disconnected = false;
           this.#reconnectDelayMs = initialReconnectDelayMs;
-          this.#offer(shard);
+          this.offer(shard);
         }
       } catch (error) {
         if (this.#controller.signal.aborted) return;
@@ -150,27 +150,27 @@ export class ApplicationWorkObserver {
   }
 
   /**
-   * Reserves one place before pickup and coalesces repeated shard notices.
+   * Accepts stream notices and confirmed work found after release.
+   * A previous attempt can still be finishing its lookup after releasing the shard.
    *
+   * @internal
    * @param shard Identifies the shard in the work notice.
    */
-  #offer(shard: ShardIndex): void {
-    const key = shard.key();
-    if (this.#active.has(key)) return;
+  offer(shard: ShardIndex): void {
+    if (this.#closed || deliveryControls.isShardActive(this.delivery, shard)) return;
     if (
       this.maxConcurrentDeliveries !== undefined &&
-      !deliveryControls.isShardActive(this.delivery, shard) &&
       deliveryControls.activeRunCount(this.delivery) >= this.maxConcurrentDeliveries
     )
       return;
     const work = this.delivery.deliverMessagesFrom(shard, { signal: this.#controller.signal });
-    this.#active.set(key, work);
+    this.#active.add(work);
     void work
       .then(undefined, (error: unknown) => {
         this.#report(error, "run_failed");
       })
       .finally(() => {
-        if (this.#active.get(key) === work) this.#active.delete(key);
+        this.#active.delete(work);
       });
   }
 

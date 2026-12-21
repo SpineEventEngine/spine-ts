@@ -20,47 +20,54 @@ stable release.
 
 ## First success: create a local channel
 
-Create an `InMemoryTransportFactory`, then let the broker-facing application
-code request its typed `MessageChannel`. The channel carries generated
-`ExternalMessage` values and canonical target type URLs; it does not serialize
-them for another process.
+When a Bounded Context comes online, its broker publishes a `BoundedContextOnline`
+announcement. The full Protobuf name of that message selects the channel.
+The `ExternalMessage` frame carries the announcement and a separate identifier
+for this publication. The local transport delivers the frame in memory.
 
 <!-- docs-snippet-path: packages/transport/test/memory/message-transport.test.ts -->
 
 ```ts
-import { create, toBinary } from "@bufbuild/protobuf";
-import { AnySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
+import { create } from "@bufbuild/protobuf";
+import { StringValueSchema } from "@bufbuild/protobuf/wkt";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   BoundedContextNameSchema,
+  BoundedContextOnlineSchema,
   ChannelIdSchema,
   ExternalMessageSchema,
 } from "@spine-event-engine/proto";
 import { InMemoryTransportFactory } from "@spine-event-engine/transport";
 
 const factory = new InMemoryTransportFactory();
-const channel = create(ChannelIdSchema, { targetType: "type.spine.io/acme.tasks.Task" });
+const channel = create(ChannelIdSchema, { targetType: BoundedContextOnlineSchema.typeName });
 const subscriber = await factory.createSubscriber(channel);
 const received: string[] = [];
-const consumer = await subscriber.addConsumer((message) => {
-  received.push(message.id?.typeUrl ?? "");
+const consumer = await subscriber.addConsumer((frame) => {
+  if (frame.originalMessage) {
+    const online = AnyPacker.unpack(frame.originalMessage, BoundedContextOnlineSchema);
+    received.push(online.context?.value ?? "");
+  }
 });
 const publisher = await factory.createPublisher(channel);
-const id = create(AnySchema, {
-  typeUrl: "type.spine.io/google.protobuf.StringValue",
-  value: toBinary(StringValueSchema, create(StringValueSchema, { value: "task-42" })),
-});
+const context = create(BoundedContextNameSchema, { value: "tasks" });
+const online = create(BoundedContextOnlineSchema, { context });
+const id = AnyPacker.pack(
+  StringValueSchema,
+  create(StringValueSchema, { value: crypto.randomUUID() }),
+);
 
 try {
   await publisher.publish(
     id,
     create(ExternalMessageSchema, {
       id,
-      originalMessage: id,
-      boundedContextName: create(BoundedContextNameSchema, { value: "tasks" }),
+      originalMessage: AnyPacker.pack(BoundedContextOnlineSchema, online),
+      boundedContextName: context,
     }),
   );
   await publisher.close();
-  if (received[0] !== id.typeUrl) throw new Error("The consumer did not receive the frame.");
+  if (received[0] !== context.value) throw new Error("The consumer did not receive the frame.");
 } finally {
   await consumer.close();
   await subscriber.close();

@@ -16,7 +16,7 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, StringifierRegistry, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   InboxMessageSchema,
@@ -71,7 +71,7 @@ try {
   const result = await inbox.receive({
     inboxId: {
       targetId: Identifiers.pack(TaskListIdSchema, taskListId),
-      targetTypeUrl: TypeUrl.from(TaskListSchema),
+      targetTypeName: TaskListSchema.typeName,
     },
     signalId: input.signalId,
     signal: AnyPacker.pack(EventSchema, event),

@@ -16,7 +16,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { AckSchema, ErrorSchema } from "@spine-event-engine/proto";
 import { ActorContextSchema } from "@spine-event-engine/proto";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { TaskCreatedSchema } from "../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
 import {
@@ -85,7 +85,7 @@ describe("SubscriptionUpdateRelay", () => {
         id: { value: "task-created-topic" },
         target: [
           {
-            type: TypeUrl.from(TaskCreatedSchema),
+            type: TaskCreatedSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],

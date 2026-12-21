@@ -31,7 +31,6 @@ package spine.server.catchup;
 import "spine/options.proto";
 import "spine/time_options.proto";
 
-option (type_url_prefix) = "type.spine.io";
 option java_package = "io.spine.server.delivery";
 option java_outer_classname = "CatchUpProto";
 option java_multiple_files = true;
@@ -64,7 +63,7 @@ message CatchUp {
         //
         google.protobuf.Timestamp since_when = 2 [(required) = true, (when).in = PAST];
 
-        // The type URLs of events to read from the Event Store.
+        // The full Protobuf type names of events to read from the Event Store.
         repeated string event_type = 3;
     }
 
@@ -99,7 +98,7 @@ message CatchUpId {
 
     string uuid = 1;
 
-    // A type URL of the projection under catch-up.
+    // The full Protobuf type name of the projection under catch-up.
     string projection_type = 2 [(required) = true];
 }
 

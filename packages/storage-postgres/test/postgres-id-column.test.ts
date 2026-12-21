@@ -42,7 +42,9 @@ describe("PostgresIdColumn", () => {
   it("uses a generated application Any for default ID and query-column text", () => {
     const task = create(TaskIdSchema, { value: "task-1" });
     const packed = AnyPacker.pack(TaskIdSchema, task);
-    expect(KnownTypes.instance().getByTypeUrl(packed.typeUrl).schema).toBe(TaskIdSchema);
+    expect(KnownTypes.instance().getByFullName(AnyPacker.typeName(packed)).schema).toBe(
+      TaskIdSchema,
+    );
     const id = create(EntityStateKeySchema, {
       entityId: packed,
       version: 1,
@@ -56,6 +58,15 @@ describe("PostgresIdColumn", () => {
     expect(text).toBe(defaultStringifierRegistry.forMessage(EntityStateKeySchema).toString(id));
     expect(column.read(text)).toEqual(id);
     expect(mapping(id)).toBe(text);
+
+    const external = create(EntityStateKeySchema, {
+      entityId: { ...packed, typeUrl: `external/${TaskIdSchema.typeName}` },
+      version: 1,
+    });
+    expect(column.value(external)).toBe(text);
+    expect(mapping(external)).toBe(text);
+    expect(column.read(column.value(external))).toEqual(id);
+    expect(external.entityId?.typeUrl).toBe(`external/${TaskIdSchema.typeName}`);
   });
 
   it("stores and reads message IDs as compact Proto JSON", () => {

@@ -19,8 +19,6 @@ import "google/protobuf/timestamp.proto";
 import "spine/core/tenant_id.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // A tenant registered in the application directory.
 message Tenant {
   // Complete application tenant identity.

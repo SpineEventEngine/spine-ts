@@ -15,7 +15,6 @@
 import { randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import { EventIdSchema } from "@spine-event-engine/proto";
 import { InboxMessageIdSchema } from "@spine-event-engine/proto/delivery";
 import { expect, test } from "vitest";
@@ -29,7 +28,7 @@ import { classifyCrashReplay } from "../test-fixtures/project-process-fault-obse
 
 const eventId = create(EventIdSchema, { value: randomUUID() });
 const messageId = create(InboxMessageIdSchema, { uuid: randomUUID() });
-const recipientTypeUrl = TypeUrl.from(PortfolioStateSchema);
+const recipientTypeName = PortfolioStateSchema.typeName;
 const recipientId = projectWorkflowIds("fault-observation", 1).portfolio;
 const priorPids = [101, 102];
 const freshPids = [201, 202];
@@ -45,8 +44,8 @@ function input() {
           {
             messageId: messageId.uuid,
             signalId: eventId.value,
-            targetTypeUrl: recipientTypeUrl,
-            targetIdTypeUrl: TypeUrl.from(PortfolioIdSchema),
+            targetTypeName: recipientTypeName,
+            targetIdTypeName: PortfolioIdSchema.typeName,
             targetIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString(
               "base64",
             ),
@@ -71,18 +70,18 @@ function input() {
       {
         method: "portfolio",
         pid: 101,
-        recipientTypeUrl: TypeUrl.from(PortfolioIdSchema),
+        recipientTypeName: PortfolioIdSchema.typeName,
         recipientIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString("base64"),
       },
       {
         method: "portfolio",
         pid: 201,
-        recipientTypeUrl: TypeUrl.from(PortfolioIdSchema),
+        recipientTypeName: PortfolioIdSchema.typeName,
         recipientIdBase64: Buffer.from(toBinary(PortfolioIdSchema, recipientId)).toString("base64"),
       },
     ],
     method: "portfolio",
-    recipientTypeUrl,
+    recipientTypeName,
     originalEventId: eventId.value,
     priorPids,
     freshPids,
@@ -102,7 +101,10 @@ test("a measured original pending row permits one old and one fresh recipient en
 test.each([
   ["delivered row", (value) => (value.observation.shards[0].rows[0].status = "DELIVERED")],
   ["different Event", (value) => (value.observation.shards[0].rows[0].signalId = randomUUID())],
-  ["different recipient", (value) => (value.observation.shards[0].rows[0].targetTypeUrl = "other")],
+  [
+    "different recipient",
+    (value) => (value.observation.shards[0].rows[0].targetTypeName = "other"),
+  ],
   [
     "different Inbox row",
     (value) => (value.observation.shards[0].rows[0].messageId = randomUUID()),
@@ -113,7 +115,7 @@ test.each([
   ],
   ["different old handler ID", (value) => (value.entries[0].recipientIdBase64 = "other")],
   ["different fresh handler ID", (value) => (value.entries[1].recipientIdBase64 = "other")],
-  ["different fresh handler ID type", (value) => (value.entries[1].recipientTypeUrl = "other")],
+  ["different fresh handler ID type", (value) => (value.entries[1].recipientTypeName = "other")],
   [
     "a delivered and pending copy after the kill",
     (value) => {

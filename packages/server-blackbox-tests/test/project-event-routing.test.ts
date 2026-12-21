@@ -15,7 +15,7 @@
 import { create, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, RejectionThrowable, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, RejectionThrowable, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -296,7 +296,7 @@ function query<Id extends Message>(schema: GenMessage<Message>, idSchema: GenMes
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: crypto.randomUUID() }),
     target: create(TargetSchema, {
-      type: TypeUrl.from(schema),
+      type: schema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, { idFilter: { id: [AnyPacker.pack(idSchema, id)] } }),

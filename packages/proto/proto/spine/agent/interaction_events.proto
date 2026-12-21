@@ -22,8 +22,6 @@ import "spine/agent/model.proto";
 import "spine/core/diagnostics.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Correlates a model interaction with the Agent and triggering signal.
 message AgentOperationRef {
   // Logical operation including bounded corrective attempts.

@@ -15,28 +15,17 @@
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { ChannelId, ExternalMessage } from "@spine-event-engine/proto";
 
+import { AnyPacker } from "@spine-event-engine/core";
+
 /**
- * Checks whether a channel target uses the canonical type-URL syntax.
+ * Checks the full Protobuf name of a channel without requiring its schema.
  *
- * Transport channels know only their generated type URL. They deliberately do
- * not resolve that URL through an application schema registry.
- *
- * @param targetType Supplies the channel target type URL.
- * @returns True when the target has a nonempty, whitespace-free prefix and a
- *   Protobuf full name.
- *
+ * @param targetType Channel target received from the application or wire.
+ * @returns Whether a complete name is present.
  * @internal
  */
 export function isCanonicalChannelType(targetType: string): boolean {
-  const separator = targetType.lastIndexOf("/");
-  if (separator <= 0) return false;
-  const prefix = targetType.slice(0, separator);
-  const fullName = targetType.slice(separator + 1);
-  return (
-    !/\s/u.test(prefix) &&
-    !prefix.endsWith("/") &&
-    /^(?:[A-Za-z_][A-Za-z0-9_]*)(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/u.test(fullName)
-  );
+  return AnyPacker.typeNameFrom(targetType) !== "";
 }
 
 /**
@@ -86,7 +75,7 @@ export interface MessageChannel {
 
   /**
    *
-   * Identifies the canonical target type URL.
+   * Identifies the canonical target type name.
    *
    */
   readonly targetType: string;

@@ -24,17 +24,30 @@ const closureSeeds = [
   "spine/core/command.proto",
   "spine/core/event.proto",
 ];
-// Two files advanced to the multi-target JVM contract. Pin what the older
+// Subscriptions and diagnostics advanced beyond this JVM archive. Pin what the older
 // archive contains as well, so unrelated archive differences still fail.
 const subscriptionRevision = "5436f869d3c74a16dfa838b7fe913abc969c2e38";
-const archivedSubscriptions = new Map([
+const archivedRevisions = new Map([
   [
     "spine/client/subscription.proto",
-    "412b903043fa11db4416b39ea37a9eaeb2f45164955216109bd88a5fb306baae",
+    {
+      digest: "412b903043fa11db4416b39ea37a9eaeb2f45164955216109bd88a5fb306baae",
+      revision: subscriptionRevision,
+    },
   ],
   [
     "spine/client/subscription_service.proto",
-    "79afe76dca62a39d9889d223a88634e722632222342f4f36824b0ebae5531655",
+    {
+      digest: "79afe76dca62a39d9889d223a88634e722632222342f4f36824b0ebae5531655",
+      revision: subscriptionRevision,
+    },
+  ],
+  [
+    "spine/core/diagnostics.proto",
+    {
+      digest: "dc6481abae28d22d767b91e3d47627e629218708ed34c22c25563954fa4e21a0",
+      revision: "728d8525183bf90d9a88897ea8fc9e53b3553177",
+    },
   ],
 ]);
 const frozenProvenance = Object.freeze({
@@ -45,8 +58,8 @@ const frozenProvenance = Object.freeze({
     "io.spine:spine-time:2.0.0-SNAPSHOT.244",
   ]),
   categories: Object.freeze({
-    compared: 14,
-    revised: 2,
+    compared: 13,
+    revised: 3,
     unresolvedWire: 6,
     annotationOnly: 1,
     googleWkt: 8,
@@ -108,8 +121,8 @@ export function assertPomProvenance(pom, expected = frozenProvenance) {
 
 export function assertImportCategories(categories) {
   if (
-    categories.compared !== 14 ||
-    categories.revised !== 2 ||
+    categories.compared !== 13 ||
+    categories.revised !== 3 ||
     categories.unresolvedWire !== 6 ||
     categories.annotationOnly !== 1 ||
     categories.googleWkt !== 8
@@ -152,11 +165,12 @@ async function compareProtoClosure(source) {
     } else {
       const upstream = await readArchiveProto(archivePaths, file);
       const archivedDigest = createHash("sha256").update(upstream).digest("hex");
+      const known = archivedRevisions.get(file);
       if (upstream.equals(restored)) {
         digests.push(`${file}:${archivedDigest}`);
       } else if (
-        archivedSubscriptions.get(file) === archivedDigest &&
-        sources.get(`packages/proto/proto/${file}`)?.commit === subscriptionRevision
+        known?.digest === archivedDigest &&
+        sources.get(`packages/proto/proto/${file}`)?.commit === known.revision
       ) {
         revised.push(file);
       } else {

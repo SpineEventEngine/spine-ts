@@ -15,8 +15,8 @@
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
 import { create } from "@bufbuild/protobuf";
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { AnyPacker } from "@spine-event-engine/core";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
@@ -185,7 +185,7 @@ function entityQuery(project: string) {
     id: create(QueryIdSchema, { value: "q-public" }),
     context: actorContext(),
     target: create(TargetSchema, {
-      type: TypeUrl.from(ProjectOverviewStateSchema),
+      type: ProjectOverviewStateSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -1297,6 +1297,48 @@ describe("Server App Query execution", () => {
     }
   });
 
+  it("checks registration once before an App Query with two inherited reads", async () => {
+    const setup = createTestSetup();
+    class Twice extends ReadOverviewHandler {
+      override async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
+        await super.execute(query, context);
+        return super.execute(query, context);
+      }
+    }
+    registerOverview(Twice);
+    const context = await buildContext(
+      BoundedContext.multiTenant("TenantReads").add(
+        new Repository({
+          entityType: OverviewProjection,
+          schema: ProjectOverviewStateSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+        }),
+      ),
+      setup,
+    );
+    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
+    await setup.index.keep(tenantId);
+    await context
+      .stand()
+      .update(
+        ProjectOverviewStateSchema,
+        create(ProjectOverviewStateSchema, { id: "project-1", name: "Stored" }),
+        { tenantId },
+      );
+    const server = await attachApplication(new Server({ appQueries: [new Twice()] }), setup);
+    const running = await server.start();
+    try {
+      const lookup = vi.spyOn(setup.index, "contains");
+      const input = appQuery();
+      if (input.context === undefined) throw new Error("Expected ActorContext fixture.");
+      input.context.tenantId = tenantId;
+      expect((await directQuery(server, input)).project?.name).toBe("Stored");
+      expect(lookup).toHaveBeenCalledTimes(1);
+    } finally {
+      await running.close();
+    }
+  });
+
   it("rejects a child read whose state is absent from this Server", async () => {
     const setup = createTestSetup();
     registerOverview(ReadOverviewHandler);
@@ -1346,9 +1388,10 @@ describe("Server App Query execution", () => {
     }
   });
 
-  it("does not invent a target tenant membership check for a no-read handler", async () => {
+  it("admits a tenant once for a no-read App Query handler", async () => {
     const setup = createTestSetup();
     registerOverview(ProjectOverviewHandler);
+    await buildContext(BoundedContext.multiTenant("TenantQueries"), setup);
     const server = await attachApplication(
       new Server({ appQueries: [new ProjectOverviewHandler()] }),
       setup,
@@ -1358,7 +1401,11 @@ describe("Server App Query execution", () => {
       const input = appQuery();
       if (input.context === undefined) throw new Error("Expected ActorContext fixture.");
       input.context.tenantId = create(TenantIdSchema, { kind: { case: "value", value: "unseen" } });
+      await expect(directQuery(server, input)).rejects.toMatchObject({ code: Code.NotFound });
+      await setup.index.keep(input.context.tenantId);
+      const lookup = vi.spyOn(setup.index, "contains");
       expect((await directQuery(server, input)).project?.name).toBe("Overview");
+      expect(lookup).toHaveBeenCalledTimes(1);
     } finally {
       await running.close();
     }
@@ -1517,6 +1564,35 @@ describe("Server App Query execution", () => {
         directQuery(server, appQuery(), { signal: controller.signal }),
       ).rejects.toMatchObject({ code: Code.Canceled });
       expect(calls).toBe(0);
+    } finally {
+      await running.close();
+    }
+  });
+
+  it("skips the handler when a request is canceled during tenant admission", async () => {
+    const setup = createTestSetup();
+    registerOverview(ProjectOverviewHandler);
+    await buildContext(BoundedContext.multiTenant("CancelDuringAdmission"), setup);
+    const handler = new ProjectOverviewHandler();
+    const invoked = vi.spyOn(handler, "execute");
+    const server = await attachApplication(new Server({ appQueries: [handler] }), setup);
+    const running = await server.start();
+    try {
+      const input = appQuery();
+      if (input.context === undefined) throw new Error("Expected ActorContext fixture.");
+      input.context.tenantId = create(TenantIdSchema, { kind: { case: "value", value: "active" } });
+      const controller = new AbortController();
+      vi.spyOn(setup.index, "contains").mockImplementationOnce(async () => {
+        await Promise.resolve();
+        controller.abort();
+        return true;
+      });
+      await expect(directQuery(server, input, { signal: controller.signal })).rejects.toMatchObject(
+        {
+          code: Code.Canceled,
+        },
+      );
+      expect(invoked).not.toHaveBeenCalled();
     } finally {
       await running.close();
     }

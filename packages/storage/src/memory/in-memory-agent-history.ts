@@ -65,12 +65,12 @@ export const MemoryAgentHistory: MemoryAgentHistoryAccess = Object.freeze({
       backend,
       "entity",
       TenantBoundary.of(input.context),
-      `agent-history:${AgentHistoryRecords.groupFor(input.stateTypeUrl).name}`,
+      `agent-history:${AgentHistoryRecords.groupFor(input.stateTypeName).name}`,
       () => new Map<string, AgentHistoryIndex>(),
     );
     return new MemoryAgentHistoryHandle(
       input.agent,
-      input.stateTypeUrl,
+      input.stateTypeName,
       input.idText,
       records,
       AgentHistoryMutationQueue.bind(backend, TenantBoundary.of(input.context)),
@@ -90,7 +90,7 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
 
   readonly #records: Map<string, AgentHistoryIndex>;
 
-  readonly #stateTypeUrl: string;
+  readonly #stateTypeName: string;
 
   readonly #idText: AgentHistoryStorageInput<Id>["idText"];
 
@@ -102,20 +102,20 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    * Binds one typed ID codec to the retained per-Agent indexes.
    *
    * @param agent Constructs the complete typed Agent identity.
-   * @param stateTypeUrl Registered state type for this handle.
+   * @param stateTypeName Registered state type for this handle.
    * @param idText Converts typed IDs to configured instance keys.
    * @param records Retained indexes in the provider backend.
    * @param queue Serializes standalone append with fenced execution writes.
    */
   constructor(
     agent: AgentHistoryStorageInput<Id>["agent"],
-    stateTypeUrl: string,
+    stateTypeName: string,
     idText: AgentHistoryStorageInput<Id>["idText"],
     records: Map<string, AgentHistoryIndex>,
     queue: KeyedSerialQueue,
   ) {
     this.#agent = agent;
-    this.#stateTypeUrl = stateTypeUrl;
+    this.#stateTypeName = stateTypeName;
     this.#idText = idText;
     this.#records = records;
     this.#queue = queue;
@@ -219,7 +219,7 @@ class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
    */
   #verifiedAgent(entityId: Id): ReturnType<AgentHistoryStorageInput<Id>["agent"]> {
     const agent = this.#agent(entityId);
-    if (agent.stateTypeUrl !== this.#stateTypeUrl)
+    if (agent.stateTypeName !== this.#stateTypeName)
       throw new TypeError("Agent history state type differs from registration.");
     return agent;
   }

@@ -31,7 +31,7 @@ import {
   type ModelRef,
 } from "@spine-event-engine/ai";
 import { Client, type SubscriptionDelivery } from "@spine-event-engine/client-node";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventIdSchema,
@@ -1337,12 +1337,10 @@ export class ReleaseStudio {
   async cancelGeneration(id: string, generation: string): Promise<StudioDraft> {
     if (!this.drafts.has(id) || this.generations.get(id) !== generation)
       throw new Error("Release generation is unavailable.");
-    const canceled = await this.cancellationSubscription(
-      TypeUrl.from(ReleaseGenerationCanceledSchema),
-    );
+    const canceled = await this.cancellationSubscription(ReleaseGenerationCanceledSchema.typeName);
     let ignored: Awaited<ReturnType<typeof this.cancellationSubscription>> | undefined;
     try {
-      ignored = await this.cancellationSubscription(TypeUrl.from(CancelIgnoredSchema));
+      ignored = await this.cancellationSubscription(CancelIgnoredSchema.typeName);
       this.options.plan.abortGeneration?.(generation);
       const result = await this.client.asGuest().post(
         CancelReleaseGenerationSchema,
@@ -1369,7 +1367,7 @@ export class ReleaseStudio {
   /**
    * Activates a typed cancellation outcome subscription before posting.
    *
-   * @param type Domain Event type URL for one cancellation outcome.
+   * @param type Domain Event type name for one cancellation outcome.
    * @returns Active public Client subscription.
    */
   private async cancellationSubscription(type: string) {
@@ -1694,11 +1692,8 @@ export class ReleaseStudio {
     if (!event.message) return false;
     const origin = event.context?.origin;
     if (origin?.case !== "pastMessage") return false;
-    const sourceType = origin.value.message?.typeUrl;
-    if (
-      sourceType !== TypeUrl.from(ModelRepliedSchema) &&
-      sourceType !== TypeUrl.from(ModelCallFailedSchema)
-    )
+    const sourceType = AnyPacker.typeNameFrom(origin.value.message?.typeName);
+    if (sourceType !== ModelRepliedSchema.typeName && sourceType !== ModelCallFailedSchema.typeName)
       return false;
     const value =
       AnyPacker.tryUnpack(event.message, ReleaseNotesProposedSchema) ??

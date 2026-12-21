@@ -18,7 +18,7 @@ import { type Any } from "@bufbuild/protobuf/wkt";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { createClient, type Client } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { TypeUrl, AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ErrorSchema,
   CommandIdSchema,
@@ -798,7 +798,7 @@ describe("@spine-event-engine/example-todo", () => {
 
       await expect(context.catchUpReadSide()).resolves.toMatchObject({
         processedEventCount: 4,
-        clearedStateTypes: [TypeUrl.from(TaskListSchema), TypeUrl.from(TaskAssigneeSchema)],
+        clearedStateTypes: [TaskListSchema.typeName, TaskAssigneeSchema.typeName],
       });
       await expectTaskAssigneeEventually(fixture, context, firstAssignee, []);
       await expectTaskAssigneeEventually(fixture, context, secondAssignee, []);
@@ -945,7 +945,7 @@ describe("@spine-event-engine/example-todo", () => {
     }
 
     const targetId = AnyPacker.pack(TaskListIdSchema, listId);
-    const targetTypeUrl = TypeUrl.from(TaskListSchema);
+    const targetTypeName = TaskListSchema.typeName;
     const inbox = new Inbox(
       new InboxStorage({
         context: { name: "Tasks", multitenant: false },
@@ -971,12 +971,12 @@ describe("@spine-event-engine/example-todo", () => {
       ),
     });
     await inbox.receive({
-      inboxId: { targetId, targetTypeUrl },
+      inboxId: { targetId, targetTypeName },
       signalId: "event-inbox-restart",
       signal: AnyPacker.pack(EventSchema, retainedEvent),
       label: "UPDATE_SUBSCRIBER",
       status: "TO_DELIVER",
-      shard: UniformAcrossAllShards.singleShard().shardFor(targetId, targetTypeUrl),
+      shard: UniformAcrossAllShards.singleShard().shardFor(targetId, targetTypeName),
       whenReceived: Time.currentTime(),
       version: 1n,
     });
@@ -1904,7 +1904,7 @@ describe("@spine-event-engine/example-todo", () => {
       await expect(context.catchUpReadSide()).resolves.toEqual({
         processedEventCount: 2,
         clearedEntityCount: 1,
-        clearedStateTypes: [TypeUrl.from(TaskListSchema), TypeUrl.from(TaskAssigneeSchema)],
+        clearedStateTypes: [TaskListSchema.typeName, TaskAssigneeSchema.typeName],
       });
       await expect(
         context
@@ -2184,7 +2184,7 @@ function createTaskListTopic(id?: string) {
     id: create(TopicIdSchema, { value: "topic-task-list" }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(TaskListSchema),
+        type: TaskListSchema.typeName,
         criterion:
           id === undefined
             ? { case: "includeAll", value: true }
@@ -2218,10 +2218,10 @@ function createTaskRejectionTopic(
     typeof TaskAlreadyAssignedSchema | typeof TaskAlreadyDoneSchema | typeof TaskNotAssignedSchema,
 ) {
   return create(TopicSchema, {
-    id: create(TopicIdSchema, { value: `topic-${TypeUrl.from(schema)}` }),
+    id: create(TopicIdSchema, { value: `topic-${schema.typeName}` }),
     target: [
       create(TargetSchema, {
-        type: TypeUrl.from(schema),
+        type: schema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

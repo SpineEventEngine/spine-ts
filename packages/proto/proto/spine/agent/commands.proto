@@ -22,8 +22,6 @@ import "spine/agent/model.proto";
 import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Requests asynchronous execution of a registered model operation.
 message CallModel {
   // Immutable metadata used to correlate the request and its outcome.

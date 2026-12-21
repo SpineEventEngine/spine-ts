@@ -297,7 +297,7 @@ class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesAgentSt
 ```
 <!-- prettier-ignore-end -->
 
-`draftReleaseNotes` is exported by [model.ts](src/domain/model.ts). The Agent and `ReleaseNotesContext.create()` both import that definition. `.withAi(ai)` supplies the deployment registry, and `.add(ReleaseNotesAgent, { ai: { models: [draftReleaseNotes], resolveModel } })` registers the operation. The framework resolves the operation by Agent state type URL, name, and revision. `ModelRef` identifies the selected provider deployment, not the operation definition.
+`draftReleaseNotes` is exported by [model.ts](src/domain/model.ts). The Agent and `ReleaseNotesContext.create()` both import that definition. `.withAi(ai)` supplies the deployment registry, and `.add(ReleaseNotesAgent, { ai: { models: [draftReleaseNotes], resolveModel } })` registers the operation. The framework resolves the operation by Agent state type name, operation name, and revision. `ModelRef` identifies the selected provider deployment, not the operation definition.
 
 After the Agent commit, the framework records a submission attempt and posts the model Command. Its process-local asynchronous handler invokes the pinned deployment, including permitted Git tools and typed output checks. `ModelReplied` or `ModelCallFailed` later reaches the Agent. The complete [Agent implementation](src/domain/release-notes-domain.ts) uses `modelCallHistory(callId)` to read the original generation Event and emits `ReleaseNotesProposed` or `ReleaseGenerationFailed` for the Aggregate. The Agent checks its current generation before emitting either outcome. The app does not implement a model service or a separate model-work queue.
 

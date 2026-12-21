@@ -20,7 +20,7 @@ import {
   StringValueSchema,
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
-import { TypeUrl, AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -104,7 +104,7 @@ describe("SignalMetadata", () => {
     const grandOrigin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "past-command" })),
-        typeUrl: TypeUrl.from(AssignReviewTaskSchema),
+        typeName: AssignReviewTaskSchema.typeName,
       }),
       actorContext,
     });
@@ -139,7 +139,7 @@ describe("SignalMetadata", () => {
       value: create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-command" })),
-          typeUrl: TypeUrl.from(AssignReviewTaskSchema),
+          typeName: AssignReviewTaskSchema.typeName,
         }),
         actorContext,
         grandOrigin,
@@ -168,7 +168,7 @@ describe("SignalMetadata", () => {
         origin: create(OriginSchema, {
           message: create(MessageIdSchema, {
             id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-event" })),
-            typeUrl: TypeUrl.from(ReviewTaskAssignedSchema),
+            typeName: ReviewTaskAssignedSchema.typeName,
           }),
           actorContext,
         }),
@@ -215,7 +215,7 @@ describe("SignalMetadata", () => {
     const origin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "command-origin" })),
-        typeUrl: TypeUrl.from(AssignReviewTaskSchema),
+        typeName: AssignReviewTaskSchema.typeName,
       }),
     });
 
@@ -332,7 +332,7 @@ describe("SignalMetadata", () => {
     const grandOrigin = create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "grand-command" })),
-        typeUrl: TypeUrl.from(AssignReviewTaskSchema),
+        typeName: AssignReviewTaskSchema.typeName,
       }),
     });
     const event = create(EventSchema, {
@@ -353,7 +353,7 @@ describe("SignalMetadata", () => {
       create(OriginSchema, {
         message: create(MessageIdSchema, {
           id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "past-event" })),
-          typeUrl: TypeUrl.from(ReviewTaskAssignedSchema),
+          typeName: ReviewTaskAssignedSchema.typeName,
         }),
         grandOrigin,
       }),

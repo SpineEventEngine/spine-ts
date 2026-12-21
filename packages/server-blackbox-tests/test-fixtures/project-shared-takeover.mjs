@@ -24,7 +24,6 @@ import process from "node:process";
 import { setTimeout, clearTimeout } from "node:timers";
 import { fileURLToPath, URL } from "node:url";
 import { toBinary } from "@bufbuild/protobuf";
-import { TypeUrl } from "@spine-event-engine/core";
 import { EventSchema } from "@spine-event-engine/proto";
 import {
   PlanningIdSchema,
@@ -149,7 +148,7 @@ try {
   ].map(({ method, schema, id }) => ({
     method,
     correlation: `${organization}:1`,
-    recipientTypeUrl: TypeUrl.from(schema),
+    recipientTypeName: schema.typeName,
     recipientIdBase64: Buffer.from(toBinary(schema, id)).toString("base64"),
   }));
   const settings = {
@@ -202,18 +201,18 @@ try {
   assert.ok(original?.id && original.sha256 && original.binaryBase64);
   assert.equal(before.projects[0].states[selected.method], false);
   const exactPending = (observation, label) => {
-    const targetTypeUrl = TypeUrl.from(
-      selected.method === "planning" ? PlanningStateSchema : StaffingStateSchema,
-    );
+    const targetTypeName = (
+      selected.method === "planning" ? PlanningStateSchema : StaffingStateSchema
+    ).typeName;
     const rows = completeInboxRows(observation, count).filter(
       (row) =>
-        row.targetTypeUrl === targetTypeUrl &&
-        row.targetIdTypeUrl === selected.recipientTypeUrl &&
+        row.targetTypeName === targetTypeName &&
+        row.targetIdTypeName === selected.recipientTypeName &&
         row.targetIdBase64 === selected.recipientIdBase64 &&
         row.signalId === original.id,
     );
     assert.equal(rows.length, 1, `${label} must have exactly one original recipient row.`);
-    assert.equal(rows[0].signalTypeUrl, TypeUrl.from(EventSchema));
+    assert.equal(rows[0].signalTypeName, EventSchema.typeName);
     assert.equal(rows[0].signalValueSha256, original.sha256);
     assert.equal(rows[0].status, "TO_DELIVER");
     return rows[0];
@@ -222,7 +221,7 @@ try {
     const inbox = await request(gated, "inspectDelivery");
     const matches = completeInboxRows(inbox, count).filter(
       (row) =>
-        row.targetIdTypeUrl === selected.recipientTypeUrl &&
+        row.targetIdTypeName === selected.recipientTypeName &&
         row.targetIdBase64 === selected.recipientIdBase64 &&
         row.signalId === original.id,
     );
@@ -330,7 +329,7 @@ try {
       shardCount: count,
       entries: finalEntries,
       method,
-      recipientTypeUrl: TypeUrl.from(schema),
+      recipientTypeName: schema.typeName,
       originalEventId: original.id,
       priorPids: [gated.pid],
       freshPids: ready.map((item) => item.pid),

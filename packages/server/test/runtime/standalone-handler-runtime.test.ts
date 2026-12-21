@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker, RejectionThrowable, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, RejectionThrowable } from "@spine-event-engine/core";
 import {
   CommandSchema,
   EventContextSchema,
@@ -357,7 +357,7 @@ describe("StandaloneHandlerRuntime", () => {
   });
 
   it("observes an unexpected async invocation failure with the original Command identity", async () => {
-    const failures: { readonly id: string; readonly typeUrl: string; readonly reason: unknown }[] =
+    const failures: { readonly id: string; readonly typeName: string; readonly reason: unknown }[] =
       [];
     const group: GeneratedStandaloneHandlerGroup = {
       receiverKind: "standalone",
@@ -386,7 +386,7 @@ describe("StandaloneHandlerRuntime", () => {
           ) => {
             failures.push({
               id: command.id?.uuid ?? "",
-              typeUrl: command.message?.typeUrl ?? "",
+              typeName: AnyPacker.typeName(command.message),
               reason,
             });
           },
@@ -408,7 +408,7 @@ describe("StandaloneHandlerRuntime", () => {
     expect(failures).toHaveLength(1);
     expect(failures[0]).toMatchObject({
       id: "failed-invocation",
-      typeUrl: TypeUrl.from(AssignReviewTaskSchema),
+      typeName: AssignReviewTaskSchema.typeName,
     });
     expect(failures[0]?.reason).toBeInstanceOf(Error);
     expect((failures[0]?.reason as Error).message).toBe("provider unavailable");
@@ -765,7 +765,7 @@ describe("StandaloneHandlerRuntime", () => {
     const registry = new EventDispatcherRegistry();
     registry.register(dispatcher);
 
-    for (const handler of registry.find(TypeUrl.from(ReviewTaskAssignedSchema), false)) {
+    for (const handler of registry.find(ReviewTaskAssignedSchema.typeName, false)) {
       await handler.dispatch(
         create(EventSchema, {
           id: { value: "domestic" },
@@ -773,7 +773,7 @@ describe("StandaloneHandlerRuntime", () => {
         }),
       );
     }
-    for (const handler of registry.find(TypeUrl.from(ReviewTaskAssignedSchema), true)) {
+    for (const handler of registry.find(ReviewTaskAssignedSchema.typeName, true)) {
       await handler.dispatch(
         create(EventSchema, {
           id: { value: "external" },
@@ -1533,13 +1533,13 @@ function stateChanged(schema: GenMessage<Message>, state: Message) {
       create(EntityLog.EntityStateChangedSchema, {
         entity: {
           id: AnyPacker.pack(ReviewTaskAssignedSchema, create(ReviewTaskAssignedSchema)),
-          typeUrl: schema.typeName,
+          typeName: schema.typeName,
         },
         newState: AnyPacker.pack(schema, state as never),
         signalId: [
           {
             id: AnyPacker.pack(ReviewTaskAssignedSchema, create(ReviewTaskAssignedSchema)),
-            typeUrl: ReviewTaskAssignedSchema.typeName,
+            typeName: ReviewTaskAssignedSchema.typeName,
           },
         ],
       }),

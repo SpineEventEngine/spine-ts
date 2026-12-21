@@ -876,7 +876,7 @@ export class InMemoryEntityHistory<I, S extends Message> implements EntityStateH
   }
 
   /**
-   * Decodes a state whose type URL matches the configured state schema.
+   * Decodes a state whose type name matches the configured state schema.
    *
    * @param record Generated Entity record containing a packed state.
    * @returns Frozen decoded Entity state.

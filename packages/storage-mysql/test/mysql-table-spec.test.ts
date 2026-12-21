@@ -25,7 +25,7 @@ import { MysqlTableResolver } from "../src/mysql/table-resolver.js";
 import { mysqlColumnType, resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 
 describe("MysqlTableResolver", () => {
-  it("resolves the configured Agent table with a path in the type URL prefix", () => {
+  it("resolves the configured Agent table with a path in the type name prefix", () => {
     const resolver = new MysqlTableResolver();
     const state = "example.support.ReplyAssistant";
     const history = AgentHistoryEntrySchema.typeName;

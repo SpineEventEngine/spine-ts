@@ -21,8 +21,6 @@ import "google/protobuf/wrappers.proto";
 import "spine/agent/model.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // The actual prepared generation request, including a corrective request.
 message GenerationRequest {
   // Typed application facts supplied to this request.

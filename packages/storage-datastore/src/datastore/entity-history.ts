@@ -22,7 +22,7 @@ import {
   type AgentCommitInput,
   type AgentCurrentData,
 } from "@spine-event-engine/storage/provider";
-import { AnyPacker, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/core";
 import { type Timestamp } from "@bufbuild/protobuf/wkt";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
@@ -424,7 +424,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       this.#history ??
       this.openAgentRecord(
         AgentHistoryRecords.spec((value) => AgentHistoryHash.value(value)),
-        AgentHistoryRecords.groupFor(TypeUrl.from(this.input.stateSchema)),
+        AgentHistoryRecords.groupFor(this.input.stateSchema.typeName),
         acquired,
       );
     const attributes =

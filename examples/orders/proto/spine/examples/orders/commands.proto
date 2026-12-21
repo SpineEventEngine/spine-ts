@@ -17,8 +17,6 @@ package spine.examples.orders;
 
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.orders";
-
 // Requests a new order for a SKU.
 message CreateOrder {
   // The new order identifier.

@@ -272,7 +272,7 @@ describe("Datastore Agent history provider boundary", () => {
         ...scope,
         agent: (id: string) => {
           const agent = scope.agent(id);
-          agent.stateTypeUrl = "type.googleapis.com/other.State";
+          agent.stateTypeName = "type.googleapis.com/other.State";
           return agent;
         },
       },

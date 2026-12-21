@@ -47,6 +47,15 @@ filter, ordering, and read. Build a query with
 `RecordColumn` for both filtering and ordering. The column determines the
 comparison type. Datastore maps that value through the same conversion used
 when writing the record.
+
+For a record query selecting only storage IDs, the adapter can use native key
+lookups when the list exceeds the [Datastore `IN` limit](https://docs.cloud.google.com/datastore/docs/concepts/queries#in).
+For example, the subscription service checks registered tenants this way.
+Datastore allows [1,000 keys per lookup](https://docs.cloud.google.com/datastore/docs/concepts/limits).
+The adapter sends further batches as needed and returns each existing slot
+once. This optimization does not apply to Entity queries, additional filters,
+sorting, limits or continuation scans.
+
 `useEntityStorage(...)` replaces the complete coherent Entity handle, including
 its commit capability. Custom providers receive the storage context, record or
 Entity contract, and caller-supplied client, but not the built-in converter or

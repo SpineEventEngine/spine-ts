@@ -19,8 +19,6 @@ package spine.agent;
 import "google/protobuf/empty.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.io";
-
 // Name of an authenticated deployment registered by the application.
 message ModelName {
   // Nonblank deployment name.

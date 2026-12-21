@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Identifiers, SignalEnvelopes, TypeUrl } from "@spine-event-engine/core";
+import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import { Time } from "@spine-event-engine/core/time";
 import { CommandContextSchema, CommandSchema } from "@spine-event-engine/proto";
 import type { ShardIndex } from "@spine-event-engine/server";
@@ -38,7 +38,7 @@ export function projectInboxInput(projectId: string, shard: ShardIndex): InboxMe
   return {
     inboxId: {
       targetId: Identifiers.pack("string", projectId),
-      targetTypeUrl: TypeUrl.from(ProjectStateSchema),
+      targetTypeName: ProjectStateSchema.typeName,
     },
     signalId: signal.id.uuid,
     signal: AnyPacker.pack(CommandSchema, signal),

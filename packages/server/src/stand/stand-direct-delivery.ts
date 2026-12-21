@@ -26,9 +26,9 @@ import type { ReadSideFilterEngine } from "./read-side-filter-engine.js";
  */
 export interface StandSourceUpdate<Schema extends MessageSchema = MessageSchema> {
   /**
-   * Registered state type URL.
+   * Registered state type name.
    */
-  readonly typeUrl: string;
+  readonly typeName: string;
 
   /**
    * Typed Entity identifier from the committed update.
@@ -61,9 +61,9 @@ export interface StandSourceUpdate<Schema extends MessageSchema = MessageSchema>
  */
 export interface StandUpdateMetadata {
   /**
-   * Registered state type URL.
+   * Registered state type name.
    */
-  readonly typeUrl: string;
+  readonly typeName: string;
 
   /**
    * Typed Entity identifier from the committed update.
@@ -317,7 +317,7 @@ export class StandDirectDelivery<Schema extends MessageSchema> {
    */
   #metadata(source: StandSourceUpdate<Schema>): StandUpdateMetadata {
     return {
-      typeUrl: source.typeUrl,
+      typeName: source.typeName,
       id: source.id,
       ...(source.version === undefined ? {} : { version: source.version }),
       ...(source.tenantId === undefined ? {} : { tenantId: source.tenantId }),

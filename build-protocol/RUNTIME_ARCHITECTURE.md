@@ -164,7 +164,7 @@ eligible subscribers/reactors/projections.
 
 Requirements:
 
-- topic matching by concrete event type URL and semantic tags;
+- topic matching by concrete event type name and semantic tags;
 - domestic/external distinction from generated handler `origin` metadata and
   `EventContext.external`; a dispatcher may declare an external schema subset,
   and mixed repository routes filter individual receptors by origin;

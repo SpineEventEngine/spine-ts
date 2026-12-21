@@ -163,7 +163,7 @@ describe("board statistics read and Topic lifecycle", () => {
             board: create(BoardIdSchema, { value: "general" }),
             messageCount: 2n,
             authorCount: 1n,
-            firstPostedAt: { seconds: 1n },
+            whenFirstPosted: { seconds: 1n },
           },
         }),
         status: "ready",

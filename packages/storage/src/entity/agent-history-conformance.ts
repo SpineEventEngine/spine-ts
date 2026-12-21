@@ -460,10 +460,10 @@ const Checks = Object.freeze({
     const first = adapter.open(adapter.scope);
     const otherType = adapter.open({
       ...adapter.scope,
-      stateTypeUrl: `${adapter.scope.stateTypeUrl}.Other`,
+      stateTypeName: `${adapter.scope.stateTypeName}.Other`,
       agent: (id) => {
         const agent = adapter.scope.agent(id);
-        return { ...agent, stateTypeUrl: `${agent.stateTypeUrl}.Other` };
+        return { ...agent, stateTypeName: `${agent.stateTypeName}.Other` };
       },
     });
     const tenantA = adapter.open(this.tenantScope(adapter.scope, "tenant-a"));

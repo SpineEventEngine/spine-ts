@@ -14,6 +14,7 @@
 
 import { ScalarType, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
 import type {
   ColumnMapping,
@@ -65,9 +66,7 @@ export class MysqlColumnMapping implements ColumnMapping<unknown> {
           return (value) => MysqlMappings.version(value);
         }
         return (value) =>
-          this.#stringifiers
-            .forMessage(type.message as GenMessage<Message>)
-            .toString(value as Message);
+          PackedIdentity.columnText(this.#stringifiers, type.message as GenMessage<Message>, value as Message);
     }
   }
 

@@ -69,7 +69,7 @@ describe("SQL Agent history entries", () => {
       idText: scope.idText,
       unpackId: () => undefined,
     });
-    const missing = create(AgentIdSchema, { stateTypeUrl: scope.stateTypeUrl });
+    const missing = create(AgentIdSchema, { stateTypeName: scope.stateTypeName });
     expect(() => convert(missing)).toThrow("cannot be unpacked");
     expect(() => convert(scope.agent("T-42"))).toThrow("cannot be unpacked");
   });

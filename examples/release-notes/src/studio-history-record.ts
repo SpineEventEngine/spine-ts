@@ -259,7 +259,7 @@ const wrappedValue = (value: unknown): string | undefined => {
  * @param request Prepared request fields, when present.
  * @param attempt Submission attempt fields, when present.
  * @param handled Handled outcome fields, when present.
- * @param outcomeType Saved outcome type URL, when present.
+ * @param outcomeType Saved outcome type name, when present.
  * @returns Timeline title for the model action.
  */
 const modelHistoryTitle = (

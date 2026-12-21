@@ -20,7 +20,6 @@ import "spine/auth/authenticated_principal.proto";
 import "spine/options.proto";
 
 option java_multiple_files = true;
-option (type_url_prefix) = "type.spine.io";
 
 // Durable state behind one stable opaque-session reference.
 message OpaqueSessionRecord {

@@ -335,7 +335,7 @@ describe("Delivery fencing", () => {
     readiness.route(delivery);
     readiness.notify({
       label: message.label,
-      targetTypeUrl: message.inboxId.targetTypeUrl,
+      targetTypeName: message.inboxId.targetTypeName,
       shard: message.shard,
     });
     await delivery.whenIdle();

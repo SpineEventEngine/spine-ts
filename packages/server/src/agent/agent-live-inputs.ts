@@ -64,7 +64,7 @@ export interface AgentLiveInvocation {
   readonly recipientId: Any;
 
   /**
-   * Declared Agent state type URL.
+   * Declared Agent state type name.
    */
   readonly stateType: string;
 }

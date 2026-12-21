@@ -41,7 +41,7 @@ export interface DeliveryEndpoint {
   /**
    * Names the target message type.
    */
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
 
   /**
    * Locates the target within its delivery shard set.
@@ -431,7 +431,7 @@ export const InboxHandoff: Readonly<{
   messageIdKey(message: Pick<InboxMessage, "id">): string;
   endpoint(input: {
     readonly label: SupportedDeliveryLabel;
-    readonly inboxId: { readonly targetTypeUrl: string };
+    readonly inboxId: { readonly targetTypeName: string };
     readonly shard: ShardIndex;
   }): DeliveryEndpoint;
   configuredEndpoint(
@@ -443,7 +443,7 @@ export const InboxHandoff: Readonly<{
     return Object.freeze({
       ...(tenantId === undefined ? {} : { tenantId }),
       label: endpoint.label,
-      targetTypeUrl: endpoint.targetTypeUrl,
+      targetTypeName: endpoint.targetTypeName,
       shard: new ShardIndex(endpoint.shard.index, endpoint.shard.ofTotal),
     });
   },
@@ -526,7 +526,7 @@ export const InboxHandoff: Readonly<{
       (InboxHandoff.sameMessageId(left.id, right.id) ||
         (left.signalId === right.signalId &&
           left.label === right.label &&
-          left.inboxId.targetTypeUrl === right.inboxId.targetTypeUrl &&
+          left.inboxId.targetTypeName === right.inboxId.targetTypeName &&
           InboxTargets.equal(left.inboxId.targetId, right.inboxId.targetId))) &&
       left.shard.index === right.shard.index &&
       left.shard.ofTotal === right.shard.ofTotal
@@ -539,12 +539,12 @@ export const InboxHandoff: Readonly<{
 
   endpoint(input: {
     readonly label: SupportedDeliveryLabel;
-    readonly inboxId: { readonly targetTypeUrl: string };
+    readonly inboxId: { readonly targetTypeName: string };
     readonly shard: ShardIndex;
   }): DeliveryEndpoint {
     return Object.freeze({
       label: input.label,
-      targetTypeUrl: input.inboxId.targetTypeUrl,
+      targetTypeName: input.inboxId.targetTypeName,
       shard: new ShardIndex(input.shard.index, input.shard.ofTotal),
     });
   },
@@ -558,7 +558,7 @@ export const InboxHandoff: Readonly<{
     }
     return endpoints.find(
       (endpoint) =>
-        endpoint.targetTypeUrl === message.inboxId.targetTypeUrl &&
+        endpoint.targetTypeName === message.inboxId.targetTypeName &&
         endpoint.label === message.label &&
         endpoint.shard.key() === message.shard.key(),
     );

@@ -20,8 +20,6 @@ import "spine/core/user_id.proto";
 import "spine/examples/fieldnotes/types.proto";
 import "spine/options.proto";
 
-option (type_url_prefix) = "type.spine.examples.fieldnotes";
-
 // Stores the authoritative private state of one place.
 message Place {
   option (entity).kind = AGGREGATE;

@@ -20,7 +20,6 @@ import "spine/auth/authenticated_principal.proto";
 import "spine/options.proto";
 
 option java_multiple_files = true;
-option (type_url_prefix) = "type.spine.io";
 
 // One flow-qualified authorization-code transaction, consumed before provider exchange.
 message OidcLoginTransaction {

@@ -22,7 +22,6 @@ import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
 option (SPI_all) = true;
-option (type_url_prefix) = "type.spine.io";
 
 // Framework-maintained attributes for one active Agent instance.
 message ActiveAgentRecord {

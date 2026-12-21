@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { InternalEntityEvents } from "../integration/internal-entity-events.js";
 import {
   clone,
@@ -39,7 +40,6 @@ import {
   type MessageSchema,
   RejectionThrowable,
   Validate,
-  TypeUrl,
   AnyPacker,
   Identifiers,
   StringifierRegistry,
@@ -1720,9 +1720,9 @@ export interface EntityInboxTarget {
   // prettier-ignore
 
   /**
-   * Target state type URL routed by this delivery target.
+   * Target state type name routed by this delivery target.
    */
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
 
   /**
    * Delivery labels configured for this target.
@@ -1818,9 +1818,9 @@ export interface ProjectionInboxTarget {
   // prettier-ignore
 
   /**
-   * Target projection state type URL routed by this delivery target.
+   * Target projection state type name routed by this delivery target.
    */
-  readonly targetTypeUrl: string;
+  readonly targetTypeName: string;
 
   /**
    * Delivers one durable inbox event under the active delivery tenant.
@@ -2127,7 +2127,7 @@ export const repositoryAccess: RepositoryAccess = Object.freeze({
     await preparation.prepareAgentHistory(
       {
         context,
-        stateTypeUrl: TypeUrl.from(input.stateSchema),
+        stateTypeName: input.stateSchema.typeName,
         idText: input.id.key,
         unpackId: input.id.unpack,
         agent: (id) => AgentAttributes.id(input, id),
@@ -2618,7 +2618,7 @@ type RepositoryStateSubscribers =
   readonly RegisteredHandlerMetadata<StateSubscriptionHandlerMetadata>[];
 
 /**
- * Command reaction handlers indexed by command type URL.
+ * Command reaction handlers indexed by command type name.
  */
 type RepositoryCommandReactions = ReadonlyMap<
   string,
@@ -2626,7 +2626,7 @@ type RepositoryCommandReactions = ReadonlyMap<
 >;
 
 /**
- * State subscription handlers indexed by state type URL.
+ * State subscription handlers indexed by state type name.
  */
 type RepositoryStateSubscriptionMap = ReadonlyMap<string, RepositoryStateSubscribers>;
 
@@ -3311,9 +3311,9 @@ class AggregateCommandExecution {
     | undefined
   > {
     const commandMessage = EntityInvocation.requireSignalMessage(this.#command.message, "command");
-    const commandSchema = RepositoryRoutes.schemaForTypeUrl(
+    const commandSchema = RepositoryRoutes.schemaForTypeName(
       this.#routing.commandSchemas,
-      commandMessage.typeUrl,
+      AnyPacker.typeName(commandMessage),
       "command",
     );
     const message = EntityInvocation.unpackRequired(commandMessage, commandSchema, "command");
@@ -3647,9 +3647,9 @@ class AggregateEventExecution {
     readonly reactors: readonly RegisteredHandlerMetadata<EventReactionHandlerMetadata>[];
   } {
     const eventMessage = EntityInvocation.requireSignalMessage(this.#event.message, "event");
-    const eventSchema = RepositoryRoutes.schemaForTypeUrl(
+    const eventSchema = RepositoryRoutes.schemaForTypeName(
       this.#routing.eventSchemas,
-      eventMessage.typeUrl,
+      AnyPacker.typeName(eventMessage),
       "event",
     );
     const message = EntityInvocation.unpackRequired(eventMessage, eventSchema, "event");
@@ -4109,9 +4109,9 @@ class ProjectionEventExecution {
   }> {
     const route = acceptedRoute ?? (await this.#repository.routeEvent(this.#event));
     const packedMessage = EntityInvocation.requireSignalMessage(this.#event.message, "event");
-    const eventSchema = RepositoryRoutes.schemaForTypeUrl(
+    const eventSchema = RepositoryRoutes.schemaForTypeName(
       this.#routing.eventSchemas,
-      packedMessage.typeUrl,
+      AnyPacker.typeName(packedMessage),
       "event",
     );
     const message = EntityInvocation.unpackRequired(packedMessage, eventSchema, "event");
@@ -4500,13 +4500,13 @@ const ProcessManagerQueries = Object.freeze({
     intercept?: ProjectionReadInterceptor,
   ): Promise<readonly MessageShape<Schema>[]> {
     const routes = RegisteredTargets.forStand(runtime.stand);
-    const typeUrl = TypeUrl.from(schema);
-    const target = routes?.find(typeUrl);
+    const typeName = schema.typeName;
+    const target = routes?.find(typeName);
     if (routes !== undefined && target === undefined)
-      throw new Error(`No bounded context registered query target "${typeUrl}".`);
+      throw new Error(`No bounded context registered query target "${typeName}".`);
     if (target?.repository.metadata.internal && target.context.stand() !== runtime.stand)
       throw new Error(
-        `Cannot query "${typeUrl}" because it is internal to ${target.context.name.value}.`,
+        `Cannot query "${typeName}" because it is internal to ${target.context.name.value}.`,
       );
     const registeredSchema = target?.repository.stateSchema ?? schema;
     if (target !== undefined) routes?.validate(target, plan);
@@ -5222,7 +5222,7 @@ class AgentLiveRunner {
   ): Promise<void> {
     const agent = create(MessageIdSchema, {
       id: this.invocation.recipientId,
-      typeUrl: TypeUrl.from(this.repository.stateSchema),
+      typeName: this.repository.stateSchema.typeName,
     });
     const fact = create(AgentInvocationTerminatedSchema, {
       agent,
@@ -6118,7 +6118,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
    * @param command Validated Command envelope from the Command Bus.
    */
   admit(command: Command): void {
-    if (command.message?.typeUrl !== TypeUrl.from(CallModelSchema)) return;
+    if (AnyPacker.typeName(command.message) !== CallModelSchema.typeName) return;
     const request = AnyPacker.tryUnpack(command.message, CallModelSchema);
     const call = request?.call;
     if (request === undefined || call?.id === undefined || call.agent?.entityId === undefined)
@@ -6169,7 +6169,8 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     const packedId = call.agent?.entityId;
     if (packedId === undefined) throw new TypeError("Model Command Agent ID is absent.");
     const repository = this.repositories.find(
-      (candidate) => TypeUrl.from(candidate.stateSchema) === call.agent?.stateTypeUrl,
+      (candidate) =>
+        candidate.stateSchema.typeName === AnyPacker.typeNameFrom(call.agent?.stateTypeName),
     );
     if (repository === undefined)
       throw new TypeError("Model Command Agent state type is not registered here.");
@@ -6180,7 +6181,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
       RepositoryTenants.storageContextForTenant(runtime.context, tenantId),
     );
     const entityId = storageInput.id.unpack(packedId);
-    if (entityId === undefined || !equals(AnySchema, storageInput.id.pack(entityId), packedId))
+    if (entityId === undefined || !PackedIdentity.equal(storageInput.id.pack(entityId), packedId))
       throw new TypeError("Model Command Agent identifier does not match its typed repository.");
     const policy = repositoryAccess.agentConfiguration(repository).ai;
     if (policy === undefined) throw new TypeError("Model Command Agent has no AI policy.");
@@ -6678,9 +6679,9 @@ class ProcessManagerCommandExecution {
     | undefined
   > {
     const commandMessage = EntityInvocation.requireSignalMessage(this.#command.message, "command");
-    const commandSchema = RepositoryRoutes.schemaForTypeUrl(
+    const commandSchema = RepositoryRoutes.schemaForTypeName(
       this.#routing.commandSchemas,
-      commandMessage.typeUrl,
+      AnyPacker.typeName(commandMessage),
       "command",
     );
     const message = EntityInvocation.unpackRequired(commandMessage, commandSchema, "command");
@@ -7079,9 +7080,9 @@ class ProcessManagerEventExecution {
     readonly commanders: readonly RegisteredHandlerMetadata<CommandReactionHandlerMetadata>[];
   } {
     const eventMessage = EntityInvocation.requireSignalMessage(this.#event.message, "event");
-    const eventSchema = RepositoryRoutes.schemaForTypeUrl(
+    const eventSchema = RepositoryRoutes.schemaForTypeName(
       this.#routing.eventSchemas,
-      eventMessage.typeUrl,
+      AnyPacker.typeName(eventMessage),
       "event",
     );
     const message = EntityInvocation.unpackRequired(eventMessage, eventSchema, "event");
@@ -7990,14 +7991,14 @@ const EntityInvocation = {
    *
    * @param message Optional packed signal payload.
    * @param signalKind Signal name for failure diagnostics.
-   * @returns Payload with a nonempty type URL.
+   * @returns Payload with a nonempty type name.
    */
   requireSignalMessage(
     message: Command["message"],
     signalKind: "command" | "event" | "state update",
   ): NonNullable<Command["message"]> {
-    if (message === undefined || message.typeUrl === "") {
-      throw new Error(`Repository ${signalKind} execution requires message.typeUrl.`);
+    if (message === undefined || AnyPacker.typeName(message) === "") {
+      throw new Error(`Repository ${signalKind} execution requires a valid message.typeUrl.`);
     }
 
     return message;
@@ -8500,7 +8501,7 @@ interface EntityCommitChange {
  */
 interface EventOrigin {
   readonly id: NonNullable<ReturnType<typeof AnyPacker.pack>>;
-  readonly typeUrl: string;
+  readonly typeName: string;
 }
 
 /**
@@ -8557,7 +8558,7 @@ class EntityStateChangePublishing {
         }),
       {
         id: RepositorySignals.packValidated(CommandIdSchema, command.id as never),
-        typeUrl: command.message?.typeUrl ?? "",
+        typeName: AnyPacker.typeName(command.message),
       },
       { repository, entityId, oldState, oldLifecycle, newState, lifecycle, version },
     );
@@ -8595,7 +8596,7 @@ class EntityStateChangePublishing {
         }),
       {
         id: RepositorySignals.packValidated(EventIdSchema, source.id as never),
-        typeUrl: source.message?.typeUrl ?? "",
+        typeName: AnyPacker.typeName(source.message),
       },
       { repository, entityId, oldState, oldLifecycle, newState, lifecycle, version },
     );
@@ -8606,7 +8607,7 @@ class EntityStateChangePublishing {
    *
    * @param runtime Context signal and publication services.
    * @param metadataFor Creates Event metadata from the source signal.
-   * @param origin Source signal identifier and type URL.
+   * @param origin Source signal identifier and type name.
    * @param change Accepted Entity transition.
    */
   #publish(
@@ -8638,7 +8639,7 @@ class EntityStateChangePublishing {
   /**
    * Creates state and lifecycle System Events for a committed change.
    *
-   * @param origin Source signal identifier and type URL.
+   * @param origin Source signal identifier and type name.
    * @param change Accepted Entity transition.
    * @returns Event drafts for the changed state or lifecycle.
    */
@@ -8654,18 +8655,18 @@ class EntityStateChangePublishing {
   /**
    * Packs fields shared by Entity state and lifecycle diagnostics.
    *
-   * @param origin Source signal identifier and type URL.
+   * @param origin Source signal identifier and type name.
    * @param change Accepted Entity transition.
    * @returns Shared Entity, signal, state, and version fields.
    */
   #fields(origin: EventOrigin, change: EntityCommitChange): SystemEventFields {
     const entity = create(MessageIdSchema, {
       id: this.#packEntityId(change.repository, change.entityId),
-      typeUrl: TypeUrl.from(change.repository.stateSchema),
+      typeName: change.repository.stateSchema.typeName,
     });
     return {
       entity,
-      signalId: [create(MessageIdSchema, { id: origin.id, typeUrl: origin.typeUrl })],
+      signalId: [create(MessageIdSchema, { id: origin.id, typeName: origin.typeName })],
       state: RepositorySignals.packValidated(change.repository.stateSchema, change.newState),
       version: create(VersionSchema, { number: change.version }),
     };
@@ -9071,7 +9072,7 @@ class HandlerDispatchPublishing {
     return create(EntityLog.CommandDispatchedToHandlerSchema, {
       receiver: create(MessageIdSchema, {
         id: this.#packEntityId(repository, entityId),
-        typeUrl: TypeUrl.from(repository.stateSchema),
+        typeName: repository.stateSchema.typeName,
       }),
       payload: clone(CommandSchema, command),
       whenDispatched,
@@ -9138,7 +9139,7 @@ class HandlerDispatchPublishing {
     const fields = {
       receiver: create(MessageIdSchema, {
         id: this.#packEntityId(repository, entityId),
-        typeUrl: TypeUrl.from(repository.stateSchema),
+        typeName: repository.stateSchema.typeName,
       }),
       payload: clone(EventSchema, event),
       whenDispatched,
@@ -9622,17 +9623,17 @@ const RepositoryHandlers = {
   },
 
   /**
-   * Returns unique generated schemas by type URL.
+   * Returns unique generated schemas by type name.
    *
    * @param schemas Candidate message schemas.
-   * @returns Frozen list retaining the last schema for each type URL.
+   * @returns Frozen list retaining the last schema for each type name.
    */
   uniqueSchemas(schemas: readonly MessageSchema[]): readonly MessageSchema[] {
-    const byTypeUrl = new Map<string, MessageSchema>();
+    const byTypeName = new Map<string, MessageSchema>();
     for (const schema of schemas) {
-      byTypeUrl.set(TypeUrl.from(schema), schema);
+      byTypeName.set(schema.typeName, schema);
     }
-    return Object.freeze([...byTypeUrl.values()]);
+    return Object.freeze([...byTypeName.values()]);
   },
 
   /**
@@ -10203,11 +10204,15 @@ const RepositoryRoutes = {
     reads: RepositoryReadQueries<RepositoryEntityType>,
   ): Promise<RepositoryCommandRoute<Id>> {
     const message = command.message;
-    if (message === undefined || message.typeUrl === "") {
-      throw new Error("Repository command routing requires command.message.typeUrl.");
+    if (message === undefined || AnyPacker.typeName(message) === "") {
+      throw new Error("Repository command routing requires a valid command.message.typeUrl.");
     }
 
-    const schema = RepositoryRoutes.schemaForTypeUrl(schemas, message.typeUrl, "command");
+    const schema = RepositoryRoutes.schemaForTypeName(
+      schemas,
+      AnyPacker.typeName(message),
+      "command",
+    );
     const assignee = readiness?.findCommandAssignee(schema.typeName);
     if (assignee === undefined) {
       throw new Error(`Repository command routing has no assignee for "${schema.typeName}".`);
@@ -10296,9 +10301,10 @@ const RepositoryRoutes = {
     reads: RepositoryReadQueries<RepositoryEntityType>,
   ): Promise<RepositoryEventRoute<Id>> {
     const message = event.message;
-    if (message === undefined || message.typeUrl === "")
-      throw new Error("Repository event routing requires event.message.typeUrl.");
-    const schema = RepositoryRoutes.schemaForTypeUrl(schemas, message.typeUrl, "event");
+    const typeName = AnyPacker.typeName(message);
+    if (message === undefined || !typeName)
+      throw new Error("Repository event routing requires a valid event.message.typeUrl.");
+    const schema = RepositoryRoutes.schemaForTypeName(schemas, typeName, "event");
     if (!RepositoryRoutes.hasEventReceiver(schema.typeName, commandReactions, readiness))
       throw new Error(`Repository event routing has no receiver for "${schema.typeName}".`);
     const route = eventRoutes.get(schema);
@@ -10330,7 +10336,7 @@ const RepositoryRoutes = {
   modelOutcomeRoute(repository: RepositoryView, event: Event): RepositoryEventRoute | undefined {
     if (repository.entityFamily !== "agent" || event.message === undefined) return undefined;
     const schema = [ModelRepliedSchema, ModelCallFailedSchema].find(
-      (candidate) => TypeUrl.from(candidate) === event.message?.typeUrl,
+      (candidate) => candidate.typeName === AnyPacker.typeName(event.message),
     );
     if (schema === undefined) return undefined;
     const routing = repositoryRoutings.get(repository);
@@ -10376,28 +10382,29 @@ const RepositoryRoutes = {
         !equals(TenantIdSchema, tenant, call.tenant))
     )
       throw new TypeError("Model outcome tenant differs from trusted Event metadata.");
-    if (call.agent?.stateTypeUrl !== TypeUrl.from(repository.stateSchema)) return [];
-    const packedId = call.agent.entityId;
+    if (AnyPacker.typeNameFrom(call.agent?.stateTypeName) !== repository.stateSchema.typeName)
+      return [];
+    const packedId = call.agent?.entityId;
     if (packedId === undefined) throw new TypeError("Model outcome Agent ID is absent.");
     const input = RepositoryStorage.entityStorageInput(
       repository,
       RepositoryTenants.storageContextForTenant(runtime.context, tenant),
     );
     const id = input.id.unpack(packedId);
-    if (id === undefined || !equals(AnySchema, input.id.pack(id), packedId))
+    if (id === undefined || !PackedIdentity.equal(input.id.pack(id), packedId))
       throw new TypeError("Model outcome Agent identifier is not the registered typed ID.");
     return [id];
   },
 
   /**
-   * Determines whether a model reply or rejection has its payload type URL.
+   * Determines whether a model reply or rejection has its payload type name.
    *
    * @param event Domain Event to inspect.
    * @returns Whether the Event carries a model outcome.
    */
   isModelOutcome(event: Event): boolean {
     return [ModelRepliedSchema, ModelCallFailedSchema].some(
-      (schema) => event.message?.typeUrl === TypeUrl.from(schema),
+      (schema) => AnyPacker.typeName(event.message) === schema.typeName,
     );
   },
 
@@ -10606,15 +10613,17 @@ const RepositoryRoutes = {
     operation: string,
   ): { readonly schema: DescriptorMessageSchema; readonly state: Message } | undefined {
     const message = event.message;
-    if (message?.typeUrl !== TypeUrl.from(EntityLog.EntityStateChangedSchema)) {
+    if (AnyPacker.typeName(message) !== EntityLog.EntityStateChangedSchema.typeName) {
       throw new Error(`${operation} requires an EntityStateChanged System event.`);
     }
     const changed = AnyPacker.tryUnpack(message, EntityLog.EntityStateChangedSchema);
     const packedState = changed?.newState;
-    if (packedState === undefined || packedState.typeUrl === "") {
+    if (packedState === undefined || AnyPacker.typeName(packedState) === "") {
       throw new Error(`${operation} requires EntityStateChanged.newState.`);
     }
-    const schema = schemas.find((candidate) => TypeUrl.from(candidate) === packedState.typeUrl);
+    const schema = schemas.find(
+      (candidate) => candidate.typeName === AnyPacker.typeName(packedState),
+    );
     if (schema === undefined) return undefined;
     const state = AnyPacker.tryUnpack(packedState, schema);
     if (state === undefined) throw new Error(`${operation} requires a readable Entity state.`);
@@ -10710,22 +10719,22 @@ const RepositoryRoutes = {
   },
 
   /**
-   * Finds a registered message schema by its type URL.
+   * Finds a registered message schema by its type name.
    *
    * @param schemas Accepted message schemas.
-   * @param typeUrl Packed message type URL.
+   * @param typeName Packed message type name.
    * @param signalKind Signal name for diagnostics.
    * @returns Matching generated schema.
    */
-  schemaForTypeUrl(
+  schemaForTypeName(
     schemas: readonly MessageSchema[],
-    typeUrl: string,
+    typeName: string,
     signalKind: "command" | "event" | "state update",
   ): MessageSchema {
-    const schema = schemas.find((candidate) => TypeUrl.from(candidate) === typeUrl);
+    const schema = schemas.find((candidate) => candidate.typeName === typeName);
 
     if (schema === undefined) {
-      throw new Error(`Repository ${signalKind} routing has no schema for "${typeUrl}".`);
+      throw new Error(`Repository ${signalKind} routing has no schema for "${typeName}".`);
     }
 
     return schema;
@@ -10844,7 +10853,7 @@ const RepositoryRoutes = {
     targetIdField: DescriptorFieldMetadata,
   ): unknown {
     const producerId = event.context?.producerId;
-    if (producerId === undefined || producerId.typeUrl.trim().length === 0) {
+    if (producerId === undefined || AnyPacker.typeName(producerId).trim().length === 0) {
       throw new Error("Repository event routing requires a producer ID.");
     }
     const compatibleProducer = RepositoryRoutes.compatibleProducerId(producerId, targetIdField);
@@ -10872,7 +10881,7 @@ const RepositoryRoutes = {
     const descriptor = targetIdField.descriptor;
     if (descriptor.fieldKind === "message") {
       const schema = descriptor.message as MessageSchema;
-      if (producerId.typeUrl !== TypeUrl.from(schema)) return { compatible: false };
+      if (AnyPacker.typeName(producerId) !== schema.typeName) return { compatible: false };
       const id = Identifiers.unpack(schema, producerId);
       if (id === undefined)
         throw new Error("Repository event routing requires a readable compatible producer ID.");
@@ -10888,7 +10897,7 @@ const RepositoryRoutes = {
         : type === "int32"
           ? Int32ValueSchema
           : Int64ValueSchema;
-    if (producerId.typeUrl !== TypeUrl.from(schema)) return { compatible: false };
+    if (AnyPacker.typeName(producerId) !== schema.typeName) return { compatible: false };
     const id =
       type === "string"
         ? Identifiers.unpack("string", producerId)
@@ -11390,7 +11399,7 @@ const RepositoryStorage = {
     if (existing !== undefined) return existing;
     const history = AgentHistoryStorageFactories.create(factory, {
       context: input.context,
-      stateTypeUrl: TypeUrl.from(input.stateSchema),
+      stateTypeName: input.stateSchema.typeName,
       idText: input.id.key,
       unpackId: input.id.unpack,
       agent: (id: I) => AgentAttributes.id(input, id),
@@ -13144,7 +13153,11 @@ const InboxDelivery = {
     event: Event,
   ): readonly RegisteredHandlerMetadata[] {
     const packed = EntityInvocation.requireSignalMessage(event.message, "event");
-    const schema = RepositoryRoutes.schemaForTypeUrl(routing.eventSchemas, packed.typeUrl, "event");
+    const schema = RepositoryRoutes.schemaForTypeName(
+      routing.eventSchemas,
+      AnyPacker.typeName(packed),
+      "event",
+    );
     const value = EntityInvocation.unpackRequired(packed, schema, "event");
     return [
       ...routing.eventReactors(typeName, value),
@@ -13323,7 +13336,7 @@ const InboxDelivery = {
     deliveryTenantId?: TenantId,
   ): Promise<void> {
     const event = InboxMessages.readProjectionInboxEvent(message);
-    if (event.message?.typeUrl === TypeUrl.from(EntityLog.EntityStateChangedSchema)) {
+    if (AnyPacker.typeName(event.message) === EntityLog.EntityStateChangedSchema.typeName) {
       await InboxDelivery.deliverProjectionStateUpdate(
         repository,
         routing,
@@ -13379,9 +13392,9 @@ const InboxDelivery = {
    */
   validateDeliveredCommandPayload(routing: RepositoryRouting, command: Command): void {
     const commandMessage = EntityInvocation.requireSignalMessage(command.message, "command");
-    const commandSchema = RepositoryRoutes.schemaForTypeUrl(
+    const commandSchema = RepositoryRoutes.schemaForTypeName(
       routing.commandSchemas,
-      commandMessage.typeUrl,
+      AnyPacker.typeName(commandMessage),
       "command",
     );
     const payload = AnyPacker.tryUnpack(commandMessage, commandSchema);
@@ -13417,9 +13430,9 @@ const InboxDelivery = {
     invalidPayloadMessage = "Projection inbox delivery requires a readable event payload.",
   ): void {
     const eventMessage = EntityInvocation.requireSignalMessage(event.message, "event");
-    const eventSchema = RepositoryRoutes.schemaForTypeUrl(
+    const eventSchema = RepositoryRoutes.schemaForTypeName(
       routing.eventSchemas,
-      eventMessage.typeUrl,
+      AnyPacker.typeName(eventMessage),
       "event",
     );
     const payload = AnyPacker.tryUnpack(eventMessage, eventSchema);
@@ -13538,18 +13551,18 @@ const InboxDelivery = {
     message: InboxMessage,
     command: Command,
   ): RepositoryCommandRoute {
-    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
+    const expectedTargetTypeName = repository.stateSchema.typeName;
 
-    if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
+    if (message.inboxId.targetTypeName !== expectedTargetTypeName) {
       throw new Error(
         "Entity Inbox delivery stored target type does not match the routed repository.",
       );
     }
 
     const commandMessage = EntityInvocation.requireSignalMessage(command.message, "command");
-    const schema = RepositoryRoutes.schemaForTypeUrl(
+    const schema = RepositoryRoutes.schemaForTypeName(
       routing.commandSchemas,
-      commandMessage.typeUrl,
+      AnyPacker.typeName(commandMessage),
       "command",
     );
 
@@ -13577,16 +13590,16 @@ const InboxDelivery = {
     event: Event,
     deliverName: string,
   ): RepositoryEventRoute & { readonly entityIds: readonly [unknown] } {
-    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
+    const expectedTargetTypeName = repository.stateSchema.typeName;
 
-    if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
+    if (message.inboxId.targetTypeName !== expectedTargetTypeName) {
       throw new Error(`${deliverName} stored target type does not match the routed repository.`);
     }
 
     const eventMessage = EntityInvocation.requireSignalMessage(event.message, "event");
-    const schema = RepositoryRoutes.schemaForTypeUrl(
+    const schema = RepositoryRoutes.schemaForTypeName(
       routing.eventSchemas,
-      eventMessage.typeUrl,
+      AnyPacker.typeName(eventMessage),
       "event",
     );
     const entityId = InboxMessages.targetEntityId(message.inboxId.targetId, repository.idField);
@@ -13613,8 +13626,8 @@ const InboxDelivery = {
     message: InboxMessage,
     event: Event,
   ): RepositoryStateUpdateRoute & { readonly entityIds: readonly [unknown] } {
-    const expectedTargetTypeUrl = TypeUrl.from(repository.stateSchema);
-    if (message.inboxId.targetTypeUrl !== expectedTargetTypeUrl) {
+    const expectedTargetTypeName = repository.stateSchema.typeName;
+    if (message.inboxId.targetTypeName !== expectedTargetTypeName) {
       throw new Error(
         "Projection inbox delivery stored target type does not match the routed repository.",
       );
@@ -13688,7 +13701,7 @@ const InboxHandoff = {
       {
         inboxId: {
           targetId: InboxMessages.inboxTargetId(route.entityId, repository.idField),
-          targetTypeUrl: TypeUrl.from(repository.stateSchema),
+          targetTypeName: repository.stateSchema.typeName,
         },
         signalId: commandId.uuid,
         signal: AnyPacker.pack(CommandSchema, command),
@@ -13723,7 +13736,7 @@ const InboxHandoff = {
       {
         inboxId: {
           targetId: InboxMessages.inboxTargetId(entityId, repository.idField),
-          targetTypeUrl: TypeUrl.from(repository.stateSchema),
+          targetTypeName: repository.stateSchema.typeName,
         },
         signalId: eventId.value,
         signal: AnyPacker.pack(EventSchema, event),
@@ -13806,7 +13819,7 @@ const InboxHandoff = {
     return {
       inboxId: {
         targetId: InboxMessages.inboxTargetId(entityId, repository.idField),
-        targetTypeUrl: TypeUrl.from(repository.stateSchema),
+        targetTypeName: repository.stateSchema.typeName,
       },
       signalId,
       signal: AnyPacker.pack(EventSchema, event),
@@ -13962,7 +13975,7 @@ const RepositoryDispatch = {
     }
 
     return Object.freeze({
-      targetTypeUrl: TypeUrl.from(repository.stateSchema),
+      targetTypeName: repository.stateSchema.typeName,
       labels: Object.freeze([
         ...(routing.commandSchemas.length === 0 ? [] : (["HANDLE_COMMAND"] as const)),
         ...(routing.eventSchemas.length > 0 ? (["REACT_UPON_EVENT"] as const) : []),
@@ -13995,7 +14008,7 @@ const RepositoryDispatch = {
     }
 
     return Object.freeze({
-      targetTypeUrl: TypeUrl.from(repository.stateSchema),
+      targetTypeName: repository.stateSchema.typeName,
       deliver: (message: ProjectionInboxMessage, deliveryTenantId?: TenantId): Promise<void> =>
         InboxDelivery.deliverProjectionMessage(repository, routing, message, deliveryTenantId),
     });

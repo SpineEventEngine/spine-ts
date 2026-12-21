@@ -12,6 +12,7 @@
  * the License.
  */
 
+import { AnyPacker } from "@spine-event-engine/core";
 import { clone, ScalarType, toBinary } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,
@@ -88,10 +89,10 @@ interface AgentHistoryLayout {
   /**
    * Returns the physical history family for one registered Agent state type.
    *
-   * @param stateTypeUrl Registered state type URL.
+   * @param stateTypeName Registered state type name.
    * @returns Stable physical group for that type.
    */
-  groupFor(stateTypeUrl: string): StorageGroup;
+  groupFor(stateTypeName: string): StorageGroup;
 
   /**
    * Captures and validates one entry for a typed Agent.
@@ -193,14 +194,13 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
   /**
    * Uses the registered Proto state type name as its history group.
    *
-   * @param stateTypeUrl Registered state type URL.
+   * @param stateTypeName Registered state type name.
    * @returns State-type-specific history group.
    */
-  groupFor(stateTypeUrl: string): StorageGroup {
-    const separator = stateTypeUrl.lastIndexOf("/");
-    if (separator <= 0 || separator === stateTypeUrl.length - 1)
-      throw new TypeError("Agent history requires a registered state type URL.");
-    return new StorageGroup(stateTypeUrl.slice(separator + 1));
+  groupFor(stateTypeName: string): StorageGroup {
+    const name = AnyPacker.typeNameFrom(stateTypeName);
+    if (!name) throw new TypeError("Agent history requires a valid state type name.");
+    return new StorageGroup(name);
   },
 
   /**

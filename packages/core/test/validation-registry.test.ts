@@ -35,9 +35,7 @@ import {
   ProjectAnyEnvelopeSchema,
   ProjectTier,
 } from "../test-fixtures/generated/project_types_pb.js";
-import { AnyPacker, TypeRegistry, TypeUrl, Validate } from "../src/index.js";
-
-const registry = new TypeRegistry([ProjectCriteriaSchema]);
+import { AnyPacker, Validate } from "../src/index.js";
 
 describe("shared validation with application types", () => {
   it("validates frozen nested messages and annotated Any without changing the source", () => {
@@ -82,7 +80,7 @@ describe("shared validation with application types", () => {
   it("rejects malformed bytes for a known annotated Any type", () => {
     const query = create(FindProjectsSchema, {
       criteria: create(AnySchema, {
-        typeUrl: registry.getBySchema(ProjectCriteriaSchema).typeUrl,
+        typeUrl: `p/${ProjectCriteriaSchema.typeName}`,
         value: new Uint8Array([255]),
       }),
       projectId: ["p1"],
@@ -95,6 +93,20 @@ describe("shared validation with application types", () => {
     expect(result.violations[0]?.fieldPath?.fieldName).toEqual(["criteria"]);
     expect(JSON.stringify(result.error)).not.toContain("255");
   });
+
+  it.each(["example.Unknown", "other/", "p/example..Search"])(
+    "reports malformed annotated Any URLs at the field for %s",
+    (typeUrl) => {
+      const query = create(FindProjectsSchema, {
+        criteria: create(AnySchema, { typeUrl }),
+        projectId: ["p1"],
+        tags: { team: "platform" },
+      });
+      const result = Validate.message(FindProjectsSchema, query);
+      expect(result.valid).toBe(false);
+      expect(result.violations[0]?.fieldPath?.fieldName).toEqual(["criteria"]);
+    },
+  );
 
   it("allows unknown annotated Any and leaves unannotated known Any opaque", () => {
     const query = create(FindProjectsSchema, {
@@ -240,7 +252,7 @@ describe("shared validation with application types", () => {
   it("rejects malformed known descriptor payloads without an application registry", () => {
     const query = create(FindProjectsSchema, {
       criteria: create(AnySchema, {
-        typeUrl: TypeUrl.from(FindProjectsSchema),
+        typeUrl: `p/${FindProjectsSchema.typeName}`,
         value: new Uint8Array([255]),
       }),
       projectId: ["p1"],
