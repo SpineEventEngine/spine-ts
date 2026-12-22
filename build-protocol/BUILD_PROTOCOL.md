@@ -146,6 +146,13 @@ senior engineer specializing in the assigned aspect.
 Use Standard speed. Do not enable Fast/boost mode. Max and Ultra reasoning are
 outside the normal autonomous cycle.
 
+For every task that calls for an Opus review, use Opus 5.6 with high effort
+through the local `claude` CLI and the maintainer's Claude Max subscription.
+Start each review in a fresh session with memory and session persistence
+disabled. Check the subscription before dispatch and the model reported by
+the CLI afterward. If the requested model or subscription is unavailable,
+report it to the maintainer. A substitution requires explicit approval.
+
 Use the configured GPT-6 profile for each function and pass the model plus
 reasoning explicitly when spawning. An omitted model inherits the parent and is
 a protocol defect. The main project chat is intentionally fixed at Astra High;

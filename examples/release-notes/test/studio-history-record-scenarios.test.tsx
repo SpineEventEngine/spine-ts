@@ -70,7 +70,7 @@ import {
 } from "../src/studio-history-record.js";
 import { HistoryDrawer } from "../src/studio-history-view.js";
 
-test("prepared, attempted, handled, and abandoned model calls have distinct timeline records", () => {
+test("prepared, handled, and abandoned model calls have distinct timeline records", () => {
   const whenRequested = create(TimestampSchema, { seconds: 1791979260n });
   const call = create(ModelCallSchema, {
     id: create(AiOperationIdSchema, { value: "call-7" }),

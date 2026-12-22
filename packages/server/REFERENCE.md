@@ -52,6 +52,34 @@ consume Events, rejections, or Entity states and produce no signal. State
 subscribers use the System Event Bus. Produced signals are published in-process
 on a best-effort basis; this is not an exactly-once contract.
 
+Handler arguments are read-only inputs. The same decoded message object can be
+passed to multiple subscribers. A subscriber that needs to change a value for
+local use must clone the message first. For example, this function changes
+a local copy of a task creation Event without changing the Event another
+subscriber reads.
+
+<!-- docs-snippet-path: examples/todo/src/docs/create-task.ts -->
+
+```ts
+import { clone } from "@bufbuild/protobuf";
+import {
+  TaskCreatedSchema,
+  type TaskCreated,
+} from "../../generated/spine/examples/todo/task_events_pb.js";
+
+/**
+ * Prepares a local task creation Event with a display title.
+ *
+ * @param event Original Event passed to a subscriber.
+ * @returns A changed copy for local use.
+ */
+function withDisplayTitle(event: TaskCreated): TaskCreated {
+  const local = clone(TaskCreatedSchema, event);
+  local.title = `${event.title} (new)`;
+  return local;
+}
+```
+
 `AsyncCommandHandler` extends `AbstractAssignee` and uses the same `@Assign`
 declarations and `addAssignee()` registration. Its method can return a Promise.
 Command dispatch returns after registering the invocation, so another Command

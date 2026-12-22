@@ -19,6 +19,8 @@ import {
   AiOperationIdSchema,
   ConversationIdSchema,
   AiOutcome,
+  AiFailureCode,
+  CallToModelProviderFinishedSchema,
   type AiOperationFinished,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it, vi } from "vitest";
@@ -84,6 +86,22 @@ describe("Agent operation finish audit", () => {
     expect(save.mock.calls[0]?.[1].outcome).toMatchObject({
       case: "failure",
       value: { outcome: AiOutcome.FAILED, diagnostic: { value: "cleanup-failure" } },
+    });
+  });
+
+  it("finishes a pre-transport call without a response row", async () => {
+    const { record, save } = audit();
+    await record.finishUnsentCall("call-1", {
+      code: "BUDGET_EXCEEDED",
+      diagnosticId: "budget-1",
+      retryableByNewSignal: false,
+    });
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0]?.[0]).toBe(CallToModelProviderFinishedSchema);
+    expect(save.mock.calls[0]?.[1]).toMatchObject({
+      outcome: AiOutcome.FAILED,
+      failure: AiFailureCode.BUDGET_EXCEEDED,
+      diagnostic: { value: "budget-1" },
     });
   });
 });

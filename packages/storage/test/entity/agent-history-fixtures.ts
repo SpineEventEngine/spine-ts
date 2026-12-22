@@ -155,11 +155,11 @@ export function event(id: string, time: Timestamp, system: boolean): AgentHistor
         create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeName: SupportReplyAgentIdSchema.typeName,
+            typeName: SupportReplyAgentStateSchema.typeName,
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeName: EventIdSchema.typeName,
+            typeName: SupportReplyDraftedSchema.typeName,
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,
@@ -236,7 +236,7 @@ export function modelRequest(callId: string, time: Timestamp): AgentHistoryEntry
     value: create(OriginSchema, {
       message: create(MessageIdSchema, {
         id: packed(CommandIdSchema, create(CommandIdSchema, { uuid: `root-${callId}` })),
-        typeName: CommandSchema.typeName,
+        typeName: CallModelSchema.typeName,
       }),
     }),
   };

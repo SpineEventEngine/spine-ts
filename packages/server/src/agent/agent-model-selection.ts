@@ -253,7 +253,7 @@ interface AgentModelSelectionAccess {
    * @param kind Registered generation or decision role.
    * @returns Corresponding generated model kind.
    */
-  kind(kind: "generation" | "decision"): AiModelKind;
+  kind(kind: "generation" | "decision"): AiModelKind.GENERATION | AiModelKind.DECISION;
 
   /**
    * Awaits a selection hook under cancellation and the invocation deadline.
@@ -640,11 +640,13 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
       throw new Error("Agent model selection expired.");
     const control = { signal, ...(deadlineEpochMs === undefined ? {} : { deadlineEpochMs }) };
-    const identity = await this.awaitHook(
+    const resolved = await this.awaitHook(
       backend.resolveIdentity(scope, control),
       signal,
       deadlineEpochMs,
     );
+    const { provider, account, endpoint, model } = resolved;
+    const identity = Object.freeze({ provider, account, endpoint, model });
     signal.throwIfAborted();
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
       throw new Error("Agent model selection expired.");
@@ -653,8 +655,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
       signal,
       deadlineEpochMs,
     );
-    if (!allowed)
-      throw new AgentLiveFault("MODEL_USE_DENIED", "Selected Agent model use was denied.");
+    if (!allowed) throw new AgentLiveFault("MODEL_USE_DENIED", "Agent model use denied.");
     const connection = create(AiConnectionIdentitySchema, {
       provider: create(AiProviderNameSchema, { value: identity.provider }),
       account: create(AiAccountIdentitySchema, { value: identity.account }),
@@ -671,7 +672,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
    * @param kind Registered generation or decision role.
    * @returns Matching generated model kind.
    */
-  kind(kind: "generation" | "decision"): AiModelKind {
+  kind(kind: "generation" | "decision"): AiModelKind.GENERATION | AiModelKind.DECISION {
     return kind === "generation" ? AiModelKind.GENERATION : AiModelKind.DECISION;
   },
 

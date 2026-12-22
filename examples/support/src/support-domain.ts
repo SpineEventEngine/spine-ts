@@ -86,10 +86,10 @@ export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraf
   // prettier-ignore
 
   /**
-   * Creates a typed model Command after saving current a support request.
+   * Updates the draft state and returns a Command for the model.
    *
-   * @param command Current facts and explicit conversation identity.
-   * @returns Model Command submitted after this Agent turn commits.
+   * @param command Support request and conversation identifier.
+   * @returns Model Command posted after this Agent turn commits.
    */
   @Command draft(command: DraftSupportReply): CallModel {
     if (command.conversation === undefined || command.request === undefined)

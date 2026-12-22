@@ -168,6 +168,37 @@ function connectSelected(
   return AgentModelSelection.connection(backendDefinition(deployment), scope, signal, deadline);
 }
 
+it("keeps the identity authorized when a resolver shares a mutable account", async () => {
+  const identity = { provider: "fixture", account: "first", endpoint: "memory", model: "primary" };
+  const authorized = vi.fn((_scope, checked: typeof identity) => {
+    expect(checked).toEqual({ ...identity });
+    identity.account = "second";
+    return true;
+  });
+  const ref = ModelRef.of("mutable-account", "v1");
+  const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+  registry.register(
+    createBackendRegistration({
+      ref,
+      kind: "generation",
+      supports: () => true,
+      resolveIdentity: () => identity,
+      authorizeUse: authorized,
+      connect: (_scope, selected) => ({ model: {}, identity: selected }),
+      execute: () => Promise.reject(new Error("No model call expected.")),
+    }),
+  );
+  const connected = await connectSelected(
+    registry,
+    ref,
+    supportScope(),
+    new AbortController().signal,
+    undefined,
+  );
+  expect(authorized).toHaveBeenCalledOnce();
+  expect(connected.account?.value).toBe("first");
+});
+
 describe("Agent model authorization scope", () => {
   it("reports a missing required deployment without running connection hooks", async () => {
     const authorized = vi.fn(() => true);

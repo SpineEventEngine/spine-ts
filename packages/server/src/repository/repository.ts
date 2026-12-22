@@ -143,11 +143,7 @@ import type {
   HistoryRead,
 } from "@spine-event-engine/ai";
 import type { ModelPreference, ModelRef } from "@spine-event-engine/proto/agent";
-import {
-  backendDefinition,
-  registryOptions,
-  selectDeployment,
-} from "@spine-event-engine/ai/spi/runtime";
+import { registryOptions, selectDeployment } from "@spine-event-engine/ai/spi/runtime";
 
 import { CommandValidationError } from "../bus/command-errors.js";
 import { SignalPublisher } from "../runtime/signal-publisher.js";
@@ -6231,7 +6227,11 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
   ): Promise<AgentLiveAiRuntime> {
     const { source, metadata, scope } = await this.executionScope(admitted, call);
     const signal = new AbortController().signal;
-    const selected = await this.selectedModel(admitted, model, scope, signal, deadlineEpochMs);
+    const kind = admitted.definition.definition.kind;
+    const selected: AgentLiveModel = {
+      kind: AgentModelSelection.kind(kind),
+      model,
+    };
     const audit = this.executionAudit(admitted, source, metadata);
     return new AgentLiveAiRuntime(
       this.ai,
@@ -6333,44 +6333,6 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
       prepared.call?.id?.value === call.id?.value &&
       equals(CommandSchema, submittedCommand, request)
     );
-  }
-
-  /**
-   * Validates the pinned deployment and captures its authenticated connection.
-   *
-   * @param admitted Bound registered capability.
-   * @param model Pinned deployment from the Command.
-   * @param scope Trusted invocation scope.
-   * @param signal Cancellation for this detached operation.
-   * @param deadlineEpochMs Configured operation deadline, when present.
-   * @returns Authorized model and connection for this operation.
-   */
-  private async selectedModel(
-    admitted: AdmittedModelCommand,
-    model: ModelRef,
-    scope: AiScope,
-    signal: AbortSignal,
-    deadlineEpochMs: number | undefined,
-  ): Promise<AgentLiveModel> {
-    const kind = admitted.definition.definition.kind;
-    const deployment = selectDeployment(this.ai, {
-      kind,
-      models: admitted.policy.models,
-      instancePreference: model,
-      ...(admitted.policy.allowedModels?.[kind] === undefined
-        ? {}
-        : { allowedModels: admitted.policy.allowedModels[kind] }),
-    });
-    return {
-      kind: kind === "generation" ? AiModelKind.GENERATION : AiModelKind.DECISION,
-      model,
-      connection: await AgentModelSelection.connection(
-        backendDefinition(deployment),
-        scope,
-        signal,
-        deadlineEpochMs,
-      ),
-    };
   }
 
   /**

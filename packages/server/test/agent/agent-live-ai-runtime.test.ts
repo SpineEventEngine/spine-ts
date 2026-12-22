@@ -92,7 +92,7 @@ function liveFixture(
     tenant: { kind: "single-tenant" as const },
     agent: create(MessageIdSchema, {
       id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      typeName: SupportReplyAgentIdSchema.typeName,
+      typeName: SupportReplyAgentStateSchema.typeName,
     }),
     source: create(MessageIdSchema, {
       id: AnyPacker.pack(
@@ -134,6 +134,97 @@ function liveFixture(
 }
 
 describe("live Agent AI execution", () => {
+  it.each([
+    { reason: "invocation budget", bytes: 5, totalInputBytes: 1 },
+    { reason: "model budget", bytes: 1_025, totalInputBytes: 2_048 },
+    { reason: "cancellation", bytes: 5, totalInputBytes: 2_048 },
+  ])("finishes an unsent call after $reason", async ({ reason, bytes, totalInputBytes }) => {
+    const controller = new AbortController();
+    const cancelled = reason === "cancellation";
+    const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+    registry.register(
+      createBackendRegistration({
+        ref,
+        kind: "generation",
+        supports: () => true,
+        resolveIdentity: () => ({
+          provider: "test",
+          account: "support",
+          endpoint: "local",
+          model: "v1",
+        }),
+        authorizeUse: () => true,
+        connect: (_scope, identity) => ({ model: {}, identity }),
+        execute: async (execution) => {
+          if (!isMessage(execution.input, SupportTicketFactsSchema))
+            throw new TypeError("Expected support ticket facts.");
+          const call = await execution.control.beginModelCall({
+            kind: "generation",
+            content: create(GenerationRequestSchema, {
+              input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
+              instructions: "Draft a support reply.",
+              outputSchemaJson: "{}",
+              promptJson: "{}",
+            }),
+          });
+          if (cancelled) controller.abort();
+          await execution.control.reserveTransport(call.id, bytes, 5);
+          throw new Error("Transport should not start.");
+        },
+      }),
+    );
+    const { scope, audit, saved } = liveFixture("T-budget");
+    const selected = await AgentModelSelection.selectLiveKind(
+      registry,
+      { models: [model] },
+      scope,
+      [],
+      controller.signal,
+      undefined,
+      "generation",
+    );
+    const runtime = new AgentLiveAiRuntime(
+      registry,
+      { models: [model] },
+      scope,
+      new Map([[AiModelKind.GENERATION, selected]]),
+      new AgentLiveBudget({ modelRequests: 1, totalInputBytes, totalOutputBytes: 1_024 }),
+      controller.signal,
+      undefined,
+      () => undefined,
+      audit,
+    );
+    await expect(
+      runtime.invoke(model, {
+        call: "draft",
+        conversation: create(ConversationIdSchema, { value: "budget" }),
+        input: create(SupportTicketFactsSchema, {
+          ticketNumber: create(SupportTicketNumberSchema, { value: "T-budget" }),
+          customerQuestion: "Please draft",
+        }),
+      }),
+    ).rejects.toThrow(cancelled ? "cancelled" : "budget");
+    const events = saved.flatMap((entry) =>
+      entry.item.case === "systemEvent" ? [entry.item.value.message] : [],
+    );
+    expect(
+      events.flatMap((item) => AnyPacker.tryUnpack(item, CallToModelProviderStartedSchema) ?? []),
+    ).toHaveLength(1);
+    const finishes = events.flatMap(
+      (item) => AnyPacker.tryUnpack(item, CallToModelProviderFinishedSchema) ?? [],
+    );
+    expect(finishes).toHaveLength(1);
+    const code = cancelled ? AiFailureCode.CANCELLED : AiFailureCode.BUDGET_EXCEEDED;
+    expect(finishes[0]?.failure).toBe(code);
+    const operations = events.flatMap(
+      (item) => AnyPacker.tryUnpack(item, AiOperationFinishedSchema) ?? [],
+    );
+    expect(operations.map((operation) => operation.outcome)).toMatchObject([
+      { case: "failure", value: { code, call: finishes[0]?.call } },
+    ]);
+    expect(finishes[0]?.response).toBeUndefined();
+  });
+
   it("maps a live Decision and retains its typed request, response, and admitted audit", async () => {
     const decision = AiModel.define({
       name: "route-live-support",
@@ -432,7 +523,7 @@ describe("live Agent AI execution", () => {
           customerQuestion: "Please draft",
         }),
       }),
-    ).rejects.toThrow("Selected Agent model use was denied.");
+    ).rejects.toThrow("Agent model use denied.");
     expect(connect).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect(saved).toEqual([]);
@@ -671,7 +762,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -709,6 +800,8 @@ describe("live Agent AI execution", () => {
     });
     const written: string[] = [];
     const auditFailure = new Error("attempt start history unavailable");
+    const finishFailure = new Error("operation finish history unavailable");
+    let rejectFinish = false;
     let rejectAttemptStart = false;
     const history = {
       appendAll: (_id: unknown, entries: readonly AgentHistoryEntry[]) => {
@@ -722,6 +815,15 @@ describe("live Agent AI execution", () => {
           )
         )
           return Promise.reject(auditFailure);
+        if (
+          rejectFinish &&
+          entries.some(
+            ({ item }) =>
+              item.case === "systemEvent" &&
+              AnyPacker.typeName(item.value.message) === AiOperationFinishedSchema.typeName,
+          )
+        )
+          return Promise.reject(finishFailure);
         written.push(...entries.map((entry) => entry.item.case ?? ""));
         return Promise.resolve();
       },
@@ -772,6 +874,12 @@ describe("live Agent AI execution", () => {
     rejectAttemptStart = true;
     await expect(make().invoke(model, request)).rejects.toBe(auditFailure);
     expect(execute).toHaveBeenCalledTimes(4);
+    expect(physicalRequests).toHaveBeenCalledTimes(3);
+
+    rejectFinish = true;
+    await expect(make().invoke(model, request)).rejects.toMatchObject({
+      errors: [auditFailure, finishFailure],
+    });
     expect(physicalRequests).toHaveBeenCalledTimes(3);
   });
 
@@ -900,7 +1008,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -1394,7 +1502,7 @@ describe("live Agent AI execution", () => {
       tenant: { kind: "single-tenant" as const },
       agent: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-tools" })),

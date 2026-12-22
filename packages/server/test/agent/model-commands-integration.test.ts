@@ -14,7 +14,7 @@
 
 import { clone, create, isMessage, toBinary, type Message } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AiModel, AiRegistry, ModelRef } from "@spine-event-engine/ai";
+import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import { AnyPacker, RejectionThrowable, SignalEnvelopes, Time } from "@spine-event-engine/core";
 import {
@@ -115,6 +115,8 @@ class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
   static invalidOutput: "command" | "event" | undefined;
 
   static invalidTransition = false;
+
+  static failureReason: string | undefined;
 
   static inspections = 0;
 
@@ -238,8 +240,9 @@ class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
     return undefined;
   }
 
-  failed(_failure: ModelCallFailed, context: EventContext): void {
+  failed(failure: ModelCallFailed, context: EventContext): void {
     ModelCommandAgent.failures++;
+    ModelCommandAgent.failureReason = failure.reason;
     ModelCommandAgent.rejectedCommand = context.rejection?.command;
   }
 }
@@ -1226,6 +1229,7 @@ describe("Agent model Commands", () => {
     "delivers ModelCallFailed when backend %s setup fails",
     async (failure) => {
       ModelCommandAgent.failures = 0;
+      ModelCommandAgent.failureReason = undefined;
       ModelCommandAgent.rejectedCommand = undefined;
       const ref = ModelRef.of("model-command-test", "v1");
       const registry = AiRegistry.create({ defaultModels: { generation: ref } });
@@ -1290,6 +1294,8 @@ describe("Agent model Commands", () => {
         expect(ModelCommandAgent.rejectedCommand).toMatchObject({
           message: { typeUrl: "p/spine.agent.CallModel" },
         });
+        if (failure === "authorization")
+          expect(ModelCommandAgent.failureReason).toBe("MODEL_USE_DENIED");
         expect(executed).not.toHaveBeenCalled();
       } finally {
         await application.close();
@@ -1740,12 +1746,17 @@ describe("Agent model Commands", () => {
     ModelCommandAgent.abandonedCallId = undefined;
     const ref = ModelRef.of("model-command-test", "v1");
     const registry = AiRegistry.create({ defaultModels: { generation: ref } });
-    const resolveIdentity = vi.fn(() => ({
-      provider: "test",
-      account: "support",
-      endpoint: "local",
-      model: "v1",
-    }));
+    let identityDeadline: number | undefined;
+    let executionDeadline: number | undefined;
+    const resolveIdentity = vi.fn((_scope: AiScope, control: { deadlineEpochMs?: number }) => {
+      identityDeadline = control.deadlineEpochMs;
+      return {
+        provider: "test",
+        account: "support",
+        endpoint: "local",
+        model: "v1",
+      };
+    });
     const authorizeUse = vi.fn(() => true);
     registry.register(
       createBackendRegistration({
@@ -1756,6 +1767,7 @@ describe("Agent model Commands", () => {
         authorizeUse,
         connect: (_scope, identity) => ({ model: {}, identity }),
         execute: async (execution) => {
+          executionDeadline = execution.control.deadlineEpochMs;
           if (!isMessage(execution.input, SupportTicketFactsSchema))
             throw new TypeError("Support model received a different input type.");
           const attempt = await execution.control.beginModelCall({
@@ -1831,6 +1843,8 @@ describe("Agent model Commands", () => {
       });
       expect(resolveIdentity).toHaveBeenCalledOnce();
       expect(authorizeUse).toHaveBeenCalledOnce();
+      expect(identityDeadline).toBeTypeOf("number");
+      expect(identityDeadline).toBe(executionDeadline);
       const beforeDiscard = await readAgentHistoryPage(context, repository, id, { pageSize: 30 });
       const requestCount = beforeDiscard.items.filter(
         (entry) => entry.item.case === "modelRequest",

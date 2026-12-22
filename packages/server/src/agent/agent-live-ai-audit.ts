@@ -87,6 +87,29 @@ const failureCodes: Readonly<Record<AiFailure["code"], AiFailureCode>> = Object.
 export class AgentLiveAiAudit {
   #lastCall: string | undefined;
 
+  readonly #failures = new Map<string, AiFailure>();
+
+  /**
+   * Records a diagnostic for the provider call that will reference it.
+   *
+   * @param failure Safe recorded failure.
+   * @returns The same failure for the adapter.
+   */
+  recordFailure(failure: AiFailure): Promise<AiFailure> {
+    this.#failures.set(failure.diagnosticId, failure);
+    return Promise.resolve(failure);
+  }
+
+  /**
+   * Finds a failure by its exact diagnostic reference.
+   *
+   * @param diagnostic Diagnostic identifier, when present.
+   * @returns Recorded failure, when it matches.
+   */
+  failureFor(diagnostic: string | undefined): AiFailure | undefined {
+    return diagnostic === undefined ? undefined : this.#failures.get(diagnostic);
+  }
+
   /**
    * Binds one named operation to original typed source and selected model.
    *
@@ -185,10 +208,38 @@ export class AgentLiveAiAudit {
         ...(generation && response.digest !== undefined ? { response: response.digest } : {}),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
         ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
+        ...(response.outcome === AiOutcome.ADMITTED || response.outcome === AiOutcome.TOOL_REQUESTED
+          ? {}
+          : {
+              failure:
+                failureCodes[this.failureFor(response.diagnostic?.value)?.code ?? "UNAVAILABLE"],
+            }),
       }),
       [this.conversation(completion.ticketId, content)],
     );
     this.#lastCall = completion.ticketId;
+  }
+
+  /**
+   * Writes a finish for a call that failed before transport without a response row.
+   *
+   * @param id Started physical call identifier.
+   * @param failure Safe failure associated with this call.
+   * @returns Completion after the finish is saved.
+   */
+  async finishUnsentCall(id: string, failure: AiFailure): Promise<void> {
+    await this.audit.save(
+      CallFinishedSchema,
+      create(CallFinishedSchema, {
+        operation: this.audit.reference(this.operation, this.selected),
+        call: create(ProviderCallIdSchema, { value: id }),
+        outcome: AiOutcome.FAILED,
+        failure: failureCodes[failure.code],
+        diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+        whenFinished: Time.currentTime(),
+      }),
+    );
+    this.#lastCall = id;
   }
 
   /**

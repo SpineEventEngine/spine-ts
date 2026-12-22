@@ -57,3 +57,13 @@ Maintainability and final security reviews found no further changes needed.
 The release audit required mysql2 3.27.0 and parse5 8.1.1. Both dependency
 audits passed, as did focused checks and recovery scenarios with PostgreSQL,
 MySQL and the Datastore emulator. The validation project remains separate.
+
+## Model calls and shared messages
+
+- Capture the connection identity before authorizing it. A posted CallModel
+  uses the same operation deadline and connection checks as a direct call.
+- Record a known refusal before transport as a failed call without a provider
+  response. Match provider errors by diagnostic ID, including calls followed
+  by successful corrections. Preserve both causes if writing a failure fails.
+- Subscribers treat shared decoded messages as read-only. See the
+  [subscriber example](../../../packages/server/REFERENCE.md).

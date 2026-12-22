@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import { AnySchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, Time } from "@spine-event-engine/core";
 import { AiOperationStartedSchema, AgentOperationRefSchema } from "@spine-event-engine/proto/agent";
-import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
+import { QueueMonitorSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
@@ -304,7 +304,7 @@ describe("Wave 13 ThirdPartyContext", () => {
           create(AiOperationStartedSchema, {
             operation: create(AgentOperationRefSchema, {
               agent: create(MessageIdSchema, {
-                typeName: InternalProjectQueueSchema.typeName,
+                typeName: QueueMonitorSchema.typeName,
               }),
             }),
           }),
