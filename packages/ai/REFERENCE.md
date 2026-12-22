@@ -63,7 +63,7 @@ Both paths parse and validate the model response against the declared output mes
 A versioned `validation.check(value, input)` then applies a pure application rule.
 Return concrete issues with a code, field path, and safe message. A field path can
 be empty for an issue affecting the whole result. The callback receives the same
-input facts as the operation; it must not fetch new data or perform side effects.
+input message as the operation. It must not fetch new data or perform side effects.
 
 A response that fails validation may lead to a corrective request, subject to any
 configured request, time and byte ceilings. The correction includes the actual detected issues, and the

@@ -318,7 +318,7 @@ enum AiFailureCode {
   // No failure category was supplied.
   AI_FAILURE_CODE_UNSPECIFIED = 0;
 
-  // Typed input or application facts were invalid.
+  // The input message supplied by the Agent was invalid.
   INVALID_INPUT = 1;
 
   // Deployment cannot support the declared capability.

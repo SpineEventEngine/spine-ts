@@ -643,7 +643,7 @@
     },
     {
       "localPath": "packages/proto/proto/spine/agent/content.proto",
-      "sha256": "2d7ef3d61efb9e4e12361f5980c7b165b9229430c060f0381889f11f669f31dd"
+      "sha256": "5ce2663a64fe000f89f0dc9af9a4882ef70bc34fc2b42dba3e2898d78a898ecc"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/events.proto",
@@ -655,11 +655,11 @@
     },
     {
       "localPath": "packages/proto/proto/spine/agent/interaction_events.proto",
-      "sha256": "9ffb8d9f706977729f79ce5e505f36a7d3c779dea3bd0153949e5afdb8446385"
+      "sha256": "3f944b35116e8ee7e320d359526bd28c1042098576c19d08769da2e9f4d788e1"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model.proto",
-      "sha256": "4c9aaeb5d0f28b26ca7c202c895b9821800e1116c1051d6d396ff75db3c9aab9"
+      "sha256": "78aaadd4966442b83fbacc2401c73ae18aaae8c804f64ef4d875056fad65d059"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model_call.proto",

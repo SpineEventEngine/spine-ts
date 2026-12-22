@@ -262,7 +262,7 @@ export interface AiExecutionControl extends AiControl {
    *
    * @param candidate Exact bounded provider text candidate.
    * @param definition Registered typed generation capability.
-   * @param input Validated application facts for this invocation.
+   * @param input Validated input message for this invocation.
    * @returns Admitted output or actual issues for a bounded Ax correction.
    */
   readonly admitGeneration: (
@@ -276,7 +276,7 @@ export interface AiExecutionControl extends AiControl {
    *
    * @param result Provider's non-generative answers and rounding.
    * @param definition Registered typed decision capability.
-   * @param input Validated application facts for this invocation.
+   * @param input Validated input message for this invocation.
    * @param rounding Provider-declared decimal precision, if known.
    * @returns Admitted mapped output or local issues; no chat correction.
    */
@@ -338,7 +338,7 @@ export interface AiBackendExecution {
   >;
 
   /**
-   * Validated application facts.
+   * Validated input message.
    */
   readonly input: MessageShape<MessageSchema>;
 
