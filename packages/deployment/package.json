@@ -37,6 +37,6 @@
   "devDependencies": {
     "@spine-event-engine/storage-datastore": "workspace:*",
     "@spine-event-engine/storage-mysql": "workspace:*",
-    "mysql2": "3.23.1"
+    "mysql2": "3.27.0"
   }
 }
