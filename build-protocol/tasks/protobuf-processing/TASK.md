@@ -72,3 +72,9 @@ MySQL and the Datastore emulator. The validation project remains separate.
   before an application callback throws remains a known provider outcome.
 - The registry hook timeout does not cap model connection callbacks. See
   [model selection and execution](../../../packages/server/REFERENCE.md).
+- Record a provider call with no confirmed reply as UNKNOWN after transport
+  reservation or FAILED before it. Late replies cannot add another finish.
+  Preserve the same safe reason in history and the posted Command rejection.
+- Retain the operation outcome for refusal, invalid output and unknown external
+  actions. Protect the removed field numbers in stored request messages.
+- Use verify:release for the shared runtime, adapters and Protobuf contracts.

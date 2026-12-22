@@ -1192,6 +1192,52 @@ uses the full Spine `Time` timestamp, category and existing record ID. There is
 no repository-managed history counter. Cursors cannot be transferred across
 Agents, tenants, categories or conversations.
 
+An Agent can find one finished provider call by reading its System Event
+history. Compare the typed provider call ID, since one operation may make
+several provider calls.
+
+<!-- docs-snippet-path: examples/support/src/index.ts -->
+
+```ts
+import { AnyPacker } from "@spine-event-engine/core";
+import {
+  CallToModelProviderFinishedSchema,
+  type AgentHistoryCursor,
+  type CallToModelProviderFinished,
+  type ModelProviderCallId,
+} from "@spine-event-engine/proto/agent";
+import { SupportDraftAgent } from "./support-domain.js";
+
+/**
+ * Adds a focused audit read to the support Agent.
+ */
+class AuditedSupportAgent extends SupportDraftAgent {
+  /**
+   * Finds a finished physical provider call in this Agent's System Events.
+   *
+   * @param callId Physical provider call ID.
+   * @param pageSize Requested history page size.
+   * @returns The recorded result, if present.
+   */
+  async finishedProviderCall(
+    callId: ModelProviderCallId,
+    pageSize: number,
+  ): Promise<CallToModelProviderFinished | undefined> {
+    let cursor: AgentHistoryCursor | undefined;
+    do {
+      const page = await this.systemEventHistory(cursor ? { pageSize, cursor } : { pageSize });
+      for (const event of page.items) {
+        if (event.message === undefined) continue;
+        const finished = AnyPacker.tryUnpack(event.message, CallToModelProviderFinishedSchema);
+        if (finished?.call?.value === callId.value) return finished;
+      }
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    return undefined;
+  }
+}
+```
+
 Recording has no off switch, expiry policy or Agent-specific purge operation.
 Archive and logical deletion retain the history. General physical Entity deletion
 is a separate feature; this API does not introduce it. Authentication callbacks do not become conversation records. Hidden model
@@ -1245,6 +1291,10 @@ If the request exceeds the configured budget, the call finishes with
 `BUDGET_EXCEEDED`. The provider receives nothing, so there is no response
 in the conversation. If the operation expires during a call history write,
 the server waits for that write before recording the operation outcome.
+For a reserved request with no confirmed answer at the deadline, the call
+finish records `AiOutcome.UNKNOWN` without a response. The corresponding
+`ModelCallFailed` rejection retains `outcomeUnknown: true` because the provider
+may have acted.
 
 A received reply can also fail during local processing. For example, if
 `validation.check` throws while checking a draft, the Vercel adapter keeps the

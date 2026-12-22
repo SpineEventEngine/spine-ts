@@ -55,6 +55,7 @@ import {
 // prettier-ignore
 import {
   SupportReplyAgentIdSchema,
+  SupportReplyAgentStateSchema,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { AgentHistoryConformance, AgentHistoryRecords } from "../../src/provider.js";
 import { AgentHistoryStorageFactories } from "../../src/provider.js";
@@ -121,11 +122,11 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
         create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeName: SupportReplyAgentIdSchema.typeName,
+            typeName: SupportReplyAgentStateSchema.typeName,
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),
-            typeName: EventIdSchema.typeName,
+            typeName: SupportReplyDraftedSchema.typeName,
           }),
           kind: AiModelKind.GENERATION,
           whenChanged: time,

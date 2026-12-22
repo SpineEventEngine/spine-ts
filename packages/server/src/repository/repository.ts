@@ -6166,7 +6166,9 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
         throw error;
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
-        reason: error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE",
+        reason:
+          execution?.failureCode() ??
+          (error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE"),
         outcomeUnknown: execution?.outcomeUnknown() ?? false,
         whenStarted,
         whenFailed: Time.currentTime(),

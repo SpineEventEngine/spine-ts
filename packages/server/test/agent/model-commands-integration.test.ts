@@ -31,6 +31,8 @@ import {
 } from "@spine-event-engine/proto";
 import {
   AiModelKind,
+  AiFailureCode,
+  AiOperationFinishedSchema,
   AgentHistoryEntrySchema,
   AgentIdSchema,
   AiOperationIdSchema,
@@ -117,6 +119,8 @@ class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
   static invalidTransition = false;
 
   static failureReason: string | undefined;
+
+  static failureOutcomeUnknown: boolean | undefined;
 
   static inspections = 0;
 
@@ -243,6 +247,7 @@ class ModelCommandAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAg
   failed(failure: ModelCallFailed, context: EventContext): void {
     ModelCommandAgent.failures++;
     ModelCommandAgent.failureReason = failure.reason;
+    ModelCommandAgent.failureOutcomeUnknown = failure.outcomeUnknown;
     ModelCommandAgent.rejectedCommand = context.rejection?.command;
   }
 }
@@ -1297,6 +1302,105 @@ describe("Agent model Commands", () => {
         if (failure === "authorization")
           expect(ModelCommandAgent.failureReason).toBe("MODEL_USE_DENIED");
         expect(executed).not.toHaveBeenCalled();
+      } finally {
+        await application.close();
+      }
+    },
+  );
+
+  it.each(["deadline", "budget"] as const)(
+    "matches the posted %s failure to its finished operation",
+    async (failure) => {
+      ModelCommandAgent.failures = 0;
+      ModelCommandAgent.failureReason = undefined;
+      ModelCommandAgent.failureOutcomeUnknown = undefined;
+      const ref = ModelRef.of("model-command-test", "v1");
+      const registry = AiRegistry.create({
+        defaultModels: { generation: ref },
+        invocationLimits: failure === "deadline" ? { deadlineMs: 300 } : { totalInputBytes: 1 },
+      });
+      let reserved = false;
+      registry.register(
+        createBackendRegistration({
+          ref,
+          kind: "generation",
+          supports: () => true,
+          resolveIdentity: () => ({
+            provider: "test",
+            account: "support",
+            endpoint: "local",
+            model: "v1",
+          }),
+          authorizeUse: () => true,
+          connect: (_scope, identity) => ({ model: {}, identity }),
+          execute: async (execution) => {
+            if (!isMessage(execution.input, SupportTicketFactsSchema))
+              throw new TypeError("Expected the support ticket input.");
+            const attempt = await execution.control.beginModelCall({
+              kind: "generation",
+              content: create(GenerationRequestSchema, {
+                input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
+                instructions: "Draft a support reply.",
+                outputSchemaJson: "{}",
+                promptJson: "{}",
+              }),
+            });
+            await execution.control.reserveTransport(attempt.id, 40, 80);
+            reserved = true;
+            return new Promise<never>(() => undefined);
+          },
+        }),
+      );
+      const repository = modelRepository();
+      const environment = ServerEnvironment.newBuilder()
+        .under(EnvironmentType.Local, (configuration) => {
+          configuration.use({ storageFactory: new InMemoryStorageFactory() });
+        })
+        .build();
+      const application = await Application.newBuilder()
+        .setServerEnvironment(environment)
+        .add(
+          BoundedContext.singleTenant(`ModelPosted${failure}`)
+            .withAi(registry)
+            .persistSystemEvents()
+            .add(repository),
+        )
+        .build();
+      const [context] = application.contexts();
+      if (context === undefined) throw new Error("Expected a Bounded Context.");
+      const id = create(SupportReplyAgentIdSchema, { ticketNumber: `T-posted-${failure}` });
+      try {
+        await context.commandBus().post(
+          SignalEnvelopes.command({
+            schema: DraftSupportReplySchema,
+            message: create(DraftSupportReplySchema, { agent: id, question: "Can you help?" }),
+            context: create(CommandContextSchema, {
+              actorContext: create(ActorContextSchema, {
+                actor: create(UserIdSchema, { value: "support-user" }),
+              }),
+            }),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(ModelCommandAgent.failures).toBe(1);
+        });
+        if (failure === "deadline") expect(reserved).toBe(true);
+        const code =
+          failure === "deadline" ? AiFailureCode.DEADLINE_EXCEEDED : AiFailureCode.BUDGET_EXCEEDED;
+        expect(ModelCommandAgent.failureReason).toBe(AiFailureCode[code]);
+        expect(ModelCommandAgent.failureOutcomeUnknown).toBe(failure === "deadline");
+        const history = await readAgentHistoryPage(context, repository, id, { pageSize: 50 });
+        const finished = history.items
+          .flatMap((entry) =>
+            entry.item.case === "systemEvent"
+              ? [AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)]
+              : [],
+          )
+          .filter((event) => event !== undefined);
+        expect(finished).toHaveLength(1);
+        expect(finished[0]?.outcome.case).toBe("failure");
+        if (finished[0]?.outcome.case === "failure")
+          expect(finished[0].outcome.value.code).toBe(code);
       } finally {
         await application.close();
       }

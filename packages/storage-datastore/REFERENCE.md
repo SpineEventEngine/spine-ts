@@ -299,6 +299,43 @@ overhead. `setWriteLimits({ maxEntitySizeBytes: false })` leaves this check to
 Datastore. It does not change the service limit. No transaction remains open
 during a model call.
 
+The factory builder accepts a positive safe integer for an application-specific
+maximum or `false` to skip the adapter check.
+
+<!-- docs-snippet-path: packages/storage-datastore/src/datastore/storage-factory.ts -->
+
+```ts
+import type { Datastore } from "@google-cloud/datastore";
+import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
+
+/**
+ * Creates a factory with a configured maximum for each history entity.
+ *
+ * @param client Caller-supplied Datastore client.
+ * @param maximum Positive safe integer in bytes.
+ * @returns A storage factory with the requested check.
+ */
+function withHistoryMaximum(client: Datastore, maximum: number) {
+  return DatastoreStorageFactory.newBuilder()
+    .setClient(client)
+    .setWriteLimits({ maxEntitySizeBytes: maximum })
+    .build();
+}
+
+/**
+ * Creates a factory that leaves entity size validation to Datastore.
+ *
+ * @param client Caller-supplied Datastore client.
+ * @returns A storage factory without the adapter size check.
+ */
+function withDatastoreLimit(client: Datastore) {
+  return DatastoreStorageFactory.newBuilder()
+    .setClient(client)
+    .setWriteLimits({ maxEntitySizeBytes: false })
+    .build();
+}
+```
+
 ## Operations and errors
 
 Malformed payloads fail with a redacted decoding error. Physical Datastore

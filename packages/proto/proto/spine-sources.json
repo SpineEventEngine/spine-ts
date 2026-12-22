@@ -639,11 +639,11 @@
     },
     {
       "localPath": "packages/proto/proto/spine/agent/commands.proto",
-      "sha256": "000d7653e6fa63082cc21b43db5ffe968a09cd68d26115f9d67ec5f58280d63a"
+      "sha256": "a54e5b46216dee51cf52607fd92cb39fd3d9f90167db9fa9cc512133a01eafe4"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/content.proto",
-      "sha256": "5ce2663a64fe000f89f0dc9af9a4882ef70bc34fc2b42dba3e2898d78a898ecc"
+      "sha256": "d71e296c2a557720c09ada654700f2c903e0867fa0da543f2a13d7fd9fc55a99"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/events.proto",

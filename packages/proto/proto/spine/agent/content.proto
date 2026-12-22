@@ -23,6 +23,9 @@ import "spine/options.proto";
 
 // Describes one request prepared for a model provider.
 message GenerationRequest {
+  // Retired generation request digest in stored Agent history.
+  reserved 6;
+
   // Message passed by the Agent as input to this operation.
   google.protobuf.Any input = 1 [
     (required) = true,
@@ -276,6 +279,9 @@ message DecisionQuestion {
 
 // Actual non-generative decision request.
 message DecisionRequest {
+  // Retired decision request digest in stored Agent history.
+  reserved 3;
+
   // Message passed by the Agent as input to this operation.
   google.protobuf.Any input = 1 [
     (required) = true,

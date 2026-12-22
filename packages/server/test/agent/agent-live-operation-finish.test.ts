@@ -72,12 +72,17 @@ describe("Agent operation finish audit", () => {
     expect(save.mock.calls[0]?.[1].outcome.case).toBe("result");
   });
 
-  it("records one operation failure", async () => {
+  it.each([
+    ["UNAVAILABLE", AiOutcome.FAILED],
+    ["INVALID_OUTPUT", AiOutcome.INVALID_OUTPUT],
+    ["REFUSED", AiOutcome.REFUSED],
+    ["TOOL_OUTCOME_UNKNOWN", AiOutcome.UNKNOWN],
+  ] as const)("records the terminal outcome for %s", async (code, outcome) => {
     const { record, save } = audit();
     await record.outcome({
       ok: false,
       failure: {
-        code: "UNAVAILABLE",
+        code,
         diagnosticId: "cleanup-failure",
         retryableByNewSignal: false,
       },
@@ -85,17 +90,21 @@ describe("Agent operation finish audit", () => {
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0]?.[1].outcome).toMatchObject({
       case: "failure",
-      value: { outcome: AiOutcome.FAILED, diagnostic: { value: "cleanup-failure" } },
+      value: { outcome, diagnostic: { value: "cleanup-failure" } },
     });
   });
 
   it("finishes a pre-transport call without a response row", async () => {
     const { record, save } = audit();
-    await record.finishUnsentCall("call-1", {
-      code: "BUDGET_EXCEEDED",
-      diagnosticId: "budget-1",
-      retryableByNewSignal: false,
-    });
+    await record.finishWithoutReply(
+      "call-1",
+      {
+        code: "BUDGET_EXCEEDED",
+        diagnosticId: "budget-1",
+        retryableByNewSignal: false,
+      },
+      false,
+    );
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.calls[0]?.[0]).toBe(CallToModelProviderFinishedSchema);
     expect(save.mock.calls[0]?.[1]).toMatchObject({

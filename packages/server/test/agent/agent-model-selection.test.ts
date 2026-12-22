@@ -366,6 +366,24 @@ describe("Agent model authorization scope", () => {
     );
     expect(connection.model?.value).toBe("preferred");
   });
+  it("reports timer expiry separately from caller cancellation", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const controller = new AbortController();
+      const pending = AgentModelSelection.awaitHook(
+        new Promise<never>(() => undefined),
+        controller.signal,
+        Time.currentTimeMillis() + 1_000,
+      );
+      const rejected = expect(pending).rejects.toMatchObject({ reason: "DEADLINE_EXCEEDED" });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejected;
+      expect(controller.signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("awaits an unbounded hook until cancellation when no deadline is configured", async () => {
     const controller = new AbortController();
     const timeout = vi.spyOn(globalThis, "setTimeout");

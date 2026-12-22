@@ -82,10 +82,12 @@ const failureCodes: Readonly<Record<AiFailure["code"], AiFailureCode>> = Object.
 });
 
 /**
- * Emits exact live AI audit facts with paired conversation rows.
+ * Records AI operations, provider calls and their conversation entries.
  */
 export class AgentLiveAiAudit {
   #lastCall: string | undefined;
+
+  #unknown = false;
 
   readonly #failures = new Map<string, AiFailure>();
 
@@ -249,19 +251,22 @@ export class AgentLiveAiAudit {
   }
 
   /**
-   * Writes a finish for a call that failed before transport without a response row.
+   * Writes a call finish without inventing a response from the provider.
    *
    * @param id Started physical call identifier.
    * @param failure Safe failure associated with this call.
+   * @param unknown Whether transport was reserved and the outcome is uncertain.
    * @returns Completion after the finish is saved.
    */
-  async finishUnsentCall(id: string, failure: AiFailure): Promise<void> {
+  async finishWithoutReply(id: string, failure: AiFailure, unknown: boolean): Promise<void> {
+    this.#unknown ||= unknown;
+    this.#failures.set(failure.diagnosticId, failure);
     await this.audit.save(
       CallFinishedSchema,
       create(CallFinishedSchema, {
         operation: this.audit.reference(this.operation, this.selected),
         call: create(ProviderCallIdSchema, { value: id }),
-        outcome: AiOutcome.FAILED,
+        outcome: unknown ? AiOutcome.UNKNOWN : AiOutcome.FAILED,
         failure: failureCodes[failure.code],
         diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
         whenFinished: Time.currentTime(),
@@ -282,7 +287,7 @@ export class AgentLiveAiAudit {
       : {
           case: "failure" as const,
           value: create(AiOperationFailureSchema, {
-            outcome: AiOutcome.FAILED,
+            outcome: this.failureOutcome(result.failure.code),
             diagnostic: create(AiDiagnosticIdSchema, { value: result.failure.diagnosticId }),
             ...(this.#lastCall === undefined
               ? {}
@@ -298,6 +303,19 @@ export class AgentLiveAiAudit {
         outcome,
       }),
     );
+  }
+
+  /**
+   * Maps the terminal failure independently of earlier calls that may have succeeded.
+   *
+   * @param code Safe reason for the operation failure.
+   * @returns The operation outcome recorded in history.
+   */
+  private failureOutcome(code: AiFailure["code"]): AiOutcome {
+    if (this.#unknown || code === "TOOL_OUTCOME_UNKNOWN") return AiOutcome.UNKNOWN;
+    if (code === "REFUSED") return AiOutcome.REFUSED;
+    if (code === "INVALID_OUTPUT") return AiOutcome.INVALID_OUTPUT;
+    return AiOutcome.FAILED;
   }
 
   /**

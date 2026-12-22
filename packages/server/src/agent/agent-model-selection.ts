@@ -559,7 +559,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
     const deadline = selectionHookDeadline(registry, deadlineEpochMs);
     if (signal.aborted) throw new Error("Agent model selection cancelled.");
     if (deadline !== undefined && deadline <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const controller = new AbortController();
     const linked = AbortSignal.any([signal, controller.signal]);
     const timer =
@@ -638,7 +638,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
   ): Promise<AiConnectionIdentity> {
     if (signal.aborted) throw new Error("Agent model selection cancelled.");
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const control = { signal, ...(deadlineEpochMs === undefined ? {} : { deadlineEpochMs }) };
     const resolved = await this.awaitHook(
       backend.resolveIdentity(scope, control),
@@ -649,7 +649,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
     const identity = Object.freeze({ provider, account, endpoint, model });
     signal.throwIfAborted();
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const allowed = await this.awaitHook(
       backend.authorizeUse(scope, identity, control),
       signal,
@@ -694,13 +694,19 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
       deadlineEpochMs === undefined ? undefined : deadlineEpochMs - Time.currentTimeMillis();
     if (signal.aborted) return Promise.reject(new Error("Agent model selection cancelled."));
     if (remaining !== undefined && remaining <= 0)
-      return Promise.reject(new Error("Agent model selection expired."));
+      return Promise.reject(
+        new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired."),
+      );
     return new Promise<Value>((resolve, reject) => {
       const abort = () => {
         if (timer !== undefined) clearTimeout(timer);
         reject(new Error("Agent model selection cancelled."));
       };
-      const timer = remaining === undefined ? undefined : setTimeout(abort, remaining);
+      const expire = () => {
+        signal.removeEventListener("abort", abort);
+        reject(new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired."));
+      };
+      const timer = remaining === undefined ? undefined : setTimeout(expire, remaining);
       signal.addEventListener("abort", abort, { once: true });
       Promise.resolve(work)
         .then(resolve, reject)
