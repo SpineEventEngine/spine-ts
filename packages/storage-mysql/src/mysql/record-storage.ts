@@ -176,7 +176,33 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     connection: import("mysql2/promise").PoolConnection,
     materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    const { names, values } = this.immutableValues(materialized);
+    return this.appendPreparedImmutableRow(connection, this.prepareImmutableRow(materialized));
+  }
+
+  /**
+   * Encodes an immutable row before a transaction retry callback.
+   * @param materialized Detached record and selector values.
+   * @returns Stable physical columns and bound values.
+   */
+  prepareImmutableRow(materialized: ReturnType<RecordSpec<I, R>["materialize"]>): {
+    readonly id: I;
+    readonly names: readonly string[];
+    readonly values: readonly unknown[];
+  } {
+    return { id: materialized.id, ...this.immutableValues(materialized) };
+  }
+
+  /**
+   * Writes an immutable row using values encoded before the transaction began.
+   * @param connection Active transaction connection.
+   * @param prepared Stable immutable row values.
+   * @returns Completion after insertion or byte-identical confirmation.
+   */
+  async appendPreparedImmutableRow(
+    connection: import("mysql2/promise").PoolConnection,
+    prepared: ReturnType<MysqlRecordStorage<I, R>["prepareImmutableRow"]>,
+  ): Promise<void> {
+    const { names, values } = prepared;
     this.validateBlobValues(names, values);
     try {
       await this.insertValuesOn(connection, names, values);
@@ -184,7 +210,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
     } catch (error) {
       if ((error as { code?: string }).code !== "ER_DUP_ENTRY") throw error;
     }
-    await this.confirmImmutableRow(connection, materialized.id, names, values);
+    await this.confirmImmutableRow(connection, prepared.id, names, values);
   }
 
   /**

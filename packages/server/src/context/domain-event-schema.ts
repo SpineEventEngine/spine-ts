@@ -21,14 +21,13 @@ import { MessageAccess } from "../entity/entity-metadata.js";
 import { RejectionSources } from "../handler/rejection-source.js";
 
 const agentSystemTypes = new Set<string>([
-  AgentInteraction.AgentAiOperationStartedSchema.typeName,
-  AgentInteraction.AgentModelAttemptStartedSchema.typeName,
-  AgentInteraction.AgentModelAttemptFinishedSchema.typeName,
-  AgentInteraction.AgentAiResultAdmittedSchema.typeName,
-  AgentInteraction.AgentAiOperationFailedSchema.typeName,
-  AgentInteraction.AgentToolCallStartedSchema.typeName,
-  AgentInteraction.AgentToolCallFinishedSchema.typeName,
-  AgentInteraction.AgentModelSelectionChangedSchema.typeName,
+  AgentInteraction.AiOperationStartedSchema.typeName,
+  AgentInteraction.CallToModelProviderStartedSchema.typeName,
+  AgentInteraction.CallToModelProviderFinishedSchema.typeName,
+  AgentInteraction.AiOperationFinishedSchema.typeName,
+  AgentInteraction.AiToolCallStartedSchema.typeName,
+  AgentInteraction.AiToolCallFinishedSchema.typeName,
+  AgentInteraction.ModelSelectionChangedSchema.typeName,
   AgentInteraction.AgentInvocationTerminatedSchema.typeName,
 ]);
 

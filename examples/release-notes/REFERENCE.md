@@ -14,16 +14,16 @@ Their cleanup closes the endpoint before the Application.
 
 A generation begins only after the trusted desktop service resolves the selected Git revisions and submits `RequestReleaseGeneration`. The Aggregate accepts the inputs before the Agent reacts. The sequence below names the code responsible for each transition and whether completion is synchronous or asynchronous.
 
-| Step                 | Responsible code                                  | What happens                                                                                                       | Timing                                                                |
-| -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Choose the range     | Trusted desktop service                           | Resolves both revisions to full commit IDs and reads a catalog of committed changes.                               | Asynchronous Git processes.                                           |
-| Submit generation    | Trusted desktop service                           | Posts `RequestReleaseGeneration` with the selected inputs and model/account reference.                             | Asynchronous Command submission.                                      |
-| Accept the inputs    | `ReleaseDraft` Aggregate                          | Checks the Command and emits `ReleaseGenerationRequested`.                                                         | Synchronous handler; persistence and Event delivery are asynchronous. |
-| Prepare generation   | `ReleaseNotesAgent`                               | Handles that Event with `@Command`, saves its generation, and returns `CallModel`.                                 | Ordinary Agent commit, followed by asynchronous model execution.      |
-| Return the proposal  | Framework model handler, then `ReleaseNotesAgent` | Executes the pinned deployment and delivers `ModelReplied` or `ModelCallFailed`; the Agent emits a domain outcome. | Asynchronous provider work and ordinary outcome delivery.             |
-| Accept or discard it | `ReleaseDraft` Aggregate                          | Applies the application's rules for whether the proposal still applies to the draft.                               | Synchronous handler; persistence and delivery are asynchronous.       |
-| Show the result      | Projection and desktop service                    | Expose committed draft state and history to the renderer.                                                          | Asynchronous reads and notifications; synchronous rendering.          |
-| Edit and export      | Aggregate, then trusted desktop service           | Stores exact UTF-8 Markdown and prepares a Version-bound snapshot for native file saving.                          | Synchronous domain decisions, followed by asynchronous file writing.  |
+| Step                 | Responsible code                                  | What happens                                                                                                             | Timing                                                                |
+| -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| Choose the range     | Trusted desktop service                           | Resolves both revisions to full commit IDs and reads a catalog of committed changes.                                     | Asynchronous Git processes.                                           |
+| Submit generation    | Trusted desktop service                           | Posts `RequestReleaseGeneration` with the selected inputs and model/account reference.                                   | Asynchronous Command submission.                                      |
+| Accept the inputs    | `ReleaseDraft` Aggregate                          | Checks the Command and emits `ReleaseGenerationRequested`.                                                               | Synchronous handler; persistence and Event delivery are asynchronous. |
+| Prepare generation   | `ReleaseNotesAgent`                               | Handles that Event with `@Command`, saves its generation, and returns `CallModel`.                                       | Ordinary Agent commit, followed by asynchronous model execution.      |
+| Return the proposal  | Framework model handler, then `ReleaseNotesAgent` | Executes the pinned deployment and delivers `ModelCallSucceeded` or `ModelCallFailed`; the Agent emits a domain outcome. | Asynchronous provider work and ordinary outcome delivery.             |
+| Accept or discard it | `ReleaseDraft` Aggregate                          | Applies the application's rules for whether the proposal still applies to the draft.                                     | Synchronous handler; persistence and delivery are asynchronous.       |
+| Show the result      | Projection and desktop service                    | Expose committed draft state and history to the renderer.                                                                | Asynchronous reads and notifications; synchronous rendering.          |
+| Edit and export      | Aggregate, then trusted desktop service           | Stores exact UTF-8 Markdown and prepares a Version-bound snapshot for native file saving.                                | Synchronous domain decisions, followed by asynchronous file writing.  |
 
 An acknowledgement from `Client.post()` is not proof that all those steps have
 finished. The desktop service reads committed draft state and source-correlated
@@ -146,11 +146,10 @@ provider deployment separately from the definition.
 `this.modelCommands.create(draftReleaseNotes, { conversation: event.conversation,
 input: event })`. Construction makes no provider request. The Agent commit
 stores the complete prepared Command, triggering Event envelope, and pending
-call. The framework appends a complete submission-attempt Command before
-posting. Its process-local asynchronous handler invokes the pinned deployment,
+call. The framework posts the original Command after the commit. Its process-local asynchronous handler invokes the pinned deployment,
 including authorized MCP tools and configured output validation.
 
-`ModelReplied` or the `ModelCallFailed` rejection later reaches the Agent. Its
+`ModelCallSucceeded` or the `ModelCallFailed` rejection later reaches the Agent. Its
 `@React` handler uses `modelCallHistory(callId)` to read the original complete
 request and triggering `ReleaseGenerationRequested` Event. It checks the
 current generation before emitting `ReleaseNotesProposed` or
@@ -164,8 +163,7 @@ ordinary reception monitor: its default action acknowledges the Inbox row,
 while a custom action may repeat processing. A storage failure leaves the
 original row `TO_DELIVER`.
 
-If the Agent saves but the separate attempt append fails, the original row can
-be `DELIVERED` while the provider was never called. A saved
+If execution stops between the Agent commit and publication, the provider may never receive the request. A saved
 pending call is not replayed at startup. Ordinary redelivery of an original
 `TO_DELIVER` signal may prepare a new call ID.
 
@@ -313,12 +311,12 @@ History is recorded for every Agent. There is no recording switch. Its repositor
 keeps indexes for that Agent instance; the desktop does not scan all System
 Events in the Bounded Context to find a few interactions.
 
-| Method                | Entries, newest first                                                                                                               |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `fullHistory`         | Provider exchanges, System Events, domain Events, prepared model requests, submission attempts, handled outcomes, and abandonments. |
-| `conversationHistory` | Provider exchanges for the supplied conversation ID.                                                                                |
-| `systemEventHistory`  | System Event envelopes.                                                                                                             |
-| `domainEventHistory`  | Domain Event envelopes emitted by this Agent.                                                                                       |
+| Method                | Entries, newest first                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `fullHistory`         | Provider exchanges, System Events, domain Events, prepared model requests, handled outcomes, and abandonments. |
+| `conversationHistory` | Provider exchanges for the supplied conversation ID.                                                           |
+| `systemEventHistory`  | System Event envelopes.                                                                                        |
+| `domainEventHistory`  | Domain Event envelopes emitted by this Agent.                                                                  |
 
 Each call reads a page. Its `nextCursor` reads older entries. A page size is not
 a retention limit; continue until no cursor remains. An explicitly configured
@@ -371,7 +369,7 @@ which information to include in the next typed input.
 
 The Agent's emitted domain history contains proposals and failures. The
 Aggregate's later acceptance and edit Events are in the Aggregate's history.
-The Agent's full history also contains prepared requests, submission attempts,
+The Agent's full history also contains prepared requests,
 handled outcomes, and explicit abandonment. Conversation history retains only
 provider exchanges.
 

@@ -18,10 +18,8 @@ import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
-  AgentAiResultAdmittedSchema,
-  AgentAiOperationFailedSchema,
-  AgentModelSelectionChangedSchema,
-  AiContentDigestSchema,
+  AiOperationFinishedSchema,
+  ModelSelectionChangedSchema,
   AiModelKind,
   AiOutcome,
   ConversationIdSchema,
@@ -308,14 +306,13 @@ describe("Agent repository source integration", () => {
         connect: (_scope, identity) => ({ model: {}, identity }),
         execute: async (execution) => {
           try {
-            const attempt = await execution.control.beginAttempt({
+            const attempt = await execution.control.beginModelCall({
               kind: "generation",
               content: create(GenerationRequestSchema, {
                 input: AnyPacker.pack(SupportTicketFactsSchema, execution.input as never),
                 instructions: "Draft a support reply for review.",
                 outputSchemaJson: "{}",
                 promptJson: "{}",
-                digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
               }),
             });
             entered.resolve(undefined);
@@ -323,7 +320,7 @@ describe("Agent repository source integration", () => {
             await execution.control.reserveTransport(attempt.id, 40, 80);
             providerFinished();
             const value = create(ProposedSupportReplySchema, { replyText: "Too late" });
-            await execution.control.finishAttempt({
+            await execution.control.finishModelCall({
               ticketId: attempt.id,
               receivedBytes: 20,
               response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
@@ -445,9 +442,8 @@ describe("Agent repository source integration", () => {
               instructions: "Draft a support reply for review.",
               outputSchemaJson: "{}",
               promptJson: "{}",
-              digest: create(AiContentDigestSchema, { value: "0".repeat(64) }),
             });
-            const attempt = await execution.control.beginAttempt({
+            const attempt = await execution.control.beginModelCall({
               kind: "generation",
               content: prepared,
             });
@@ -456,18 +452,18 @@ describe("Agent repository source integration", () => {
             await execution.control.reserveTransport(attempt.id, 128, 1_024);
             if (execution.input.customerQuestion === "Unavailable") {
               const failure = await execution.control.recordFailure("UNAVAILABLE", true);
-              await execution.control.finishAttempt({
+              await execution.control.finishModelCall({
                 ticketId: attempt.id,
                 receivedBytes: 24,
                 response: create(GenerationResponseSchema, {
                   outcome: AiOutcome.FAILED,
-                  diagnosticId: { value: failure.diagnosticId },
+                  diagnostic: { value: failure.diagnosticId },
                 }),
               });
               return { ok: false, failure };
             }
             const value = selected === ref ? physical() : alternatePhysical();
-            await execution.control.finishAttempt({
+            await execution.control.finishModelCall({
               ticketId: attempt.id,
               receivedBytes: 64,
               response: create(GenerationResponseSchema, {
@@ -517,8 +513,8 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              AnyPacker.typeName(entry.item.value.message) ===
-                AgentAiOperationFailedSchema.typeName,
+              AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)?.outcome
+                .case === "failure",
           ),
         ).toBe(true);
       });
@@ -533,7 +529,8 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            AnyPacker.typeName(entry.item.value.message) === AgentAiOperationFailedSchema.typeName,
+            AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)?.outcome
+              .case === "failure",
         ),
       ).toBe(true);
       const command = SignalEnvelopes.command({
@@ -578,7 +575,9 @@ describe("Agent repository source integration", () => {
       expect(system.length).toBeGreaterThanOrEqual(4);
       expect(
         system.some(
-          (event) => AnyPacker.typeName(event.message) === AgentAiResultAdmittedSchema.typeName,
+          (event) =>
+            AnyPacker.tryUnpack(event.message, AiOperationFinishedSchema)?.outcome.case ===
+            "result",
         ),
       ).toBe(true);
       const ids = system.map((event) => {
@@ -624,8 +623,7 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            AnyPacker.typeName(entry.item.value.message) ===
-              AgentModelSelectionChangedSchema.typeName,
+            AnyPacker.typeName(entry.item.value.message) === ModelSelectionChangedSchema.typeName,
         ),
       ).toBe(true);
       await runNext("Inspect history");
@@ -658,8 +656,7 @@ describe("Agent repository source integration", () => {
           (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
             (entry) =>
               entry.item.case === "systemEvent" &&
-              AnyPacker.typeName(entry.item.value.message) ===
-                AgentModelSelectionChangedSchema.typeName,
+              AnyPacker.typeName(entry.item.value.message) === ModelSelectionChangedSchema.typeName,
           ).length,
         ).toBeGreaterThan(1);
       });
@@ -676,8 +673,7 @@ describe("Agent repository source integration", () => {
       ).items.filter(
         (entry) =>
           entry.item.case === "systemEvent" &&
-          AnyPacker.typeName(entry.item.value.message) ===
-            AgentModelSelectionChangedSchema.typeName,
+          AnyPacker.typeName(entry.item.value.message) === ModelSelectionChangedSchema.typeName,
       ).length;
       allowSelection = false;
       await runNext("Reset selection", "Agent model selection is unauthorized.");
@@ -693,8 +689,7 @@ describe("Agent repository source integration", () => {
         (await readAgentHistoryPage(context, repository, id, { pageSize: 50 })).items.filter(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            AnyPacker.typeName(entry.item.value.message) ===
-              AgentModelSelectionChangedSchema.typeName,
+            AnyPacker.typeName(entry.item.value.message) === ModelSelectionChangedSchema.typeName,
         ),
       ).toHaveLength(selectionChanges);
       expect(physical).toHaveBeenCalledTimes(4);
@@ -749,37 +744,38 @@ describe("Agent repository source integration", () => {
         .add(repository),
       environment,
     );
+    const resolveIdentity = vi.fn(() => ({
+      provider: "fixture",
+      account: "plan",
+      endpoint: "memory",
+      model: "late-model",
+    }));
+    const authorizeUse = vi.fn(() => true);
     registry.register(
       createBackendRegistration({
         ref,
         kind: "generation",
         supports: () => true,
-        resolveIdentity: () => ({
-          provider: "fixture",
-          account: "plan",
-          endpoint: "memory",
-          model: "late-model",
-        }),
-        authorizeUse: () => true,
+        resolveIdentity,
+        authorizeUse,
         connect: (_scope, identity) => ({ model: {}, identity }),
         execute: async (execution) => {
           physical();
           if (!isMessage(execution.input, SupportTicketFactsSchema))
             throw new TypeError("Expected support ticket facts for drafting.");
-          const attempt = await execution.control.beginAttempt({
+          const attempt = await execution.control.beginModelCall({
             kind: "generation",
             content: create(GenerationRequestSchema, {
               input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
               instructions: "Draft a support reply for review.",
               outputSchemaJson: "{}",
               promptJson: "{}",
-              digest: create(AiContentDigestSchema, { value: "0".repeat(64) }),
             }),
           });
           if ("kind" in attempt) throw new Error("Unexpected replayed attempt.");
           await execution.control.reserveTransport(attempt.id, 128, 1024);
           const value = create(ProposedSupportReplySchema, { replyText: "Late model worked." });
-          await execution.control.finishAttempt({
+          await execution.control.finishModelCall({
             ticketId: attempt.id,
             receivedBytes: 64,
             response: create(GenerationResponseSchema, {
@@ -814,7 +810,9 @@ describe("Agent repository source integration", () => {
         ).toBe("Late model worked.");
       });
       expect(resolved).toHaveBeenCalledOnce();
-      expect(authorized).toHaveBeenCalledOnce();
+      expect(resolveIdentity).toHaveBeenCalledOnce();
+      expect(authorizeUse).toHaveBeenCalledOnce();
+      expect(authorized).not.toHaveBeenCalled();
     } finally {
       await context.close();
     }

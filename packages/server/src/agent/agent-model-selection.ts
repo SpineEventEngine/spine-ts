@@ -166,7 +166,7 @@ interface AgentModelSelectionAccess {
    * @param kind Generation or decision kind.
    * @param sourceMessage Original accepted payload.
    * @param optional Whether an absent selection returns without error.
-   * @returns A registered authorized deployment.
+   * @returns A registered deployment permitted by model constraints.
    */
   deployment(
     registry: AiRegistry,
@@ -420,7 +420,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
   },
 
   /**
-   * Finds a deployment and checks a concrete resolver choice before identity work.
+   * Finds a deployment and checks model constraints before identity work.
    *
    * @param registry Effective registry and hook bound.
    * @param repository Repository selection policy.
@@ -458,8 +458,6 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
       ...normal,
       ...(override === undefined ? {} : { instancePreference: override }),
     });
-    if (override !== undefined)
-      await this.authorizeSelection(registry, repository, scope, override, signal, deadlineEpochMs);
     return registration;
   },
 

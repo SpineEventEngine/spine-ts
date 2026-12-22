@@ -1036,25 +1036,25 @@ Configuration has these scopes:
 | Repository      | `ai.defaultModels`                                                | Generation and decision defaults before the registry's defaults. |
 | Repository      | `ai.allowedModels`                                                | Deployment references the Agent may use.                         |
 | Repository      | `ai.resolveModel`                                                 | Optional accepted-source choice before the Agent handler.        |
-| Repository      | `ai.authorizeSelection`                                           | Authorizes explicit choices and staged preference changes.       |
+| Repository      | `ai.authorizeSelection`                                           | Authorizes changes to saved preferences.                         |
 | Repository      | `ai.invocationLimits`                                             | Limits that can narrow the registry's whole-signal limits.       |
 | Instance        | `this.ai.select(kind, ref)`                                       | A saved preference applied to later accepted signals.            |
 
 A prebuilt Bounded Context already has its registry; adding it to a server does not
 reconfigure it. An instance preference takes precedence over its repository
 default, which takes precedence over the effective registry default. Passing
-`undefined` to `select` restores inheritance. Selection must satisfy the
-repository policy and `authorizeSelection` callback; it cannot extend the
-repository's allowed deployments. The current signal keeps its original selection.
+`undefined` to `select` restores inheritance. A saved preference must satisfy the repository policy and
+`authorizeSelection` callback. It cannot extend the permitted deployments. The current signal keeps its original selection.
 
 `resolveModel(kind, scope, sourceMessage, control)` can choose a registered
 deployment from a detached copy of the original accepted Command or Event
 payload. A concrete result overrides preference and default precedence for that
 signal; `undefined` preserves it. This allows an Agent without a configured
 default to start after a deployment is appended to the bound registry. The
-runtime checks repository allowlists, capabilities and `authorizeSelection`
-before saving the selection. A saved selection is reused
-for the current signal. Resolver and authorization callbacks receive linked cancellation
+runtime checks the registration, repository allowlist and capabilities.
+A resolver must enforce its policy before returning a model. Throw to deny a
+request. Returning `undefined` permits the usual default selection.
+The resolver's choice lasts for one signal and skips `authorizeSelection`. Resolver and authorization callbacks receive linked cancellation
 and the smaller of the invocation deadline and registry hook timeout. An
 effective `this.ai.select()` change, including reset to inheritance, is
 authorized before the Entity transition and preference Events commit; a no-op
@@ -1080,16 +1080,15 @@ An Agent may instead return a `CallModel` from an `@Command` handler using
 `this.modelCommands.create(definition, { conversation, input })`. Construction
 contacts no provider. On a successful Agent commit, the returned Command's call
 metadata enters `pendingModelCalls`, and the complete prepared Command and its
-triggering envelope enter indexed history. The framework then saves a complete
-submission-attempt envelope before posting the Command. Its registered
-`AsyncCommandHandler` invokes the pinned `ModelRef` and publishes `ModelReplied`
+triggering envelope enter indexed history. The framework then posts the original Command unchanged. Its registered
+`AsyncCommandHandler` invokes the pinned `ModelRef` and publishes `ModelCallSucceeded`
 or the `ModelCallFailed` rejection through ordinary buses. The provider may still
 be running after the original Agent Inbox message becomes `DELIVERED`.
 
 `modelCommands.create()` needs a definition registered in `.add(AgentClass,
 { ai: { models: [definition] } })`. The Agent and registration import that same
 factory-created definition object. The framework resolves it by Agent state type
-URL, operation name, and revision; a duplicate name/revision for one Agent is
+name, operation name, and revision. A duplicate name/revision for one Agent is
 rejected at Bounded Context build. `.withAi(registry)` supplies the deployment
 registry. A definition describes typed input/output and instructions; `ModelRef`
 identifies the selected deployment. The provider connection and use checks happen
@@ -1112,11 +1111,7 @@ State, complete Agent attributes, and corresponding history save atomically.
 Current state remains in the common `EntityRecord`; Agent attributes store its
 typed identity, preferences, and outstanding calls. Persistent providers load
 state and attributes together in one native current-data read. A request history
-entry retains exact Command identity, actor metadata, and causation. Attempt
-history is a separate write after the Agent commit. If Agent save fails, its
-input is not acknowledged and no model Command is submitted. If an attempt
-append fails after the Agent commit, the input is delivered but that submission
-is prevented and reported. There is no durable outgoing queue or startup replay
+entry retains exact Command identity, actor metadata, and causation. If the Agent save fails, the input remains pending and the Command is not posted. There is no durable outgoing queue or startup replay
 of saved pending calls. Ordinary redelivery of an original `TO_DELIVER` input
 can construct a new call ID after interruption. A saved call is never
 resubmitted solely from pending attributes or history.
@@ -1135,12 +1130,12 @@ reads use dedicated repository indexes for that instance and tenant, rather than
 scanning the Bounded Context-wide stores. Memory storage lasts for the process; choose a
 persistent provider when records must survive process termination.
 
-| Protected method               | Returned `HistoryPage.items`                                                                             |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `fullHistory(request)`         | `AgentHistoryEntry` oneof: provider exchange, Events, request, attempt, handled outcome, or abandonment. |
-| `conversationHistory(request)` | `ConversationRecord` for the required `conversation` ID.                                                 |
-| `systemEventHistory(request)`  | Original System Event envelopes.                                                                         |
-| `domainEventHistory(request)`  | Original domain Event envelopes emitted by this Agent.                                                   |
+| Protected method               | Returned `HistoryPage.items`                                                                    |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `fullHistory(request)`         | `AgentHistoryEntry` oneof: provider exchange, Events, request, handled outcome, or abandonment. |
+| `conversationHistory(request)` | `ConversationRecord` for the required `conversation` ID.                                        |
+| `systemEventHistory(request)`  | Original System Event envelopes.                                                                |
+| `domainEventHistory(request)`  | Original domain Event envelopes emitted by this Agent.                                          |
 
 All methods return newest entries first. A request supplies positive `pageSize`
 and an optional opaque cursor; `nextCursor` continues toward older entries.
@@ -1174,10 +1169,28 @@ For a trusted in-process caller, the scope can also include detached
 `reader` leaves principal and authority facts absent. The bridge supplies
 verified facts explicitly and cannot derive them from `actorContext`.
 
-Provider connection and `authorizeUse` run when a direct or model-Command
-invocation starts. Failure of a detached model Command produces `ModelCallFailed`
+Each direct invocation or posted `CallModel` resolves the connection identity
+and calls `authorizeUse` once. The connected provider must match that identity. Failure of a detached model Command produces `ModelCallFailed`
 with the rejected `CallModel` context. The application failure handler can run
 even when the provider connection or authorization fails.
+
+### Following one model operation
+
+`AiOperationStarted` identifies the operation. For example, an Agent can ask
+for a draft reply. A provider call can request a knowledge-base lookup. A
+second call can use the tool result to finish the draft.
+
+- `CallToModelProviderStarted` and `CallToModelProviderFinished` identify each
+  provider call. The second request's `previous_call` points to the first call.
+- `AiToolCallStarted` and `AiToolCallFinished` identify the lookup. The start
+  event carries both the tool call and the provider call that requested it.
+- `AiOperationFinished` records either `result` or `failure` after closing the
+  tool session. A successful provider reply can still be followed by a failed
+  operation if the session cannot close.
+- `ModelSelectionChanged` records a saved preference change. An uncaught
+  model-use denial during a direct invocation produces `AgentInvocationTerminated`
+  for the interrupted handler. A rejection of a posted `CallModel` instead
+  reaches its Agent as `ModelCallFailed`.
 
 ## Signals, validation, and rejection behavior
 

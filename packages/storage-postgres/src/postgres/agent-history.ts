@@ -19,7 +19,6 @@ import {
   AgentHistoryPages,
   AgentHistoryRecords,
   AgentHistorySql,
-  type AgentHistoryCapacity,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
@@ -52,11 +51,6 @@ export const AgentHistoryHash = {
  * @typeParam Id - Typed identifier of this Agent state.
  */
 export class PostgresAgentHistory<Id> implements AgentHistoryStorage<Id> {
-  /**
-   * Declares no application-imposed history capacity.
-   */
-  readonly capacity: AgentHistoryCapacity = Object.freeze({});
-
   #open = true;
 
   #ready: Promise<void> | undefined;

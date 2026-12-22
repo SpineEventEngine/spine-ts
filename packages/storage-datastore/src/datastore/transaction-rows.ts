@@ -21,7 +21,7 @@ import type { DatastoreRecordStorage } from "./record-storage.js";
 export type NativeRow = ReturnType<DatastoreRecordStorage<string, Message>["transactionEntity"]>;
 
 /**
- * Provider transaction checks shared by ordinary and Agent Entity commits.
+ * Provider row operations shared by ordinary and Agent Entity commits.
  */
 interface NativeTransactionChecks {
   /**
@@ -33,11 +33,21 @@ interface NativeTransactionChecks {
   first(value: unknown): unknown;
 
   /**
-   * Checks native mutation, entity-group, and payload limits before committing.
+   * Checks a complete Agent history entity against the configured byte limit.
    *
-   * @param rows Complete provider rows for this operation.
+   * @param row Prepared provider row.
+   * @param maxBytes Configured size limit, or false.
    */
-  validateRows(rows: readonly NativeRow[]): void;
+  validateHistoryEntity(row: NativeRow, maxBytes: number | false): void;
+
+  /**
+   * Compares a stored binary payload with a prepared row without encoding again.
+   *
+   * @param stored Native entity read from Datastore.
+   * @param row Prepared provider row.
+   * @returns Whether payload bytes match.
+   */
+  matchesPayload(stored: Record<string | symbol, unknown>, row: NativeRow): boolean;
 }
 
 /**
@@ -52,28 +62,54 @@ export const NativeTransactions: NativeTransactionChecks = Object.freeze({
   },
 
   /**
-   * Checks native mutation, entity-group, and payload limits before committing.
+   * Checks a complete Agent history entity using Datastore's documented formula.
+   * See https://docs.cloud.google.com/datastore/docs/concepts/storage-size.
    */
-  validateRows(rows: readonly NativeRow[]): void {
-    const keys = rows.map((row) => JSON.stringify(row.key));
-    if (rows.length > 500) throw new Error("Datastore transaction mutation limit exceeded.");
-    if (new Set(keys).size > 25)
-      throw new Error("Datastore transaction entity-group limit exceeded.");
-    const bytes = rows.reduce(
-      (total, row) =>
-        total +
-        Buffer.byteLength(
-          JSON.stringify(row.data, (_key, value: unknown) =>
-            value instanceof Uint8Array
-              ? Buffer.from(value).toString("base64")
-              : typeof value === "bigint"
-                ? value.toString()
-                : value,
-          ),
-          "utf8",
-        ),
+  validateHistoryEntity(row: NativeRow, maxBytes: number | false): void {
+    if (maxBytes === false) return;
+    const stringSize = (value: string): number => Buffer.byteLength(value, "utf8") + 1;
+    const path = row.key.path as readonly (string | number)[];
+    const keyBytes =
+      16 +
+      (row.key.namespace ? stringSize(row.key.namespace) : 0) +
+      path.reduce<number>(
+        (sum, part) => sum + (typeof part === "number" ? 8 : stringSize(part)),
+        0,
+      );
+    const valueSize = (value: unknown): number => {
+      if (value instanceof Uint8Array) return value.byteLength;
+      if (typeof value === "string") return stringSize(value);
+      if (typeof value === "number" || typeof value === "bigint" || value instanceof Date) return 8;
+      if (typeof value === "boolean" || value == null) return 1;
+      // @google-cloud/datastore represents integers as Int wrappers.
+      if (
+        typeof value === "object" &&
+        "value" in value &&
+        (typeof value.value === "string" || typeof value.value === "number")
+      )
+        return 8;
+      if (Array.isArray(value))
+        return value.reduce<number>((sum, item) => sum + valueSize(item), 0);
+      throw new TypeError("Unsupported Datastore Agent history property value.");
+    };
+    const properties = Object.entries(row.data).reduce(
+      (sum, [name, value]) => sum + stringSize(name) + valueSize(value),
       0,
     );
-    if (bytes > 9 * 1024 * 1024) throw new Error("Datastore transaction payload limit exceeded.");
+    if (keyBytes + properties + 32 > maxBytes)
+      throw new RangeError("Agent history entity exceeds the configured Datastore size limit.");
+  },
+
+  /**
+   * Compares a stored payload to prepared bytes.
+   */
+  matchesPayload(stored: Record<string | symbol, unknown>, row: NativeRow): boolean {
+    const expected = row.data.bytes;
+    const actual = stored.bytes;
+    return (
+      expected instanceof Uint8Array &&
+      actual instanceof Uint8Array &&
+      Buffer.from(expected).equals(actual)
+    );
   },
 });

@@ -289,9 +289,12 @@ atomically. The live `EntityCommitStorage.commitAgent()` compares exact Entity
 state and Agent attributes before it writes accepted state, attributes, and
 history in one Datastore transaction. An attributes-only turn can leave
 the Entity Version unchanged. Saved pending calls do not replay execution
-after restart. Datastore entity, index,
-and transaction limits still apply, including the adapter's 9 MiB staged
-transaction payload ceiling. No transaction remains open during a model call.
+after restart. Datastore entity, index, and transaction limits still apply.
+By default, the adapter checks each complete stored history entity against
+1,048,572 bytes in both direct history writes and atomic Agent commits. The
+calculation includes the Datastore key, property names and values, and entity
+overhead. `setWriteLimits({ maxEntitySizeBytes: false })` leaves this check to
+Datastore. No transaction remains open during a model call.
 
 ## Operations and errors
 

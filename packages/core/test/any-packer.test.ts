@@ -91,6 +91,22 @@ describe("AnyPacker", () => {
     expect(AnyPacker.tryUnpack(packed)).toBeUndefined();
   });
 
+  it("shares one decode across catalog and explicit reads of the same Any", () => {
+    const user = create(UserIdSchema, { value: "u1" });
+    const packed = AnyPacker.pack(UserIdSchema, user);
+    const decoded = AnyPacker.tryUnpack(packed);
+    expect(decoded).not.toBe(user);
+    expect(AnyPacker.unpack(packed, UserIdSchema)).toBe(decoded);
+    expect(AnyPacker.unpack(packed)).toBe(decoded);
+    expect(AnyPacker.tryUnpack(packed, UserIdSchema)).toBe(decoded);
+    expect(AnyPacker.tryUnpack(packed, FieldPathSchema)).toBeUndefined();
+    expect(() => AnyPacker.unpack(packed, FieldPathSchema)).toThrow(TypeError);
+    expect(AnyPacker.unpack(AnyPacker.pack(UserIdSchema, user))).not.toBe(decoded);
+    const anotherDescriptor = { ...UserIdSchema };
+    expect(AnyPacker.unpack(packed, anotherDescriptor)).not.toBe(decoded);
+    expect(AnyPacker.unpack(packed, anotherDescriptor)).toEqual(user);
+  });
+
   it("returns undefined for an absent optional envelope", () => {
     expect(AnyPacker.tryUnpack(undefined)).toBeUndefined();
   });

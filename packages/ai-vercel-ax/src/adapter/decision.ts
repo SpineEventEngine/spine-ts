@@ -13,7 +13,6 @@
  */
 
 import { create, toJsonString } from "@bufbuild/protobuf";
-import { createHash } from "node:crypto";
 import { experimental_decide } from "ai";
 import type { Experimental_DecisionModelV4Question as ProviderQuestion } from "@ai-sdk/provider";
 import { AnyPacker } from "@spine-event-engine/core";
@@ -21,11 +20,10 @@ import type { AiAnswer, AiDecisionResult, AiFailure, AiQuestion } from "@spine-e
 import type {
   AiBackendExecution,
   AiBackendOutcome,
-  AiAttemptTicket,
+  ModelProviderCallTicket,
   AiCandidateAdmission,
 } from "@spine-event-engine/ai/spi/adapter";
 import {
-  AiContentDigestSchema,
   AiDiagnosticIdSchema,
   AiOutcome,
   AiTokenCountSchema,
@@ -95,16 +93,9 @@ const requestContent = (request: AiBackendExecution) => {
   const questions = Object.entries(request.definition.questions).map(([id, question]) =>
     questionContent(question, id),
   );
-  const encoded = JSON.stringify({
-    input: toJsonString(request.definition.input, request.input),
-    questions,
-  });
   return create(DecisionRequestSchema, {
     input: AnyPacker.pack(request.definition.input, request.input),
     questions,
-    digest: create(AiContentDigestSchema, {
-      value: createHash("sha256").update(encoded).digest("hex"),
-    }),
   });
 };
 
@@ -199,7 +190,7 @@ class DecisionDeadlineError extends Error {}
 const awaitDecision = async <T>(
   pending: Promise<T>,
   request: AiBackendExecution,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<T> => {
   const { control } = request;
   const deadline = ticket.deadlineEpochMs;
@@ -251,7 +242,7 @@ const decisionResponse = (
       ? { admittedOutput: AnyPacker.pack(request.definition.output, admission.value) }
       : {}),
     ...(failure
-      ? { diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
+      ? { diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
       : {}),
     ...(usage ? { usage } : {}),
     ...(rounding ? { rounding } : {}),
@@ -269,7 +260,7 @@ const decisionResponse = (
 const decide = async (
   request: AiBackendExecution,
   decision: Awaited<ReturnType<typeof experimental_decide>>,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<AiBackendOutcome> => {
   if (request.definition.kind !== "decision") throw new TypeError("Decision capability required");
   const result: AiDecisionResult = { answers: decision.answers };
@@ -284,7 +275,7 @@ const decide = async (
     : await request.control.recordFailure("INVALID_OUTPUT", false);
   const response = decisionResponse(request, decision, admission, failure);
   const bytes = providerConnection(request.model).receivedBytes(ticket.id);
-  await request.control.finishAttempt({
+  await request.control.finishModelCall({
     ticketId: ticket.id,
     response,
     ...(bytes === undefined ? {} : { receivedBytes: bytes }),
@@ -305,16 +296,16 @@ const decide = async (
  */
 const providerFailure = async (
   request: AiBackendExecution,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
   code: AiFailure["code"] = "UNAVAILABLE",
   retryable = true,
 ): Promise<AiBackendOutcome> => {
   const failure = await request.control.recordFailure(code, retryable);
-  await request.control.finishAttempt({
+  await request.control.finishModelCall({
     ticketId: ticket.id,
     response: create(DecisionResponseSchema, {
       outcome: AiOutcome.FAILED,
-      diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+      diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
     }),
   });
   return { ok: false, failure };
@@ -325,7 +316,7 @@ const providerFailure = async (
  */
 const ticketFailure = (
   request: AiBackendExecution,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): AiFailure["code"] | undefined => {
   if (ticket.signal.aborted) return "CANCELLED";
   if (
@@ -359,7 +350,7 @@ const decisionModel = (request: AiBackendExecution) => {
  */
 const providerDecision = async (
   request: AiBackendExecution,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<AiBackendOutcome> => {
   if (request.definition.kind !== "decision") throw new TypeError("Decision capability required");
   const model = providerConnection(request.model).model;
@@ -401,7 +392,7 @@ const providerDecision = async (
  */
 export const executeDecision = async (request: AiBackendExecution): Promise<AiBackendOutcome> => {
   const connection = decisionModel(request);
-  const attempt = await request.control.beginAttempt({
+  const attempt = await request.control.beginModelCall({
     kind: "decision",
     content: requestContent(request),
   });

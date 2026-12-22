@@ -84,8 +84,6 @@ export const MemoryAgentHistory: MemoryAgentHistoryAccess = Object.freeze({
  * @typeParam Id Typed Agent identifier.
  */
 class MemoryAgentHistoryHandle<Id> implements AgentHistoryStorage<Id> {
-  readonly capacity = Object.freeze({});
-
   readonly #agent: AgentHistoryStorageInput<Id>["agent"];
 
   readonly #records: Map<string, AgentHistoryIndex>;

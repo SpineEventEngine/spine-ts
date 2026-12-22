@@ -51,6 +51,35 @@ import { DatastoreEntityCommitStorage } from "../src/datastore/entity-history.js
 const url = process.env.DATASTORE_EMULATOR_HOST;
 
 describe("Datastore Agent preparation without an emulator", () => {
+  it("checks a prepared history entity once in atomic Agent commit", async () => {
+    const entry = conversation("sized-audit", "thread", create(TimestampSchema, { seconds: 1n }));
+    const prepared = {
+      key: { path: ["agent_history", "audit"], namespace: "tenant" },
+      data: { bytes: toBinary(AgentHistoryEntrySchema, entry) },
+    };
+    const transactionEntity = vi.fn(() => prepared);
+    const get = vi.fn(() => Promise.resolve([undefined]));
+    const storage = { transactionEntity };
+    const commits = new DatastoreEntityCommitStorage(
+      entityInput() as never,
+      () => {
+        throw new Error("unused");
+      },
+      () => undefined,
+      1,
+    );
+    const internal = commits as unknown as {
+      agentImmutable: (...args: unknown[]) => Promise<void>;
+    };
+    const staged: unknown[] = [];
+    await expect(internal.agentImmutable({ get }, staged, storage, entry, 1)).rejects.toThrow(
+      /entity.*size limit/i,
+    );
+    expect(transactionEntity).toHaveBeenCalledOnce();
+    expect(get).not.toHaveBeenCalled();
+    expect(staged).toHaveLength(0);
+  });
+
   it("propagates one native Agent transaction abort after rollback", async () => {
     const failure = Object.assign(new Error("native contention"), { code: 10 });
     const transaction = {

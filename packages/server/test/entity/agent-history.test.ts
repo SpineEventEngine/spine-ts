@@ -35,7 +35,6 @@ import {
   AgentHistoryCursorSchema,
   AgentHistoryEntrySchema,
   AgentIdSchema,
-  AiContentDigestSchema,
   AiOperationIdSchema,
   ConversationIdSchema,
   ConversationRecordIdSchema,
@@ -99,7 +98,6 @@ describe("Agent history binding", () => {
     const entry = modelRequest("exact-policy", create(TimestampSchema, { seconds: 3n }));
     const providerRead = vi.fn(() => Promise.resolve(entry));
     const storage: AgentHistoryStorage<SupportReplyAgentId> = {
-      capacity: {},
       append: () => Promise.resolve(),
       appendAll: () => Promise.resolve(),
       read: () => Promise.resolve({ entries: [entry], hasMore: false }),
@@ -193,7 +191,6 @@ describe("Agent history binding", () => {
     let returned: AgentHistoryEntry | undefined;
     const providerRead = vi.fn(() => Promise.resolve(returned));
     const storage: AgentHistoryStorage<SupportReplyAgentId> = {
-      capacity: {},
       append: () => Promise.resolve(),
       appendAll: () => Promise.resolve(),
       read: () => Promise.resolve({ entries: [], hasMore: false }),
@@ -247,7 +244,6 @@ describe("Agent history binding", () => {
     ).toThrow("Agent history is available only from repository execution.");
     let readCount = 0;
     const storage: AgentHistoryStorage<SupportReplyAgentId> = {
-      capacity: {},
       append: () => Promise.resolve(),
       appendAll: () => Promise.resolve(),
       readModelRequest: () => Promise.resolve(undefined),
@@ -449,7 +445,6 @@ describe("Agent history binding", () => {
       entityId: id,
       scope,
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),
@@ -464,7 +459,6 @@ describe("Agent history binding", () => {
       entityId: id,
       scope,
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),
@@ -514,7 +508,6 @@ describe("Agent history binding", () => {
       },
       maxBytes: 300_000,
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),
@@ -589,7 +582,6 @@ describe("Agent history binding", () => {
             instructions: "Draft a reply for review.",
             outputSchemaJson: "{}",
             promptJson: "[]",
-            digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
           }),
         ),
       });
@@ -745,7 +737,6 @@ describe("Agent history binding", () => {
       version: create(VersionSchema),
     });
     const storage: AgentHistoryStorage<SupportReplyAgentId> = {
-      capacity: {},
       append: () => Promise.resolve(),
       appendAll: () => Promise.resolve(),
       readModelRequest: () => Promise.resolve(undefined),
@@ -784,7 +775,6 @@ describe("Agent history binding", () => {
         entity: id.ticketNumber,
       },
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),
@@ -820,7 +810,6 @@ describe("Agent history binding", () => {
         entity: id.ticketNumber,
       },
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),
@@ -841,7 +830,6 @@ describe("Agent history binding", () => {
         entity: id.ticketNumber,
       },
       storage: {
-        capacity: {},
         append: () => Promise.resolve(),
         appendAll: () => Promise.resolve(),
         readModelRequest: () => Promise.resolve(undefined),

@@ -2202,9 +2202,9 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     history: readonly AgentHistoryEntry[],
   ): Promise<void> {
     if (next.agent === undefined) throw new Error("Agent attributes identity is missing.");
-    const key = next.agent;
-    const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(key))}`;
+    const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(next.agent))}`;
     const tables = this.agentTableNames(storage, audit, attributes, events);
+    const rows = history.map((e) => audit.prepareImmutableRow(audit.recordSpec.materialize(e)));
     const work = () =>
       this.applyAgentLocked(
         storage,
@@ -2216,7 +2216,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
         expected,
         next,
         mutation,
-        history,
+        rows,
         events,
       );
     await this.coordinator.commit(tables, (connection) =>
@@ -2284,7 +2284,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    * @param expected Initial preference image.
    * @param next Complete replacement attributes.
    * @param mutation Optional Entity mutation.
-   * @param history Final Agent audit entries.
+   * @param history Final audit rows prepared before retry.
    * @param events Optional delivery Event family.
    * @typeParam Id Typed Agent identifier.
    * @typeParam State Generated Agent state.
@@ -2300,7 +2300,9 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     expected: ActiveAgentRecord | undefined,
     next: ActiveAgentRecord,
     mutation: EntityCommitInput<Id, State> | undefined,
-    history: readonly AgentHistoryEntry[],
+    history: readonly ReturnType<
+      MysqlRecordStorage<Uint8Array, AgentHistoryEntry>["prepareImmutableRow"]
+    >[],
     events?: MysqlDeliveryStorage,
   ): Promise<void> {
     await this.guardAttributes(attributes, slot, expected, next);
@@ -2343,7 +2345,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    * @param audit Final Agent history family.
    * @param events Optional delivery family.
    * @param mutation Optional Entity mutation.
-   * @param history Final audit entries.
+   * @param history Final audit rows prepared before retry.
    * @typeParam Id Typed Agent identifier.
    * @typeParam State Generated Agent state.
    * @returns Completion after the Entity and final audit writes.
@@ -2353,7 +2355,9 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     events: MysqlDeliveryStorage | undefined,
     mutation: EntityCommitInput<Id, State> | undefined,
-    history: readonly AgentHistoryEntry[],
+    history: readonly ReturnType<
+      MysqlRecordStorage<Uint8Array, AgentHistoryEntry>["prepareImmutableRow"]
+    >[],
   ): Promise<void> {
     for (const row of mutation?.states ?? [])
       await storage.commitCapability().appendStateImmutable(row);
@@ -2361,10 +2365,8 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       await storage.commitCapability().appendDiagnosticImmutable(row);
     for (const row of mutation?.events ?? []) await events?.writeImmutable(row);
     if (mutation !== undefined) await storage.writeCurrentAdmitted(mutation.next);
-    for (const entry of history) {
-      const row = audit.recordSpec.materialize(entry);
-      await audit.historyUsing((connection) => audit.appendImmutableRow(connection, row));
-    }
+    for (const row of history)
+      await audit.historyUsing((connection) => audit.appendPreparedImmutableRow(connection, row));
   }
 
   /**

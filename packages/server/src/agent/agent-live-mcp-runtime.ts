@@ -524,7 +524,7 @@ export class AgentLiveMcpRuntime {
       return create(ToolResponseSchema, {
         call: create(ToolCallIdSchema, { value: callId }),
         outcome: unknown ? AiOutcome.UNKNOWN : AiOutcome.FAILED,
-        diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+        diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
       });
     }
   }
@@ -561,7 +561,7 @@ export class AgentLiveMcpRuntime {
     return create(ToolResponseSchema, {
       call: create(ToolCallIdSchema, { value: randomUUID() }),
       outcome: AiOutcome.FAILED,
-      diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+      diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
     });
   }
 

@@ -57,10 +57,7 @@ message ConversationRecord {
   ];
 
   // Occurrence timestamp supplied by Spine Time.
-  google.protobuf.Timestamp when_occurred = 4 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_occurred = 4 [(required) = true];
 
   // Exactly one documented generation, decision or tool content message.
   google.protobuf.Any content = 5 [
@@ -69,7 +66,7 @@ message ConversationRecord {
   ];
 
   // Physical model request when this record concerns a provider request.
-  AiAttemptId attempt = 6 [(validate) = true];
+  ModelProviderCallId provider_call = 6 [(validate) = true];
 
   // Logical tool call when this record concerns external tool execution.
   AiToolCallId tool_call = 7 [(validate) = true];
@@ -93,24 +90,6 @@ message ModelRequestRecord {
     // Event received by the requesting Agent.
     spine.core.Event event = 3 [(validate) = true];
   }
-}
-
-// One immutable attempt to submit an already prepared model request.
-message ModelSubmissionAttemptRecord {
-  // Stable identity of this attempt, independent of its timestamp.
-  string id = 1 [(required) = true];
-
-  // Complete CallModel Command attempted, including when_submission_attempted.
-  spine.core.Command command = 2 [
-    (required) = true,
-    (validate) = true
-  ];
-
-  // Time at which posting was attempted.
-  google.protobuf.Timestamp when_attempted = 3 [
-    (required) = true,
-    (validate) = true
-  ];
 }
 
 // One model outcome successfully handled and saved by the Agent.
@@ -137,10 +116,7 @@ message ModelOutcomeHandledRecord {
   ];
 
   // Time at which handling completed; this record is retained only if the commit succeeds.
-  google.protobuf.Timestamp when_handled = 5 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_handled = 5 [(required) = true];
 }
 
 // One explicit decision to stop tracking a pending model request.
@@ -161,10 +137,7 @@ message ModelCallAbandonedRecord {
   ];
 
   // Time at which the application requested abandonment; retained on a successful commit.
-  google.protobuf.Timestamp when_abandoned = 4 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_abandoned = 4 [(required) = true];
 
   // Complete signal whose handler explicitly abandoned the pending request.
   oneof source {
@@ -181,10 +154,7 @@ message ModelCallAbandonedRecord {
 // One entry in the Agent's combined repository history.
 message AgentHistoryEntry {
   // Original occurrence timestamp of the enclosed record or Event.
-  google.protobuf.Timestamp when_occurred = 1 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_occurred = 1 [(required) = true];
 
   // Exactly one recorded item in the combined history.
   oneof item {
@@ -202,18 +172,15 @@ message AgentHistoryEntry {
     // Prepared model request and complete triggering signal.
     ModelRequestRecord model_request = 5 [(validate) = true];
 
-    // Attempt to submit a prepared model request.
-    ModelSubmissionAttemptRecord submission_attempt = 6 [(validate) = true];
-
     // Model outcome successfully applied by an Agent handler.
-    ModelOutcomeHandledRecord handled_outcome = 7 [(validate) = true];
+    ModelOutcomeHandledRecord handled_outcome = 6 [(validate) = true];
 
     // Explicit abandonment of a pending model request.
-    ModelCallAbandonedRecord abandonment = 8 [(validate) = true];
+    ModelCallAbandonedRecord abandonment = 7 [(validate) = true];
   }
 
   // Identifies the Agent whose history contains this entry.
-  AgentId agent = 9 [
+  AgentId agent = 8 [
     (required) = true,
     (validate) = true
   ];

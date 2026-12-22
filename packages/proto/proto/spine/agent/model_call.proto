@@ -69,8 +69,5 @@ message ModelCall {
   ];
 
   // Time at which the Agent prepared this model request.
-  google.protobuf.Timestamp when_requested = 9 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_requested = 9 [(required) = true];
 }

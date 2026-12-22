@@ -738,7 +738,7 @@ const command = create(DraftSupportReplySchema, {
 ```text
 DraftSupportReply → SupportDraftAgent → CallModel
                                           ↓
-                             ModelReplied or ModelCallFailed
+                             ModelCallSucceeded or ModelCallFailed
                                           ↓
                        SupportReplySuggested or SupportReplyFailed
                                           ↓

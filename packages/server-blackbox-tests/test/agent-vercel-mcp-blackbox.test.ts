@@ -22,7 +22,7 @@ import { AnyPacker } from "@spine-event-engine/core";
 import {
   AiOutcome,
   AiFailureCode,
-  AgentAiOperationFailedSchema,
+  AiOperationFinishedSchema,
   GenerationRequestSchema,
   GenerationResponseSchema,
   ToolRequestSchema,
@@ -564,7 +564,7 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
               if (entry.item.case !== "systemEvent" || !entry.item.value.message) return [];
               const event = AnyPacker.tryUnpack(
                 entry.item.value.message,
-                AgentAiOperationFailedSchema,
+                AiOperationFinishedSchema,
               );
               return event ? [event] : [];
             });
@@ -572,11 +572,16 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
           (events) => events.length === 1,
         );
         expect(failures[0]).toMatchObject({
-          failure: AiFailureCode.UNSUPPORTED_CAPABILITY,
-          outcome: AiOutcome.FAILED,
+          outcome: {
+            case: "failure",
+            value: {
+              code: AiFailureCode.UNSUPPORTED_CAPABILITY,
+              outcome: AiOutcome.FAILED,
+              diagnostic: { value: expect.any(String) as unknown },
+            },
+          },
         });
         expect(failures[0]?.operation?.operation?.value).toBeTruthy();
-        expect(failures[0]?.diagnosticId?.value).toBeTruthy();
         expect(endpoint.methods).toContain("tools/list");
         expect(endpoint.methods).not.toContain("tools/call");
         expect(endpoint.providerBodies).toEqual([]);
@@ -876,8 +881,9 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
         return value ? [value] : [];
       });
       expect(requests).toHaveLength(3);
-      expect(requests[0]?.corrects?.value).toBeTruthy();
-      expect(requests[2]?.corrects).toBeUndefined();
+      expect(requests[0]?.previousCall?.value).toBeTruthy();
+      expect(requests[1]?.previousCall?.value).toBeTruthy();
+      expect(requests[2]?.previousCall).toBeUndefined();
       const responses = content.flatMap((item) => {
         const value = AnyPacker.tryUnpack(item, GenerationResponseSchema);
         return value ? [value] : [];

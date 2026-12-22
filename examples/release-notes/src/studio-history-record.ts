@@ -93,7 +93,7 @@ export const historyKey = (entry: unknown): string => {
   const request = fields(item?.modelRequest);
   const preparedId = fields(fields(request?.request)?.id)?.uuid;
   if (typeof preparedId === "string") return `request:${preparedId}`;
-  for (const category of ["submissionAttempt", "handledOutcome", "abandonment"]) {
+  for (const category of ["handledOutcome", "abandonment"]) {
     const id = fields(item?.[category])?.id;
     if (typeof id === "string") return `${category}:${id}`;
   }
@@ -176,9 +176,8 @@ const titles: Readonly<Record<string, string>> = {
   ToolResponse: "Result",
   OpenAiAssistantContent: "Assistant",
   AnthropicAssistantContent: "Assistant",
-  AgentAiOperationStarted: "Writing started",
-  AgentAiOperationCompleted: "Writing completed",
-  AgentAiOperationFailed: "Writing failed",
+  AiOperationStarted: "Writing started",
+  AiOperationFinished: "Writing completed",
   ReleaseGenerationRequested: "Writing requested",
   ReleaseNotesProposed: "Draft proposed",
 };
@@ -257,19 +256,16 @@ const wrappedValue = (value: unknown): string | undefined => {
  * Names a model history entry from its recorded category and outcome.
  *
  * @param request Prepared request fields, when present.
- * @param attempt Submission attempt fields, when present.
  * @param handled Handled outcome fields, when present.
  * @param outcomeType Saved outcome type name, when present.
  * @returns Timeline title for the model action.
  */
 const modelHistoryTitle = (
   request: Fields | undefined,
-  attempt: Fields | undefined,
   handled: Fields | undefined,
   outcomeType: unknown,
 ): string => {
   if (request) return "Model request prepared";
-  if (attempt) return "Model submission attempted";
   if (!handled) return "Model call abandoned";
   return typeof outcomeType === "string" && outcomeType.endsWith(".ModelCallFailed")
     ? "Model failure handled"
@@ -344,16 +340,15 @@ const modelHistoryRecord = (
   entry: unknown,
 ): HistoryRecord | undefined => {
   const request = fields(item?.modelRequest);
-  const attempt = fields(item?.submissionAttempt);
   const handled = fields(item?.handledOutcome);
   const abandonment = fields(item?.abandonment);
-  if (!request && !attempt && !handled && !abandonment) return undefined;
-  const command = fields(request?.request ?? attempt?.command);
+  if (!request && !handled && !abandonment) return undefined;
+  const command = fields(request?.request);
   const payload = fields(command?.message);
   const call = fields(payload?.call);
   const outcome = fields(handled?.outcome);
   const outcomeType = fields(outcome?.message)?.["@type"];
-  const title = modelHistoryTitle(request, attempt, handled, outcomeType);
+  const title = modelHistoryTitle(request, handled, outcomeType);
   const summary = modelHistorySummary(call, handled, abandonment);
   const source = fields(
     request?.command ?? request?.event ?? abandonment?.command ?? abandonment?.event,
@@ -425,7 +420,10 @@ export const historyRecord = (entry: unknown): HistoryRecord => {
   const content = fields(record?.content);
   const type = content?.["@type"] ?? fields(event?.message)?.["@type"];
   const name = typeof type === "string" ? (type.split(".").at(-1) ?? "") : "";
-  const title = titles[name] ?? label(name || (record ? "Exchange" : "Event"));
+  const title =
+    name === "AiOperationFinished" && fields(event?.message)?.failure
+      ? "Writing failed"
+      : (titles[name] ?? label(name || (record ? "Exchange" : "Event")));
   const kind = recordKind(record, item, name);
   const exact = recordText(content, name);
   const occurredAt = typeof item?.whenOccurred === "string" ? item.whenOccurred : undefined;

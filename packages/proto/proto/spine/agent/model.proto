@@ -96,15 +96,15 @@ message ConversationId {
   string value = 1 [(required) = true];
 }
 
-// Identifies one logical model operation including corrective attempts.
+// Identifies one logical model operation including provider calls.
 message AiOperationId {
   // Identifier assigned when the operation begins.
   string value = 1 [(required) = true];
 }
 
-// Identifies one physical provider request within an operation.
-message AiAttemptId {
-  // Identifier assigned to the physical request.
+// Identifies one provider call within an operation.
+message ModelProviderCallId {
+  // Identifier assigned to the provider call.
   string value = 1 [(required) = true];
 }
 
@@ -165,7 +165,7 @@ message McpToolName {
   string value = 1 [(required) = true];
 }
 
-// Number of physical provider requests permitted for one operation.
+// Number of provider calls permitted for one operation.
 message AiModelRequestLimit {
   // Maximum physical model requests in one operation.
   uint32 value = 1 [(min).value = "1"];
@@ -209,7 +209,7 @@ message AiTokenCount {
 
 // Effective bounds for one model operation.
 message AiOperationLimits {
-  // Maximum physical provider requests including corrections.
+  // Maximum provider calls including corrections.
   AiModelRequestLimit model_requests = 1 [(validate) = true];
 
   // Maximum external tool calls; zero disables tools.
@@ -309,7 +309,7 @@ enum AiOutcome {
   AI_OUTCOME_UNKNOWN = 5;
 
   // A complete generation response proposed external tool calls without admitting application output.
-  // This closes only the physical attempt; the logical operation remains active.
+  // This closes only the provider call; the logical operation remains active.
   AI_OUTCOME_TOOL_REQUESTED = 6;
 }
 

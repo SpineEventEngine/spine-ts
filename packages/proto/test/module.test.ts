@@ -27,7 +27,7 @@ import {
   CallModelSchema,
   ModelCallFailedSchema,
   ModelCallSchema,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
 } from "../src/agent/index.js";
 import * as errorSchemas from "../generated/spine/base/error_pb.js";
 import * as fieldPathSchemas from "../generated/spine/base/field_path_pb.js";
@@ -101,14 +101,14 @@ describe("spineProtoModule", () => {
         AgentIdSchema,
         ModelCallSchema,
         CallModelSchema,
-        ModelRepliedSchema,
+        ModelCallSucceededSchema,
         ModelCallFailedSchema,
       ].map((schema) => schema.typeName),
     ).toEqual([
       "spine.agent.AgentId",
       "spine.agent.ModelCall",
       "spine.agent.CallModel",
-      "spine.agent.ModelReplied",
+      "spine.agent.ModelCallSucceeded",
       "spine.agent.ModelCallFailed",
     ]);
     expect(AgentIdSchema.fields.map((field) => field.localName)).toEqual([
@@ -126,8 +126,12 @@ describe("spineProtoModule", () => {
       "conversation",
       "whenRequested",
     ]);
-    expect(CallModelSchema.fields.at(-1)?.localName).toBe("whenSubmissionAttempted");
-    expect(ModelRepliedSchema.fields.slice(-2).map((field) => field.localName)).toEqual([
+    expect(CallModelSchema.fields.map((field) => field.localName)).toEqual([
+      "call",
+      "model",
+      "input",
+    ]);
+    expect(ModelCallSucceededSchema.fields.slice(-2).map((field) => field.localName)).toEqual([
       "whenStarted",
       "whenCompleted",
     ]);

@@ -135,6 +135,12 @@ console.log(user.value); // ava
 
 `AnyPacker.pack(existingAny)` returns the same envelope unchanged.
 
+Repeated reads of the same `Any` with the same descriptor return the same
+decoded object through both methods. Treat the envelope and its contents as
+read-only. Use `clone(UserIdSchema, user)` from `@bufbuild/protobuf` before
+editing a decoded ID. Packing a message again produces a new envelope.
+The cache releases its reference to the result when the envelope is collected.
+
 ### Comparing packed identifiers in a query
 
 An access policy may need to compare a received filter with a filter built

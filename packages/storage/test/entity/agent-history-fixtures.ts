@@ -41,17 +41,15 @@ import {
   ModelRefSchema,
   ModelRevisionSchema,
   ModelRequestRecordSchema,
-  ModelSubmissionAttemptRecordSchema,
   AiOperationIdSchema,
   ConversationIdSchema,
   ConversationRecordIdSchema,
   ConversationRecordSchema,
-  AiContentDigestSchema,
   AiModelKind,
   AiOutcome,
   GenerationRequestSchema,
   GenerationResponseSchema,
-  AgentModelSelectionChangedSchema,
+  ModelSelectionChangedSchema,
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 
@@ -130,7 +128,6 @@ export function conversation(
     instructions: "Propose a support reply.",
     promptJson: "[]",
     outputSchemaJson: "{}",
-    digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
   });
   return conversationRecord(id, conversationId, time, request, GenerationRequestSchema);
 }
@@ -154,8 +151,8 @@ export function event(id: string, time: Timestamp, system: boolean): AgentHistor
   const ticket = create(SupportReplyAgentIdSchema, { ticketNumber: "T-history" });
   const payload = system
     ? packed(
-        AgentModelSelectionChangedSchema,
-        create(AgentModelSelectionChangedSchema, {
+        ModelSelectionChangedSchema,
+        create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
             typeName: SupportReplyAgentIdSchema.typeName,
@@ -254,42 +251,6 @@ export function modelRequest(callId: string, time: Timestamp): AgentHistoryEntry
       value: create(ModelRequestRecordSchema, {
         request: command,
         source: { case: "event", value: originalSource },
-      }),
-    },
-  });
-}
-
-/**
- * Builds an immutable submission attempt for an already prepared model request.
- *
- * @param id Stable attempt entry ID.
- * @param request Complete prepared request history entry.
- * @param time Time when posting was attempted.
- * @returns Complete submission attempt history entry.
- */
-export function submissionAttempt(
-  id: string,
-  request: AgentHistoryEntry,
-  time: Timestamp,
-): AgentHistoryEntry {
-  if (request.item.case !== "modelRequest" || request.item.value.request?.message === undefined)
-    throw new Error("Submission fixture requires a prepared request.");
-  const payload = AnyPacker.unpack(request.item.value.request.message, CallModelSchema);
-  const attempted = create(CommandSchema, {
-    ...request.item.value.request,
-    message: packed(
-      CallModelSchema,
-      create(CallModelSchema, { ...payload, whenSubmissionAttempted: time }),
-    ),
-  });
-  return create(AgentHistoryEntrySchema, {
-    whenOccurred: time,
-    item: {
-      case: "submissionAttempt",
-      value: create(ModelSubmissionAttemptRecordSchema, {
-        id,
-        command: attempted,
-        whenAttempted: time,
       }),
     },
   });

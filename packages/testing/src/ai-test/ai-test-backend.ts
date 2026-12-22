@@ -56,9 +56,9 @@ export interface AiTestRequest {
   readonly inputJson: string;
 
   /**
-   * Correction target when this physical request corrects a prior attempt.
+   * Previous provider call in this operation, if any.
    */
-  readonly corrects?: string;
+  readonly previousCall?: string;
 
   /**
    * Actual local validation issues observed for this response.

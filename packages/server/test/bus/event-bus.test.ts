@@ -44,14 +44,13 @@ import * as AgentInteraction from "@spine-event-engine/proto/agent";
 import { tenant } from "../tenant-fixture.js";
 
 const agentInteractionSchemas = [
-  AgentInteraction.AgentAiOperationStartedSchema,
-  AgentInteraction.AgentModelAttemptStartedSchema,
-  AgentInteraction.AgentModelAttemptFinishedSchema,
-  AgentInteraction.AgentAiResultAdmittedSchema,
-  AgentInteraction.AgentAiOperationFailedSchema,
-  AgentInteraction.AgentToolCallStartedSchema,
-  AgentInteraction.AgentToolCallFinishedSchema,
-  AgentInteraction.AgentModelSelectionChangedSchema,
+  AgentInteraction.AiOperationStartedSchema,
+  AgentInteraction.CallToModelProviderStartedSchema,
+  AgentInteraction.CallToModelProviderFinishedSchema,
+  AgentInteraction.AiOperationFinishedSchema,
+  AgentInteraction.AiToolCallStartedSchema,
+  AgentInteraction.AiToolCallFinishedSchema,
+  AgentInteraction.ModelSelectionChangedSchema,
   AgentInteraction.AgentInvocationTerminatedSchema,
 ];
 

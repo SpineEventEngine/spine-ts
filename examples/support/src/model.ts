@@ -32,10 +32,9 @@ export const draftSupportReply: AiCapability<
   output: SupportReplySchema,
   outputMode: "prompt-and-validate",
   instructions: [
-    "Draft a reply for a support person to review, using only the supplied ticket facts.",
-    "Neither packing station can print shipping labels; printers and PCs were already restarted.",
-    "Acknowledge the shipping impact. Do not suggest repeating attempted steps.",
-    "Ask about missing facts. Do not invent a diagnosis, claim resolution, or send a reply.",
+    "Draft a reply for a support person to review, using only the information in the request.",
+    "Acknowledge the reported impact. Do not suggest repeating attempted steps.",
+    "Ask for missing information. Do not invent a diagnosis, claim resolution, or send a reply.",
   ].join(" "),
   validation: {
     version: "1",

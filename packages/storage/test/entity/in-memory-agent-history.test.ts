@@ -27,12 +27,11 @@ import {
   ConversationIdSchema,
   ConversationRecordIdSchema,
   ConversationRecordSchema,
-  AiContentDigestSchema,
   AiModelKind,
   AiOutcome,
   GenerationRequestSchema,
   GenerationResponseSchema,
-  AgentModelSelectionChangedSchema,
+  ModelSelectionChangedSchema,
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -46,7 +45,6 @@ import {
   conversation as storedRequest,
   modelRequest,
   scope,
-  submissionAttempt,
   response as storedResponse,
 } from "./agent-history-fixtures.js";
 
@@ -101,7 +99,6 @@ function conversation(id: string, conversationId: string, time: Timestamp): Agen
     instructions: "Propose a support reply.",
     promptJson: "[]",
     outputSchemaJson: "{}",
-    digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
   });
   return conversationRecord(id, conversationId, time, request, GenerationRequestSchema);
 }
@@ -120,8 +117,8 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
   const ticket = create(SupportReplyAgentIdSchema, { ticketNumber: "T-history" });
   const payload = system
     ? packed(
-        AgentModelSelectionChangedSchema,
-        create(AgentModelSelectionChangedSchema, {
+        ModelSelectionChangedSchema,
+        create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
             typeName: SupportReplyAgentIdSchema.typeName,
@@ -155,9 +152,8 @@ describe("in-memory Agent history", () => {
     const storage = AgentHistoryStorageFactories.create(factory, scope);
     const time = occurredAt(9n, 7);
     const request = modelRequest("call-1", time);
-    const attempted = submissionAttempt("attempt-1", request, time);
     try {
-      await storage.appendAll("T-history", [attempted, request]);
+      await storage.appendAll("T-history", [request]);
       await expect(storage.readModelRequest("T-history", "call-1")).resolves.toEqual(
         AgentHistoryRecords.capture(scope.agent("T-history"), request),
       );
@@ -172,9 +168,7 @@ describe("in-memory Agent history", () => {
         count: 10,
       });
       expect(page.entries).toEqual(
-        [request, attempted].map((entry) =>
-          AgentHistoryRecords.capture(scope.agent("T-history"), entry),
-        ),
+        [request].map((entry) => AgentHistoryRecords.capture(scope.agent("T-history"), entry)),
       );
       await expect(
         storage.append("T-history", modelRequest("call-1", occurredAt(10n))),

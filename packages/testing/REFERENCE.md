@@ -23,8 +23,8 @@ failure carries one. `withUsage(usage)` defensively copies known token counts
 onto the preceding response. `delay()` queues a pause and returns a gate whose
 `release()` resumes it; runtime cancellation also ends the wait.
 
-Each admitted physical request crosses `beginAttempt`, `reserveTransport`, and
-`finishAttempt` or the runtime's failure path. Typed generation output still
+Each admitted physical request crosses `beginModelCall`, `reserveTransport`, and
+`finishModelCall` or the runtime's failure path. Typed generation output still
 passes through the runtime response parser, Proto constraints, and application
 validation; decision answers pass through the runtime decision admission.
 `requests()` gives immutable per-request snapshots with capability name, Agent

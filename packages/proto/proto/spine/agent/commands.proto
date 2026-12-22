@@ -17,7 +17,6 @@ syntax = "proto3";
 package spine.agent;
 
 import "google/protobuf/any.proto";
-import "google/protobuf/timestamp.proto";
 import "spine/agent/model.proto";
 import "spine/agent/model_call.proto";
 import "spine/options.proto";
@@ -41,7 +40,4 @@ message CallModel {
     (required) = true,
     (validate) = true
   ];
-
-  // Time at which posting this Command was first attempted, when attempted.
-  google.protobuf.Timestamp when_submission_attempted = 4 [(validate) = true];
 }

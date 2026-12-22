@@ -19,7 +19,7 @@ import { AnyPacker } from "@spine-event-engine/core";
 import { VersionSchema } from "@spine-event-engine/proto";
 import type { AiOperationId } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
-import type { ModelReplied } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
+import type { ModelCallSucceeded } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
 import type { ModelCallFailed } from "@spine-event-engine/proto/generated/spine/agent/rejections_pb.js";
 import {
   Agent,
@@ -407,7 +407,7 @@ export class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof AgentStateSc
    * @param event Typed reply to the prepared model Command.
    * @returns Proposal for Aggregate admission when the generation is current.
    */
-  @React async onReplied(event: ModelReplied): Promise<ReleaseNotesProposed | undefined> {
+  @React async onReplied(event: ModelCallSucceeded): Promise<ReleaseNotesProposed | undefined> {
     const request = await this.originalRequest(event.call?.id);
     if (request.generation?.value !== this.state.generation?.value) return undefined;
     const document = event.output && AnyPacker.tryUnpack(event.output, ReleaseNotesDocumentSchema);

@@ -1244,7 +1244,8 @@ it("releases account selection after a credential denial is saved for the accept
       paging.mockRestore();
     }
     expect((await studio.readDraft(draft.id)).generationStatus).toBe("staged");
-    expect(useChecks).toBe(3);
+    // Each generation checks access once, even when the second one makes two provider calls.
+    expect(useChecks).toBe(2);
     expect(requests).toBe(2);
   } finally {
     await studio.close();

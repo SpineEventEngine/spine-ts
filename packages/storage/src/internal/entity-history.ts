@@ -43,7 +43,6 @@ export {
   type AgentHistoryStorageInput,
   type AgentHistoryRead,
   type AgentHistoryPage,
-  type AgentHistoryCapacity,
   type AgentHistoryStorage,
 } from "../entity/agent-history.js";
 export { AgentHistoryStorageFactories, type AgentHistoryStorageFactory } from "./agent-history.js";

@@ -17,7 +17,7 @@ import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandIdSchema, CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import {
-  AgentModelSelectionChangedSchema,
+  ModelSelectionChangedSchema,
   AiConnectionIdentitySchema,
   AiModelKind,
   AiOperationIdSchema,
@@ -90,7 +90,7 @@ describe("live Agent interaction facts", () => {
       SupportReplyAgentStateSchema,
       selected,
     );
-    const payload = create(AgentModelSelectionChangedSchema, {
+    const payload = create(ModelSelectionChangedSchema, {
       agent: reference.agent,
       sourceSignal: reference.sourceSignal,
       kind: AiModelKind.GENERATION,
@@ -101,19 +101,19 @@ describe("live Agent interaction facts", () => {
       invocation,
       metadata,
       recipient,
-      AgentModelSelectionChangedSchema,
+      ModelSelectionChangedSchema,
       payload,
     );
     expect(event.context?.producerId).toEqual(recipient);
     expect(event.context?.origin.case).toBe("pastMessage");
     if (event.message === undefined) throw new Error("Expected a typed System Event.");
-    expect(AnyPacker.unpack(event.message, AgentModelSelectionChangedSchema)).toEqual(payload);
+    expect(AnyPacker.unpack(event.message, ModelSelectionChangedSchema)).toEqual(payload);
     expect(() =>
       AgentLiveInteractionEvents.envelope(
         invocation,
         metadata,
         create(AnySchema),
-        AgentModelSelectionChangedSchema,
+        ModelSelectionChangedSchema,
         payload,
       ),
     ).toThrow(/producer/);

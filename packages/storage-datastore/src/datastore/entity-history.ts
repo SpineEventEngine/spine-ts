@@ -222,11 +222,13 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @param input Defines the Entity source and tenant boundary.
    * @param openRecords Opens each generated record family.
    * @param onClose Releases factory tracking after terminal cleanup.
+   * @param maxEntitySizeBytes Maximum complete Agent history entity size.
    */
   constructor(
     private readonly input: EntityStorageInput<unknown, Message>,
     private readonly openRecords: OpenEntityRecords,
     private readonly onClose: () => void = () => undefined,
+    private readonly maxEntitySizeBytes: number | false = false,
   ) {}
 
   /**
@@ -578,7 +580,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       await tx.run();
       const staged: NativeRow[] = [];
       await this.agentLocked(tx, staged, rows, id, version, expected, next, mutation, history);
-      NativeTransactions.validateRows(staged);
       for (const row of staged) tx.save(row);
       await tx.commit();
     } catch (error) {
@@ -650,7 +651,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     for (const entry of history) {
       if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
         throw new RangeError("Agent history order exceeds Datastore indexed-value capacity.");
-      await this.agentImmutable(tx, staged, storage, entry);
+      await this.agentImmutable(tx, staged, storage, entry, this.maxEntitySizeBytes);
     }
   }
 
@@ -680,6 +681,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
    * @param staged Collected native rows.
    * @param storage Retained record family.
    * @param record Proposed immutable record.
+   * @param maxEntitySizeBytes Complete Agent history entity bound, or false.
    * @typeParam Id Typed record identifier.
    * @typeParam R Generated record.
    * @returns Completion after the immutable row is checked and staged.
@@ -689,12 +691,15 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     staged: NativeRow[],
     storage: DatastoreRecordStorage<Id, R>,
     record: R,
+    maxEntitySizeBytes: number | false = false,
   ): Promise<void> {
+    const row = storage.transactionEntity(record);
+    NativeTransactions.validateHistoryEntity(row, maxEntitySizeBytes);
     const raw = NativeTransactions.first(
-      (await tx.get(storage.transactionEntity(record).key, { wrapNumbers: true })) as unknown,
+      (await tx.get(row.key, { wrapNumbers: true })) as unknown,
     ) as Record<string | symbol, unknown> | undefined;
-    if (raw === undefined) staged.push(storage.transactionEntity(record));
-    else if (!storage.matchesTransactionEntity(raw, record))
+    if (raw === undefined) staged.push(row);
+    else if (!NativeTransactions.matchesPayload(raw, row))
       throw new Error("Immutable Agent history record has divergent content.");
   }
 

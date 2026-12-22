@@ -47,7 +47,7 @@ import {
   ConversationIdSchema,
   ConversationRecordSchema,
   ModelCallFailedSchema,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { file_spine_core_event as coreEventFile } from "@spine-event-engine/proto/generated/spine/core/event_pb.js";
@@ -1693,7 +1693,10 @@ export class ReleaseStudio {
     const origin = event.context?.origin;
     if (origin?.case !== "pastMessage") return false;
     const sourceType = AnyPacker.typeNameFrom(origin.value.message?.typeName);
-    if (sourceType !== ModelRepliedSchema.typeName && sourceType !== ModelCallFailedSchema.typeName)
+    if (
+      sourceType !== ModelCallSucceededSchema.typeName &&
+      sourceType !== ModelCallFailedSchema.typeName
+    )
       return false;
     const value =
       AnyPacker.tryUnpack(event.message, ReleaseNotesProposedSchema) ??

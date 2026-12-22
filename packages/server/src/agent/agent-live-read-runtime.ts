@@ -12,11 +12,11 @@
  * the License.
  */
 
-import { toBinary, type MessageShape } from "@bufbuild/protobuf";
+import { type MessageShape } from "@bufbuild/protobuf";
 import { type MessageSchema } from "@spine-event-engine/core";
 import type { HistoryPage, HistoryRead } from "@spine-event-engine/ai";
 import type { Query } from "@spine-event-engine/proto/client";
-import { AgentHistoryEntrySchema, type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
+import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { AgentHistoryPage } from "@spine-event-engine/storage/provider";
 import type { AgentHistoryScope } from "./agent-history.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";
@@ -98,12 +98,6 @@ export class AgentLiveReadRuntime {
         throw new RangeError("Agent history maxBytes must be a positive safe integer.");
       this.budget.reserveRead();
       const page = await live();
-      const bytes = page.entries.reduce(
-        (sum, entry) => sum + toBinary(AgentHistoryEntrySchema, entry).length,
-        0,
-      );
-      if (maxBytes !== undefined && bytes > maxBytes)
-        throw new RangeError("Agent history page exceeds maxBytes.");
       return present === undefined ? page : present(page);
     });
   }

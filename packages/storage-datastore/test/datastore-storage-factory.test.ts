@@ -46,6 +46,17 @@ import {
 import { DatastoreStorageFactory } from "../src/index.js";
 
 describe("DatastoreStorageFactory", () => {
+  it("accepts a disabled entity size check and rejects invalid configured limits", () => {
+    const builder = DatastoreStorageFactory.newBuilder().setClient({} as never);
+    expect(builder.setWriteLimits({ maxEntitySizeBytes: false }).build()).toBeDefined();
+    expect(() => builder.setWriteLimits({ maxEntitySizeBytes: 0 })).toThrow(
+      /positive safe integer/,
+    );
+    expect(() => builder.setWriteLimits({ maxEntitySizeBytes: Number.NaN })).toThrow(
+      /positive safe integer/,
+    );
+  });
+
   it("opens a skipped native handle without metadata checks and preserves explicit checks", async () => {
     const client = new MetadataClient();
     const factory = DatastoreStorageFactory.newBuilder()

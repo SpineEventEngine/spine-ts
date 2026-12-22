@@ -390,7 +390,7 @@ describe("live MCP controls", () => {
         providerCallId: "proposal-refused",
       });
       expect(response.outcome).toBe(AiOutcome.FAILED);
-      expect(response.diagnosticId?.value).toBeTruthy();
+      expect(response.diagnostic?.value).toBeTruthy();
       expect(failure).toHaveBeenCalledExactlyOnceWith(code, false);
       expect(toolStarted).not.toHaveBeenCalled();
       expect(toolFinished).not.toHaveBeenCalled();

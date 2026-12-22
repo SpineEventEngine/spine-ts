@@ -35,11 +35,8 @@ message ModelCallFailed {
   bool outcome_unknown = 3;
 
   // Time at which execution began, if it began.
-  google.protobuf.Timestamp when_started = 4 [(validate) = true];
+  google.protobuf.Timestamp when_started = 4;
 
   // Time at which the failure was established.
-  google.protobuf.Timestamp when_failed = 5 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_failed = 5 [(required) = true];
 }

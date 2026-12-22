@@ -100,7 +100,7 @@ tenant handle also checks the selected provider before accepting Agent work.
 An Agent history entry stores the original conversation exchange, Event or
 model audit record with its typed Agent identity and full timestamp. All views
 order newer seconds and nanoseconds first. At equal timestamps, the order is
-conversation, System Event, domain Event, model request, submission attempt,
+conversation, System Event, domain Event, model request,
 handled outcome and abandonment, followed by unsigned UTF-8 record ID.
 Conversation reads require a `ConversationId`.
 

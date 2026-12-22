@@ -78,7 +78,7 @@ const draftSupportReply = AiModel.define({
     input: DraftSupportReplySchema,
     output: SupportReplySchema,
     outputMode: "prompt-and-validate",
-    instructions: "Draft a reply for human review using only the supplied ticket facts.",
+    instructions: "Draft a reply for human review using only the supplied support request.",
     validation: {
         version: "1",
         check: (reply) => reply.body.trim()
@@ -94,7 +94,7 @@ The application chooses its instructions and validation rules. Defining this tas
 
 ## 3. Agent model Command
 
-The [Agent handler](src/support-domain.ts) imports the definition from [model.ts](src/model.ts). It saves the current facts and returns a `CallModel` Command. The framework saves the prepared request and submits the Command after the Agent commit. The framework’s model handler runs the request asynchronously in the same process. `ModelReplied` or `ModelCallFailed` later reaches the same Agent through ordinary delivery.
+The [Agent handler](src/support-domain.ts) imports the definition from [model.ts](src/model.ts). It saves the current request and returns a `CallModel` Command. The framework saves the prepared request and submits the Command after the Agent commit. The framework’s model handler runs the request asynchronously in the same process. `ModelCallSucceeded` or `ModelCallFailed` later reaches the same Agent through ordinary delivery.
 
 <!-- prettier-ignore-start -->
 
@@ -114,14 +114,14 @@ import { draftSupportReply } from "./model.js";
  */
 class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
     /**
-     * Prepares a model Command from the latest ticket facts.
+     * Prepares a model Command from the latest support request.
      *
      * @param command Current facts and conversation.
      * @returns Model Command submitted after the Agent saves.
      */
     @Command draft(command: DraftSupportReply): CallModel {
         if (command.conversation === undefined || command.request === undefined)
-            throw new TypeError("A draft requires ticket facts and a conversation.");
+            throw new TypeError("A draft requires a support request and a conversation.");
         const request = command.request;
         const conversation = command.conversation;
         this.update((state) => {

@@ -50,7 +50,7 @@ an instance preference cannot bypass it. See the
 [server reference](../server/REFERENCE.md) for configuration precedence and
 execution lifecycle.
 
-An Agent can instead return a `CallModel` Command from `this.modelCommands.create(model, { conversation, input })`. The framework saves the request with the Agent turn, then runs the registered operation through a process-local asynchronous Command handler. The reply or `ModelCallFailed` rejection returns through ordinary Agent delivery. A constructed Command that is not returned does nothing. The [server Agent reference](../server/REFERENCE.md#agent-execution) describes pending calls, history, and interruption behavior. Direct `ai.invoke()` remains available when the handler needs the result before it can commit; provider connection and use authorization run when the invocation starts.
+An Agent can instead return a `CallModel` Command from `this.modelCommands.create(model, { conversation, input })`. The framework saves the request with the Agent turn, then runs the registered operation through a process-local asynchronous Command handler. The `ModelCallSucceeded` Event or `ModelCallFailed` rejection returns through ordinary Agent delivery. A constructed Command that is not returned does nothing. The [server Agent reference](../server/REFERENCE.md#agent-execution) describes pending calls, history, and interruption behavior. Direct `ai.invoke()` remains available when the handler needs the result before it can commit; provider connection and use authorization run when the invocation starts.
 
 ## Generation validation and corrections
 
@@ -67,7 +67,7 @@ input facts as the operation; it must not fetch new data or perform side effects
 
 A response that fails validation may lead to a corrective request, subject to any
 configured request, time and byte ceilings. The correction includes the actual detected issues, and the
-runtime retains that request as another attempt. It cannot describe an alleged
+runtime retains that request as another provider call. It cannot describe an alleged
 hallucination that no validation rule detected. Refusal, cancellation, exhausted
 configured limits and unknown external write outcomes have explicit failure paths.
 
@@ -205,7 +205,8 @@ for an executable local protocol example.
 
 Agent history is retained by its repository. `fullHistory()` returns
 `AgentHistoryEntry` messages whose oneof contains a conversation record, System
-Event, or emitted domain Event. The other methods read a single category:
+Event, emitted domain Event, prepared model request, handled outcome or
+abandonment. The other methods read a single category:
 `conversationHistory()` requires a conversation ID, `systemEventHistory()` reads
 System Events, and `domainEventHistory()` reads emitted domain Events.
 
@@ -225,6 +226,13 @@ entrance for Commands, Events, state and audit. See the
 Entity code uses the public SDK-free facade. Adapter authors use the separate
 `spi/adapter` entry point. Server integration uses the internal runtime SPI;
 application code must not call those controls to bypass signal handling.
+Call `beginModelCall()` with the prepared request, then use the returned ticket
+to reserve transport and record the response with `finishModelCall()`. In a
+generation request, `previousCall` links to the preceding provider call in
+the same operation, including one that asked for a tool. Neither request type
+needs a request digest. The server records `AiOperationFinished` after closing
+tool sessions, with either a result or a failure.
+
 Unknown usage stays absent in `AiUsage`; a reported zero has an explicit
 `AiTokenCount` message. Applications supply credentials in connection callbacks
 and are not part of recorded model identity or diagnostic messages.

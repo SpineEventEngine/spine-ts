@@ -18,7 +18,6 @@ import {
   AgentHistoryPages,
   AgentHistoryRecords,
   AgentHistorySql,
-  type AgentHistoryCapacity,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
@@ -63,23 +62,11 @@ export const AgentHistoryIndexes = [
 ] as const;
 
 /**
- * Maximum byte length of a native MySQL LONGBLOB column.
- */
-const AgentHistoryPayloadBytes = 4_294_967_295;
-
-/**
  * Operates on one Agent state type's native immutable history table.
  *
  * @typeParam Id - Typed identifier of this Agent state.
  */
 export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
-  /**
-   * Declares the native LONGBLOB payload capacity.
-   */
-  readonly capacity: AgentHistoryCapacity = Object.freeze({
-    historyRecordBytes: AgentHistoryPayloadBytes,
-  });
-
   #open = true;
 
   #ready: Promise<void> | undefined;
@@ -130,15 +117,18 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
         this.input.unpackId === undefined
           ? AgentHistoryRecords.sqlSpec(() => idText)
           : this.records.recordSpec;
-      const rows = entries.map((entry) =>
-        spec.materialize(AgentHistoryRecords.capture(agent, entry)),
-      );
-      if (rows.length === 0) return;
-      if (this.transaction === undefined)
+      const transaction = this.transaction;
+      if (entries.length === 0) return;
+      if (transaction === undefined)
         throw new Error("MySQL Agent history transaction is unavailable.");
+      const rows = entries.map((entry) =>
+        this.records.prepareImmutableRow(
+          spec.materialize(AgentHistoryRecords.capture(agent, entry)),
+        ),
+      );
       await this.ready();
-      await this.transaction.commit([this.records.tableName], async (connection) => {
-        for (const row of rows) await this.records.appendImmutableRow(connection, row);
+      await transaction.commit([this.records.tableName], async (connection) => {
+        for (const row of rows) await this.records.appendPreparedImmutableRow(connection, row);
       });
     });
   }
