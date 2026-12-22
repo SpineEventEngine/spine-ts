@@ -7649,3 +7649,14 @@ can finish processing an accepted Command's Event after withdrawal. The next
 independent Command or Query must pass a fresh check. Tenant removal initiates
 subscription cancellation asynchronously. Other nodes reconcile against the
 index in one bulk operation per nonempty pass.
+
+## Protobuf fields and Agent calls (2026-12-22)
+
+The maintainer approved the [Agent call contract](tasks/protobuf-processing/TASK.md).
+When a field type already names an identifier, use a short role such as
+`ModelProviderCallId call` without an extra `_id` suffix. A required Timestamp
+uses `(required) = true`. Timestamp declares no nested validation rules, so
+omit `(validate)` on it. Supersede previous submission timestamp and attempt
+records. One operation may involve multiple provider calls and tool calls.
+Each started event has a corresponding finished event type. Operation completion
+includes closing the tool session.
