@@ -226,6 +226,8 @@ describe("Agent history provider layout", () => {
       whenOccurred: at,
       item: { case: "abandonment", value: abandonedRecord },
     });
+    expect(AgentHistoryKeys.kind("handled")).toBe(5);
+    expect(AgentHistoryKeys.kind("abandoned")).toBe(6);
     expect(materialized("category", handled)).toBe("handled");
     expect(materialized("category", abandoned)).toBe("abandoned");
     expect(materialized("conversation_key", handled)).toBe("");

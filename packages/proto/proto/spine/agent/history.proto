@@ -153,6 +153,9 @@ message ModelCallAbandonedRecord {
 
 // One entry in the Agent's combined repository history.
 message AgentHistoryEntry {
+  // Retired submission record. Keep the tags of the remaining entries stable.
+  reserved 6;
+
   // Original occurrence timestamp of the enclosed record or Event.
   google.protobuf.Timestamp when_occurred = 1 [(required) = true];
 
@@ -173,14 +176,14 @@ message AgentHistoryEntry {
     ModelRequestRecord model_request = 5 [(validate) = true];
 
     // Model outcome successfully applied by an Agent handler.
-    ModelOutcomeHandledRecord handled_outcome = 6 [(validate) = true];
+    ModelOutcomeHandledRecord handled_outcome = 7 [(validate) = true];
 
     // Explicit abandonment of a pending model request.
-    ModelCallAbandonedRecord abandonment = 7 [(validate) = true];
+    ModelCallAbandonedRecord abandonment = 8 [(validate) = true];
   }
 
   // Identifies the Agent whose history contains this entry.
-  AgentId agent = 8 [
+  AgentId agent = 9 [
     (required) = true,
     (validate) = true
   ];

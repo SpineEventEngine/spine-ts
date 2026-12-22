@@ -41,3 +41,19 @@ Exercise successful and failed operations, tool closure, direct and posted
 calls, identity and access checks, retries and record reads. Check generated
 contracts and typed consumers, test default and disabled Datastore limits,
 and run the release gates and independent reviews before integration.
+
+## Decisions and review
+
+The Vercel SDK needs no request digest. Retain the output digest and tool
+data. Keep existing history field tags and category ranks for retained entries.
+Each schema has a weak cache of decoded envelopes, so alternating descriptors
+does not discard a previous result. The history page reader checks each decoded
+Agent identity and order key once. A second adapter check would duplicate it.
+
+API review identified the field tags and descriptor case above. Documentation
+review clarified when the original Command is posted. Reliability review raised
+Datastore scope checks, confirmed in the shared reader and wrong-Agent test.
+Maintainability and final security reviews found no further changes needed.
+The release audit required mysql2 3.27.0 and parse5 8.1.1. Both dependency
+audits passed, as did focused checks and recovery scenarios with PostgreSQL,
+MySQL and the Datastore emulator. The validation project remains separate.

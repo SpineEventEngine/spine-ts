@@ -105,6 +105,7 @@ describe("AnyPacker", () => {
     const anotherDescriptor = { ...UserIdSchema };
     expect(AnyPacker.unpack(packed, anotherDescriptor)).not.toBe(decoded);
     expect(AnyPacker.unpack(packed, anotherDescriptor)).toEqual(user);
+    expect(AnyPacker.unpack(packed, UserIdSchema)).toBe(decoded);
   });
 
   it("returns undefined for an absent optional envelope", () => {

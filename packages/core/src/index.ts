@@ -876,7 +876,7 @@ export interface PackEventInput<
  */
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- Static overloads mirror the JVM utility API.
 export class AnyPacker {
-  static readonly #decoded = new WeakMap<Any, { schema: MessageSchema; message: Message }>();
+  static readonly #decoded = new WeakMap<MessageSchema, WeakMap<Any, Message>>();
 
   /**
    * Shares a successful decode while the caller retains this envelope.
@@ -886,10 +886,15 @@ export class AnyPacker {
    * @returns The decoded message for this descriptor.
    */
   static #decode(packed: Any, schema: MessageSchema): Message {
-    const cached = AnyPacker.#decoded.get(packed);
-    if (cached?.schema === schema) return cached.message;
+    let messages = AnyPacker.#decoded.get(schema);
+    if (messages === undefined) {
+      messages = new WeakMap<Any, Message>();
+      AnyPacker.#decoded.set(schema, messages);
+    }
+    const cached = messages.get(packed);
+    if (cached !== undefined) return cached;
     const message = fromBinary(schema, packed.value);
-    AnyPacker.#decoded.set(packed, { schema, message });
+    messages.set(packed, message);
     return message;
   }
 

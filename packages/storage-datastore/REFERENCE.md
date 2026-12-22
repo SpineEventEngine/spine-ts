@@ -290,11 +290,14 @@ state and Agent attributes before it writes accepted state, attributes, and
 history in one Datastore transaction. An attributes-only turn can leave
 the Entity Version unchanged. Saved pending calls do not replay execution
 after restart. Datastore entity, index, and transaction limits still apply.
-By default, the adapter checks each complete stored history entity against
-1,048,572 bytes in both direct history writes and atomic Agent commits. The
+
+By default, the adapter checks each stored history entity against the
+[Datastore maximum of 1,048,572 bytes](https://docs.cloud.google.com/datastore/docs/concepts/limits).
+This applies to both direct history writes and atomic Agent commits. The
 calculation includes the Datastore key, property names and values, and entity
 overhead. `setWriteLimits({ maxEntitySizeBytes: false })` leaves this check to
-Datastore. No transaction remains open during a model call.
+Datastore. It does not change the service limit. No transaction remains open
+during a model call.
 
 ## Operations and errors
 

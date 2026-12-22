@@ -243,8 +243,9 @@ const categoryRank: Readonly<Record<AgentHistoryOrderKey["category"], number>> =
   system: 1,
   domain: 2,
   request: 3,
-  handled: 4,
-  abandoned: 5,
+  // These ranks are part of stored record IDs and ordering keys.
+  handled: 5,
+  abandoned: 6,
 };
 
 /**

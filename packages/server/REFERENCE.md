@@ -1078,12 +1078,17 @@ there is no Agent-specific duration limit or acceptance receipt.
 
 An Agent may instead return a `CallModel` from an `@Command` handler using
 `this.modelCommands.create(definition, { conversation, input })`. Construction
-contacts no provider. On a successful Agent commit, the returned Command's call
-metadata enters `pendingModelCalls`, and the complete prepared Command and its
-triggering envelope enter indexed history. The framework then posts the original Command unchanged. Its registered
-`AsyncCommandHandler` invokes the pinned `ModelRef` and publishes `ModelCallSucceeded`
-or the `ModelCallFailed` rejection through ordinary buses. The provider may still
-be running after the original Agent Inbox message becomes `DELIVERED`.
+contacts no provider.
+
+1. The Agent commit adds the call metadata to `pendingModelCalls` and saves the
+   complete prepared Command and its triggering envelope in indexed history.
+2. After the commit succeeds, the framework posts the original Command unchanged.
+   If the commit fails, the input stays pending and the framework posts nothing.
+3. The registered `AsyncCommandHandler` invokes the pinned `ModelRef`. It emits
+   `ModelCallSucceeded` on success or the `ModelCallFailed` rejection on failure.
+
+The provider may still be running after the original Agent Inbox message
+becomes `DELIVERED`.
 
 `modelCommands.create()` needs a definition registered in `.add(AgentClass,
 { ai: { models: [definition] } })`. The Agent and registration import that same
@@ -1099,9 +1104,11 @@ handler creates no pending call or remote work.
 `this.pendingModelCalls` gives an Agent handler detached copies of calls pending
 at its start. The matching outcome remains visible during that handler. The
 Agent removes it only when the matching handler commits successfully. A failed
-handler, missing application handler, or unmatched `@Where` leaves it pending and reports the outcome. The
-protected `modelCallHistory(callId)` reads the original prepared `CallModel` and
-complete triggering Command or Event envelope by typed call ID. Application code
+handler, missing application handler, or unmatched `@Where` leaves it pending
+and reports the outcome.
+
+The protected `modelCallHistory(callId)` reads the prepared `CallModel` and
+its triggering Command or Event envelope by typed call ID. Application code
 can use these and the observed persisted Agent Version to interpret overlapping
 and out-of-order replies. The framework does not reject an older reply. Explicit
 `modelCommands.abandon(callId)` saves an abandonment record; it does not cancel
@@ -1111,10 +1118,11 @@ State, complete Agent attributes, and corresponding history save atomically.
 Current state remains in the common `EntityRecord`; Agent attributes store its
 typed identity, preferences, and outstanding calls. Persistent providers load
 state and attributes together in one native current-data read. A request history
-entry retains exact Command identity, actor metadata, and causation. If the Agent save fails, the input remains pending and the Command is not posted. There is no durable outgoing queue or startup replay
-of saved pending calls. Ordinary redelivery of an original `TO_DELIVER` input
-can construct a new call ID after interruption. A saved call is never
-resubmitted solely from pending attributes or history.
+entry retains exact Command identity, actor metadata, and causation.
+
+There is no durable outgoing queue. Restarting the server does not resubmit
+a saved call. If the original input is still `TO_DELIVER`, ordinary Inbox
+redelivery can run its handler again and create a new call ID.
 
 Graceful Bounded Context and Application close wait for accepted asynchronous
 handlers, their output publication attempts, ordinary Delivery, and follow-up
@@ -1170,7 +1178,8 @@ For a trusted in-process caller, the scope can also include detached
 verified facts explicitly and cannot derive them from `actorContext`.
 
 Each direct invocation or posted `CallModel` resolves the connection identity
-and calls `authorizeUse` once. The connected provider must match that identity. Failure of a detached model Command produces `ModelCallFailed`
+and calls `authorizeUse` once. The connected provider must match that identity.
+Failure of a detached model Command produces `ModelCallFailed`
 with the rejected `CallModel` context. The application failure handler can run
 even when the provider connection or authorization fails.
 

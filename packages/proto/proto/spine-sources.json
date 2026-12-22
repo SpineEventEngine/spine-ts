@@ -651,7 +651,7 @@
     },
     {
       "localPath": "packages/proto/proto/spine/agent/history.proto",
-      "sha256": "5e1a0160878649f7a1001b29b8d688ca4d220083f670ae3ef3473da50b094bee"
+      "sha256": "baddd6e771cc44c32587d4fd0d11e4794b90f9b13ef95cd39d8dc40b14623801"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/interaction_events.proto",
