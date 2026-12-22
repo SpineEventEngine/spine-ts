@@ -587,7 +587,14 @@ export interface AiRegistryOptions {
   readonly invocationLimits?: AiInvocationLimits;
 
   /**
-   * Maximum duration allowed for an application callback.
+   * Optional timeout for `resolveModel` and `authorizeSelection` callbacks and
+   * MCP connection authorization, configuration, connection, identity check,
+   * discovery, tool authorization, and session cleanup. Selection callbacks
+   * also observe the invocation deadline. MCP work also observes the operation
+   * deadline. MCP tool calls use their tool policy timeout.
+   * Model connection `resolveIdentity` and `authorizeUse` use the capability
+   * operation deadline for direct and posted calls. This setting does not
+   * bound those callbacks.
    */
   readonly hookTimeoutMs?: number;
 }

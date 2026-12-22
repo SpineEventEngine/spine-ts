@@ -199,6 +199,46 @@ it("keeps the identity authorized when a resolver shares a mutable account", asy
   expect(connected.account?.value).toBe("first");
 });
 
+it("keeps connection hooks on the operation deadline rather than the selection hook timeout", async () => {
+  const ref = ModelRef.of("deadline-distinction", "v1");
+  const registry = AiRegistry.create({
+    defaultModels: { generation: ref },
+    hookTimeoutMs: 1_000,
+  });
+  const observed: number[] = [];
+  registry.register(
+    createBackendRegistration({
+      ref,
+      kind: "generation",
+      supports: () => true,
+      resolveIdentity: (_scope, control) => {
+        observed.push(control.deadlineEpochMs ?? 0);
+        return { provider: "fixture", account: "support", endpoint: "memory", model: "primary" };
+      },
+      authorizeUse: (_scope, _identity, control) => {
+        observed.push(control.deadlineEpochMs ?? 0);
+        return true;
+      },
+      connect: (_scope, identity) => ({ model: {}, identity }),
+      execute: () => Promise.reject(new Error("No model call expected.")),
+    }),
+  );
+  const deadline = Time.currentTimeMillis() + 10_000;
+  let selectionDeadline: number | undefined;
+  await AgentModelSelection.invokeHook(
+    registry,
+    new AbortController().signal,
+    deadline,
+    (control) => {
+      selectionDeadline = control.deadlineEpochMs;
+      return true;
+    },
+  );
+  await connectSelected(registry, ref, supportScope(), new AbortController().signal, deadline);
+  expect(selectionDeadline).toBeLessThan(deadline);
+  expect(observed).toEqual([deadline, deadline]);
+});
+
 describe("Agent model authorization scope", () => {
   it("reports a missing required deployment without running connection hooks", async () => {
     const authorized = vi.fn(() => true);

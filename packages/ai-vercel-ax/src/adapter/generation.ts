@@ -683,6 +683,11 @@ const axCandidate = (candidate: string): string => {
  */
 interface GenerationState {
   /**
+   * Application exception to propagate after Ax exits.
+   */
+  callbackError?: Error;
+
+  /**
    * Journaled assistant responses in the same order Ax emits their turns.
    */
   readonly assistantTurns: { response: GenerationResponse; axContent: string }[];
@@ -978,9 +983,15 @@ const journalCandidate = async (
   partial: StreamedPartialResult,
   ticket: ModelProviderCallTicket,
 ): Promise<AxChatResponse> => {
-  state.admission = await runtimeBarrier(state, () =>
-    request.control.admitGeneration(partial.text, request.definition, request.input),
-  );
+  try {
+    state.admission = await request.control.admitGeneration(
+      partial.text,
+      request.definition,
+      request.input,
+    );
+  } catch (error) {
+    return handleCandidateAdmissionError(request, state, partial, ticket, error);
+  }
   const admitted = state.admission;
   if (!admitted.ok) state.failure = await recordFailure(request, state, "INVALID_OUTPUT", false);
   const response = responseContent(
@@ -999,6 +1010,68 @@ const journalCandidate = async (
   });
   state.assistantTurns.push({ response, axContent: axCandidate(partial.text) });
   return { results: [{ index: 0, content: axCandidate(partial.text), finishReason: "stop" }] };
+};
+
+/**
+ * Journals a received candidate and retains the application exception.
+ *
+ * @param request Selected execution.
+ * @param state Program state.
+ * @param partial Complete provider response.
+ * @param ticket Physical attempt.
+ * @param error Application exception.
+ */
+const handleCandidateAdmissionError = async (
+  request: AiBackendExecution,
+  state: GenerationState,
+  partial: StreamedPartialResult,
+  ticket: ModelProviderCallTicket,
+  error: unknown,
+): Promise<never> => {
+  try {
+    await journalCandidateFailure(request, state, partial, ticket);
+  } catch (auditError) {
+    state.barrierFailed = true;
+    const combined = new AggregateError(
+      [error, auditError],
+      "Candidate admission and audit failed",
+    );
+    state.callbackError = combined;
+    throw combined;
+  }
+  state.barrierFailed = true;
+  state.callbackError = error instanceof Error ? error : new Error(String(error), { cause: error });
+  throw state.callbackError;
+};
+
+/**
+ * Records a received candidate after application admission throws.
+ *
+ * @param request Selected execution.
+ * @param state Program state.
+ * @param partial Complete provider response.
+ * @param ticket Physical attempt.
+ */
+const journalCandidateFailure = async (
+  request: AiBackendExecution,
+  state: GenerationState,
+  partial: StreamedPartialResult,
+  ticket: ModelProviderCallTicket,
+): Promise<void> => {
+  const failure = await recordFailure(request, state, "UNAVAILABLE", false);
+  const response = responseContent(
+    partial,
+    AiOutcome.FAILED,
+    failure,
+    undefined,
+    request.definition.output,
+  );
+  await finishModelCall(request, state, {
+    ticketId: ticket.id,
+    ...receipt(request, ticket),
+    response,
+    ...(response.usage ? { usage: response.usage } : {}),
+  });
 };
 
 /**
@@ -1458,6 +1531,7 @@ export const executeGeneration = async (request: AiBackendExecution): Promise<Ai
     await runProgram(request, connection.model, schema, state);
     if (state.admission?.ok) return { ok: true, value: state.admission.value };
   } catch (error) {
+    if (state.callbackError !== undefined) throw state.callbackError;
     if (state.barrierFailed) {
       throw error;
     }

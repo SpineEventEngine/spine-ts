@@ -1799,6 +1799,58 @@ describe("Vercel connection registration", () => {
     expect(fixture.runtime.callTool).not.toHaveBeenCalled();
   });
 
+  it.each(["recorded", "audit-failed"] as const)(
+    "journals a received generation response when application admission throws: %s",
+    async (mode) => {
+      const fixture = generationFixture(
+        [
+          [
+            {
+              type: "text-delta",
+              id: "text-1",
+              delta: '{"replyText":"Hello"}',
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: sdkUsage(5, 3),
+            },
+          ],
+        ],
+        1,
+      );
+      const applicationError = new Error("validation failed");
+      vi.mocked(fixture.runtime.admitGeneration).mockImplementation(() => {
+        throw applicationError;
+      });
+      if (mode === "audit-failed")
+        vi.mocked(fixture.runtime.finishModelCall).mockRejectedValue(
+          new Error("journal unavailable"),
+        );
+      const result = fixture.run();
+      if (mode === "recorded") await expect(result).rejects.toBe(applicationError);
+      else
+        await expect(result).rejects.toMatchObject({
+          errors: [applicationError, new Error("journal unavailable")],
+        });
+      expect(fixture.network).toHaveBeenCalledOnce();
+      expect(fixture.runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+      expect(fixture.runtime.finishModelCall).toHaveBeenCalledOnce();
+      expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        ticketId: "attempt-1",
+        response: {
+          outcome: AiOutcome.FAILED,
+          rawOutput: '{"replyText":"Hello"}',
+          usage: { inputTokens: { value: 5n }, outputTokens: { value: 3n } },
+          diagnostic: { value: "diagnostic-1" },
+        },
+      });
+      expect(
+        vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].receivedBytes,
+      ).toBeTypeOf("number");
+    },
+  );
+
   it("records the exact discovered tool schema and mapping in prepared generation input", async () => {
     const outputSchemaJson = JSON.stringify({
       additionalProperties: false,
@@ -2338,7 +2390,16 @@ describe("Vercel connection registration", () => {
       await expect(fixture.run()).rejects.toThrow(
         barrier === "reservation" ? "journal unavailable" : "admission unavailable",
       );
-      expect(fixture.runtime.recordFailure).not.toHaveBeenCalled();
+      if (barrier === "reservation") expect(fixture.runtime.recordFailure).not.toHaveBeenCalled();
+      else {
+        expect(fixture.runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+        expect(
+          vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response,
+        ).toMatchObject({
+          outcome: AiOutcome.FAILED,
+          rawOutput: '{"replyText":"Done"}',
+        });
+      }
       expect(fixture.network).toHaveBeenCalledTimes(barrier === "reservation" ? 0 : 1);
     },
   );
@@ -3313,155 +3374,167 @@ describe("Vercel connection registration", () => {
     });
   });
 
-  it.each(["admitted", "invalid", "unavailable", "boolean", "score", "no-usage"] as const)(
-    "sends one actual Jev decision request with outcome %s",
-    async (mode) => {
-      const success = mode !== "invalid" && mode !== "unavailable";
-      const question =
-        mode === "boolean"
-          ? { type: "boolean" as const, instructions: "Is this safe?" }
-          : mode === "score"
-            ? {
-                type: "score" as const,
-                instructions: "Rate urgency",
-                criteria: ["Routine", "Urgent"],
-              }
-            : {
-                type: "choice" as const,
-                instructions: "Select support queue",
-                criteria: { "tier-one": "General support", "tier-two": "Specialist support" },
-              };
-      const answer =
-        mode === "boolean"
-          ? { type: "noul", noul: 0.8 }
-          : mode === "score"
-            ? { type: "score", score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
-            : {
-                type: "choice",
-                choice: "tier-one",
-                probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
-              };
-      const expectedAnswer =
-        mode === "boolean"
-          ? { type: "boolean" as const, probability: 0.8 }
-          : mode === "score"
-            ? { type: "score" as const, score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
-            : {
-                type: "choice" as const,
-                choice: "tier-one",
-                probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
-              };
-      const expectedQueue =
-        expectedAnswer.type === "choice"
-          ? expectedAnswer.choice
-          : expectedAnswer.type === "score"
-            ? String(expectedAnswer.score)
-            : String(expectedAnswer.probability);
-      const decisionIdentity = {
-        ...identity,
-        provider: "openrouter",
-        endpoint: "https://provider.example/alpha",
-        model: "typesafe/jev-1.13",
-      };
-      const network = vi.fn<typeof fetch>().mockResolvedValue(
-        mode === "unavailable"
-          ? new Response('{"error":"temporary"}', {
-              status: 500,
-              headers: { "content-type": "application/json" },
-            })
-          : new Response(
-              JSON.stringify({
-                answers: { lane: answer },
-                ...(mode === "no-usage" ? {} : { usage: { input_tokens: 0 } }),
-              }),
-              { headers: { "content-type": "application/json" } },
-            ),
-      );
-      const registration = VercelDecision.model({
-        ref: ModelRef.of("support-routing", "r1"),
-        capabilities: VercelDecision.capabilities.openRouterJev(),
-        platformFetch: network,
-        resolveIdentity: () => decisionIdentity,
-        authorizeUse: () => true,
-        connect: (_scope, _expected, runtime) => ({
-          model: createOpenRouter({
-            apiKey: "fixture",
-            decisionsBaseURL: decisionIdentity.endpoint,
-            fetch: runtime.fetch,
-          }).evaluationModel(decisionIdentity.model),
-          identity: decisionIdentity,
-        }),
-      });
-      const definition = executionDefinition(
-        AiModel.define({
-          name: "support-routing",
-          version: "v1",
-          kind: "decision",
-          input: SupportTicketFactsSchema,
-          output: SupportRoutingResultSchema,
-          limits: {
-            modelRequests: 1,
-            toolCalls: 0,
-            deadlineMs: 900,
-            maxInputBytes: 2000,
-            maxOutputBytes: 2000,
-          },
-          questions: { lane: question },
-          mapping: {
-            version: "v1",
-            toMessage: (decision) => {
-              const lane = decision.answers.lane;
-              const value =
-                lane?.type === "choice"
-                  ? lane.choice
-                  : lane?.type === "score"
-                    ? String(lane.score)
-                    : lane?.type === "boolean"
-                      ? String(lane.probability)
-                      : "missing";
-              return create(SupportRoutingResultSchema, { queue: { value } });
-            },
-          },
-        }).definition,
-      );
-      const runtime = control();
-      vi.mocked(runtime.beginModelCall).mockResolvedValue({
-        id: "decision-1",
-        maxInputBytes: 2000,
-        maxOutputBytes: 2000,
-        deadlineEpochMs: 1000,
-        signal: runtime.signal,
-      });
-      vi.mocked(runtime.admitDecision).mockImplementation((decision) =>
-        success
+  it.each([
+    "admitted",
+    "invalid",
+    "unavailable",
+    "boolean",
+    "score",
+    "no-usage",
+    "callback-throws",
+    "callback-audit-throws",
+  ] as const)("sends one actual Jev decision request with outcome %s", async (mode) => {
+    const success = mode !== "invalid" && mode !== "unavailable";
+    const question =
+      mode === "boolean"
+        ? { type: "boolean" as const, instructions: "Is this safe?" }
+        : mode === "score"
           ? {
-              ok: true,
-              value: create(SupportRoutingResultSchema, {
-                queue: {
-                  value:
-                    decision.answers.lane?.type === "choice"
-                      ? decision.answers.lane.choice
-                      : decision.answers.lane?.type === "score"
-                        ? String(decision.answers.lane.score)
-                        : decision.answers.lane?.type === "boolean"
-                          ? String(decision.answers.lane.probability)
-                          : "missing",
-                },
-              }),
+              type: "score" as const,
+              instructions: "Rate urgency",
+              criteria: ["Routine", "Urgent"],
             }
           : {
-              ok: false,
-              issues: [
-                { code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" },
-              ],
-            },
-      );
-      const selected = await backendDefinition(registration).connect(
-        scope,
-        decisionIdentity,
-        runtime,
-      );
-      const result = await backendDefinition(registration).execute({
+              type: "choice" as const,
+              instructions: "Select support queue",
+              criteria: { "tier-one": "General support", "tier-two": "Specialist support" },
+            };
+    const answer =
+      mode === "boolean"
+        ? { type: "noul", noul: 0.8 }
+        : mode === "score"
+          ? { type: "score", score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
+          : {
+              type: "choice",
+              choice: "tier-one",
+              probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
+            };
+    const expectedAnswer =
+      mode === "boolean"
+        ? { type: "boolean" as const, probability: 0.8 }
+        : mode === "score"
+          ? { type: "score" as const, score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
+          : {
+              type: "choice" as const,
+              choice: "tier-one",
+              probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
+            };
+    const expectedQueue =
+      expectedAnswer.type === "choice"
+        ? expectedAnswer.choice
+        : expectedAnswer.type === "score"
+          ? String(expectedAnswer.score)
+          : String(expectedAnswer.probability);
+    const decisionIdentity = {
+      ...identity,
+      provider: "openrouter",
+      endpoint: "https://provider.example/alpha",
+      model: "typesafe/jev-1.13",
+    };
+    const network = vi.fn<typeof fetch>().mockResolvedValue(
+      mode === "unavailable"
+        ? new Response('{"error":"temporary"}', {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        : new Response(
+            JSON.stringify({
+              answers: { lane: answer },
+              ...(mode === "no-usage" ? {} : { usage: { input_tokens: 0 } }),
+            }),
+            { headers: { "content-type": "application/json" } },
+          ),
+    );
+    const registration = VercelDecision.model({
+      ref: ModelRef.of("support-routing", "r1"),
+      capabilities: VercelDecision.capabilities.openRouterJev(),
+      platformFetch: network,
+      resolveIdentity: () => decisionIdentity,
+      authorizeUse: () => true,
+      connect: (_scope, _expected, runtime) => ({
+        model: createOpenRouter({
+          apiKey: "fixture",
+          decisionsBaseURL: decisionIdentity.endpoint,
+          fetch: runtime.fetch,
+        }).evaluationModel(decisionIdentity.model),
+        identity: decisionIdentity,
+      }),
+    });
+    const definition = executionDefinition(
+      AiModel.define({
+        name: "support-routing",
+        version: "v1",
+        kind: "decision",
+        input: SupportTicketFactsSchema,
+        output: SupportRoutingResultSchema,
+        limits: {
+          modelRequests: 1,
+          toolCalls: 0,
+          deadlineMs: 900,
+          maxInputBytes: 2000,
+          maxOutputBytes: 2000,
+        },
+        questions: { lane: question },
+        mapping: {
+          version: "v1",
+          toMessage: (decision) => {
+            const lane = decision.answers.lane;
+            const value =
+              lane?.type === "choice"
+                ? lane.choice
+                : lane?.type === "score"
+                  ? String(lane.score)
+                  : lane?.type === "boolean"
+                    ? String(lane.probability)
+                    : "missing";
+            return create(SupportRoutingResultSchema, { queue: { value } });
+          },
+        },
+      }).definition,
+    );
+    const runtime = control();
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
+      id: "decision-1",
+      maxInputBytes: 2000,
+      maxOutputBytes: 2000,
+      deadlineEpochMs: 1000,
+      signal: runtime.signal,
+    });
+    vi.mocked(runtime.admitDecision).mockImplementation((decision) =>
+      success
+        ? {
+            ok: true,
+            value: create(SupportRoutingResultSchema, {
+              queue: {
+                value:
+                  decision.answers.lane?.type === "choice"
+                    ? decision.answers.lane.choice
+                    : decision.answers.lane?.type === "score"
+                      ? String(decision.answers.lane.score)
+                      : decision.answers.lane?.type === "boolean"
+                        ? String(decision.answers.lane.probability)
+                        : "missing",
+              },
+            }),
+          }
+        : {
+            ok: false,
+            issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
+          },
+    );
+    const selected = await backendDefinition(registration).connect(
+      scope,
+      decisionIdentity,
+      runtime,
+    );
+    if (mode === "callback-throws" || mode === "callback-audit-throws") {
+      const applicationError = new Error("mapping failed");
+      vi.mocked(runtime.admitDecision).mockImplementation(() => {
+        throw applicationError;
+      });
+      if (mode === "callback-audit-throws")
+        vi.mocked(runtime.finishModelCall).mockRejectedValue(new Error("journal unavailable"));
+      const execution = backendDefinition(registration).execute({
         operationId: create(AiOperationIdSchema, { value: "decision-op" }),
         call: "support-request",
         scope,
@@ -3474,53 +3547,87 @@ describe("Vercel connection registration", () => {
         }),
         control: runtime,
       });
-      if (success)
-        expect(result).toMatchObject({ ok: true, value: { queue: { value: expectedQueue } } });
+      if (mode === "callback-throws") await expect(execution).rejects.toBe(applicationError);
       else
-        expect(result).toMatchObject({
-          ok: false,
-          failure: { code: mode === "invalid" ? "INVALID_OUTPUT" : "UNAVAILABLE" },
+        await expect(execution).rejects.toMatchObject({
+          errors: [applicationError, new Error("journal unavailable")],
         });
-      expect(network).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(runtime.reserveTransport).mock.calls).toHaveLength(1);
-      const sent = network.mock.calls[0]?.[1]?.body;
-      if (!(sent instanceof Uint8Array)) throw new Error("Expected bounded request bytes");
-      const body = JSON.parse(new TextDecoder().decode(sent)) as Record<string, unknown>;
-      expect(body).toMatchObject({
-        model: "typesafe/jev-1.13",
-        questions: { lane: { type: mode === "boolean" ? "noul" : question.type } },
-      });
-      if (mode === "unavailable") expect(runtime.admitDecision).not.toHaveBeenCalled();
-      else
-        expect(runtime.admitDecision).toHaveBeenCalledWith(
-          { answers: { lane: expectedAnswer } },
-          definition,
-          expect.anything(),
-          { probabilityDecimals: 2, scoreDecimals: 2 },
-        );
+      expect(network).toHaveBeenCalledOnce();
+      expect(runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+      expect(runtime.finishModelCall).toHaveBeenCalledOnce();
       expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        ticketId: "decision-1",
         response: {
-          outcome: success
-            ? AiOutcome.ADMITTED
-            : mode === "invalid"
-              ? AiOutcome.INVALID_OUTPUT
-              : AiOutcome.FAILED,
+          outcome: AiOutcome.FAILED,
+          answers: [{ id: { value: "lane" } }],
+          usage: { inputTokens: { value: 0n } },
+          diagnostic: { value: "diagnostic-1" },
         },
       });
-      if (mode !== "unavailable") {
-        const response = vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].response;
-        if (!response) throw new Error("Expected recorded decision response");
-        expect(response).toMatchObject({ rounding: { probabilityDecimals: 2, scoreDecimals: 2 } });
-        if (mode === "no-usage") expect(response.usage).toBeUndefined();
-        else expect(response.usage).toMatchObject({ inputTokens: { value: 0n } });
-      }
-      if (mode === "invalid")
-        expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
-          issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
-          response: { diagnostic: { value: "diagnostic-1" } },
-        });
-    },
-  );
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].receivedBytes).toBeTypeOf(
+        "number",
+      );
+      return;
+    }
+    const result = await backendDefinition(registration).execute({
+      operationId: create(AiOperationIdSchema, { value: "decision-op" }),
+      call: "support-request",
+      scope,
+      identity: decisionIdentity,
+      model: selected.model,
+      definition,
+      input: create(SupportTicketFactsSchema, {
+        ticketNumber: { value: "T-7" },
+        customerQuestion: "Where is it?",
+      }),
+      control: runtime,
+    });
+    if (success)
+      expect(result).toMatchObject({ ok: true, value: { queue: { value: expectedQueue } } });
+    else
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: mode === "invalid" ? "INVALID_OUTPUT" : "UNAVAILABLE" },
+      });
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runtime.reserveTransport).mock.calls).toHaveLength(1);
+    const sent = network.mock.calls[0]?.[1]?.body;
+    if (!(sent instanceof Uint8Array)) throw new Error("Expected bounded request bytes");
+    const body = JSON.parse(new TextDecoder().decode(sent)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      model: "typesafe/jev-1.13",
+      questions: { lane: { type: mode === "boolean" ? "noul" : question.type } },
+    });
+    if (mode === "unavailable") expect(runtime.admitDecision).not.toHaveBeenCalled();
+    else
+      expect(runtime.admitDecision).toHaveBeenCalledWith(
+        { answers: { lane: expectedAnswer } },
+        definition,
+        expect.anything(),
+        { probabilityDecimals: 2, scoreDecimals: 2 },
+      );
+    expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+      response: {
+        outcome: success
+          ? AiOutcome.ADMITTED
+          : mode === "invalid"
+            ? AiOutcome.INVALID_OUTPUT
+            : AiOutcome.FAILED,
+      },
+    });
+    if (mode !== "unavailable") {
+      const response = vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].response;
+      if (!response) throw new Error("Expected recorded decision response");
+      expect(response).toMatchObject({ rounding: { probabilityDecimals: 2, scoreDecimals: 2 } });
+      if (mode === "no-usage") expect(response.usage).toBeUndefined();
+      else expect(response.usage).toMatchObject({ inputTokens: { value: 0n } });
+    }
+    if (mode === "invalid")
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
+        response: { diagnostic: { value: "diagnostic-1" } },
+      });
+  });
 
   it.each([AiOutcome.ADMITTED, AiOutcome.FAILED, AiOutcome.UNKNOWN])(
     "journals a proposal before runtime tool outcome %s",

@@ -67,3 +67,8 @@ MySQL and the Datastore emulator. The validation project remains separate.
   by successful corrections. Preserve both causes if writing a failure fails.
 - Subscribers treat shared decoded messages as read-only. See the
   [subscriber example](../../../packages/server/REFERENCE.md).
+- Finish pending call history writes before recording the operation outcome.
+  A deadline during the start write must prevent dispatch. A reply received
+  before an application callback throws remains a known provider outcome.
+- The registry hook timeout does not cap model connection callbacks. See
+  [model selection and execution](../../../packages/server/REFERENCE.md).

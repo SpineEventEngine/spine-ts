@@ -1082,16 +1082,27 @@ default to start after a deployment is appended to the bound registry. The
 runtime checks the registration, repository allowlist and capabilities.
 A resolver must enforce its policy before returning a model. Throw to deny a
 request. Returning `undefined` permits the usual default selection.
-The resolver's choice lasts for one signal and skips `authorizeSelection`. Resolver and authorization callbacks receive linked cancellation
-and the smaller of the invocation deadline and registry hook timeout. An
+The resolver's choice lasts for one signal and skips `authorizeSelection`.
+`resolveModel` and `authorizeSelection` receive linked cancellation
+and the earlier of the invocation deadline and registry `hookTimeoutMs`. An
 effective `this.ai.select()` change, including reset to inheritance, is
-authorized before the Entity transition and preference Events commit; a no-op
+authorized before the Entity transition and preference Events commit. A no-op
 change skips that callback.
 
 Model registrations resolve a credential-free connection identity and authorize
 use for the original actor, tenant, Agent and source signal. Connection callbacks
-can obtain an API key, refreshed token, cloud credential or local model handle
-through application code. The optional adapter supplies a guarded fetch function
+`resolveIdentity` and `authorizeUse` receive the capability operation deadline
+for direct calls and posted `CallModel` Commands.
+`hookTimeoutMs` does not bound these connection callbacks. The capability
+deadline is the earlier of its configured deadline and the invocation deadline.
+The selected identity is copied before `authorizeUse`, so later changes to a
+resolver's returned object cannot change the identity used for the connection.
+
+MCP connection authorization, header and environment configuration, connection,
+identity check, discovery, tool authorization and session cleanup use
+`hookTimeoutMs` within the operation deadline. An MCP tool call uses its tool
+policy timeout within that deadline. Connection callbacks can obtain an API key,
+refreshed token, cloud credential or local model handle. The optional adapter supplies a guarded fetch function
 for provider construction. Spine does not implement a provider's login flow.
 See [adapter configuration](../ai-vercel-ax/README.md).
 
@@ -1228,6 +1239,17 @@ second call can use the tool result to finish the draft.
   model-use denial during a direct invocation produces `AgentInvocationTerminated`
   for the interrupted handler. A rejection of a posted `CallModel` instead
   reaches its Agent as `ModelCallFailed`.
+
+A call can start before the adapter knows the size of the HTTP request.
+If the request exceeds the configured budget, the call finishes with
+`BUDGET_EXCEEDED`. The provider receives nothing, so there is no response
+in the conversation. If the operation expires during a call history write,
+the server waits for that write before recording the operation outcome.
+
+A received reply can also fail during local processing. For example, if
+`validation.check` throws while checking a draft, the Vercel adapter keeps the
+reply and records a failed call. Returning validation issues instead allows
+the configured correction flow to run.
 
 ## Signals, validation, and rejection behavior
 

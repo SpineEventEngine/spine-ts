@@ -134,6 +134,137 @@ function liveFixture(
 }
 
 describe("live Agent AI execution", () => {
+  it.each(["start", "finish", "failed write"] as const)(
+    "waits for an in-progress call %s audit before operation outcome",
+    async (phase) => {
+      const controller = new AbortController();
+      const storageError = new Error("Cannot save the provider reply.");
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const writing = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const { scope, audit, saved } = liveFixture("T-race", async (entries) => {
+        const target =
+          phase === "start" ? CallToModelProviderStartedSchema : CallToModelProviderFinishedSchema;
+        if (
+          entries.some(
+            (entry) =>
+              entry.item.case === "systemEvent" &&
+              AnyPacker.tryUnpack(entry.item.value.message, target),
+          )
+        ) {
+          entered();
+          await gate;
+          if (phase === "failed write") throw storageError;
+        }
+      });
+      const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+      registry.register(
+        createBackendRegistration({
+          ref,
+          kind: "generation",
+          supports: () => true,
+          resolveIdentity: () => ({
+            provider: "test",
+            account: "support",
+            endpoint: "local",
+            model: "v1",
+          }),
+          authorizeUse: () => true,
+          connect: (_scope, identity) => ({ model: {}, identity }),
+          execute: async (execution) => {
+            const call = await execution.control.beginModelCall({
+              kind: "generation",
+              content: create(GenerationRequestSchema, {
+                input: AnyPacker.pack(
+                  SupportTicketFactsSchema,
+                  create(SupportTicketFactsSchema, {
+                    ticketNumber: create(SupportTicketNumberSchema, { value: "T-race" }),
+                    customerQuestion: "Draft",
+                  }),
+                ),
+                instructions: "Draft a support reply.",
+                outputSchemaJson: "{}",
+                promptJson: "{}",
+              }),
+            });
+            await execution.control.reserveTransport(call.id, 5, 5);
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
+            });
+            return { ok: true as const, value: create(ProposedSupportReplySchema) };
+          },
+        }),
+      );
+      const selected = await AgentModelSelection.selectLiveKind(
+        registry,
+        { models: [model] },
+        scope,
+        [],
+        controller.signal,
+        undefined,
+        "generation",
+      );
+      const runtime = new AgentLiveAiRuntime(
+        registry,
+        { models: [model] },
+        scope,
+        new Map([[AiModelKind.GENERATION, selected]]),
+        new AgentLiveBudget({ modelRequests: 1, totalOutputBytes: 1_024 }),
+        controller.signal,
+        undefined,
+        () => undefined,
+        audit,
+      );
+      const invocation = runtime.invoke(model, {
+        call: "draft",
+        conversation: create(ConversationIdSchema, { value: "race" }),
+        input: create(SupportTicketFactsSchema, {
+          ticketNumber: create(SupportTicketNumberSchema, { value: "T-race" }),
+          customerQuestion: "Draft",
+        }),
+      });
+      await writing;
+      controller.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(
+        saved.some(
+          (entry) =>
+            entry.item.case === "systemEvent" &&
+            AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema),
+        ),
+      ).toBe(false);
+      release();
+      if (phase === "failed write") {
+        await expect(invocation).rejects.toMatchObject({
+          errors: [expect.any(Error), storageError],
+        });
+        return;
+      }
+      await expect(invocation).rejects.toThrow();
+      const events = saved.flatMap((entry) =>
+        entry.item.case === "systemEvent" ? [entry.item.value.message] : [],
+      );
+      const start = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, CallToModelProviderStartedSchema),
+      );
+      const finish = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema),
+      );
+      const operation = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, AiOperationFinishedSchema),
+      );
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(finish).toBeGreaterThan(start);
+      expect(operation).toBeGreaterThan(finish);
+    },
+  );
+
   it.each([
     { reason: "invocation budget", bytes: 5, totalInputBytes: 1 },
     { reason: "model budget", bytes: 1_025, totalInputBytes: 2_048 },

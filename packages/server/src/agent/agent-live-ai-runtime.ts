@@ -60,6 +60,9 @@ import { AgentLiveMcpControls } from "./agent-live-mcp-controls.js";
 import { AgentLiveMcpRuntime } from "./agent-live-mcp-runtime.js";
 import { AgentLiveFault } from "./agent-live-fault.js";
 
+/**
+ * Tracks one provider call from its history entry through the transport receipt.
+ */
 interface LiveAttempt {
   readonly id: string;
   refusal?: AiFailure;
@@ -67,6 +70,10 @@ interface LiveAttempt {
   response?: ModelProviderCallCompletion["response"];
   completed: boolean;
 }
+
+/**
+ * A model with its concrete input and output types checked at invocation.
+ */
 type Model = AiModel<MessageSchema, MessageSchema>;
 
 /**
@@ -479,6 +486,7 @@ export class AgentLiveAiRuntime implements AgentAi {
       outcome = await run();
     } catch (error) {
       try {
+        await audit.waitForWrites();
         await this.closeUnsent(attempts, audit, deadline);
       } catch (closeError) {
         throw new AggregateError([error, closeError], "Agent execution and call audit failed.");
@@ -486,6 +494,7 @@ export class AgentLiveAiRuntime implements AgentAi {
       throw error;
     }
     if (outcome.ok) return outcome;
+    await audit.waitForWrites();
     const refusal = await this.closeUnsent(attempts, audit, deadline, outcome.failure);
     return refusal ? { ok: false, failure: refusal } : outcome;
   }
@@ -769,11 +778,11 @@ export class AgentLiveAiRuntime implements AgentAi {
       beginModelCall: (request) =>
         this.beginModelCall(attempts, model, request, ++count, audit, deadline),
       reserveTransport: (id, bytes, credit) =>
-        Promise.resolve(this.reserveTransport(attempts, id, bytes, credit, model)),
+        Promise.resolve(this.reserveTransport(attempts, id, bytes, credit, model, deadline)),
       onReceived: (id, bytes) => {
         this.budget.onReceived(this.ticket(attempts, id), bytes);
       },
-      finishModelCall: (completion) => this.finishModelCall(attempts, completion, audit),
+      finishModelCall: (reply) => audit.track(this.finishModelCall(attempts, reply, audit)),
       recordFailure: (code, retry) => audit.recordFailure(this.failure(code, retry)),
       admitGeneration: (candidate, definition, input) =>
         parseCandidate(
@@ -802,7 +811,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   /**
    * Creates one fresh physical request with per-capability request count.
    *
-   * @param _request Original request retained for callback compatibility.
+   * @param request Prepared generation or decision input.
    * @param attempts Physical attempt state for this invocation.
    * @param audit Retained history audit for this invocation.
    * @param deadline Operation deadline, when configured.
@@ -813,7 +822,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   private beginModelCall(
     attempts: Map<string, LiveAttempt>,
     model: Model,
-    _request: ModelProviderCallRequest,
+    request: ModelProviderCallRequest,
     number: number,
     audit: AgentLiveAiAudit,
     deadline: number | undefined,
@@ -826,9 +835,11 @@ export class AgentLiveAiRuntime implements AgentAi {
     )
       throw new Error("Agent physical model request budget is exhausted.");
     const id = randomUUID();
-    return audit
-      .providerCallStarted(_request, id)
-      .then(() => this.newTicket(attempts, id, model, deadline));
+    return audit.track(audit.providerCallStarted(request, id)).then(() => {
+      const ticket = this.newTicket(attempts, id, model, deadline);
+      if (!this.hasAuthority(deadline)) throw new Error("Agent model attempt deadline expired.");
+      return ticket;
+    });
   }
 
   /**
@@ -868,6 +879,7 @@ export class AgentLiveAiRuntime implements AgentAi {
    * @param credit Reserved input and output byte credit.
    * @param id Typed identifier of the requested item.
    * @param model Selected AI model for this invocation.
+   * @param deadline Operation deadline, when configured.
    * @returns The transport ticket with full response credit reserved.
    */
   private reserveTransport(
@@ -876,24 +888,17 @@ export class AgentLiveAiRuntime implements AgentAi {
     bytes: number,
     credit: number | undefined,
     model: Model,
+    deadline: number | undefined,
   ): number | undefined {
     this.requireOpen();
+    if (!this.hasAuthority(deadline)) throw new Error("Agent model attempt deadline expired.");
     const attempt = attempts.get(id);
     if (!attempt || attempt.reservation || attempt.refusal || attempt.completed)
       throw new Error("Agent transport ticket was already reserved or unknown.");
     const limits = model.definition.limits;
     let ticket: AgentPhysicalTicket;
     try {
-      if (
-        (limits.maxInputBytes !== undefined && bytes > limits.maxInputBytes) ||
-        (limits.maxOutputBytes !== undefined &&
-          credit !== undefined &&
-          credit > limits.maxOutputBytes)
-      )
-        throw new AgentLiveFault(
-          "MODEL_BUDGET_EXCEEDED",
-          "Agent provider request exceeds its operation byte budget.",
-        );
+      this.checkByteBounds(limits, bytes, credit);
       ticket = this.budget.reservePhysical(bytes, credit ?? limits.maxOutputBytes, "model");
     } catch (error) {
       if (error instanceof AgentLiveFault && error.reason === "MODEL_BUDGET_EXCEEDED")
@@ -903,6 +908,30 @@ export class AgentLiveAiRuntime implements AgentAi {
     attempt.reservation = ticket;
     this.#unsettledTransports++;
     return ticket.maxOutputBytes;
+  }
+
+  /**
+   * Checks the configured byte bounds before reserving transport.
+   *
+   * @param limits Selected model limits.
+   * @param bytes Serialized request bytes.
+   * @param credit Requested response byte credit.
+   */
+  private checkByteBounds(
+    limits: Model["definition"]["limits"],
+    bytes: number,
+    credit: number | undefined,
+  ): void {
+    if (
+      (limits.maxInputBytes !== undefined && bytes > limits.maxInputBytes) ||
+      (limits.maxOutputBytes !== undefined &&
+        credit !== undefined &&
+        credit > limits.maxOutputBytes)
+    )
+      throw new AgentLiveFault(
+        "MODEL_BUDGET_EXCEEDED",
+        "Agent provider request exceeds its operation byte budget.",
+      );
   }
 
   /**
@@ -919,7 +948,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   }
 
   /**
-   * Completes measured response bytes without recorded state.
+   * Records a received response or a confirmed failure before dispatch.
    *
    * @param attempts Physical attempt state for this invocation.
    * @param audit Retained history audit for this invocation.
@@ -949,11 +978,11 @@ export class AgentLiveAiRuntime implements AgentAi {
       return;
     }
     this.#unsettledTransports--;
+    attempt.completed = true;
     await audit.providerCallFinished(completion);
     if (completion.receivedBytes !== undefined)
       this.budget.settlePhysical(ticket, completion.receivedBytes);
     attempt.response = completion.response;
-    attempt.completed = true;
   }
 
   /**

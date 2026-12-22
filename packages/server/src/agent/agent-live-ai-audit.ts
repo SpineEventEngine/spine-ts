@@ -89,6 +89,34 @@ export class AgentLiveAiAudit {
 
   readonly #failures = new Map<string, AiFailure>();
 
+  readonly #writes = new Set<Promise<void>>();
+
+  /**
+   * Adds a call history write to the set of pending writes for this operation.
+   *
+   * @param write History operation already in progress.
+   * @returns The same promise so the adapter still receives persistence errors.
+   */
+  track(write: Promise<void>): Promise<void> {
+    this.#writes.add(write);
+    const remove = () => this.#writes.delete(write);
+    void write.then(remove, remove);
+    return write;
+  }
+
+  /**
+   * Awaits local history writes when execution ends before the adapter settles.
+   *
+   * @returns Completion after all started writes settle.
+   */
+  async waitForWrites(): Promise<void> {
+    if (!this.#writes.size) return;
+    const results = await Promise.allSettled(this.#writes);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+
   /**
    * Records a diagnostic for the provider call that will reference it.
    *

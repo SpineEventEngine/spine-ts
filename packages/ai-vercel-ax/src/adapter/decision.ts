@@ -229,7 +229,7 @@ const awaitDecision = async <T>(
 const decisionResponse = (
   request: AiBackendExecution,
   decision: Awaited<ReturnType<typeof experimental_decide>>,
-  admission: AiCandidateAdmission,
+  admission: AiCandidateAdmission | undefined,
   failure: AiFailure | undefined,
 ) => {
   if (request.definition.kind !== "decision") throw new TypeError("Decision capability required");
@@ -237,8 +237,13 @@ const decisionResponse = (
   const rounding = semanticRounding(decision.rounding);
   return create(DecisionResponseSchema, {
     answers: Object.entries(decision.answers).map(([id, answer]) => answerContent(answer, id)),
-    outcome: admission.ok ? AiOutcome.ADMITTED : AiOutcome.INVALID_OUTPUT,
-    ...(admission.ok
+    outcome:
+      admission === undefined
+        ? AiOutcome.FAILED
+        : admission.ok
+          ? AiOutcome.ADMITTED
+          : AiOutcome.INVALID_OUTPUT,
+    ...(admission?.ok
       ? { admittedOutput: AnyPacker.pack(request.definition.output, admission.value) }
       : {}),
     ...(failure
@@ -246,6 +251,33 @@ const decisionResponse = (
       : {}),
     ...(usage ? { usage } : {}),
     ...(rounding ? { rounding } : {}),
+  });
+};
+
+/**
+ * Records a received decision and its known transport receipt.
+ *
+ * @param request Active execution.
+ * @param decision Published provider result.
+ * @param ticket Physical attempt.
+ * @param admission Definitive admission, if available.
+ * @param failure Safe diagnostic, if any.
+ */
+const journalDecision = async (
+  request: AiBackendExecution,
+  decision: Awaited<ReturnType<typeof experimental_decide>>,
+  ticket: ModelProviderCallTicket,
+  admission: AiCandidateAdmission | undefined,
+  failure: AiFailure | undefined,
+): Promise<void> => {
+  const response = decisionResponse(request, decision, admission, failure);
+  const bytes = providerConnection(request.model).receivedBytes(ticket.id);
+  await request.control.finishModelCall({
+    ticketId: ticket.id,
+    response,
+    ...(bytes === undefined ? {} : { receivedBytes: bytes }),
+    ...(response.usage ? { usage: response.usage } : {}),
+    ...(admission && !admission.ok ? { issues: admission.issues } : {}),
   });
 };
 
@@ -264,24 +296,27 @@ const decide = async (
 ): Promise<AiBackendOutcome> => {
   if (request.definition.kind !== "decision") throw new TypeError("Decision capability required");
   const result: AiDecisionResult = { answers: decision.answers };
-  const admission = await request.control.admitDecision(
-    result,
-    request.definition,
-    request.input,
-    decision.rounding,
-  );
+  let admission: AiCandidateAdmission;
+  try {
+    admission = await request.control.admitDecision(
+      result,
+      request.definition,
+      request.input,
+      decision.rounding,
+    );
+  } catch (error) {
+    try {
+      const failure = await request.control.recordFailure("UNAVAILABLE", false);
+      await journalDecision(request, decision, ticket, undefined, failure);
+    } catch (auditError) {
+      throw new AggregateError([error, auditError], "Decision admission and audit failed");
+    }
+    throw error;
+  }
   const failure = admission.ok
     ? undefined
     : await request.control.recordFailure("INVALID_OUTPUT", false);
-  const response = decisionResponse(request, decision, admission, failure);
-  const bytes = providerConnection(request.model).receivedBytes(ticket.id);
-  await request.control.finishModelCall({
-    ticketId: ticket.id,
-    response,
-    ...(bytes === undefined ? {} : { receivedBytes: bytes }),
-    ...(response.usage ? { usage: response.usage } : {}),
-    ...(!admission.ok ? { issues: admission.issues } : {}),
-  });
+  await journalDecision(request, decision, ticket, admission, failure);
   if (admission.ok) return { ok: true, value: admission.value };
   if (!failure) throw new Error("Decision diagnostic was not recorded");
   return { ok: false, failure };
