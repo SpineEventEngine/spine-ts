@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { clone, create, fromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
   AgentHistoryEntrySchema,
@@ -222,25 +222,28 @@ describe("Datastore generated Entity records", () => {
     const history = AgentHistoryStorageFactories.create(store, agentScope);
     const small = agentEvent("capacity-first", occurredAt(1_789_200_010n), false);
     const normal = agentResponse("capacity-response", "dialog", occurredAt(1_789_200_011n));
-    const oversized = fromBinary(
-      AgentHistoryEntrySchema,
-      toBinary(AgentHistoryEntrySchema, normal),
-    );
-    if (oversized.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
-    const original = AnyPacker.tryUnpack(oversized.item.value.content, GenerationResponseSchema);
+    if (normal.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
+    const original = AnyPacker.tryUnpack(normal.item.value.content, GenerationResponseSchema);
     if (original === undefined) throw new Error("Expected GenerationResponse fixture.");
-    oversized.item.value.content = AnyPacker.pack(
-      GenerationResponseSchema,
-      create(GenerationResponseSchema, { ...original, rawOutput: "x".repeat(1_000_000) }),
-    );
+    const response = (bytes: number) =>
+      AnyPacker.pack(
+        GenerationResponseSchema,
+        create(GenerationResponseSchema, { ...original, rawOutput: "x".repeat(bytes) }),
+      );
+    const maxEntitySizeBytes = 1_048_572;
+    const oversized = clone(AgentHistoryEntrySchema, normal);
+    if (oversized.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
+    oversized.item.value.content = response(maxEntitySizeBytes);
+    // A million bytes of output fit with the envelope and indexed properties.
+    normal.item.value.content = response(1_000_000);
     expect(AgentHistoryRecords.bytes(agentScope.agent("ticket"), oversized)).toBeGreaterThan(
-      1_000_000,
+      maxEntitySizeBytes,
     );
     const before = client.transactionCalls;
     try {
       await expect(async () => {
         await history.appendAll("ticket", [small, oversized]);
-      }).rejects.toThrow("Datastore entity limit");
+      }).rejects.toThrow("configured Datastore size limit");
       expect(client.transactionCalls).toBe(before);
       expect(backend.entities.size).toBe(0);
       await history.appendAll("ticket", [small, normal]);
@@ -249,18 +252,21 @@ describe("Datastore generated Entity records", () => {
         entityId: "ticket",
         view: { kind: "full" },
         count: 3,
-        maxBytes: 100_000,
+        maxBytes: maxEntitySizeBytes,
       });
       const expectedAgent = agentScope.agent("ticket");
       expect(page.entries.map((entry) => entry.agent)).toEqual([expectedAgent, expectedAgent]);
-      expect(page.entries.map((entry) => toBinary(AgentHistoryEntrySchema, entry))).toEqual(
-        [normal, small].map((entry) =>
-          toBinary(
-            AgentHistoryEntrySchema,
-            create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent }),
-          ),
+      const expected = [normal, small].map((entry) =>
+        toBinary(
+          AgentHistoryEntrySchema,
+          create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent }),
         ),
       );
+      page.entries.forEach((entry, index) => {
+        const bytes = Buffer.from(toBinary(AgentHistoryEntrySchema, entry));
+        const originalBytes = expected[index];
+        expect(originalBytes !== undefined && bytes.equals(originalBytes)).toBe(true);
+      });
       expect(normal.agent).toBeUndefined();
       expect(small.agent).toBeUndefined();
     } finally {
