@@ -604,6 +604,20 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
+   * Reads a raw row after a single immutable transaction was aborted.
+   *
+   * @param key Complete native key to inspect.
+   * @returns Current encoded row or absence.
+   */
+  async readTransactionRow(
+    key: ReturnType<Datastore["key"]>,
+  ): Promise<Record<string | symbol, unknown> | undefined> {
+    return DatastoreResults.first(
+      await this.provider(() => this.client.get(key, wrappedReadOptions)),
+    );
+  }
+
+  /**
    * Compares a native batched result with one requested Datastore identity.
    *
    * @param entity Raw entity from a batched transaction get.
@@ -1391,7 +1405,9 @@ class DatastoreTransactionsHelper {
 /**
  * Frozen Datastore transaction retry and redaction operations.
  */
-const DatastoreTransactions = Object.freeze(new DatastoreTransactionsHelper());
+export const DatastoreTransactions: Readonly<DatastoreTransactionsHelper> = Object.freeze(
+  new DatastoreTransactionsHelper(),
+);
 
 /**
  * Validates Datastore read and query response shapes.

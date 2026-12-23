@@ -26,6 +26,7 @@ import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 
 import {
   DatastoreRecordStorage,
+  DatastoreTransactions,
   type DatastorePageCursor,
   type DatastoreRangeFilter,
 } from "./record-storage.js";
@@ -127,7 +128,29 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
       unique.set(slot, row);
     }
     if (unique.size === 0) return;
-    await this.commitGroup([...unique.values()]);
+    const rows = [...unique.values()];
+    try {
+      await this.commitGroup(rows);
+    } catch (error) {
+      await this.resolveSingleConflict(rows, error);
+    }
+  }
+
+  /**
+   * Returns after confirming an identical winner for an aborted single-row transaction.
+   *
+   * @param rows Prepared rows from the attempted append.
+   * @param error Transaction failure to preserve when no matching row exists.
+   * @returns Completion only when the stored row has identical bytes.
+   */
+  private async resolveSingleConflict(rows: readonly NativeRow[], error: unknown): Promise<void> {
+    if (rows.length !== 1 || !DatastoreTransactions.retry(error)) throw error;
+    const row = rows[0];
+    if (row === undefined) throw error;
+    const stored = await this.records.readTransactionRow(row.key);
+    if (stored === undefined) throw error;
+    if (!NativeTransactions.matchesPayload(stored, row))
+      throw new Error("Datastore Agent history record ID conflicts with immutable content.");
   }
 
   /**

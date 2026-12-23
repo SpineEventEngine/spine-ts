@@ -21,6 +21,8 @@ import {
   AiOutcome,
   AiFailureCode,
   CallToModelProviderFinishedSchema,
+  ToolResponseSchema,
+  AiToolCallIdSchema,
   type AiOperationFinished,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it, vi } from "vitest";
@@ -111,6 +113,30 @@ describe("Agent operation finish audit", () => {
       outcome: AiOutcome.FAILED,
       failure: AiFailureCode.BUDGET_EXCEEDED,
       diagnostic: { value: "budget-1" },
+    });
+  });
+
+  it("retains a deadline reason with an unknown dispatched tool outcome", async () => {
+    const { record, save } = audit();
+    await record.toolFinished(
+      create(ToolResponseSchema, {
+        call: create(AiToolCallIdSchema, { value: "tool-1" }),
+        outcome: AiOutcome.UNKNOWN,
+      }),
+      {} as never,
+    );
+    expect(record.outcomeUnknown()).toBe(true);
+    await record.outcome({
+      ok: false,
+      failure: {
+        code: "DEADLINE_EXCEEDED",
+        diagnosticId: "deadline-1",
+        retryableByNewSignal: false,
+      },
+    });
+    expect(save.mock.calls[1]?.[1].outcome).toMatchObject({
+      case: "failure",
+      value: { outcome: AiOutcome.UNKNOWN, code: AiFailureCode.DEADLINE_EXCEEDED },
     });
   });
 });

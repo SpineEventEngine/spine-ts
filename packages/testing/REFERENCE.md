@@ -33,10 +33,15 @@ issues, local validation issues, and advertised tool names. Each dispatched
 live attempt, including a correction, produces a new request observation.
 `assertSatisfied()` fails for any queued response left unused or any admitted
 request without a matching script. This includes a request waiting at a gate.
-If cancellation interrupts a reserved
-response, the scripted observation remains pending and satisfaction does not
-pass. This dependency does not replace BlackBox, establish delivery or state, or provide an
-MCP tool transport.
+
+If cancellation interrupts a reserved response, the scripted observation
+remains pending and `assertSatisfied()` fails. If the reply has already
+arrived and application validation or decision mapping throws, the backend
+records the received reply as a failed call and propagates the exception.
+The script has supplied its reply, so that request is complete.
+
+The scripted backend does not replace BlackBox, establish delivery or state,
+or provide an MCP tool transport.
 
 `BlackBox.from(builder, options?)` accepts a BoundedContextBuilder and constructs
 a fresh environment and Application for the test. It starts a local Server and

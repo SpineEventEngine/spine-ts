@@ -1298,9 +1298,22 @@ response in the conversation. For a posted `CallModel`, the `ModelCallFailed`
 rejection carries `outcomeUnknown: true`.
 
 A tool that performs a write can also lose its reply. For example, an external
-service may have saved a draft before the connection failed. The Agent receives
-`TOOL_OUTCOME_UNKNOWN` even if closing the tool session also fails. The server
-finishes recording the tool call before recording the operation outcome.
+service may have saved a draft before the connection failed. When the adapter
+reports `TOOL_OUTCOME_UNKNOWN`, the server keeps that reason in
+`AiOperationFinished` even if closing the tool session also fails.
+
+- For a posted `CallModel`, the Agent receives a `ModelCallFailed` rejection
+  with that reason and `outcomeUnknown: true`.
+- For a direct `await this.ai.invoke(...)`, the handler observes the session
+  cleanup exception. The original failure is still available in history.
+
+If the operation deadline expires during a dispatched tool write, the
+reason stays `DEADLINE_EXCEEDED`. The server records the unknown outcome
+and sets `outcomeUnknown: true` on the rejection.
+
+The server can start closing a tool session while a history write is in
+progress. It finishes recording the tool call before recording the operation
+outcome.
 
 A received reply can also fail during local processing. For example, if
 `validation.check` throws while checking a draft, the Vercel adapter keeps the

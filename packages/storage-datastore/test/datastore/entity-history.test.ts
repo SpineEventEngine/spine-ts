@@ -178,6 +178,21 @@ function factory(backend: HistoryDatastoreBackend, client = backend.client(), li
 }
 
 describe("Datastore generated Entity records", () => {
+  it("confirms concurrent identical first Agent audit appends", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const client = backend.client();
+    const store = factory(backend, client);
+    const history = AgentHistoryStorageFactories.create(store, agentScope);
+    const entry = agentEvent("concurrent", occurredAt(1n), false);
+    try {
+      await Promise.all([history.append("ticket", entry), history.append("ticket", entry)]);
+      expect(backend.entities.size).toBe(1);
+      expect(backend.rollbacks).toBeGreaterThan(0);
+    } finally {
+      history.close();
+      await store.close();
+    }
+  });
   it("replays a stored Agent audit row after the limit is lowered", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();

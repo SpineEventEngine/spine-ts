@@ -89,6 +89,15 @@ export class AgentLiveAiAudit {
 
   #unknown = false;
 
+  /**
+   * Returns whether a model request or tool write has an unknown outcome.
+   *
+   * @returns Whether remote work may have completed without a confirmed reply.
+   */
+  outcomeUnknown(): boolean {
+    return this.#unknown;
+  }
+
   readonly #failures = new Map<string, AiFailure>();
 
   readonly #writes = new Set<Promise<void>>();
@@ -376,6 +385,7 @@ export class AgentLiveAiAudit {
    * @returns Completion after the tool response and conversation row are saved.
    */
   async toolFinished(response: ToolResponse, history: AgentHistoryEntry): Promise<void> {
+    this.#unknown ||= response.outcome === AiOutcome.UNKNOWN;
     await this.audit.save(
       ToolFinishedSchema,
       create(ToolFinishedSchema, {

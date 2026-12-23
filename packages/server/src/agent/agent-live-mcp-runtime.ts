@@ -206,7 +206,7 @@ export class AgentLiveMcpRuntime {
    */
   private async closeSessions(): Promise<void> {
     this.closed.abort();
-    const calls = await Promise.allSettled(this.calls);
+    const calls = Promise.allSettled(this.calls);
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
     const settled = Promise.allSettled(
@@ -225,15 +225,17 @@ export class AgentLiveMcpRuntime {
     const stop = deadline === undefined ? () => undefined : schedule(deadline, child);
     const abort = abortWait(child.signal);
     let closed: Awaited<typeof settled>;
+    let callsSettled: Awaited<typeof calls>;
     try {
       closed = await Promise.race([settled, abort.promise]);
     } finally {
       abort.dispose();
       stop();
+      callsSettled = await calls;
     }
     if (closed.some((result) => result.status === "rejected"))
       throw new SafeMcpError("MCP session close failed");
-    const rejected = calls.find((result) => result.status === "rejected");
+    const rejected = callsSettled.find((result) => result.status === "rejected");
     if (rejected?.status === "rejected") throw rejected.reason;
   }
 

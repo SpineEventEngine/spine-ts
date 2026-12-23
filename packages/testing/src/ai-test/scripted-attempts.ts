@@ -275,6 +275,24 @@ interface ScriptedAttemptOps {
   ): Promise<AiBackendOutcome>;
 
   /**
+   * Admits a generation reply and journals it if application validation throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received generation reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  admitGeneration(
+    request: AiBackendExecution,
+    ticket: ModelProviderCallTicket,
+    record: RequestRecord,
+    script: TextScript,
+    bytes: number,
+  ): Promise<AiCandidateAdmission>;
+
+  /**
    * Validates and journals one non-generative decision.
    *
    * @param request Request for this operation.
@@ -289,6 +307,24 @@ interface ScriptedAttemptOps {
     record: RequestRecord,
     script: DecisionScript,
   ): Promise<AiBackendOutcome>;
+
+  /**
+   * Admits a decision reply and journals it if application mapping throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received decision reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  admitDecision(
+    request: AiBackendExecution,
+    ticket: ModelProviderCallTicket,
+    record: RequestRecord,
+    script: DecisionScript,
+    bytes: number,
+  ): Promise<AiCandidateAdmission>;
 
   /**
    * Builds one provider answer for the decision journal.
@@ -770,11 +806,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (ticket.maxOutputBytes !== undefined && bytes > ticket.maxOutputBytes)
       return this.failure(request, ticket, "BUDGET_EXCEEDED", false, script.usage);
     record.candidateText = script.text;
-    const admitted = await request.control.admitGeneration(
-      script.text,
-      request.definition,
-      request.input,
-    );
+    const admitted = await this.admitGeneration(request, ticket, record, script, bytes);
     record.validationIssues = admitted.ok ? [] : admitted.issues;
     const failure = admitted.ok
       ? undefined
@@ -790,6 +822,45 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (admitted.ok) return { ok: true, value: admitted.value };
     if (failure === undefined) throw new Error("Scripted failure diagnostic was not recorded.");
     return { ok: false, failure };
+  },
+
+  /**
+   * Admits a generation reply and journals it if application validation throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received generation reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  async admitGeneration(
+    ...[request, ticket, record, script, bytes]: Parameters<ScriptedAttemptOps["admitGeneration"]>
+  ): Promise<AiCandidateAdmission> {
+    try {
+      return await request.control.admitGeneration(script.text, request.definition, request.input);
+    } catch (error) {
+      try {
+        const failure = await request.control.recordFailure("UNAVAILABLE", false);
+        await request.control.finishModelCall({
+          ticketId: ticket.id,
+          receivedBytes: bytes,
+          response: create(GenerationResponseSchema, {
+            rawOutput: script.text,
+            outcome: AiOutcome.FAILED,
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            ...(script.usage ? { usage: script.usage } : {}),
+            digest: this.digest(script.text),
+          }),
+          ...(script.usage ? { usage: script.usage } : {}),
+        });
+      } catch (auditError) {
+        throw new AggregateError([error, auditError], "Candidate admission and audit failed");
+      } finally {
+        record.settled = true;
+      }
+      throw error;
+    }
   },
 
   /**
@@ -814,11 +885,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     request.control.onReceived(ticket.id, bytes);
     if (ticket.maxOutputBytes !== undefined && bytes > ticket.maxOutputBytes)
       return this.failure(request, ticket, "BUDGET_EXCEEDED", false, script.usage);
-    const admitted = await request.control.admitDecision(
-      script.result,
-      request.definition,
-      request.input,
-    );
+    const admitted = await this.admitDecision(request, ticket, record, script, bytes);
     record.validationIssues = admitted.ok ? [] : admitted.issues;
     const failure = admitted.ok
       ? undefined
@@ -834,6 +901,46 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (admitted.ok) return { ok: true, value: admitted.value };
     if (failure === undefined) throw new Error("Scripted failure diagnostic was not recorded.");
     return { ok: false, failure };
+  },
+
+  /**
+   * Admits a decision reply and journals it if application mapping throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received decision reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  async admitDecision(
+    ...[request, ticket, record, script, bytes]: Parameters<ScriptedAttemptOps["admitDecision"]>
+  ): Promise<AiCandidateAdmission> {
+    try {
+      return await request.control.admitDecision(script.result, request.definition, request.input);
+    } catch (error) {
+      try {
+        const failure = await request.control.recordFailure("UNAVAILABLE", false);
+        await request.control.finishModelCall({
+          ticketId: ticket.id,
+          receivedBytes: bytes,
+          response: create(DecisionResponseSchema, {
+            answers: Object.entries(script.result.answers).map(([id, answer]) =>
+              this.answer(id, answer),
+            ),
+            outcome: AiOutcome.FAILED,
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            ...(script.usage ? { usage: script.usage } : {}),
+          }),
+          ...(script.usage ? { usage: script.usage } : {}),
+        });
+      } catch (auditError) {
+        throw new AggregateError([error, auditError], "Decision admission and audit failed");
+      } finally {
+        record.settled = true;
+      }
+      throw error;
+    }
   },
 
   /**

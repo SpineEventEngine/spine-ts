@@ -319,6 +319,116 @@ describe("AiTestBackend", () => {
     backend.assertSatisfied();
   });
 
+  it("journals a received generation reply when admission throws", async () => {
+    const backend = AiTestBackend.create({ ref: ModelRef.of("fixture", "v1"), kind: "generation" });
+    backend.forModel(generation).respondWithText('{"reply":"Received"}');
+    const run = harness(backend);
+    const applicationError = new Error("generation validation failed");
+    const request = {
+      ...run.request,
+      control: {
+        ...run.request.control,
+        admitGeneration: () => {
+          throw applicationError;
+        },
+      },
+    } as AiBackendExecution;
+
+    await expect(backendDefinition(backend.registration).execute(request)).rejects.toBe(
+      applicationError,
+    );
+    expect(run.failures).toEqual(["UNAVAILABLE"]);
+    expect(run.completions).toMatchObject([
+      {
+        ticketId: "ticket-1",
+        response: {
+          outcome: AiOutcome.FAILED,
+          rawOutput: '{"reply":"Received"}',
+          diagnostic: { value: "runtime-1" },
+        },
+      },
+    ]);
+    expect(run.completions).toHaveLength(1);
+    expect(run.control.onReceived).toHaveBeenCalledOnce();
+    backend.assertSatisfied();
+  });
+
+  it("journals a received decision reply when mapping throws", async () => {
+    const backend = AiTestBackend.create({ ref: ModelRef.of("decision", "v1"), kind: "decision" });
+    backend.forModel(decision).respondWithDecision({
+      answers: { safe: { type: "boolean", probability: 0.9 } },
+    });
+    const run = harness(backend, decision);
+    const applicationError = new Error("decision mapping failed");
+    const request = {
+      ...run.request,
+      control: {
+        ...run.request.control,
+        admitDecision: () => {
+          throw applicationError;
+        },
+      },
+    } as AiBackendExecution;
+
+    await expect(backendDefinition(backend.registration).execute(request)).rejects.toBe(
+      applicationError,
+    );
+    expect(run.failures).toEqual(["UNAVAILABLE"]);
+    expect(run.completions).toMatchObject([
+      {
+        ticketId: "ticket-1",
+        response: {
+          outcome: AiOutcome.FAILED,
+          answers: [{ id: { value: "safe" } }],
+          diagnostic: { value: "runtime-1" },
+        },
+      },
+    ]);
+    expect(run.completions).toHaveLength(1);
+    expect(run.control.onReceived).toHaveBeenCalledOnce();
+    backend.assertSatisfied();
+  });
+
+  it.each(["generation", "decision"] as const)(
+    "retains the %s callback error when response journaling also fails",
+    async (kind) => {
+      const model = kind === "generation" ? generation : decision;
+      const backend = AiTestBackend.create({ ref: ModelRef.of(kind, "v1"), kind });
+      if (kind === "generation")
+        backend.forModel(generation).respondWithText('{"reply":"Received"}');
+      else
+        backend.forModel(decision).respondWithDecision({
+          answers: { safe: { type: "boolean", probability: 0.9 } },
+        });
+      const run = harness(backend, model);
+      const applicationError = new Error("application callback failed");
+      const auditError = new Error("response journal unavailable");
+      const request = {
+        ...run.request,
+        control: {
+          ...run.request.control,
+          admitGeneration: () => {
+            throw applicationError;
+          },
+          admitDecision: () => {
+            throw applicationError;
+          },
+          finishModelCall: (completion: unknown) => {
+            run.completions.push(completion);
+            return Promise.reject(auditError);
+          },
+        },
+      } as AiBackendExecution;
+
+      await expect(backendDefinition(backend.registration).execute(request)).rejects.toMatchObject({
+        errors: [applicationError, auditError],
+      });
+      expect(run.completions).toHaveLength(1);
+      expect(run.failures).toEqual(["UNAVAILABLE"]);
+      backend.assertSatisfied();
+    },
+  );
+
   it("does not consume a response or count dispatch when reservation fails", async () => {
     const backend = AiTestBackend.create({ ref: ModelRef.of("fixture", "v1"), kind: "generation" });
     backend.forModel(generation).respondWithText("{}");

@@ -94,6 +94,8 @@ export class AgentLiveAiRuntime implements AgentAi {
 
   #operationFailure: AiFailure | undefined;
 
+  #toolOutcomeUnknown = false;
+
   /**
    * Returns the recorded category for a model Command that threw during execution.
    *
@@ -109,7 +111,11 @@ export class AgentLiveAiRuntime implements AgentAi {
    * @returns Whether remote work may have happened without a known result.
    */
   outcomeUnknown(): boolean {
-    return this.#unsettledTransports > 0 || this.#operationFailure?.code === "TOOL_OUTCOME_UNKNOWN";
+    return (
+      this.#unsettledTransports > 0 ||
+      this.#toolOutcomeUnknown ||
+      this.#operationFailure?.code === "TOOL_OUTCOME_UNKNOWN"
+    );
   }
 
   /**
@@ -311,7 +317,7 @@ export class AgentLiveAiRuntime implements AgentAi {
     },
     operationId: MessageShape<typeof AiOperationIdSchema>,
   ) {
-    this.#operationFailure = undefined;
+    this.resetOutcome();
     const { backend, selected } = this.selectedBackend(model);
     const operation = { operation: operationId, conversation: request.conversation };
     const deadline = this.operationDeadline(model);
@@ -404,7 +410,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   ) {
     const attempts = new Map<string, LiveAttempt>();
     const mcp = this.mcp(model, backend, operation, audit, attempts, deadline);
-    return this.withMcp(mcp, async () => {
+    return this.withMcp(mcp, audit, async () => {
       this.#signal.throwIfAborted();
       let advertised: readonly AiMcpAdvertisedTool[] | undefined;
       try {
@@ -527,11 +533,13 @@ export class AgentLiveAiRuntime implements AgentAi {
    *
    * @typeParam T Operation result retained through MCP cleanup.
    * @param mcp Selected MCP session, when present.
+   * @param audit Retained history for unknown external outcomes.
    * @param run Callback executed inside the guarded session.
    * @returns The operation result after MCP cleanup succeeds.
    */
   private async withMcp<T>(
     mcp: AgentLiveMcpRuntime | undefined,
+    audit: AgentLiveAiAudit,
     run: () => Promise<T>,
   ): Promise<T> {
     let failed: unknown;
@@ -541,8 +549,20 @@ export class AgentLiveAiRuntime implements AgentAi {
       failed = error;
       throw error;
     } finally {
-      await this.closeMcp(mcp, failed);
+      try {
+        await this.closeMcp(mcp, failed);
+      } finally {
+        this.#toolOutcomeUnknown = audit.outcomeUnknown();
+      }
     }
+  }
+
+  /**
+   * Clears the retained outcome before a new operation starts.
+   */
+  private resetOutcome(): void {
+    this.#operationFailure = undefined;
+    this.#toolOutcomeUnknown = false;
   }
 
   /**
