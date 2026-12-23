@@ -35,6 +35,10 @@ APIs, persisted records and execution of model calls. No migration or aliases.
   transaction splitting or entity-group mode. Measure reads only when required.
 - Update existing clients, adapters, examples, tests and docs. Keep incident
   details in Support input. Defer the validation project until after merge.
+- Apply the [text review evidence requirements](../../TEXT_REVIEW.md#evidence-required-from-each-reviewer)
+  to the PR description. Compare the history contracts with the merge base
+  of this branch and `master` (`6c62defeb`). Explain how readers consume the
+  new operation outcome.
 
 ## Acceptance
 

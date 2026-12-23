@@ -647,8 +647,11 @@ specialist reviews retain their configured profiles.
 Give each reviewer the complete current text, relevant sources and requirements,
 without prior conversations, memory or earlier verdicts. Each reviewer makes
 both passes described in [Review method and findings](TEXT_REVIEW.md#review-method-and-findings).
-Close the session, assess findings and apply corrections before the next round.
-Recheck the final text after the last edit.
+Require [evidence for every criterion](TEXT_REVIEW.md#evidence-required-from-each-reviewer)
+and [check it before accepting a round](TEXT_REVIEW.md#acceptance-of-a-text-review).
+An incomplete review does not count, even if the reviewer reports no findings.
+Resolve gaps before closing the session. Apply corrections before the next
+round and recheck the complete text after the last edit.
 
 ### Significance in pull request descriptions
 

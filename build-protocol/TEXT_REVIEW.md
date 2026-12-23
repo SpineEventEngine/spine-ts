@@ -151,7 +151,74 @@ For each finding, identify the passage or omission, the criterion, the specific
 misunderstanding or difficulty for the reader and a concrete correction.
 “Needs more context” alone gives the author no way to fix the passage.
 
-After corrections, reread the whole document. Recheck revised titles and
-examples against the scope of the change, including edits made after the last
-independent review. Follow the [review procedure](BUILD_PROTOCOL.md#text-review)
-for independent rounds.
+## Evidence required from each reviewer
+
+The orchestrator gives each reviewer the same reading objective, the exact
+draft revision and the relevant sources. Identify a draft by its file and
+revision or by a snapshot label for text in chat. For changes, identify both
+the baseline and the proposed version. Give reviewers no earlier verdicts.
+
+Each reviewer returns a short private review record, even when both passes
+find no defects. Identify the draft and report what each pass checked.
+After both passes, give **one final verdict per numbered criterion** across
+the two passes. Include the criterion number and supporting evidence. A single
+verdict for a range of criteria is incomplete. If either pass found a problem,
+report it under the affected criterion even when the other pass found none.
+
+- **Pass** — locate a passage and describe the concrete check and its result.
+  For accuracy, cite the source or observation used to check the claim.
+- **Finding** — locate the problem, explain the consequence for the reader and
+  propose a correction. List all material findings. A reference to a finding
+  in either pass can supply this evidence.
+- **N/A** — explain which feature of the document makes the criterion
+  inapplicable. Lack of evidence or time cannot justify this verdict.
+
+For example, “8. Pass — headings checked” gives the author nothing to verify.
+A useful finding reads “8. Finding — the history heading presents paired Events
+as new. Readers already received start and finish Events for provider calls.
+Name the replacement of the separate operation success and failure Events.”
+
+### Evidence for summaries and headings
+
+During the critic pass, read the title, headings and summary in isolation.
+Account for each heading and summary point by location. Group locations only
+when they make the same claim. A navigational heading such as “Breaking changes”
+can simply identify the material it groups.
+
+For each claimed change, show what the reader could do before, what changes
+now, the source for the comparison and who sees the difference. Compare a PR
+against its target branch at the merge base. For a proposal compare current
+behavior with proposed behavior and label each accordingly. For text describing
+no change, state the reader's question and where the section answers it.
+
+For example, a comparison of the two versions of `interaction_events.proto`
+shows that provider calls already had start and finish Events. The operation
+used to end with `AgentAiResultAdmitted` or `AgentAiOperationFailed`. A history
+reader now checks the outcome of `AiOperationFinished`. A heading about
+“paired Events” misses the change that affects that reader.
+
+Flag a claim when the baseline already had the advertised behavior or the
+reader cannot tell what changes for them. Apply the same check to suggested
+replacement wording.
+
+## Acceptance of a text review
+
+The orchestrator checks the following before counting a round.
+
+1. Match the draft revision and both passes to the assignment. Compare the
+   reported criterion numbers against the full list and the cited locations
+   against the draft's headings and summary points. Return missing, duplicate,
+   stale or unsupported entries to the reviewer for completion. An overall
+   approval cannot fill a gap.
+2. Independently compare each summary and heading claim with the sources and
+   the reader's objective. Challenge unsupported passes as well as findings.
+   If a check cannot be completed, record it as unresolved and keep the round
+   open. If the reviewer is unavailable, repeat that round with a fresh reviewer.
+3. Record the correction or a specific reason for declining each finding.
+   Apply corrections before the next reviewer reads the draft. After the last
+   edit, reread the entire text and recheck affected criteria, headings,
+   summary points, examples, diagrams and links against the final revision.
+
+Keep the evidence in the temporary review record. Do not commit review
+transcripts or append the checklist to the reader's document. Follow the
+[review procedure](BUILD_PROTOCOL.md#text-review) for independent rounds.
