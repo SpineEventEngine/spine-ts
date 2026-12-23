@@ -76,9 +76,15 @@ describe("trusted Git release comparison", () => {
   it("lists every local ref beyond the former 200-ref cap", async () => {
     const directory = repository();
     commit(directory, "notes.txt", "before\n", "Base");
-    commit(directory, "notes.txt", "after\n", "Change");
-    for (let index = 0; index < 201; index++)
-      git(directory, "tag", `release-${String(index).padStart(3, "0")}`);
+    const target = commit(directory, "notes.txt", "after\n", "Change");
+    const updates = Array.from(
+      { length: 201 },
+      (_, index) => `create refs/tags/release-${String(index).padStart(3, "0")} ${target}`,
+    ).join("\n");
+    execFileSync(gitExecutable, ["update-ref", "--stdin"], {
+      cwd: directory,
+      input: `${updates}\n`,
+    });
     const selected = await GitProject.select(directory, gitExecutable);
     expect(selected.refs.filter((ref) => ref.startsWith("release-"))).toHaveLength(201);
   });

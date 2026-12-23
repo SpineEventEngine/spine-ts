@@ -20,6 +20,8 @@
 export const sequentialTestFiles = Object.freeze([
   "packages/proto-tools/test/external-consumer.test.ts",
   "packages/proto-tools/test/proto-tools.test.ts",
+  "packages/proto-tools/test/application-vite.test.ts",
+  "packages/proto-tools/test/standalone-model-freshness.test.ts",
   "scripts/snapshot-artifacts.test.mjs",
   "packages/server/test/handler/handler-decorators.test.ts",
   "packages/delivery-client/test/e2e/multi-machine-delivery.test.ts",
