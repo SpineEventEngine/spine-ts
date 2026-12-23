@@ -1325,120 +1325,142 @@ describe("live Agent AI execution", () => {
     expect(saved).toHaveBeenCalled();
   });
 
-  it("finishes with failure when MCP cleanup fails after an accepted reply", async () => {
-    const toolModel = AiModel.define({
-      name: "cleanup-after-reply",
-      version: "v1",
-      kind: "generation",
-      input: SupportTicketFactsSchema,
-      output: ProposedSupportReplySchema,
-      instructions: "Prepare a support reply.",
-      outputMode: "prompt-and-validate",
-      tools: [{ server: "knowledge", tool: "lookup" }],
-      limits: { modelRequests: 1, toolCalls: 1, maxInputBytes: 1_024, maxOutputBytes: 1_024 },
-    });
-    const cleanupFailure = new Error("MCP close failed");
-    const protocol = {
-      identity: {
-        serverId: "knowledge",
-        revision: "v1",
-        endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
-      },
-      discover: () =>
-        Promise.resolve([{ name: "lookup", description: "Read ticket", inputSchemaJson: "{}" }]),
-      validateArguments: () => undefined,
-      call: () => Promise.resolve({ content: [], isError: false }),
-      close: vi.fn(() => Promise.reject(cleanupFailure)),
-    };
-    const registry = AiRegistry.create({ defaultModels: { generation: ref } });
-    registry.registerTools(
-      Mcp.server({
-        id: "knowledge",
-        revision: "v1",
-        transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
-        authorizeConnect: () => true,
-        tools: {
-          lookup: {
-            effect: "read",
-            timeoutMs: 1_000,
-            maxArgumentBytes: 128,
-            maxResultBytes: 128,
-            authorize: () => true,
-          },
-        },
-      }),
-    );
-    registry.register(
-      createBackendRegistration({
-        ref,
+  it.each(["accepted", "unknown"] as const)(
+    "retains an %s operation outcome when MCP cleanup fails",
+    async (result) => {
+      const toolModel = AiModel.define({
+        name: "cleanup-after-reply",
+        version: "v1",
         kind: "generation",
-        supports: () => true,
-        resolveIdentity: () => ({
-          provider: "test",
-          account: "support",
-          endpoint: "local",
-          model: "v1",
-        }),
-        authorizeUse: () => true,
-        connect: (_scope, identity) => ({ model: {}, identity }),
-        execute: () =>
-          Promise.resolve({
-            ok: true as const,
-            value: create(ProposedSupportReplySchema, { replyText: "Ready" }),
-          }),
-        mcp: { connect: () => Promise.resolve(protocol) },
-      }),
-    );
-    const { scope, audit, saved } = liveFixture("T-cleanup-after-reply");
-    const selected = await AgentModelSelection.selectLiveKind(
-      registry,
-      { models: [toolModel] },
-      scope,
-      [],
-      new AbortController().signal,
-      undefined,
-      "generation",
-    );
-    const runtime = new AgentLiveAiRuntime(
-      registry,
-      { models: [toolModel] },
-      scope,
-      new Map([[AiModelKind.GENERATION, selected]]),
-      new AgentLiveBudget({ modelRequests: 1, toolCalls: 1, totalOutputBytes: 1_024 }),
-      new AbortController().signal,
-      undefined,
-      () => undefined,
-      audit,
-    );
-    try {
-      await expect(
-        runtime.invoke(toolModel, {
-          call: "draft",
-          conversation: create(ConversationIdSchema, { value: "support" }),
-          input: create(SupportTicketFactsSchema, {
-            ticketNumber: create(SupportTicketNumberSchema, { value: "T-cleanup-after-reply" }),
-            customerQuestion: "Help?",
-          }),
-        }),
-      ).rejects.toThrow("MCP session close failed");
-      expect(protocol.close).toHaveBeenCalledOnce();
-      const finishes = saved
-        .flatMap((entry) =>
-          entry.item.case === "systemEvent"
-            ? [AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)]
-            : [],
-        )
-        .filter((event) => event !== undefined);
-      expect(finishes).toHaveLength(1);
-      expect(finishes[0]?.outcome.case).toBe("failure");
-      expect(finishes[0]?.outcome.value).toMatchObject({
-        outcome: AiOutcome.FAILED,
-        code: AiFailureCode.UNAVAILABLE,
+        input: SupportTicketFactsSchema,
+        output: ProposedSupportReplySchema,
+        instructions: "Prepare a support reply.",
+        outputMode: "prompt-and-validate",
+        tools: [{ server: "knowledge", tool: "lookup" }],
+        limits: { modelRequests: 1, toolCalls: 1, maxInputBytes: 1_024, maxOutputBytes: 1_024 },
       });
-    } finally {
-      runtime.close();
-    }
-  });
+      const cleanupFailure = new Error("MCP close failed");
+      const protocol = {
+        identity: {
+          serverId: "knowledge",
+          revision: "v1",
+          endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
+        },
+        discover: () =>
+          Promise.resolve([{ name: "lookup", description: "Read ticket", inputSchemaJson: "{}" }]),
+        validateArguments: () => undefined,
+        call: () => Promise.resolve({ content: [], isError: false }),
+        close: vi.fn(() => Promise.reject(cleanupFailure)),
+      };
+      const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+      registry.registerTools(
+        Mcp.server({
+          id: "knowledge",
+          revision: "v1",
+          transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
+          authorizeConnect: () => true,
+          tools: {
+            lookup: {
+              effect: "read",
+              timeoutMs: 1_000,
+              maxArgumentBytes: 128,
+              maxResultBytes: 128,
+              authorize: () => true,
+            },
+          },
+        }),
+      );
+      registry.register(
+        createBackendRegistration({
+          ref,
+          kind: "generation",
+          supports: () => true,
+          resolveIdentity: () => ({
+            provider: "test",
+            account: "support",
+            endpoint: "local",
+            model: "v1",
+          }),
+          authorizeUse: () => true,
+          connect: (_scope, identity) => ({ model: {}, identity }),
+          execute: () =>
+            Promise.resolve(
+              result === "accepted"
+                ? {
+                    ok: true as const,
+                    value: create(ProposedSupportReplySchema, { replyText: "Ready" }),
+                  }
+                : {
+                    ok: false as const,
+                    failure: {
+                      code: "TOOL_OUTCOME_UNKNOWN" as const,
+                      diagnosticId: "tool-unknown",
+                      retryableByNewSignal: false,
+                    },
+                  },
+            ),
+          mcp: { connect: () => Promise.resolve(protocol) },
+        }),
+      );
+      const { scope, audit, saved } = liveFixture("T-cleanup-after-reply");
+      const selected = await AgentModelSelection.selectLiveKind(
+        registry,
+        { models: [toolModel] },
+        scope,
+        [],
+        new AbortController().signal,
+        undefined,
+        "generation",
+      );
+      const runtime = new AgentLiveAiRuntime(
+        registry,
+        { models: [toolModel] },
+        scope,
+        new Map([[AiModelKind.GENERATION, selected]]),
+        new AgentLiveBudget({ modelRequests: 1, toolCalls: 1, totalOutputBytes: 1_024 }),
+        new AbortController().signal,
+        undefined,
+        () => undefined,
+        audit,
+      );
+      try {
+        await expect(
+          runtime.invoke(toolModel, {
+            call: "draft",
+            conversation: create(ConversationIdSchema, { value: "support" }),
+            input: create(SupportTicketFactsSchema, {
+              ticketNumber: create(SupportTicketNumberSchema, { value: "T-cleanup-after-reply" }),
+              customerQuestion: "Help?",
+            }),
+          }),
+        ).rejects.toThrow("MCP session close failed");
+        expect(protocol.close).toHaveBeenCalledOnce();
+        const finishes = saved
+          .flatMap((entry) =>
+            entry.item.case === "systemEvent"
+              ? [AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)]
+              : [],
+          )
+          .filter((event) => event !== undefined);
+        expect(finishes).toHaveLength(1);
+        expect(finishes[0]?.outcome.case).toBe("failure");
+        expect(finishes[0]?.outcome.value).toMatchObject(
+          result === "accepted"
+            ? { outcome: AiOutcome.FAILED, code: AiFailureCode.UNAVAILABLE }
+            : {
+                outcome: AiOutcome.UNKNOWN,
+                code: AiFailureCode.TOOL_OUTCOME_UNKNOWN,
+                diagnostic: { value: "tool-unknown" },
+              },
+        );
+        expect(runtime.failureCode()).toBe(
+          result === "accepted" ? "UNAVAILABLE" : "TOOL_OUTCOME_UNKNOWN",
+        );
+      } finally {
+        runtime.close();
+      }
+    },
+  );
 
   it("rejects a physical tool result when its mandatory audit append fails", async () => {
     const toolModel = AiModel.define({

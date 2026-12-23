@@ -6401,8 +6401,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
         reason: result.failure.code,
-        outcomeUnknown:
-          result.failure.code === "TOOL_OUTCOME_UNKNOWN" || execution.outcomeUnknown(),
+        outcomeUnknown: execution.outcomeUnknown(),
         whenStarted,
         whenFailed: Time.currentTime(),
       });

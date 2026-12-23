@@ -1086,13 +1086,18 @@ const journalFailure = async (
   error: StreamCollectionError,
   ticket: ModelProviderCallTicket,
 ): Promise<void> => {
-  const classification = classifyStreamFailure(error);
+  const requestStatus = providerConnection(request.model).gate.status(ticket.id);
+  const classification =
+    requestStatus === "input-exceeded"
+      ? { code: "BUDGET_EXCEEDED" as const, retryable: false, outcome: AiOutcome.FAILED }
+      : classifyStreamFailure(error);
   state.failure = await recordFailure(
     request,
     state,
     classification.code,
     classification.retryable,
   );
+  if (requestStatus === "input-exceeded" || requestStatus === "reserved") return;
   const response = responseContent(
     error.partial,
     classification.outcome,

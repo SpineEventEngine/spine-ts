@@ -81,6 +81,11 @@ export class AgentLiveMcpRuntime {
   private closing?: Promise<void>;
 
   /**
+   * Tool calls whose local history must settle before the operation finishes.
+   */
+  private readonly calls = new Set<Promise<ToolResponse>>();
+
+  /**
    * Binds one accepted capability tool list to the active fenced operation.
    *
    * @param host Shared budget, session and diagnostic authority.
@@ -108,7 +113,23 @@ export class AgentLiveMcpRuntime {
    * @param invocation Correlated model proposal with canonical arguments.
    * @returns Bounded tool response after its live audit settles.
    */
-  async call(invocation: AiToolInvocation): Promise<ToolResponse> {
+  call(invocation: AiToolInvocation): Promise<ToolResponse> {
+    const pending = this.callPrepared(invocation);
+    this.calls.add(pending);
+    void pending.then(
+      () => this.calls.delete(pending),
+      () => this.calls.delete(pending),
+    );
+    return pending;
+  }
+
+  /**
+   * Validates and executes a tracked model proposal.
+   *
+   * @param invocation Correlated model proposal.
+   * @returns Response after its local audit settles.
+   */
+  private async callPrepared(invocation: AiToolInvocation): Promise<ToolResponse> {
     await this.prepare();
     const server = this.serverFor(invocation.server);
     const policy = server?.tools[invocation.tool];
@@ -185,6 +206,7 @@ export class AgentLiveMcpRuntime {
    */
   private async closeSessions(): Promise<void> {
     this.closed.abort();
+    const calls = await Promise.allSettled(this.calls);
     const sessions = [...this.sessions.values()];
     this.sessions.clear();
     const settled = Promise.allSettled(
@@ -211,6 +233,8 @@ export class AgentLiveMcpRuntime {
     }
     if (closed.some((result) => result.status === "rejected"))
       throw new SafeMcpError("MCP session close failed");
+    const rejected = calls.find((result) => result.status === "rejected");
+    if (rejected?.status === "rejected") throw rejected.reason;
   }
 
   /**
@@ -478,9 +502,40 @@ export class AgentLiveMcpRuntime {
       effect: policy.effect === "write" ? ToolEffect.WRITE : ToolEffect.READ,
     };
     const callId = await this.host.admitTool(call, request);
-    this.host.markToolDispatched(callId);
+    try {
+      this.host.markToolDispatched(callId);
+    } catch (error) {
+      return this.finishUnsent(callId, error);
+    }
     const response = await this.perform(call, session, policy, callId);
     await this.host.finishTool(callId, response, this.history(response));
+    return response;
+  }
+
+  /**
+   * Records a failed tool after its start audit outlives dispatch authority.
+   *
+   * @param callId Admitted tool call identifier.
+   * @param error Dispatch refusal retained if the finish audit also fails.
+   * @returns Failed response after its paired finish is saved.
+   */
+  private async finishUnsent(callId: string, error: unknown): Promise<ToolResponse> {
+    const code =
+      this.host.deadlineEpochMs !== undefined &&
+      Time.currentTimeMillis() >= this.host.deadlineEpochMs
+        ? "DEADLINE_EXCEEDED"
+        : "CANCELLED";
+    const failure = await this.host.recordFailure(code, false);
+    const response = create(ToolResponseSchema, {
+      call: create(ToolCallIdSchema, { value: callId }),
+      outcome: AiOutcome.FAILED,
+      diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+    });
+    try {
+      await this.host.finishTool(callId, response, this.history(response));
+    } catch (auditError) {
+      throw new AggregateError([error, auditError], "MCP dispatch and tool audit failed.");
+    }
     return response;
   }
 

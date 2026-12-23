@@ -87,4 +87,8 @@ MySQL and the Datastore emulator. The validation project remains separate.
   Preserve the same safe reason in history and the posted Command rejection.
 - Retain the operation outcome for refusal, invalid output and unknown external
   actions. Protect the removed field numbers in stored request messages.
+- Treat a connection lost before any provider reply as an unknown outcome
+  after reservation. Keep an input byte refusal before reservation distinct
+  from a provider outage. Finish tool history before the operation outcome
+  and preserve an uncertain write if closing the session also fails.
 - Use verify:release for the shared runtime, adapters and Protobuf contracts.

@@ -23,12 +23,13 @@ import type {
 } from "@spine-event-engine/ai/spi/adapter";
 import {
   AiToolCallIdSchema as ToolCallIdSchema,
+  AiOutcome,
   ToolRequestSchema,
   type AgentHistoryEntry,
   type ToolRequest,
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
-import { Validate } from "@spine-event-engine/core";
+import { Time, Validate } from "@spine-event-engine/core";
 import type { AgentLiveAiAudit } from "./agent-live-ai-audit.js";
 import type { AgentPhysicalTicket } from "./agent-live-budget.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";
@@ -252,7 +253,8 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
     const claim = this.#tools.get(callId);
     if (
       claim === undefined ||
-      !claim.dispatched ||
+      (!claim.dispatched &&
+        (response.outcome !== AiOutcome.FAILED || !this.cancelledOrExpired())) ||
       claim.finished ||
       response.call?.value !== callId
     )
@@ -288,6 +290,18 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
    * Rejects callbacks after handler cancellation.
    */
   private requireActive(): void {
-    if (this.signal.aborted) throw new Error("MCP invocation is closed.");
+    if (this.cancelledOrExpired()) throw new Error("MCP invocation is closed.");
+  }
+
+  /**
+   * Checks the invocation signal and its absolute deadline.
+   *
+   * @returns Whether protocol dispatch authority has expired.
+   */
+  private cancelledOrExpired(): boolean {
+    return (
+      this.signal.aborted ||
+      (this.deadlineEpochMs !== undefined && Time.currentTimeMillis() >= this.deadlineEpochMs)
+    );
   }
 }

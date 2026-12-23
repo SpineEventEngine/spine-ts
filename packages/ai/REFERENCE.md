@@ -226,12 +226,45 @@ entrance for Commands, Events, state and audit. See the
 Entity code uses the public SDK-free facade. Adapter authors use the separate
 `spi/adapter` entry point. Server integration uses the internal runtime SPI;
 application code must not call those controls to bypass signal handling.
-Call `beginModelCall()` with the prepared request, then use the returned ticket
-to reserve transport and record the response with `finishModelCall()`. In a
-generation request, `previousCall` links to the preceding provider call in
-the same operation, including one that asked for a tool. Neither request type
-needs a request digest. The server records `AiOperationFinished` after closing
-tool sessions, with either a result or a failure.
+
+### Provider replies and missing responses
+
+An adapter calls `beginModelCall()` with the prepared request. It uses the
+returned ticket to call `reserveTransport()` before sending the request.
+In a generation request, `previousCall` links to the preceding provider call
+in the same operation, including one that asked for a tool.
+
+When the provider replies, the adapter passes the response to
+`finishModelCall()`. If the reply is an error, `recordFailure()` gives the
+adapter a diagnostic ID. The adapter copies `failure.diagnosticId` into
+`response.diagnostic.value` so history connects that response to its failure.
+Registering the failure alone does not write history or finish the call.
+
+If the connection drops before any response arrives, the adapter has no
+response to pass to `finishModelCall()`. It returns the failure to the server.
+
+<!-- docs-snippet-path: packages/ai/src/spi/adapter.ts -->
+
+```ts
+import type { AiBackendOutcome, AiExecutionControl } from "@spine-event-engine/ai/spi/adapter";
+
+/**
+ * Reports a lost connection after reserving transport for a provider call.
+ *
+ * @param control Runtime controls for this operation.
+ * @returns The failure associated with the interrupted call.
+ */
+async function missingReply(control: AiExecutionControl): Promise<AiBackendOutcome> {
+  const failure = await control.recordFailure("UNAVAILABLE", false);
+  return { ok: false, failure };
+}
+```
+
+The server records `CallToModelProviderFinished` with `UNKNOWN` when transport
+was reserved and no reply was confirmed. A refusal before reservation, such
+as exceeding a request byte budget, produces `FAILED`. Neither case adds a
+response to the conversation. After tool cleanup the server records
+`AiOperationFinished` with the result or failure of the operation.
 
 Unknown usage stays absent in `AiUsage`; a reported zero has an explicit
 `AiTokenCount` message. Applications supply credentials in connection callbacks

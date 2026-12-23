@@ -238,7 +238,8 @@ export interface AiExecutionControl extends AiControl {
   readonly onReceived: (ticketId: string, bytes: number) => void;
 
   /**
-   * Records bounded response content and known receipt before output returns.
+   * Records the response received for this provider call, including an error reply.
+   * If no reply arrives, return the failure to the runtime without inventing a response.
    *
    * @param completion Fenced response, usage, receipt, and local validation issues.
    * @returns Completion of the durable journal barrier.
@@ -246,7 +247,9 @@ export interface AiExecutionControl extends AiControl {
   readonly finishModelCall: (completion: ModelProviderCallCompletion) => Promise<void>;
 
   /**
-   * Persists a bounded safe diagnostic without finishing the provider call or operation.
+   * Registers a failure for the current operation and assigns its diagnostic ID.
+   * The call and operation remain open. The runtime records the diagnostic in
+   * history when it records the corresponding outcome.
    *
    * @param code Allowlisted failure category.
    * @param retryableByNewSignal Whether a later accepted signal may retry.

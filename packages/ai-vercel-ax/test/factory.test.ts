@@ -463,13 +463,21 @@ function realAnthropicFixture(
   return { run, runtime, network };
 }
 
-function decisionFixture(model: VercelDecisionModel) {
+function decisionFixture(
+  model: VercelDecisionModel,
+  platformFetch?: typeof fetch,
+  onConnect?: (fetch: typeof globalThis.fetch) => void,
+) {
   const registration = VercelDecision.model({
     ref: ModelRef.of("support-safety", "r1"),
     capabilities: VercelDecision.capabilities.openRouterJev(),
+    ...(platformFetch ? { platformFetch } : {}),
     resolveIdentity: () => identity,
     authorizeUse: () => true,
-    connect: () => ({ model, identity }),
+    connect: (_scope, _expected, control) => {
+      onConnect?.(control.fetch);
+      return { model, identity };
+    },
   });
   const definition = executionDefinition(
     AiModel.define({
@@ -1740,7 +1748,7 @@ describe("Vercel connection registration", () => {
     expect(completion?.response.outcome).toBe(AiOutcome.FAILED);
   });
 
-  it("cancels a pending Anthropic fetch and journals one cancelled attempt", async () => {
+  it("cancels a pending Anthropic fetch and leaves its uncertain attempt open", async () => {
     const controller = new AbortController();
     const fixture = realAnthropicFixture("", "native-schema", "claude-sonnet-4-5", {
       signal: controller.signal,
@@ -1767,9 +1775,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "CANCELLED" },
     });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response.outcome).toBe(
-      AiOutcome.FAILED,
-    );
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
   });
 
   it("does not call an Anthropic proposed tool after journal persistence fails", async () => {
@@ -2083,6 +2089,73 @@ describe("Vercel connection registration", () => {
     const fixture = decisionFixture(model);
     await expect(fixture.run()).rejects.toThrow("unsupported by provider");
     expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "no reply", ceiling: 2000, code: "UNAVAILABLE", reserved: true },
+    { name: "local input refusal", ceiling: 1, code: "BUDGET_EXCEEDED", reserved: false },
+  ])(
+    "classifies a decision $name without a provider response",
+    async ({ ceiling, code, reserved }) => {
+      let scopedFetch!: typeof fetch;
+      const network = vi.fn<typeof fetch>().mockRejectedValue(new Error("private network detail"));
+      const model: VercelDecisionModel = {
+        specificationVersion: "v4",
+        provider: "fixture",
+        modelId: identity.model,
+        supportedQuestionTypes: ["boolean"],
+        doDecide: async () => {
+          await scopedFetch("https://provider.example/v1/decisions", {
+            method: "POST",
+            body: "large decision request",
+          });
+          throw new Error("Unexpected response");
+        },
+      };
+      const fixture = decisionFixture(model, network, (fetch) => (scopedFetch = fetch));
+      vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
+        id: "decision-failure",
+        maxInputBytes: ceiling,
+        maxOutputBytes: 2000,
+        deadlineEpochMs: 1000,
+        signal: fixture.runtime.signal,
+      });
+      expect(await fixture.run()).toMatchObject({
+        ok: false,
+        failure: { code, retryableByNewSignal: reserved },
+      });
+      expect(fixture.runtime.reserveTransport).toHaveBeenCalledTimes(reserved ? 1 : 0);
+      expect(network).toHaveBeenCalledTimes(reserved ? 1 : 0);
+      expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
+    },
+  );
+
+  it("finishes a failed decision call after an HTTP reply arrives", async () => {
+    let scopedFetch!: typeof fetch;
+    const network = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("unavailable", { status: 503 }));
+    const model: VercelDecisionModel = {
+      specificationVersion: "v4",
+      provider: "fixture",
+      modelId: identity.model,
+      supportedQuestionTypes: ["boolean"],
+      doDecide: async () => {
+        const reply = await scopedFetch("https://provider.example/v1/decisions", {
+          method: "POST",
+          body: "decision request",
+        });
+        if (!reply.ok) throw new Error("Provider unavailable");
+        throw new Error("Unexpected success");
+      },
+    };
+    const fixture = decisionFixture(model, network, (fetch) => (scopedFetch = fetch));
+    expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "UNAVAILABLE" } });
+    expect(fixture.runtime.reserveTransport).toHaveBeenCalledOnce();
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledOnce();
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response.outcome).toBe(
+      AiOutcome.FAILED,
+    );
   });
 
   it("propagates decision cancellation without a fabricated provider failure", async () => {
@@ -2870,6 +2943,38 @@ describe("Vercel connection registration", () => {
       "private provider response",
     );
     expect(fixture.network).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a generation call open when the platform fetch rejects without a reply", async () => {
+    const fixture = generationFixture([[]]);
+    fixture.network.mockRejectedValue(new Error("private network detail"));
+    expect(await fixture.run()).toMatchObject({
+      ok: false,
+      failure: { code: "UNAVAILABLE" },
+    });
+    expect(fixture.runtime.reserveTransport).toHaveBeenCalledOnce();
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(fixture.runtime.recordFailure).mock.calls)).not.toContain(
+      "private network detail",
+    );
+  });
+
+  it("classifies a generation request body above its accepted ceiling before transport", async () => {
+    const fixture = generationFixture([[]]);
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
+      id: "generation-input-limit",
+      maxInputBytes: 1,
+      maxOutputBytes: 2000,
+      deadlineEpochMs: 1000,
+      signal: fixture.runtime.signal,
+    });
+    expect(await fixture.run()).toMatchObject({
+      ok: false,
+      failure: { code: "BUDGET_EXCEEDED", retryableByNewSignal: false },
+    });
+    expect(fixture.runtime.reserveTransport).not.toHaveBeenCalled();
+    expect(fixture.network).not.toHaveBeenCalled();
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
   });
 
   it("journals a parsed output byte limit before admitting text", async () => {

@@ -335,7 +335,14 @@ const providerFailure = async (
   code: AiFailure["code"] = "UNAVAILABLE",
   retryable = true,
 ): Promise<AiBackendOutcome> => {
+  const requestStatus = providerConnection(request.model).gate.status(ticket.id);
+  if (requestStatus === "input-exceeded") {
+    code = "BUDGET_EXCEEDED";
+    retryable = false;
+  }
   const failure = await request.control.recordFailure(code, retryable);
+  if (requestStatus === "input-exceeded" || requestStatus === "reserved")
+    return { ok: false, failure };
   await request.control.finishModelCall({
     ticketId: ticket.id,
     response: create(DecisionResponseSchema, {

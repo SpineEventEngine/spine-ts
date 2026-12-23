@@ -1291,10 +1291,16 @@ If the request exceeds the configured budget, the call finishes with
 `BUDGET_EXCEEDED`. The provider receives nothing, so there is no response
 in the conversation. If the operation expires during a call history write,
 the server waits for that write before recording the operation outcome.
-For a reserved request with no confirmed answer at the deadline, the call
-finish records `AiOutcome.UNKNOWN` without a response. The corresponding
-`ModelCallFailed` rejection retains `outcomeUnknown: true` because the provider
-may have acted.
+If the connection drops before a reply arrives or the deadline expires after
+transport reservation, the provider may already have acted. With no confirmed
+reply, `CallToModelProviderFinished` records `AiOutcome.UNKNOWN`. There is no
+response in the conversation. For a posted `CallModel`, the `ModelCallFailed`
+rejection carries `outcomeUnknown: true`.
+
+A tool that performs a write can also lose its reply. For example, an external
+service may have saved a draft before the connection failed. The Agent receives
+`TOOL_OUTCOME_UNKNOWN` even if closing the tool session also fails. The server
+finishes recording the tool call before recording the operation outcome.
 
 A received reply can also fail during local processing. For example, if
 `validation.check` throws while checking a draft, the Vercel adapter keeps the

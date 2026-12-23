@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { AiRegistry, Mcp, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import type { AiBackendDefinition } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker, Time } from "@spine-event-engine/core";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   McpServerIdSchema,
@@ -247,79 +247,177 @@ describe("live MCP controls", () => {
     ).toBe(14);
   });
 
-  it("dispatches one accepted proposal through the selected protocol and persists its result", async () => {
-    const protocol = {
-      identity: {
-        serverId: "knowledge",
-        revision: "v1",
-        endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
-      },
-      discover: vi.fn(() =>
-        Promise.resolve([
-          { name: "lookup", description: "Find ticket", inputSchemaJson: '{"type":"object"}' },
-        ]),
-      ),
-      validateArguments: vi.fn(),
-      call: vi.fn(() =>
-        Promise.resolve({
-          content: [{ kind: "text" as const, text: "Found" }],
-          isError: false,
-        }),
-      ),
-      close: vi.fn(() => Promise.resolve()),
-    };
-    const registry = AiRegistry.create({ defaultModels: {} }).registerTools(
-      Mcp.server({
-        id: "knowledge",
-        revision: "v1",
-        authorizeConnect: () => true,
-        transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
-        tools: {
-          lookup: {
-            effect: "read",
-            timeoutMs: 1_000,
-            maxArgumentBytes: 128,
-            maxResultBytes: 128,
-            authorize: () => true,
-          },
+  it.each([false, true])(
+    "dispatches one accepted proposal and waits for delayed finish audit: %s",
+    async (delayedFinish) => {
+      const protocol = {
+        identity: {
+          serverId: "knowledge",
+          revision: "v1",
+          endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
         },
-      }),
-    );
-    const toolStarted = vi.fn(() => Promise.resolve());
-    const toolFinished = vi.fn(() => Promise.resolve());
-    const audit = { toolStarted, toolFinished } as unknown as AgentLiveAiAudit;
-    const controls = new AgentLiveMcpControls({
-      scope: {} as never,
-      registry,
-      backend: { mcp: { connect: () => Promise.resolve(protocol) } } as never,
-      operation: {
-        operation: create(AiOperationIdSchema, { value: "operation-1" }),
-        conversation: create(ConversationIdSchema, { value: "conversation-1" }),
-      },
-      signal: new AbortController().signal,
-      budget: new AgentLiveBudget({ toolCalls: 1, totalInputBytes: 100, totalOutputBytes: 100 }),
-      audit,
-      maxToolCalls: 1,
-      onProposal: (invocation) => {
-        if (invocation.providerCallId !== "proposal-1") throw new Error("Unmatched proposal.");
-      },
-    });
-    const runtime = new AgentLiveMcpRuntime(controls, [{ server: "knowledge", tool: "lookup" }]);
-    const catalog = await runtime.prepare();
-    expect(catalog).toHaveLength(1);
-    const invocation = {
-      ticketId: "attempt-1",
-      server: "knowledge",
-      tool: "lookup",
-      argumentsJson: "{}",
-      providerCallId: "proposal-1",
-    };
-    await expect(runtime.call(invocation)).resolves.toMatchObject({ text: ["Found"] });
-    expect(protocol.call).toHaveBeenCalledTimes(1);
-    expect(toolStarted).toHaveBeenCalledTimes(1);
-    expect(toolFinished).toHaveBeenCalledTimes(1);
-    await runtime.close();
-    expect(protocol.close).toHaveBeenCalledTimes(1);
+        discover: vi.fn(() =>
+          Promise.resolve([
+            { name: "lookup", description: "Find ticket", inputSchemaJson: '{"type":"object"}' },
+          ]),
+        ),
+        validateArguments: vi.fn(),
+        call: vi.fn(() =>
+          Promise.resolve({
+            content: [{ kind: "text" as const, text: "Found" }],
+            isError: false,
+          }),
+        ),
+        close: vi.fn(() => Promise.resolve()),
+      };
+      const registry = AiRegistry.create({ defaultModels: {} }).registerTools(
+        Mcp.server({
+          id: "knowledge",
+          revision: "v1",
+          authorizeConnect: () => true,
+          transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
+          tools: {
+            lookup: {
+              effect: "read",
+              timeoutMs: 1_000,
+              maxArgumentBytes: 128,
+              maxResultBytes: 128,
+              authorize: () => true,
+            },
+          },
+        }),
+      );
+      const toolStarted = vi.fn(() => Promise.resolve());
+      const finishEntered = Promise.withResolvers<undefined>();
+      const finishGate = Promise.withResolvers<undefined>();
+      const toolFinished = vi.fn(() => {
+        finishEntered.resolve();
+        return delayedFinish ? finishGate.promise : Promise.resolve();
+      });
+      const audit = { toolStarted, toolFinished } as unknown as AgentLiveAiAudit;
+      const controls = new AgentLiveMcpControls({
+        scope: {} as never,
+        registry,
+        backend: { mcp: { connect: () => Promise.resolve(protocol) } } as never,
+        operation: {
+          operation: create(AiOperationIdSchema, { value: "operation-1" }),
+          conversation: create(ConversationIdSchema, { value: "conversation-1" }),
+        },
+        signal: new AbortController().signal,
+        budget: new AgentLiveBudget({ toolCalls: 1, totalInputBytes: 100, totalOutputBytes: 100 }),
+        audit,
+        maxToolCalls: 1,
+        onProposal: (invocation) => {
+          if (invocation.providerCallId !== "proposal-1") throw new Error("Unmatched proposal.");
+        },
+      });
+      const runtime = new AgentLiveMcpRuntime(controls, [{ server: "knowledge", tool: "lookup" }]);
+      const catalog = await runtime.prepare();
+      expect(catalog).toHaveLength(1);
+      const invocation = {
+        ticketId: "attempt-1",
+        server: "knowledge",
+        tool: "lookup",
+        argumentsJson: "{}",
+        providerCallId: "proposal-1",
+      };
+      const call = runtime.call(invocation);
+      await finishEntered.promise;
+      const closing = delayedFinish ? runtime.close() : undefined;
+      if (delayedFinish) expect(protocol.close).not.toHaveBeenCalled();
+      finishGate.resolve();
+      await expect(call).resolves.toMatchObject({ text: ["Found"] });
+      expect(protocol.call).toHaveBeenCalledTimes(1);
+      expect(toolStarted).toHaveBeenCalledTimes(1);
+      expect(toolFinished).toHaveBeenCalledTimes(1);
+      await (closing ?? runtime.close());
+      expect(protocol.close).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("pairs a delayed start audit after the deadline without dispatching the tool", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    try {
+      const start = Promise.withResolvers<undefined>();
+      const entered = Promise.withResolvers<undefined>();
+      const finish = Promise.withResolvers<undefined>();
+      const protocol = {
+        identity: {
+          serverId: "knowledge",
+          revision: "v1",
+          endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
+        },
+        discover: () =>
+          Promise.resolve([{ name: "lookup", description: "Find", inputSchemaJson: "{}" }]),
+        validateArguments: vi.fn(),
+        call: vi.fn(),
+        close: vi.fn(() => Promise.resolve()),
+      };
+      const registry = AiRegistry.create({ defaultModels: {} }).registerTools(
+        Mcp.server({
+          id: "knowledge",
+          revision: "v1",
+          authorizeConnect: () => true,
+          transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
+          tools: {
+            lookup: {
+              effect: "read",
+              timeoutMs: 1_000,
+              maxArgumentBytes: 128,
+              maxResultBytes: 128,
+              authorize: () => true,
+            },
+          },
+        }),
+      );
+      const toolStarted = vi.fn(() => {
+        entered.resolve();
+        return start.promise;
+      });
+      const toolFinished = vi.fn(() => finish.promise);
+      const controls = new AgentLiveMcpControls({
+        scope: protocolScope,
+        registry,
+        backend: { mcp: { connect: () => Promise.resolve(protocol) } } as never,
+        operation: {
+          operation: create(AiOperationIdSchema, { value: "operation-deadline" }),
+          conversation: create(ConversationIdSchema, { value: "conversation-deadline" }),
+        },
+        signal: new AbortController().signal,
+        deadlineEpochMs: Time.currentTimeMillis() + 10,
+        budget: new AgentLiveBudget({ toolCalls: 1, totalInputBytes: 100, totalOutputBytes: 100 }),
+        audit: { toolStarted, toolFinished } as unknown as AgentLiveAiAudit,
+        maxToolCalls: 1,
+        onProposal: vi.fn(),
+      });
+      const runtime = new AgentLiveMcpRuntime(controls, [{ server: "knowledge", tool: "lookup" }]);
+      await runtime.prepare();
+      const call = runtime.call({
+        ticketId: "attempt-deadline",
+        server: "knowledge",
+        tool: "lookup",
+        argumentsJson: "{}",
+        providerCallId: "proposal-deadline",
+      });
+      await entered.promise;
+      await vi.advanceTimersByTimeAsync(11);
+      const closing = runtime.close();
+      start.resolve();
+      await vi.waitFor(() => {
+        expect(toolFinished).toHaveBeenCalledOnce();
+      });
+      expect(protocol.call).not.toHaveBeenCalled();
+      expect(protocol.close).not.toHaveBeenCalled();
+      finish.resolve();
+      await expect(call).resolves.toMatchObject({ outcome: AiOutcome.FAILED });
+      await expect(closing).rejects.toThrow("MCP operation deadline or cancellation");
+      expect(protocol.close).toHaveBeenCalledOnce();
+      expect(toolStarted).toHaveBeenCalledOnce();
+      expect(toolFinished).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

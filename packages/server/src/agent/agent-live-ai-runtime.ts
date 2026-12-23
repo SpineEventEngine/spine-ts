@@ -104,12 +104,12 @@ export class AgentLiveAiRuntime implements AgentAi {
   }
 
   /**
-   * Determines whether a reserved physical request still lacks a confirmed response.
+   * Determines whether a model request or tool write has an unknown remote outcome.
    *
    * @returns Whether remote work may have happened without a known result.
    */
   outcomeUnknown(): boolean {
-    return this.#unsettledTransports > 0;
+    return this.#unsettledTransports > 0 || this.#operationFailure?.code === "TOOL_OUTCOME_UNKNOWN";
   }
 
   /**
@@ -518,6 +518,7 @@ export class AgentLiveAiRuntime implements AgentAi {
     }
     if (outcome.ok) return outcome;
     const failure = await this.closeCalls(attempts, audit, outcome.failure);
+    this.#operationFailure = failure;
     return { ok: false, failure };
   }
 

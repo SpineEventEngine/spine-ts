@@ -114,9 +114,12 @@ model ID. That returns a **deployment registration**: a particular authenticated
 model that can perform an operation. The trusted service adds it to its
 `AiRegistry` with `registry.register(registration)`.
 
-The registry holds the available deployments and tools. Its `resolveModel`
-callback selects the deployment recorded with the accepted generation Event.
-The Agent handler therefore does not need account or provider code.
+The registry holds the available deployments and tools.
+[ReleaseNotesContext](src/domain/release-notes-domain.ts) sets
+`resolveModel` on the `ReleaseNotesAgent` repository.
+[ReleaseStudio](src/trusted/studio-service.ts) supplies the callback. It uses
+the generation ID in `ReleaseGenerationRequested` to find the model selected
+for that draft. The Agent handler needs no account or provider code.
 
 Credentials never enter the UI, domain messages, or Agent history. They are
 removed when the backend closes. Signing out returns to the sign-in screen;
