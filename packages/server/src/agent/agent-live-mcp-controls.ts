@@ -35,6 +35,7 @@ import type { AgentPhysicalTicket } from "./agent-live-budget.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";
 import type { AgentLiveMcpHost } from "./agent-live-mcp-host.js";
 import type { AgentOperationIdentity } from "./agent-live-inputs.js";
+import { AgentLiveFault } from "./agent-live-fault.js";
 
 interface LiveToolClaim {
   readonly proposal: string;
@@ -71,6 +72,7 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
       audit: AgentLiveAiAudit;
       maxToolCalls?: number;
       onProposal: (invocation: AiToolInvocation) => void;
+      onBudgetRefusal?: () => void;
     },
   ) {}
 
@@ -208,9 +210,17 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
     this.input.onProposal(invocation);
     const proposal = `${invocation.ticketId}\u0000${invocation.providerCallId}`;
     if (this.#proposals.has(proposal)) throw new Error("MCP model proposal was already admitted.");
-    if (this.input.maxToolCalls !== undefined && this.#toolCount >= this.input.maxToolCalls)
-      throw new Error("Agent tool call budget is exhausted.");
-    this.input.budget.reserveToolCall();
+    if (this.input.maxToolCalls !== undefined && this.#toolCount >= this.input.maxToolCalls) {
+      this.input.onBudgetRefusal?.();
+      throw new AgentLiveFault("TOOL_BUDGET_EXCEEDED", "Agent tool call budget is exhausted.");
+    }
+    try {
+      this.input.budget.reserveToolCall();
+    } catch (error) {
+      if (error instanceof AgentLiveFault && error.reason === "TOOL_BUDGET_EXCEEDED")
+        this.input.onBudgetRefusal?.();
+      throw error;
+    }
     this.#toolCount++;
     this.#proposals.add(proposal);
     const id = randomUUID();

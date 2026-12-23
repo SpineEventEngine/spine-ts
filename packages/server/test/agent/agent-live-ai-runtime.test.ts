@@ -1164,6 +1164,7 @@ describe("live Agent AI execution", () => {
       ),
       close: () => Promise.resolve(),
     };
+    let exhausted = false;
     const execute = vi.fn(async (execution: AiBackendExecution) => {
       expect(execution.advertisedTools).toHaveLength(1);
       const attempt = await execution.control.beginModelCall({
@@ -1209,6 +1210,19 @@ describe("live Agent AI execution", () => {
       await expect(execution.control.callTool({ ...call, tool: "other" })).resolves.toMatchObject({
         outcome: AiOutcome.FAILED,
       });
+      if (exhausted) {
+        await expect(execution.control.callTool(call)).rejects.toMatchObject({
+          reason: "TOOL_BUDGET_EXCEEDED",
+        });
+        return {
+          ok: false as const,
+          failure: {
+            code: "UNAVAILABLE" as const,
+            diagnosticId: "wrapped-tool",
+            retryableByNewSignal: false,
+          },
+        };
+      }
       await expect(execution.control.callTool(call)).resolves.toMatchObject({ text: ["Found"] });
       return {
         ok: true as const,
@@ -1323,9 +1337,74 @@ describe("live Agent AI execution", () => {
     ).resolves.toMatchObject({ ok: true });
     expect(protocol.call).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenCalled();
+    exhausted = true;
+    const limited = new AgentLiveAiRuntime(
+      registry,
+      { models: [mcpModel] },
+      scope,
+      new Map([[AiModelKind.GENERATION, selected]]),
+      new AgentLiveBudget({ modelRequests: 1, toolCalls: 0, totalOutputBytes: 1_024 }),
+      new AbortController().signal,
+      undefined,
+      () => undefined,
+      audit,
+    );
+    await expect(
+      limited.invoke(mcpModel, {
+        call: "draft",
+        conversation: create(ConversationIdSchema, { value: "support-limited" }),
+        input: create(SupportTicketFactsSchema, {
+          ticketNumber: create(SupportTicketNumberSchema, { value: "T-live" }),
+          customerQuestion: "Help?",
+        }),
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: "BUDGET_EXCEEDED" } });
+    expect(limited.failureCode()).toBe("BUDGET_EXCEEDED");
+    expect(protocol.call).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["accepted", "unknown"] as const)(
+  it("finishes an unanswered provider call before a later successful result", async () => {
+    const fixture = await liveGeneration("T-open-success", async (execution) => {
+      const call = await generationCall(execution);
+      await execution.control.reserveTransport(call.id, 5, 5);
+      return { ok: true, value: create(ProposedSupportReplySchema, { replyText: "Ready" }) };
+    });
+    await expect(fixture.invoke()).resolves.toMatchObject({ ok: true });
+    const finishes = fixture
+      .events()
+      .flatMap((event) => AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema) ?? []);
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]?.outcome).toBe(AiOutcome.UNKNOWN);
+    const operations = fixture
+      .events()
+      .flatMap((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema) ?? []);
+    expect(operations[0]?.outcome.case).toBe("result");
+  });
+
+  it.each(["UNAVAILABLE", "INVALID_OUTPUT"] as const)(
+    "retains a model request budget refusal wrapped as %s",
+    async (wrappedCode) => {
+      const fixture = await liveGeneration("T-wrapped-budget", async (execution) => {
+        await generationCall(execution);
+        try {
+          await generationCall(execution);
+        } catch {
+          return {
+            ok: false,
+            failure: { code: wrappedCode, diagnosticId: "wrapped", retryableByNewSignal: false },
+          };
+        }
+        throw new Error("Second model request should be refused.");
+      });
+      await expect(fixture.invoke()).resolves.toMatchObject({
+        ok: false,
+        failure: { code: "BUDGET_EXCEEDED" },
+      });
+      expect(fixture.runtime.failureCode()).toBe("BUDGET_EXCEEDED");
+    },
+  );
+
+  it.each(["accepted", "unknown", "setup"] as const)(
     "retains an %s operation outcome when MCP cleanup fails",
     async (result) => {
       const toolModel = AiModel.define({
@@ -1347,7 +1426,11 @@ describe("live Agent AI execution", () => {
           endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
         },
         discover: () =>
-          Promise.resolve([{ name: "lookup", description: "Read ticket", inputSchemaJson: "{}" }]),
+          Promise.resolve(
+            result === "setup"
+              ? []
+              : [{ name: "lookup", description: "Read ticket", inputSchemaJson: "{}" }],
+          ),
         validateArguments: () => undefined,
         call: () => Promise.resolve({ content: [], isError: false }),
         close: vi.fn(() => Promise.reject(cleanupFailure)),
@@ -1445,16 +1528,26 @@ describe("live Agent AI execution", () => {
         expect(finishes).toHaveLength(1);
         expect(finishes[0]?.outcome.case).toBe("failure");
         expect(finishes[0]?.outcome.value).toMatchObject(
-          result === "accepted"
-            ? { outcome: AiOutcome.FAILED, code: AiFailureCode.UNAVAILABLE }
-            : {
+          result === "unknown"
+            ? {
                 outcome: AiOutcome.UNKNOWN,
                 code: AiFailureCode.TOOL_OUTCOME_UNKNOWN,
                 diagnostic: { value: "tool-unknown" },
+              }
+            : {
+                outcome: AiOutcome.FAILED,
+                code:
+                  result === "setup"
+                    ? AiFailureCode.UNSUPPORTED_CAPABILITY
+                    : AiFailureCode.UNAVAILABLE,
               },
         );
         expect(runtime.failureCode()).toBe(
-          result === "accepted" ? "UNAVAILABLE" : "TOOL_OUTCOME_UNKNOWN",
+          result === "accepted"
+            ? "UNAVAILABLE"
+            : result === "setup"
+              ? "UNSUPPORTED_CAPABILITY"
+              : "TOOL_OUTCOME_UNKNOWN",
         );
       } finally {
         runtime.close();

@@ -18,7 +18,7 @@ import { DraftSupportReplySchema } from "../generated/spine/examples/support/com
 import { SupportReplySchema } from "../generated/spine/examples/support/types_pb.js";
 
 /**
- * Defines a bounded draft for human review from the submitted warehouse facts.
+ * Defines a bounded draft for human review from the support request.
  * Construction validates configuration and performs no model request.
  */
 export const draftSupportReply: AiCapability<

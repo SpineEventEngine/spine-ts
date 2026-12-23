@@ -175,6 +175,12 @@ If the version changes, it reads the current entity to resolve the conflict.
 With the default setting, Datastore enforces the limit on this partial update.
 A smaller maximum does not prevent reading or deleting an existing record.
 
+Before lowering the maximum, let pending Inbox messages finish. For example,
+a message stored at 950 KiB is still readable after a change to 900 KiB.
+Its handler can complete, but the adapter rejects the acknowledgement.
+The message stays pending and the handler may run again. Raising the maximum
+to accommodate the updated message lets the server acknowledge it.
+
 <!-- docs-snippet-path: packages/storage-datastore/src/datastore/storage-factory.ts -->
 
 ```ts

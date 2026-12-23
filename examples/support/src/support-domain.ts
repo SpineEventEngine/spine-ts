@@ -59,15 +59,15 @@ import { draftSupportReply } from "./model.js";
 export { draftSupportReply } from "./model.js";
 
 /**
- * Records warehouse facts as a support ticket.
+ * Records the reported incident in a support ticket.
  */
 export class SupportTicket extends Aggregate<SupportTicketId, typeof SupportTicketStateSchema> {
   // prettier-ignore
 
   /**
-   * Opens a ticket with the employee's original incident facts.
+   * Opens a ticket with the employee's original report.
    *
-   * @param command Ticket identity and reported facts.
+   * @param command Ticket identifier and support request.
    * @returns The ticket-opened domain Event.
    */
   @Assign open(command: OpenSupportTicket): SupportTicketOpened {

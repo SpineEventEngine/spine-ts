@@ -102,7 +102,9 @@ To apply a lower maximum to both, configure the factory builder with
 `.setWriteLimits({ maxEntitySizeBytes: 900 * 1024 })` for 900 KiB.
 Use `.setWriteLimits({ maxEntitySizeBytes: false })` to leave all entity size
 checks to Datastore.
-See [entity size on Datastore writes](./REFERENCE.md#entity-size-on-datastore-writes).
+Lowering the maximum can prevent the server from acknowledging a pending
+Inbox message and cause repeat delivery. See
+[entity size on Datastore writes](./REFERENCE.md#entity-size-on-datastore-writes).
 
 ## Build it in this workspace
 

@@ -1286,6 +1286,10 @@ second call can use the tool result to finish the draft.
   for the interrupted handler. A rejection of a posted `CallModel` instead
   reaches its Agent as `ModelCallFailed`.
 
+When the server refuses a further model request or tool call because the
+configured count is exhausted, the operation fails with `BUDGET_EXCEEDED`.
+A posted `CallModel` reports the same reason in `ModelCallFailed`.
+
 A call can start before the adapter knows the size of the HTTP request.
 If the request exceeds the configured budget, the call finishes with
 `BUDGET_EXCEEDED`. The provider receives nothing, so there is no response

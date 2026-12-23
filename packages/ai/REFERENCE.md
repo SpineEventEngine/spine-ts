@@ -140,7 +140,7 @@ import { AiModel, AiRegistry, Mcp, type AiBackendRegistration } from "@spine-eve
 import { DraftSupportReplySchema } from "../generated/spine/examples/support/commands_pb.js";
 import { SupportReplySchema } from "../generated/spine/examples/support/types_pb.js";
 
-/** Drafts a reply using supplied facts and the permitted knowledge lookup. */
+/** Drafts a reply using the support request and the permitted knowledge lookup. */
 const knowledgeDraft = AiModel.define({
     name: "knowledge-support-reply",
     version: "1",
@@ -149,7 +149,7 @@ const knowledgeDraft = AiModel.define({
     output: SupportReplySchema,
     outputMode: "prompt-and-validate",
     instructions:
-        "Use the reported facts and relevant knowledge articles to draft a reply for human review.",
+        "Use the support request and relevant knowledge articles to draft a reply for human review.",
     tools: [{ server: "knowledge", tool: "lookup" }],
 });
 
@@ -265,6 +265,11 @@ was reserved and no reply was confirmed. A refusal before reservation, such
 as exceeding a request byte budget, produces `FAILED`. Neither case adds a
 response to the conversation. After tool cleanup the server records
 `AiOperationFinished` with the result or failure of the operation.
+
+If a custom adapter makes a second call after losing the first reply, the
+two calls have separate outcomes. The server closes the first reserved
+call as `UNKNOWN` even when the second reply completes the operation
+successfully.
 
 Unknown usage stays absent in `AiUsage`; a reported zero has an explicit
 `AiTokenCount` message. Applications supply credentials in connection callbacks

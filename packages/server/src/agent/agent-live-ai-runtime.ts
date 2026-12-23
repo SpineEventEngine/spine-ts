@@ -96,6 +96,8 @@ export class AgentLiveAiRuntime implements AgentAi {
 
   #toolOutcomeUnknown = false;
 
+  #budgetRefused = false;
+
   /**
    * Returns the recorded category for a model Command that threw during execution.
    *
@@ -374,9 +376,11 @@ export class AgentLiveAiRuntime implements AgentAi {
    */
   private classify(error: unknown, deadline: number | undefined): AiFailure {
     if (error instanceof AgentLiveFault) {
-      if (error.reason === "MODEL_BUDGET_EXCEEDED") return this.failure("BUDGET_EXCEEDED", false);
+      if (error.reason === "MODEL_BUDGET_EXCEEDED" || error.reason === "TOOL_BUDGET_EXCEEDED")
+        return this.failure("BUDGET_EXCEEDED", false);
       if (error.reason === "DEADLINE_EXCEEDED") return this.failure(error.reason, false);
     }
+    if (this.#budgetRefused) return this.failure("BUDGET_EXCEEDED", false);
     if (this.#signal.aborted) return this.failure("CANCELLED", false);
     if (deadline !== undefined && Time.currentTimeMillis() >= deadline)
       return this.failure("DEADLINE_EXCEEDED", false);
@@ -442,6 +446,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   private setupFailure(error: unknown) {
     if (!(error instanceof AiMcpSetupFailure)) throw error;
     const outcome = { ok: false as const, failure: this.failure(error.code, false) };
+    this.#operationFailure = outcome.failure;
     return outcome;
   }
 
@@ -522,8 +527,17 @@ export class AgentLiveAiRuntime implements AgentAi {
       }
       throw error;
     }
-    if (outcome.ok) return outcome;
-    const failure = await this.closeCalls(attempts, audit, outcome.failure);
+    if (outcome.ok) {
+      if (this.hasOpenCall(attempts))
+        await this.closeCalls(attempts, audit, this.failure("UNAVAILABLE", false));
+      return outcome;
+    }
+    const reported =
+      this.#budgetRefused &&
+      (outcome.failure.code === "UNAVAILABLE" || outcome.failure.code === "INVALID_OUTPUT")
+        ? this.failure("BUDGET_EXCEEDED", false)
+        : outcome.failure;
+    const failure = await this.closeCalls(attempts, audit, reported);
     this.#operationFailure = failure;
     return { ok: false, failure };
   }
@@ -563,6 +577,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   private resetOutcome(): void {
     this.#operationFailure = undefined;
     this.#toolOutcomeUnknown = false;
+    this.#budgetRefused = false;
   }
 
   /**
@@ -602,6 +617,9 @@ export class AgentLiveAiRuntime implements AgentAi {
         : { maxToolCalls: model.definition.limits.toolCalls }),
       onProposal: (invocation) => {
         this.checkProposal(attempts, invocation);
+      },
+      onBudgetRefusal: () => {
+        this.#budgetRefused = true;
       },
       ...(deadline === undefined ? {} : { deadlineEpochMs: deadline }),
     });
@@ -875,8 +893,13 @@ export class AgentLiveAiRuntime implements AgentAi {
     if (
       model.definition.limits.modelRequests !== undefined &&
       number > model.definition.limits.modelRequests
-    )
-      throw new Error("Agent physical model request budget is exhausted.");
+    ) {
+      this.#budgetRefused = true;
+      throw new AgentLiveFault(
+        "MODEL_BUDGET_EXCEEDED",
+        "Agent physical model request budget is exhausted.",
+      );
+    }
     const id = randomUUID();
     return audit.track(audit.providerCallStarted(request, id)).then(() => {
       const ticket = this.newTicket(attempts, id, model, deadline);
@@ -1042,6 +1065,17 @@ export class AgentLiveAiRuntime implements AgentAi {
       if (!attempt.completed) failure = await this.closeCall(attempt, audit, failure);
     }
     return failure;
+  }
+
+  /**
+   * Checks for a started provider call without a paired finish.
+   *
+   * @param attempts Physical calls in this operation.
+   * @returns Whether one call still needs a finish event.
+   */
+  private hasOpenCall(attempts: Map<string, LiveAttempt>): boolean {
+    for (const attempt of attempts.values()) if (!attempt.completed) return true;
+    return false;
   }
 
   /**

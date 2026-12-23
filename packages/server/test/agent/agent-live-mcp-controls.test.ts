@@ -188,6 +188,7 @@ describe("live MCP controls", () => {
       toolFinished: vi.fn(() => Promise.resolve()),
     } as unknown as AgentLiveAiAudit;
     const budget = new AgentLiveBudget({ toolCalls: 1, totalInputBytes: 30, totalOutputBytes: 20 });
+    const onBudgetRefusal = vi.fn();
     const controls = new AgentLiveMcpControls({
       scope: {} as never,
       registry: AiRegistry.create({ defaultModels: {} }),
@@ -201,6 +202,7 @@ describe("live MCP controls", () => {
       audit,
       maxToolCalls: 1,
       onProposal: vi.fn(),
+      onBudgetRefusal,
     });
     const call = {
       ticketId: "attempt-1",
@@ -218,7 +220,8 @@ describe("live MCP controls", () => {
     const pending = controls.admitTool(call, facts);
     await expect(
       controls.admitTool({ ...call, providerCallId: "proposal-2" }, facts),
-    ).rejects.toThrow("tool call budget");
+    ).rejects.toMatchObject({ reason: "TOOL_BUDGET_EXCEEDED" });
+    expect(onBudgetRefusal).toHaveBeenCalledOnce();
     auditGate.resolve(undefined);
     const id = await pending;
     controls.markToolDispatched(id);

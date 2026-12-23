@@ -178,21 +178,40 @@ function factory(backend: HistoryDatastoreBackend, client = backend.client(), li
 }
 
 describe("Datastore generated Entity records", () => {
-  it("confirms concurrent identical first Agent audit appends", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const client = backend.client();
-    const store = factory(backend, client);
-    const history = AgentHistoryStorageFactories.create(store, agentScope);
-    const entry = agentEvent("concurrent", occurredAt(1n), false);
-    try {
-      await Promise.all([history.append("ticket", entry), history.append("ticket", entry)]);
-      expect(backend.entities.size).toBe(1);
-      expect(backend.rollbacks).toBeGreaterThan(0);
-    } finally {
-      history.close();
-      await store.close();
-    }
-  });
+  it.each(["identical", "different"] as const)(
+    "resolves concurrent first Agent appends with %s content",
+    async (content) => {
+      const backend = new HistoryDatastoreBackend();
+      const store = factory(backend);
+      const history = AgentHistoryStorageFactories.create(store, agentScope);
+      const entry = agentEvent("concurrent", occurredAt(1n), false);
+      const other =
+        content === "identical" ? entry : agentEvent("concurrent", occurredAt(2n), false);
+      try {
+        const writes = await Promise.allSettled([
+          history.append("ticket", entry),
+          history.append("ticket", other),
+        ]);
+        const failures = writes.filter((write) => write.status === "rejected");
+        if (content === "identical") expect(failures).toHaveLength(0);
+        else {
+          expect(failures).toHaveLength(1);
+          const conflict: unknown = failures[0]?.reason;
+          expect(conflict).toBeInstanceOf(Error);
+          expect(conflict).toHaveProperty(
+            "message",
+            "Datastore Agent history record ID conflicts with immutable content.",
+          );
+        }
+        expect(backend.entities.size).toBe(1);
+        expect(backend.rollbacks).toBeGreaterThan(0);
+      } finally {
+        history.close();
+        await store.close();
+      }
+    },
+  );
+
   it("replays a stored Agent audit row after the limit is lowered", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();

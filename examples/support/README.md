@@ -1,14 +1,14 @@
 # Warehouse support reply example
 
-A warehouse employee reports that neither packing station can print shipping labels. They already restarted both printers and PCs, and orders are waiting for the carrier. This application records the facts and asks a model for a reply **for a support person to review**. It does not send the reply or mark the incident solved.
+A warehouse employee reports that neither packing station can print shipping labels. They already restarted both printers and PCs, and orders are waiting for the carrier. This application records the support request and asks a model for a reply **for a support person to review**. It does not send the reply or mark the incident solved.
 
 ## What this example demonstrates
 
-The application uses two Commands. `OpenSupportTicket` records the employee's facts in a ticket Aggregate. The application separately posts `DraftSupportReply` to an Agent for the same ticket. The Agent asks for a typed draft, then emits either a proposal or a failure. A Projection makes the latest outcome available to a support person.
+The application uses two Commands. `OpenSupportTicket` records the employee's report in a ticket Aggregate. The application separately posts `DraftSupportReply` to an Agent for the same ticket. The Agent asks for a typed draft, then emits either a proposal or a failure. A Projection makes the latest outcome available to a support person.
 
 ```text
 Application ──posts──> OpenSupportTicket ──> SupportTicket Aggregate
-     │                                           records facts
+     │                                           records the request
      └──────posts──> DraftSupportReply ──> SupportDraftAgent
                                           │ awaits model asynchronously
                                           ▼
@@ -31,7 +31,7 @@ pnpm exec tsc -b examples/support
 pnpm exec vitest run examples/support/test/support-blackbox.test.ts
 ```
 
-The test uses `AiTestBackend` and needs no provider credential or paid model request. It covers a usable draft, malformed output, a blank reply corrected on a second attempt, changed facts that clear an earlier draft, and an out-of-order reply in the same conversation.
+The test uses `AiTestBackend` and needs no provider credential or paid model request. It covers a usable draft, malformed output, a blank reply corrected on a second attempt, an updated request that clears an earlier draft, and an out-of-order reply in the same conversation.
 
 ## 1. Agent identity and state
 
@@ -45,10 +45,10 @@ message SupportDraftState {
     // Ticket for which this reply was drafted.
     SupportTicketId id = 1;
 
-    // Most recently submitted request facts.
+    // Most recent support request.
     SupportRequest request = 2 [(validate) = true];
 
-    // Validated reply for these facts and conversation, when available.
+    // Validated reply for this request and conversation, when available.
     SupportReply reply = 3 [(validate) = true];
 
     // Conversation used for the most recent request.
@@ -116,7 +116,7 @@ class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateS
     /**
      * Prepares a model Command from the latest support request.
      *
-     * @param command Current facts and conversation.
+     * @param command Support request and conversation identifier.
      * @returns Model Command submitted after the Agent saves.
      */
     @Command draft(command: DraftSupportReply): CallModel {
@@ -140,7 +140,7 @@ class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateS
 
 <!-- prettier-ignore-end -->
 
-The [complete Agent](src/support-domain.ts) handles the typed reply and rejection. Each handler calls `modelCallHistory(callId)` to read the exact triggering `DraftSupportReply` envelope, then checks its facts and conversation against the current Agent state. A late result for replaced facts cannot overwrite the newer draft. A valid reply emits `SupportReplySuggested`; a failure emits `SupportReplyFailed`. `SupportReview` exposes only the matching proposal for a person to inspect. No code sends a reply to the employee.
+The [complete Agent](src/support-domain.ts) handles the typed reply and rejection. Each handler calls `modelCallHistory(callId)` to read the exact triggering `DraftSupportReply` envelope, then checks its support request and conversation against the current Agent state. A late result for a previous request cannot overwrite the newer draft. A valid reply emits `SupportReplySuggested`; a failure emits `SupportReplyFailed`. `SupportReview` exposes only the matching proposal for a person to inspect. No code sends a reply to the employee.
 
 ## 4. Bounded Context and BlackBox test
 
@@ -181,7 +181,7 @@ function configuredSupport() {
 
 <!-- prettier-ignore-end -->
 
-The application posts `DraftSupportReply` with the ticket ID, reported facts, and a conversation ID. Pass the configured Bounded Context builder to `BlackBox.from()` to create a fresh test Application, then observe the later proposal and Agent history. Close the box when the test finishes, as the complete test does:
+The application posts `DraftSupportReply` with the ticket ID, the support request, and a conversation ID. Pass the configured Bounded Context builder to `BlackBox.from()` to create a fresh test Application, then observe the later proposal and Agent history. Close the box when the test finishes, as the complete test does:
 
 <!-- prettier-ignore-start -->
 
@@ -208,13 +208,13 @@ import { SupportDraftAgent } from "../dist/src/index.js";
  * Posts the ticket and draft request, then observes the Agent's later work.
  *
  * @param box Fresh BlackBox for this test.
- * @param command Draft request with ticket ID, facts, and conversation.
+ * @param command Draft request with ticket ID, support request, and conversation.
  * @returns The proposal and one page of recorded Agent history.
  */
 async function observeDraft(box: BlackBox, command: DraftSupportReply) {
     if (command.id === undefined || command.request === undefined ||
         command.conversation === undefined)
-        throw new TypeError("A draft needs a ticket ID, facts, and conversation.");
+        throw new TypeError("A draft needs a ticket ID, support request, and conversation.");
     const ticketId = command.id;
     const request = command.request;
     const conversation = command.conversation;
@@ -248,6 +248,6 @@ async function observeDraft(box: BlackBox, command: DraftSupportReply) {
 
 <!-- prettier-ignore-end -->
 
-The [complete BlackBox test](test/support-blackbox.test.ts) first posts `OpenSupportTicket`, then posts the draft Command, waits for `SupportReplySuggested`, checks the reply and conversation, and queries `SupportReview`. It also calls `BlackBox.readAgentHistory(SupportDraftAgent, ticketId, ...)` to inspect recorded interactions. A failed result produces `SupportReplyFailed`; the review state marks that request as failed. A draft for replaced facts or another conversation is cleared.
+The [complete BlackBox test](test/support-blackbox.test.ts) first posts `OpenSupportTicket`, then posts the draft Command, waits for `SupportReplySuggested`, checks the reply and conversation, and queries `SupportReview`. It also calls `BlackBox.readAgentHistory(SupportDraftAgent, ticketId, ...)` to inspect recorded interactions. A failed result produces `SupportReplyFailed`; the review state marks that request as failed. A draft for a previous request or another conversation is cleared.
 
-A model can still be wrong about facts it cannot verify. The proposal remains for a person to review before any reply is sent. The test's memory storage lasts only for its process; a deployed application chooses persistent storage if tickets, drafts, and history must survive restart. For exact Protobuf fields, deployment requirements, and history behavior, see the [coding-agent reference](REFERENCE.md).
+A model can still suggest an incorrect diagnosis. The proposal remains for a person to review before any reply is sent. The test's memory storage lasts only for its process; a deployed application chooses persistent storage if tickets, drafts, and history must survive restart. For exact Protobuf fields, deployment requirements, and history behavior, see the [coding-agent reference](REFERENCE.md).
