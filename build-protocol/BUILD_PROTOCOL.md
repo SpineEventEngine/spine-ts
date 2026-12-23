@@ -627,6 +627,29 @@ historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
 
+### Text review
+
+Apply [Text review](TEXT_REVIEW.md) to all human-facing text. Include the
+audience, reader profile and reading objective in the review assignment.
+Keep format-specific requirements and the applicable specialist scope.
+
+For the maintainer's full independent text review, run these rounds in order.
+This sequence applies when the maintainer requests the usual rounds. Ordinary
+specialist reviews retain their configured profiles.
+
+1. Dispatch a fresh `gpt-6.3-astra` reviewer with `reasoning_effort="high"`
+   and `fork_turns="none"`.
+2. Dispatch another fresh reviewer with the same explicit settings.
+3. Start a fresh local `claude` process with `--model claude-opus-5-6`,
+   `--effort high` and `--no-session-persistence`. Disable memory and check
+   Claude Max and the reported model as required by [Model Allocation](#model-allocation).
+
+Give each reviewer the complete current text, relevant sources and requirements,
+without prior conversations, memory or earlier verdicts. Each reviewer makes
+both passes described in [Review method and findings](TEXT_REVIEW.md#review-method-and-findings).
+Close the session, assess findings and apply corrections before the next round.
+Recheck the final text after the last edit.
+
 ### Significance in pull request descriptions
 
 During the critic pass, compare the branch diff with the summary and section
