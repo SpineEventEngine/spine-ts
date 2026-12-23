@@ -243,7 +243,7 @@ describe("Datastore generated Entity records", () => {
     try {
       await expect(async () => {
         await history.appendAll("ticket", [small, oversized]);
-      }).rejects.toThrow("configured Datastore size limit");
+      }).rejects.toThrow("configured size limit");
       expect(client.transactionCalls).toBe(before);
       expect(backend.entities.size).toBe(0);
       await history.appendAll("ticket", [small, normal]);

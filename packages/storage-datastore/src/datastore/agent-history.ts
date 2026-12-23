@@ -82,13 +82,11 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * @param input Repository and complete tenant scope.
    * @param records Native record-family storage.
    * @param onAdmit Tracks a complete public batch through factory shutdown.
-   * @param maxEntitySizeBytes Maximum complete stored entity size, or false.
    */
   constructor(
     private readonly input: AgentHistoryStorageInput<Id>,
     private readonly records: DatastoreRecordStorage<string, AgentHistoryEntry>,
     private readonly onAdmit: (work: () => Promise<void>) => Promise<void> = (work) => work(),
-    private readonly maxEntitySizeBytes: number | false = false,
   ) {}
 
   /**
@@ -123,7 +121,6 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
       const record = AgentHistoryRecords.capture(agent, entry);
       const slot = AgentHistoryRecords.slot(record);
       const row = this.records.transactionEntity(record);
-      NativeTransactions.validateHistoryEntity(row, this.maxEntitySizeBytes);
       const prior = unique.get(slot);
       if (prior !== undefined && !NativeTransactions.matchesPayload(prior.data, row))
         throw new Error("Datastore Agent history record ID conflicts with immutable content.");

@@ -16,6 +16,86 @@ import type { Message } from "@bufbuild/protobuf";
 import type { DatastoreRecordStorage } from "./record-storage.js";
 
 /**
+ * Datastore's maximum complete stored entity size in bytes.
+ */
+export const datastoreEntityMaxBytes = 1_048_572;
+
+/**
+ * Reports a configured complete-entity size rejection.
+ */
+export class DatastoreSizeError extends RangeError {
+  /**
+   * Creates the local size rejection.
+   */
+  constructor() {
+    super("Datastore entity exceeds the configured size limit.");
+  }
+}
+
+/**
+ * Calculates the stored size of SDK and native property values.
+ */
+interface SizeValueChecks {
+  /**
+   * Returns a Datastore string's stored byte size.
+   * @param value String to measure.
+   * @returns Stored byte count.
+   */
+  string(value: string): number;
+
+  /**
+   * Returns an encoded property's stored byte size.
+   * @param value Encoded SDK or native property value.
+   * @returns Stored byte count.
+   */
+  value(value: unknown): number;
+}
+
+/**
+ * Calculates encoded property sizes.
+ */
+const SizeValues: SizeValueChecks = {
+  /**
+   * Returns a Datastore string's stored byte size.
+   * @param value String to measure.
+   * @returns Stored byte count.
+   */
+  string(value): number {
+    return Buffer.byteLength(value, "utf8") + 1;
+  },
+
+  /**
+   * Returns an encoded property's stored byte size.
+   * @param value Encoded SDK or native property value.
+   * @returns Stored byte count.
+   */
+  value(value): number {
+    if (value instanceof Uint8Array) return value.byteLength;
+    if (typeof value === "string") return SizeValues.string(value);
+    if (typeof value === "number" || typeof value === "bigint" || value instanceof Date) return 8;
+    if (typeof value === "boolean" || value == null) return 1;
+    if (Array.isArray(value))
+      return value.reduce<number>((sum, item) => sum + SizeValues.value(item), 0);
+    if (typeof value === "object") {
+      const wrapped = value as Record<string, unknown>;
+      if ("blobValue" in wrapped)
+        return typeof wrapped.blobValue === "string"
+          ? Buffer.from(wrapped.blobValue, "base64").byteLength
+          : SizeValues.value(wrapped.blobValue);
+      if ("arrayValue" in wrapped)
+        return SizeValues.value((wrapped.arrayValue as { values?: unknown[] }).values ?? []);
+      if ("timestampValue" in wrapped || "integerValue" in wrapped || "doubleValue" in wrapped)
+        return 8;
+      if ("stringValue" in wrapped) return SizeValues.value(wrapped.stringValue);
+      if ("booleanValue" in wrapped || "nullValue" in wrapped) return 1;
+      // @google-cloud/datastore represents integers and doubles as wrappers.
+      if (typeof wrapped.value === "string" || typeof wrapped.value === "number") return 8;
+    }
+    throw new TypeError("Unsupported Datastore property value.");
+  },
+};
+
+/**
  * One native row staged for a Datastore transaction.
  */
 export type NativeRow = ReturnType<DatastoreRecordStorage<string, Message>["transactionEntity"]>;
@@ -33,12 +113,30 @@ interface NativeTransactionChecks {
   first(value: unknown): unknown;
 
   /**
-   * Checks a complete Agent history entity against the configured byte limit.
+   * Checks a complete stored entity against the configured byte limit.
    *
    * @param row Prepared provider row.
    * @param maxBytes Configured size limit, or false.
    */
-  validateHistoryEntity(row: NativeRow, maxBytes: number | false): void;
+  validateEntity(row: NativeRow, maxBytes: number | false): void;
+
+  /**
+   * Calculates the stored size of a native or SDK property map.
+   *
+   * @param key Complete physical key.
+   * @param data Encoded property values.
+   * @returns Datastore's documented entity size in bytes.
+   */
+  entitySize(key: NativeRow["key"], data: Readonly<Record<string, unknown>>): number;
+
+  /**
+   * Returns the complete size after a native inbox delivery update.
+   *
+   * @param key Complete physical key.
+   * @param data Current native property map.
+   * @returns Complete entity size after the masked update.
+   */
+  inboxDeliverySize(key: NativeRow["key"], data: Readonly<Record<string, unknown>>): number;
 
   /**
    * Compares a stored binary payload with a prepared row without encoding again.
@@ -62,42 +160,41 @@ export const NativeTransactions: NativeTransactionChecks = Object.freeze({
   },
 
   /**
-   * Checks a complete Agent history entity using Datastore's documented formula.
+   * Checks a complete stored entity using Datastore's documented formula.
    * See https://docs.cloud.google.com/datastore/docs/concepts/storage-size.
    */
-  validateHistoryEntity(row: NativeRow, maxBytes: number | false): void {
+  validateEntity(row: NativeRow, maxBytes: number | false): void {
     if (maxBytes === false) return;
-    const stringSize = (value: string): number => Buffer.byteLength(value, "utf8") + 1;
-    const path = row.key.path as readonly (string | number)[];
+    if (this.entitySize(row.key, row.data) > maxBytes) throw new DatastoreSizeError();
+  },
+
+  /**
+   * Calculates the complete stored size from the already encoded row.
+   */
+  entitySize(key: NativeRow["key"], data: Readonly<Record<string, unknown>>): number {
+    const path = key.path as readonly (string | number)[];
     const keyBytes =
       16 +
-      (row.key.namespace ? stringSize(row.key.namespace) : 0) +
+      (key.namespace ? SizeValues.string(key.namespace) : 0) +
       path.reduce<number>(
-        (sum, part) => sum + (typeof part === "number" ? 8 : stringSize(part)),
+        (sum, part) => sum + (typeof part === "number" ? 8 : SizeValues.string(part)),
         0,
       );
-    const valueSize = (value: unknown): number => {
-      if (value instanceof Uint8Array) return value.byteLength;
-      if (typeof value === "string") return stringSize(value);
-      if (typeof value === "number" || typeof value === "bigint" || value instanceof Date) return 8;
-      if (typeof value === "boolean" || value == null) return 1;
-      // @google-cloud/datastore represents integers as Int wrappers.
-      if (
-        typeof value === "object" &&
-        "value" in value &&
-        (typeof value.value === "string" || typeof value.value === "number")
-      )
-        return 8;
-      if (Array.isArray(value))
-        return value.reduce<number>((sum, item) => sum + valueSize(item), 0);
-      throw new TypeError("Unsupported Datastore Agent history property value.");
-    };
-    const properties = Object.entries(row.data).reduce(
-      (sum, [name, value]) => sum + stringSize(name) + valueSize(value),
+    const properties = Object.entries(data).reduce(
+      (sum, [name, value]) => sum + SizeValues.string(name) + SizeValues.value(value),
       0,
     );
-    if (keyBytes + properties + 32 > maxBytes)
-      throw new RangeError("Agent history entity exceeds the configured Datastore size limit.");
+    return keyBytes + properties + 32;
+  },
+
+  /**
+   * Projects the native inbox row after status and deadline are updated.
+   */
+  inboxDeliverySize(key: NativeRow["key"], data: Readonly<Record<string, unknown>>): number {
+    return this.entitySize(key, {
+      ...data,
+      when_keep_until: { timestampValue: { seconds: "0" } },
+    });
   },
 
   /**

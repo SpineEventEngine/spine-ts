@@ -28,8 +28,9 @@ APIs, persisted records and execution of model calls. No migration or aliases.
 - Publish the original CallModel without a submission timestamp or a separate
   submission record. Keep command matching, recovery and model call history.
 - Serialize history for storage once. Remove server capacity preflight and
-  MySQL size checks. Datastore checks a complete entity, with maxEntitySizeBytes
-  as its only new option, false to disable and the provider maximum by default.
+  MySQL size checks. Datastore checks each entity written by the built-in adapter,
+  with `maxEntitySizeBytes` as its only new option. Use the provider maximum
+  by default and `false` to disable the local check.
   Remove speculative group, transaction and row limits. No common ancestor,
   transaction splitting or entity-group mode. Measure reads only when required.
 - Update existing clients, adapters, examples, tests and docs. Keep incident
@@ -41,6 +42,15 @@ Exercise successful and failed operations, tool closure, direct and posted
 calls, identity and access checks, retries and record reads. Check generated
 contracts and typed consumers, test default and disabled Datastore limits,
 and run the release gates and independent reviews before integration.
+
+## Datastore entity size
+
+The maintainer clarified on 2026-12-23 that the factory setting applies to
+all record types. Check the prepared row once, including its key and queryable
+properties. Cover single, batched, conditional and transactional writes.
+A lower limit must also cover a growing Inbox acknowledgement. Reading,
+comparing and deleting an existing row must remain possible after lowering
+the limit. See [the adapter contract](../../../packages/storage-datastore/REFERENCE.md#entity-size-on-datastore-writes).
 
 ## Decisions and review
 

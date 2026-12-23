@@ -57,6 +57,7 @@ import {
   type OpenEntityRecords,
 } from "./entity-history.js";
 import { DatastoreInboxMutations } from "./inbox-mutations.js";
+import { datastoreEntityMaxBytes } from "./transaction-rows.js";
 import { DatastoreRecordStorage } from "./record-storage.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
 import { RecordKinds } from "./record-kind.js";
@@ -255,7 +256,7 @@ export interface DatastoreStorageFactoryBuilder {
   setClient(client: Datastore): this;
 
   /**
-   * Sets the maximum complete stored entity size for Agent history.
+   * Sets the maximum complete stored entity size for built-in Datastore records.
    * False defers size rejection to Datastore.
    *
    * @param limits Provider entity-size limit or false.
@@ -501,7 +502,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
    * @param namespaceConverter Converts complete tenants to native namespaces.
    * @param stringifiers Converts message-valued IDs and columns.
    * @param eventStoreKinds Explicit native kinds by Event Store identity.
-   * @param maxEntitySizeBytes Maximum complete Agent history entity size.
+   * @param maxEntitySizeBytes Maximum complete stored entity size.
    * @internal
    */
   private constructor(
@@ -518,7 +519,11 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
   ) {
     super();
     this.#client = client;
-    this.#inbox = new DatastoreInboxMutations(client, (operation) => this.admit(operation));
+    this.#inbox = new DatastoreInboxMutations(
+      client,
+      (operation) => this.admit(operation),
+      maxEntitySizeBytes,
+    );
     this.#recordCreators = recordCreators;
     this.#recordPreparers = recordPreparers;
     this.#layouts = layouts;
@@ -1032,7 +1037,6 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
           input,
           this.openNative(input.context, spec, group, DatastoreAgentHistoryKinds.of(group.name)),
           this.admitHistory,
-          this.#maxEntitySizeBytes,
         );
       },
     });
@@ -1106,7 +1110,6 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       input as EntityStorageInput<unknown, Message>,
       openRecords,
       () => this.#commits.delete(commits),
-      this.#maxEntitySizeBytes,
     );
     this.#commits.add(commits);
     return commits;
@@ -1283,6 +1286,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       this.#stringifiers,
       mapping.namespace,
       this.#inbox,
+      this.#maxEntitySizeBytes,
     );
     return storage;
   }
@@ -1394,7 +1398,7 @@ class Builder implements DatastoreStorageFactoryBuilder {
    */
   #client: Datastore | undefined;
 
-  #maxEntitySizeBytes: number | false = 1_048_572;
+  #maxEntitySizeBytes: number | false = datastoreEntityMaxBytes;
 
   /**
    * Custom record creators indexed by family.
@@ -1465,7 +1469,7 @@ class Builder implements DatastoreStorageFactoryBuilder {
   }
 
   /**
-   * Sets the complete Agent history entity size bound.
+   * Sets the complete built-in Datastore entity size bound.
    *
    * @param limits Provider entity-size limit or false.
    * @returns This builder.

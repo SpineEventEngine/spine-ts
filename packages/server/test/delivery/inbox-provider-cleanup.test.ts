@@ -367,36 +367,42 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
       }
     });
 
-    it("acknowledges the current ID after a page-sourced overwrite and preserves the first deadline", async () => {
-      const factory = DatastoreStorageFactory.newBuilder()
-        .setClient(new Datastore({ projectId: datastoreProject, namespace: randomUUID() }))
-        .build();
-      const context = { name: `datastore_ack_${randomUUID()}`, multitenant: false } as const;
-      let now = new Date("2026-07-01T00:00:00.000Z");
-      const inbox = open(factory, context, () => now);
-      const original = createMessage(`${context.name}-message`, "original", 1n);
-      try {
-        await inbox.storage.write(original);
-        const page = await inbox.read(ShardIndex.single(), { limit: 1 });
-        const pending = page[0];
-        if (pending === undefined) throw new Error("Expected the pending Datastore inbox message.");
-        expect(pending.id).toEqual(original.id);
-        await inbox.storage.write(createMessage(original.id.value, "replacement", 2n));
-        const first = await inbox.markDelivered(pending);
-        expect(first?.keepUntil).toEqual(new Date(now.getTime() + 5_000));
-        await expect(inbox.readMessage(original.id)).resolves.toMatchObject({
-          signalId: "replacement",
-          status: "DELIVERED",
-        });
-        now = new Date(now.getTime() + 1_000);
-        const retried = await inbox.markDelivered(pending);
-        expect(retried?.keepUntil).toEqual(first?.keepUntil);
-        expect((await inbox.readMessage(original.id))?.keepUntil).toEqual(first?.keepUntil);
-      } finally {
-        await inbox.storage.close();
-        await factory.close();
-      }
-    });
+    it.each([undefined, 900 * 1024])(
+      "acknowledges an overwritten ID and preserves the first deadline with maximum %s",
+      async (maximum) => {
+        const builder = DatastoreStorageFactory.newBuilder().setClient(
+          new Datastore({ projectId: datastoreProject, namespace: randomUUID() }),
+        );
+        if (maximum !== undefined) builder.setWriteLimits({ maxEntitySizeBytes: maximum });
+        const factory = builder.build();
+        const context = { name: `datastore_ack_${randomUUID()}`, multitenant: false } as const;
+        let now = new Date("2026-07-01T00:00:00.000Z");
+        const inbox = open(factory, context, () => now);
+        const original = createMessage(`${context.name}-message`, "original", 1n);
+        try {
+          await inbox.storage.write(original);
+          const page = await inbox.read(ShardIndex.single(), { limit: 1 });
+          const pending = page[0];
+          if (pending === undefined)
+            throw new Error("Expected the pending Datastore inbox message.");
+          expect(pending.id).toEqual(original.id);
+          await inbox.storage.write(createMessage(original.id.value, "replacement", 2n));
+          const first = await inbox.markDelivered(pending);
+          expect(first?.keepUntil).toEqual(new Date(now.getTime() + 5_000));
+          await expect(inbox.readMessage(original.id)).resolves.toMatchObject({
+            signalId: "replacement",
+            status: "DELIVERED",
+          });
+          now = new Date(now.getTime() + 1_000);
+          const retried = await inbox.markDelivered(pending);
+          expect(retried?.keepUntil).toEqual(first?.keepUntil);
+          expect((await inbox.readMessage(original.id))?.keepUntil).toEqual(first?.keepUntil);
+        } finally {
+          await inbox.storage.close();
+          await factory.close();
+        }
+      },
+    );
 
     it("leaves expired messages visible across independently opened factories", async () => {
       const stringifiers = new StringifierRegistry();

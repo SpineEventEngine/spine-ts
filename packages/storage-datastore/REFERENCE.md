@@ -149,6 +149,66 @@ Entity current records use `EntityRecord`; enabled state history uses grouped
 `EventId`/`Event`; the Event Store uses a separate group for the Bounded Context and store role. Disabled
 histories allocate no record handle or Datastore row.
 
+## Entity size on Datastore writes
+
+The factory's `maxEntitySizeBytes` applies to every entity written by the
+built-in Datastore adapter. This includes a single record, each record in a
+batch, and each record saved in a transaction. The limit applies separately
+to each entity. Two 600 KiB entities can each fit a 900 KiB limit.
+
+The default is the [Datastore maximum of 1,048,572 bytes](https://docs.cloud.google.com/datastore/docs/concepts/limits).
+The [stored size](https://docs.cloud.google.com/datastore/docs/concepts/storage-size)
+includes the key, property names and values, and entity overhead. For example,
+the serialized state of a Projection may fit in 900 KiB while its key and
+queryable properties push the stored entity over that limit. The adapter rejects
+the oversized entity before sending the write.
+
+A positive safe integer sets the maximum in bytes. Use `900 * 1024` for 900 KiB.
+Passing `false` disables the local check. Datastore still enforces its service
+limits. A custom storage implementation that writes directly to the client
+performs its checks separately.
+
+Acknowledging an Inbox message changes the stored deadline from `null` to a
+timestamp. When an application sets a maximum below the service limit, the
+adapter checks the resulting size using the version read with the message.
+If the version changes, it reads the current entity to resolve the conflict.
+With the default setting, Datastore enforces the limit on this partial update.
+A smaller maximum does not prevent reading or deleting an existing record.
+
+<!-- docs-snippet-path: packages/storage-datastore/src/datastore/storage-factory.ts -->
+
+```ts
+import type { Datastore } from "@google-cloud/datastore";
+import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
+
+/**
+ * Creates a factory with a configured maximum for each Datastore entity.
+ *
+ * @param client Caller-supplied Datastore client.
+ * @param maximum Positive safe integer in bytes.
+ * @returns A storage factory with the requested check.
+ */
+function withEntityMaximum(client: Datastore, maximum: number) {
+  return DatastoreStorageFactory.newBuilder()
+    .setClient(client)
+    .setWriteLimits({ maxEntitySizeBytes: maximum })
+    .build();
+}
+
+/**
+ * Creates a factory that leaves entity size validation to Datastore.
+ *
+ * @param client Caller-supplied Datastore client.
+ * @returns A storage factory without the adapter size check.
+ */
+function withDatastoreLimit(client: Datastore) {
+  return DatastoreStorageFactory.newBuilder()
+    .setClient(client)
+    .setWriteLimits({ maxEntitySizeBytes: false })
+    .build();
+}
+```
+
 ## Queries and commits
 
 Queries run inside the selected native namespace. Normalized plans support
@@ -290,51 +350,7 @@ state and Agent attributes before it writes accepted state, attributes, and
 history in one Datastore transaction. An attributes-only turn can leave
 the Entity Version unchanged. Saved pending calls do not replay execution
 after restart. Datastore entity, index, and transaction limits still apply.
-
-By default, the adapter checks each stored history entity against the
-[Datastore maximum of 1,048,572 bytes](https://docs.cloud.google.com/datastore/docs/concepts/limits).
-This applies to both direct history writes and atomic Agent commits. The
-calculation includes the Datastore key, property names and values, and entity
-overhead. `setWriteLimits({ maxEntitySizeBytes: false })` leaves this check to
-Datastore. It does not change the service limit. No transaction remains open
-during a model call.
-
-The factory builder accepts a positive safe integer for an application-specific
-maximum or `false` to skip the adapter check.
-
-<!-- docs-snippet-path: packages/storage-datastore/src/datastore/storage-factory.ts -->
-
-```ts
-import type { Datastore } from "@google-cloud/datastore";
-import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
-
-/**
- * Creates a factory with a configured maximum for each history entity.
- *
- * @param client Caller-supplied Datastore client.
- * @param maximum Positive safe integer in bytes.
- * @returns A storage factory with the requested check.
- */
-function withHistoryMaximum(client: Datastore, maximum: number) {
-  return DatastoreStorageFactory.newBuilder()
-    .setClient(client)
-    .setWriteLimits({ maxEntitySizeBytes: maximum })
-    .build();
-}
-
-/**
- * Creates a factory that leaves entity size validation to Datastore.
- *
- * @param client Caller-supplied Datastore client.
- * @returns A storage factory without the adapter size check.
- */
-function withDatastoreLimit(client: Datastore) {
-  return DatastoreStorageFactory.newBuilder()
-    .setClient(client)
-    .setWriteLimits({ maxEntitySizeBytes: false })
-    .build();
-}
-```
+No transaction remains open during a model call.
 
 ## Operations and errors
 

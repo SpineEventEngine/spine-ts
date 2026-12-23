@@ -46,6 +46,7 @@ export const infrastructureTestFiles = Object.freeze([
   "packages/storage-datastore/test/datastore-cloud.test.ts",
   "packages/storage-datastore/test/datastore-emulator.test.ts",
   "packages/storage-datastore/test/datastore-agent-history.test.ts",
+  "packages/storage-datastore/test/datastore-agent-live-commit.test.ts",
   "packages/storage-postgres/test/postgresql-integration.test.ts",
   "packages/storage-postgres/test/postgres-agent-history.test.ts",
   "packages/storage-mysql/test/mysql-integration.test.ts",

@@ -392,45 +392,4 @@ describe("Datastore Agent history provider boundary", () => {
     history.close();
     history.close();
   });
-
-  it("checks the complete stored entity and permits disabling the local check", async () => {
-    const save = vi.fn();
-    const records = {
-      transactionEntity: (record: AgentHistoryEntry) => ({
-        key: { path: ["agent_history", AgentHistoryRecords.slot(record)], namespace: "tenant" },
-        data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
-      }),
-      transaction: () => ({
-        run: () => Promise.resolve(),
-        get: () => Promise.resolve([undefined]),
-        save,
-        commit: () => Promise.resolve(),
-        rollback: () => Promise.resolve(),
-      }),
-      close: vi.fn(),
-    };
-    const entry = event("event-1", occurredAt(1n), false);
-    const encoded = records.transactionEntity(saved(entry));
-    const propertyBytes = Buffer.byteLength("bytes") + 1 + encoded.data.bytes.length;
-    const keyBytes =
-      16 +
-      Buffer.byteLength("tenant") +
-      1 +
-      encoded.key.path.reduce((sum, part) => sum + Buffer.byteLength(part) + 1, 0);
-    const completeBytes = keyBytes + propertyBytes + 32;
-    const limited = new DatastoreAgentHistory(
-      scope,
-      records as never,
-      (work) => work(),
-      completeBytes - 1,
-    );
-    await expect(limited.append("ticket-a", entry)).rejects.toThrow(/entity.*size limit/i);
-    expect(save).not.toHaveBeenCalled();
-    limited.close();
-
-    const disabled = new DatastoreAgentHistory(scope, records as never, (work) => work(), false);
-    await disabled.append("ticket-a", entry);
-    expect(save).toHaveBeenCalledOnce();
-    disabled.close();
-  });
 });

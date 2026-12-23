@@ -18,6 +18,11 @@ import { DatastoreClient, type Datastore, type Query } from "@google-cloud/datas
 import type { google } from "@google-cloud/datastore/build/protos/protos.js";
 import { entity } from "@google-cloud/datastore/build/src/entity.js";
 import { InboxMessageStatus } from "@spine-event-engine/proto/delivery";
+import {
+  DatastoreSizeError,
+  datastoreEntityMaxBytes,
+  NativeTransactions,
+} from "./transaction-rows.js";
 
 /**
  * Largest limit encodable in google.datastore.v1.Query.limit (Int32Value).
@@ -68,10 +73,12 @@ export class DatastoreInboxMutations {
    *
    * @param datastore Client supplied by application configuration.
    * @param admit Keeps the factory open until an accepted operation completes.
+   * @param maxEntitySizeBytes Maximum complete stored entity size, or false.
    */
   constructor(
     private readonly datastore: Datastore,
     private readonly admit: AdmitOperation,
+    private readonly maxEntitySizeBytes: number | false = false,
   ) {}
 
   /**
@@ -134,8 +141,21 @@ export class DatastoreInboxMutations {
   ): Promise<Timestamp | undefined> {
     return this.admit(async () => {
       const nativeKey = entity.keyToKeyProto(key);
-      const result = await this.changePending(nativeKey, token, (version) =>
-        this.deliveryUpdate(nativeKey, version, deadline),
+      const result = await this.changePending(
+        nativeKey,
+        token,
+        (version, size) => {
+          if (
+            size !== undefined &&
+            this.maxEntitySizeBytes !== false &&
+            size > this.maxEntitySizeBytes
+          )
+            throw new DatastoreSizeError();
+          return this.deliveryUpdate(nativeKey, version, deadline);
+        },
+        this.maxEntitySizeBytes !== false && this.maxEntitySizeBytes < datastoreEntityMaxBytes
+          ? key
+          : undefined,
       );
       if (result === true) return deadline;
       const properties = result?.entity?.properties;
@@ -175,20 +195,26 @@ export class DatastoreInboxMutations {
    * @param key Physical inbox key.
    * @param token Pending revision from a page, when available.
    * @param mutation Builds the update or delete for the current pending revision.
+   * @param sizeKey Complete SDK key when the update needs a local size check.
    * @returns True on success, the completed message metadata, or undefined for a missing ID.
    */
   private async changePending(
     key: google.datastore.v1.IKey,
     token: unknown,
-    mutation: (version: string) => google.datastore.v1.IMutation,
+    mutation: (version: string, size?: number) => google.datastore.v1.IMutation,
+    sizeKey?: ReturnType<Datastore["key"]>,
   ): Promise<true | NativeMessage | undefined> {
     const destination = await this.destination();
-    let version = typeof token === "string" ? token : undefined;
+    const requireCompleteRow = sizeKey !== undefined;
+    let { version, size } = this.pageToken(token);
     for (;;) {
+      const canCommit = !requireCompleteRow || size !== undefined;
       const conflict =
-        version === undefined ? undefined : await this.commit(destination, mutation(version));
-      if (version !== undefined && conflict === undefined) return true;
-      const item = await this.metadata(destination, key);
+        version !== undefined && canCommit
+          ? await this.commit(destination, mutation(version, size))
+          : undefined;
+      if (version !== undefined && canCommit && conflict === undefined) return true;
+      const item = await this.metadata(destination, key, requireCompleteRow);
       const properties = item?.entity?.properties;
       if (!properties) return undefined;
       const status: InboxMessageStatus = Number(properties.status?.integerValue);
@@ -197,7 +223,27 @@ export class DatastoreInboxMutations {
       const next = item.version.toString();
       if (conflict && next === version) throw conflict;
       version = next;
+      size =
+        sizeKey === undefined
+          ? undefined
+          : NativeTransactions.inboxDeliverySize(sizeKey, properties);
     }
+  }
+
+  /**
+   * Reads a page revision and its optional projected size from an opaque token.
+   *
+   * @param token Page mutation token.
+   * @returns Revision and projected size metadata.
+   */
+  private pageToken(token: unknown): { version?: string; size?: number } {
+    if (typeof token === "string") return { version: token };
+    if (typeof token !== "object" || token === null) return {};
+    const value = token as { version?: unknown; size?: unknown };
+    return {
+      ...(typeof value.version === "string" ? { version: value.version } : {}),
+      ...(typeof value.size === "number" ? { size: value.size } : {}),
+    };
   }
 
   /**
@@ -214,17 +260,19 @@ export class DatastoreInboxMutations {
    *
    * @param destination Configured project and database.
    * @param key Physical inbox key.
+   * @param complete Whether the size check needs the complete row.
    * @returns The current status, deadline and storage revision at that key.
    */
   private async metadata(
     destination: Destination,
     key: google.datastore.v1.IKey,
+    complete = false,
   ): Promise<NativeMessage | undefined> {
     for (;;) {
       const [reply] = await this.client().lookup({
         ...destination,
         keys: [key],
-        propertyMask: { paths: ["status", "when_keep_until"] },
+        ...(complete ? {} : { propertyMask: { paths: ["status", "when_keep_until"] } }),
       });
       if (!reply.deferred?.length) return reply.found?.[0];
     }

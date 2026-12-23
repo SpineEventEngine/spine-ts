@@ -7660,3 +7660,10 @@ omit `(validate)` on it. Supersede previous submission timestamp and attempt
 records. One operation may involve multiple provider calls and tool calls.
 Each started event has a corresponding finished event type. Operation completion
 includes closing the tool session.
+
+## Datastore entity size (2026-12-23)
+
+The maintainer clarified that [the factory setting](tasks/protobuf-processing/TASK.md#datastore-entity-size)
+applies to every record type. Datastore measures a complete entity regardless
+of which repository writes it. The adapter checks the encoded row once and
+allows applications to leave enforcement to Datastore.
