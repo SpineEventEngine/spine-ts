@@ -73,3 +73,40 @@ it("keeps the revision-only update fast path when the local limit is disabled", 
     await mutations.close();
   }
 });
+
+it("refreshes a stale oversized page estimate before updating a smaller inbox row", async () => {
+  const client = new Datastore({ projectId: "inbox-page-contract" });
+  const lookup = vi.spyOn(DatastoreClient.prototype, "lookup");
+  const commit = vi.spyOn(DatastoreClient.prototype, "commit");
+  lookup.mockResolvedValueOnce([
+    {
+      found: [
+        {
+          version: "3",
+          entity: {
+            properties: {
+              bytes: { blobValue: Buffer.alloc(1) },
+              status: { integerValue: InboxMessageStatus.TO_DELIVER },
+              when_keep_until: { nullValue: 0 },
+            },
+          },
+        },
+      ],
+    },
+  ] as never);
+  commit.mockResolvedValueOnce([{ mutationResults: [{}] }] as never);
+  const mutations = new DatastoreInboxMutations(client, (operation) => operation(), 160);
+  try {
+    await expect(
+      mutations.markDelivered(
+        client.key(["inbox", "message"]),
+        { seconds: 1n, nanos: 0 } as never,
+        { version: "2", size: 200 },
+      ),
+    ).resolves.toBeDefined();
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(commit.mock.calls[0]?.[0]).toMatchObject({ mutations: [{ baseVersion: "3" }] });
+  } finally {
+    await mutations.close();
+  }
+});

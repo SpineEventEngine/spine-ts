@@ -367,6 +367,52 @@ describe.skipIf(!providerEnabled(inboxProvider, "datastore", datastoreHost !== u
       }
     });
 
+    it("counts the new retention deadline against the complete stored Inbox entity", async () => {
+      const namespace = randomUUID();
+      const client = new Datastore({ projectId: datastoreProject, namespace });
+      const kind = "DeliverySize";
+      const context = { name: "DeliverySize", multitenant: false } as const;
+      const builder = () =>
+        DatastoreStorageFactory.newBuilder()
+          .setClient(client)
+          .organizeRecords(inboxRecordSpec.recordType, { kind });
+      const factory = builder().build();
+      const inbox = open(factory, context);
+      const message = createMessage(randomUUID(), "delivery-size", 1n);
+      try {
+        await inbox.storage.write(message);
+        const [rows] = await client.runQuery(client.createQuery(kind), { wrapNumbers: true });
+        const entity = rows[0] as {
+          [Datastore.KEY]: import("@google-cloud/datastore").Key;
+          bytes: Buffer;
+        };
+        const key = entity[Datastore.KEY];
+        const text = (value: string) => Buffer.byteLength(value, "utf8") + 1;
+        const keyBytes = 16 + text(namespace) + text(kind) + text(String(key.name));
+        const names = Object.keys(entity).reduce((sum, name) => sum + text(name), 0);
+        // Shard index, shard total, status, receive time, version and deadline each take eight bytes.
+        const values = entity.bytes.length + text(message.id.value) + 6 * 8;
+        const deliveredBytes = keyBytes + names + values + 32;
+        for (const maximum of [deliveredBytes - 1, deliveredBytes]) {
+          const limited = builder().setWriteLimits({ maxEntitySizeBytes: maximum }).build();
+          const reader = open(limited, context);
+          try {
+            const [pending] = await reader.read(ShardIndex.single(), { limit: 1 });
+            if (!pending) throw new Error("Expected the pending message.");
+            const result = reader.markDelivered(pending);
+            if (maximum < deliveredBytes) await expect(result).rejects.toThrow(/size limit/);
+            else await expect(result).resolves.toMatchObject({ status: "DELIVERED" });
+          } finally {
+            await reader.storage.close();
+            await limited.close();
+          }
+        }
+      } finally {
+        await inbox.storage.close();
+        await factory.close();
+      }
+    });
+
     it.each([undefined, 900 * 1024])(
       "acknowledges an overwritten ID and preserves the first deadline with maximum %s",
       async (maximum) => {

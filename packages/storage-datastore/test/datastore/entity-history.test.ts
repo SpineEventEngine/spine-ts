@@ -168,15 +168,37 @@ function draftedEvent(id: string, agent: SupportReplyAgentId, reply: string, ver
     },
   });
 }
-function factory(backend: HistoryDatastoreBackend, client = backend.client()) {
+function factory(backend: HistoryDatastoreBackend, client = backend.client(), limit?: number) {
   const stringifiers = new StringifierRegistry();
-  return DatastoreStorageFactory.newBuilder()
+  const builder = DatastoreStorageFactory.newBuilder()
     .setClient(client as never)
-    .setStringifierRegistry(stringifiers)
-    .build();
+    .setStringifierRegistry(stringifiers);
+  if (limit !== undefined) builder.setWriteLimits({ maxEntitySizeBytes: limit });
+  return builder.build();
 }
 
 describe("Datastore generated Entity records", () => {
+  it("replays a stored Agent audit row after the limit is lowered", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const client = backend.client();
+    const original = agentEvent("replay", occurredAt(1n), false);
+    const next = agentEvent("new", occurredAt(2n), false);
+    const initial = factory(backend, client);
+    const first = AgentHistoryStorageFactories.create(initial, agentScope);
+    await first.append("ticket", original);
+    first.close();
+    await initial.close();
+    const lower = factory(backend, client, 1);
+    const history = AgentHistoryStorageFactories.create(lower, agentScope);
+    try {
+      await history.append("ticket", original);
+      await expect(history.append("ticket", next)).rejects.toThrow(/size limit/);
+      expect(backend.entities.size).toBe(1);
+    } finally {
+      history.close();
+      await lower.close();
+    }
+  });
   it("reads current Agent state and attributes in one native transaction batch", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
@@ -215,7 +237,7 @@ describe("Datastore generated Entity records", () => {
     }
   });
 
-  it("rejects an oversized late Agent audit row before opening a transaction and permits retry", async () => {
+  it("rolls back a group with an oversized Agent history entry and permits retry", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const store = factory(backend, client);
@@ -244,10 +266,10 @@ describe("Datastore generated Entity records", () => {
       await expect(async () => {
         await history.appendAll("ticket", [small, oversized]);
       }).rejects.toThrow("configured size limit");
-      expect(client.transactionCalls).toBe(before);
+      expect(client.transactionCalls).toBe(before + 1);
       expect(backend.entities.size).toBe(0);
       await history.appendAll("ticket", [small, normal]);
-      expect(client.transactionCalls).toBe(before + 1);
+      expect(client.transactionCalls).toBe(before + 2);
       const page = await history.read({
         entityId: "ticket",
         view: { kind: "full" },

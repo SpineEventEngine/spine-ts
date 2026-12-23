@@ -259,7 +259,7 @@ export interface DatastoreStorageFactoryBuilder {
    * Sets the maximum complete stored entity size for built-in Datastore records.
    * False defers size rejection to Datastore.
    *
-   * @param limits Provider entity-size limit or false.
+   * @param limits Object with maxEntitySizeBytes set to a positive safe integer or false.
    * @returns This builder.
    */
   setWriteLimits(limits: { readonly maxEntitySizeBytes: number | false }): this;
@@ -1471,7 +1471,7 @@ class Builder implements DatastoreStorageFactoryBuilder {
   /**
    * Sets the complete built-in Datastore entity size bound.
    *
-   * @param limits Provider entity-size limit or false.
+   * @param limits Object with maxEntitySizeBytes set to a positive safe integer or false.
    * @returns This builder.
    */
   setWriteLimits(limits: { readonly maxEntitySizeBytes: number | false }): this {

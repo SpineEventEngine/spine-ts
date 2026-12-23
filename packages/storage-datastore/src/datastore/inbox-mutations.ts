@@ -206,7 +206,7 @@ export class DatastoreInboxMutations {
   ): Promise<true | NativeMessage | undefined> {
     const destination = await this.destination();
     const requireCompleteRow = sizeKey !== undefined;
-    let { version, size } = this.pageToken(token);
+    let { version, size } = this.pageToken(token, requireCompleteRow);
     for (;;) {
       const canCommit = !requireCompleteRow || size !== undefined;
       const conflict =
@@ -234,15 +234,19 @@ export class DatastoreInboxMutations {
    * Reads a page revision and its optional projected size from an opaque token.
    *
    * @param token Page mutation token.
+   * @param recheck Whether a larger page estimate needs a current-row lookup.
    * @returns Revision and projected size metadata.
    */
-  private pageToken(token: unknown): { version?: string; size?: number } {
+  private pageToken(token: unknown, recheck: boolean): { version?: string; size?: number } {
     if (typeof token === "string") return { version: token };
     if (typeof token !== "object" || token === null) return {};
     const value = token as { version?: unknown; size?: unknown };
     return {
       ...(typeof value.version === "string" ? { version: value.version } : {}),
-      ...(typeof value.size === "number" ? { size: value.size } : {}),
+      ...(typeof value.size === "number" &&
+      !(recheck && this.maxEntitySizeBytes !== false && value.size > this.maxEntitySizeBytes)
+        ? { size: value.size }
+        : {}),
     };
   }
 

@@ -97,10 +97,11 @@ describe("Datastore Agent history provider boundary", () => {
     );
     const close = vi.fn();
     const records = {
-      transactionEntity: (record: AgentHistoryEntry) => ({
+      comparisonEntity: (record: AgentHistoryEntry) => ({
         key: { name: AgentHistoryRecords.slot(record) },
         data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
       }),
+      checkedTransactionEntity: <T>(row: T) => row,
       transaction: () => ({
         run: () => Promise.resolve(),
         get: (key: { name: string }) => {
@@ -329,12 +330,13 @@ describe("Datastore Agent history provider boundary", () => {
     const rollback = vi.fn(() => Promise.resolve());
     const saves: string[] = [];
     const records = {
-      transactionEntity(record: AgentHistoryEntry) {
+      comparisonEntity(record: AgentHistoryEntry) {
         return {
           key: { name: AgentHistoryRecords.slot(record) },
           data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
         };
       },
+      checkedTransactionEntity: <T>(row: T) => row,
       transaction() {
         const staged: { key: { name: string }; data: { bytes: Uint8Array } }[] = [];
         return {

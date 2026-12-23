@@ -96,10 +96,12 @@ open after factory closure. The diagnostic requires `datastore.namespaces.get` a
 `datastore.namespaces.list` permissions. It checks metadata read access, not Entity
 read/write permissions or deployed composite indexes. An unused namespace is valid.
 
-The built-in adapter checks the size of each complete Datastore entity on
-write. The default is 1,048,572 bytes. The factory builder accepts
-`.setWriteLimits({ maxEntitySizeBytes: 900 * 1024 })` for a 900 KiB maximum or
-`false` as the value of `maxEntitySizeBytes` to leave enforcement to Datastore.
+The built-in adapter checks each full record against the Datastore maximum of
+1,048,572 bytes. Datastore enforces this maximum on partial Inbox updates.
+To apply a lower maximum to both, configure the factory builder with
+`.setWriteLimits({ maxEntitySizeBytes: 900 * 1024 })` for 900 KiB.
+Use `.setWriteLimits({ maxEntitySizeBytes: false })` to leave all entity size
+checks to Datastore.
 See [entity size on Datastore writes](./REFERENCE.md#entity-size-on-datastore-writes).
 
 ## Build it in this workspace

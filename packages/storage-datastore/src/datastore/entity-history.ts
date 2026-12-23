@@ -689,11 +689,11 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     storage: DatastoreRecordStorage<Id, R>,
     record: R,
   ): Promise<void> {
-    const row = storage.transactionEntity(record);
+    const row = storage.comparisonEntity(record);
     const raw = NativeTransactions.first(
       (await tx.get(row.key, { wrapNumbers: true })) as unknown,
     ) as Record<string | symbol, unknown> | undefined;
-    if (raw === undefined) staged.push(row);
+    if (raw === undefined) staged.push(storage.checkedTransactionEntity(row));
     else if (!NativeTransactions.matchesPayload(raw, row))
       throw new Error("Immutable Agent history record has divergent content.");
   }

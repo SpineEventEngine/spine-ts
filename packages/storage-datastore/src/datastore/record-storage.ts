@@ -535,12 +535,39 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   }
 
   /**
+   * Prepares an immutable row for comparison before deciding whether to write it.
+   *
+   * @param record Expected immutable record.
+   * @returns Encoded row without a write-size check.
+   */
+  comparisonEntity(record: R): ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]> {
+    return this.prepareRow(this.recordSpec.materialize(record), false);
+  }
+
+  /**
+   * Checks a prepared row only when it will be written.
+   *
+   * @param row Already encoded transaction row.
+   * @returns The same row after the configured size check.
+   */
+  checkedTransactionEntity(
+    row: ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]>,
+  ): ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]> {
+    NativeTransactions.validateEntity(row, this.maxEntitySizeBytes);
+    return row;
+  }
+
+  /**
    * Prepares and checks a materialized row before any provider mutation.
    *
    * @param record Materialized record to encode.
+   * @param check Whether this row will be written immediately.
    * @returns Complete native row.
    */
-  private prepareRow(record: ReturnType<RecordSpec<I, R>["materialize"]>): {
+  private prepareRow(
+    record: ReturnType<RecordSpec<I, R>["materialize"]>,
+    check = true,
+  ): {
     readonly key: ReturnType<Datastore["key"]>;
     readonly data: Record<string, unknown>;
     readonly excludeFromIndexes: readonly string[];
@@ -551,7 +578,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       data,
       excludeFromIndexes: this.#codec.unindexedProperties(data),
     };
-    NativeTransactions.validateEntity(row, this.maxEntitySizeBytes);
+    if (check) this.checkedTransactionEntity(row);
     return row;
   }
 
@@ -606,10 +633,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   matchesTransactionEntity(entity: Record<string | symbol, unknown>, expected: R): boolean {
     if (this.#codec.inbox)
       return equals(this.recordSpec.recordType, this.#codec.decode(entity), expected);
-    const materialized = this.recordSpec.materialize(expected);
-    const expectedData = this.#codec.encode(materialized.record, materialized.columns)[
-      payloadProperty
-    ];
+    const expectedData = this.comparisonEntity(expected).data[payloadProperty];
     return RecordValues.payloadEqual(entity[payloadProperty], expectedData);
   }
 
@@ -1045,6 +1069,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     try {
       return await operation();
     } catch (error) {
+      if (error instanceof DatastoreSizeError) throw error;
       throw new Error("Datastore provider operation failed.", { cause: error });
     }
   }

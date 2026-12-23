@@ -120,7 +120,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
         );
       const record = AgentHistoryRecords.capture(agent, entry);
       const slot = AgentHistoryRecords.slot(record);
-      const row = this.records.transactionEntity(record);
+      const row = this.records.comparisonEntity(record);
       const prior = unique.get(slot);
       if (prior !== undefined && !NativeTransactions.matchesPayload(prior.data, row))
         throw new Error("Datastore Agent history record ID conflicts with immutable content.");
@@ -144,7 +144,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
         const value = await tx.get(row.key, { wrapNumbers: true });
         const raw = (Array.isArray(value) ? value[0] : value) as
           Record<string | symbol, unknown> | undefined;
-        if (raw === undefined) tx.save(row);
+        if (raw === undefined) tx.save(this.records.checkedTransactionEntity(row));
         else if (!NativeTransactions.matchesPayload(raw, row))
           throw new Error("Datastore Agent history record ID conflicts with immutable content.");
       }

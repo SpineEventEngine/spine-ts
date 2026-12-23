@@ -126,6 +126,8 @@ describe("DatastoreRecordStorage", () => {
         recordSpec(),
       );
       try {
+        expect((await lowerRecords.read("same-size"))?.value).toBe(exact.value);
+        await expect(lowerRecords.compareAndSet("same-size", exact, undefined)).resolves.toBe(true);
         await expect(lowerRecords.write(exact)).rejects.toThrow(/size limit/);
       } finally {
         lowerRecords.close();
