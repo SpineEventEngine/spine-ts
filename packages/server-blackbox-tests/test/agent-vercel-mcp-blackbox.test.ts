@@ -22,7 +22,9 @@ import { AnyPacker } from "@spine-event-engine/core";
 import {
   AiOutcome,
   AiFailureCode,
-  AgentAiOperationFailedSchema,
+  AiOperationFinishedSchema,
+  CallToModelProviderFinishedSchema,
+  CallToModelProviderStartedSchema,
   GenerationRequestSchema,
   GenerationResponseSchema,
   ToolRequestSchema,
@@ -456,11 +458,14 @@ const supportRepository = (chatgptPlan = false) =>
 /**
  * Creates a real Agent with the local Responses and MCP endpoints.
  * @param base Local fixture address.
+ * @param provider Provider profile for the registered deployment.
+ * @param totalInputBytes Input bytes available to the operation, including tool setup.
  * @returns BlackBox and repository for checking the persisted outcome.
  */
 const supportBox = async (
   base: string,
   provider: "openai" | "anthropic" | "chatgpt-plan" = "openai",
+  totalInputBytes = 32_768,
 ) => {
   const identity = {
     provider,
@@ -524,7 +529,7 @@ const supportBox = async (
       toolCalls: 1,
       recordedReads: 0,
       deadlineMs: 10_000,
-      totalInputBytes: 32_768,
+      totalInputBytes,
       totalOutputBytes: 262_144,
     },
     hookTimeoutMs: 2_000,
@@ -540,6 +545,61 @@ const supportBox = async (
 };
 
 describe("Agent with real Vercel Responses and MCP transports", () => {
+  it("reports an input budget refusal before dispatch through the real provider adapter", async () => {
+    const endpoint = await startEndpoints();
+    const { box, repository } = await supportBox(endpoint.base, "openai", 1_024);
+    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-47" });
+    try {
+      const command = create(DraftRecoverySupportReplySchema, { agent: id, question: "Status?" });
+      await box.asGuest().post(DraftRecoverySupportReplySchema, command);
+      const events = await box.eventually(
+        async () => {
+          const page = await box.readAgentHistory(repository, id, { pageSize: 30 });
+          return page.items.flatMap((entry) =>
+            entry.item.case === "systemEvent" && entry.item.value.message
+              ? [entry.item.value.message]
+              : [],
+          );
+        },
+        (messages) => messages.some((m) => AnyPacker.tryUnpack(m, AiOperationFinishedSchema)),
+      );
+      const starts = events
+        .map((m) => AnyPacker.tryUnpack(m, CallToModelProviderStartedSchema))
+        .filter(Boolean);
+      const finishes = events
+        .map((m) => AnyPacker.tryUnpack(m, CallToModelProviderFinishedSchema))
+        .filter(Boolean);
+      const operation = events
+        .map((m) => AnyPacker.tryUnpack(m, AiOperationFinishedSchema))
+        .find(Boolean);
+      const history = await box.readAgentHistory(repository, id, { pageSize: 30 });
+      expect(
+        history.items.some(
+          ({ item }) =>
+            item.case === "conversationRecord" &&
+            item.value.content &&
+            AnyPacker.tryUnpack(item.value.content, GenerationResponseSchema),
+        ),
+      ).toBe(false);
+      expect(endpoint.providerBodies).toEqual([]);
+      expect(starts).toHaveLength(1);
+      expect(finishes).toHaveLength(1);
+      expect(finishes[0]?.call).toEqual(starts[0]?.call);
+      expect(finishes[0]?.failure).toBe(AiFailureCode.BUDGET_EXCEEDED);
+      expect(operation?.outcome).toMatchObject({
+        case: "failure",
+        value: { code: AiFailureCode.BUDGET_EXCEEDED },
+      });
+    } finally {
+      await box.close();
+      await new Promise<void>((resolve) =>
+        endpoint.server.close(() => {
+          resolve();
+        }),
+      );
+    }
+  });
+
   it.each(["input", "output"] as const)(
     "records unsupported %s tool schema before provider inference",
     async (schema) => {
@@ -564,7 +624,7 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
               if (entry.item.case !== "systemEvent" || !entry.item.value.message) return [];
               const event = AnyPacker.tryUnpack(
                 entry.item.value.message,
-                AgentAiOperationFailedSchema,
+                AiOperationFinishedSchema,
               );
               return event ? [event] : [];
             });
@@ -572,11 +632,16 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
           (events) => events.length === 1,
         );
         expect(failures[0]).toMatchObject({
-          failure: AiFailureCode.UNSUPPORTED_CAPABILITY,
-          outcome: AiOutcome.FAILED,
+          outcome: {
+            case: "failure",
+            value: {
+              code: AiFailureCode.UNSUPPORTED_CAPABILITY,
+              outcome: AiOutcome.FAILED,
+              diagnostic: { value: expect.any(String) as unknown },
+            },
+          },
         });
         expect(failures[0]?.operation?.operation?.value).toBeTruthy();
-        expect(failures[0]?.diagnosticId?.value).toBeTruthy();
         expect(endpoint.methods).toContain("tools/list");
         expect(endpoint.methods).not.toContain("tools/call");
         expect(endpoint.providerBodies).toEqual([]);
@@ -875,9 +940,25 @@ describe("Agent with real Vercel Responses and MCP transports", () => {
         const value = AnyPacker.tryUnpack(item, GenerationRequestSchema);
         return value ? [value] : [];
       });
-      expect(requests).toHaveLength(3);
-      expect(requests[0]?.corrects?.value).toBeTruthy();
-      expect(requests[2]?.corrects).toBeUndefined();
+      const calls = page.items.flatMap((entry) => {
+        if (entry.item.case !== "systemEvent" || !entry.item.value.message) return [];
+        const event = AnyPacker.tryUnpack(
+          entry.item.value.message,
+          CallToModelProviderFinishedSchema,
+        );
+        return event ? [event] : [];
+      });
+      // Newest first: correction, rejected draft, then the initial tool request.
+      expect(calls.map((event) => event.failure)).toEqual([
+        AiFailureCode.AI_FAILURE_CODE_UNSPECIFIED,
+        AiFailureCode.INVALID_OUTPUT,
+        AiFailureCode.AI_FAILURE_CODE_UNSPECIFIED,
+      ]);
+      expect(requests.map((request) => request.previousCall)).toEqual([
+        calls[1]?.call,
+        calls[2]?.call,
+        undefined,
+      ]);
       const responses = content.flatMap((item) => {
         const value = AnyPacker.tryUnpack(item, GenerationResponseSchema);
         return value ? [value] : [];

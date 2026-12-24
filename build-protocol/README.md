@@ -23,6 +23,7 @@ supersedes older no-output reaction and event-replay handler contracts.
 7. [CODE_QUALITY.md](CODE_QUALITY.md) - code quality, testing, documentation, TS documentation, security, performance, and tooling selection criteria used by all future coding/review agents.
 8. [DECISION_LOG.md](DECISION_LOG.md) - initial decisions captured while preparing this specification. Future development must append to this file for every decision.
 9. [CONTRIBUTOR_WORKFLOW.md](CONTRIBUTOR_WORKFLOW.md) - contributor workflow notes for task agents, reviewers, logs, handoff, and resumability.
+10. [TEXT_REVIEW.md](TEXT_REVIEW.md) - audience, reader profile, illustrations and criteria for reviewing any human-facing text.
 
 ## Governance Templates
 

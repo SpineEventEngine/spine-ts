@@ -21,7 +21,7 @@ import {
   CallModelSchema,
   ModelCallAbandonedRecordSchema,
   ModelOutcomeHandledRecordSchema,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
 // prettier-ignore
@@ -32,14 +32,7 @@ import {
 import { AgentHistoryKeys } from "../../src/entity/agent-history.js";
 import { AgentHistoryPages } from "../../src/entity/agent-history-provider-page.js";
 import { AgentHistoryRecords } from "../../src/entity/agent-history-record-spec.js";
-import {
-  conversation,
-  event,
-  modelRequest,
-  occurredAt,
-  scope,
-  submissionAttempt,
-} from "./agent-history-fixtures.js";
+import { conversation, event, modelRequest, occurredAt, scope } from "./agent-history-fixtures.js";
 
 const digest = (value: string): string => `digest:${value}`;
 const at = occurredAt(1_789_000_001n, 123_456_789);
@@ -164,7 +157,6 @@ describe("Agent history provider layout", () => {
 
   it("uses exact request identity across Agent scopes and model history categories", () => {
     const request = modelRequest("scoped-call", at);
-    const attempted = submissionAttempt("first-attempt", request, at);
     const stored = AgentHistoryRecords.capture(scope.agent("ticket"), request);
     expect(AgentHistoryRecords.requestEntry(stored, scope.agent("ticket"), "scoped-call")).toEqual(
       stored,
@@ -187,9 +179,7 @@ describe("Agent history provider layout", () => {
       AgentHistoryRecords.requestEntry(stored, scope.agent("ticket"), "another-call"),
     ).toThrow("identity conflict");
     expect(materialized("category", request)).toBe("request");
-    expect(materialized("category", attempted)).toBe("attempt");
     expect(materialized("conversation_key", request)).toBe("");
-    expect(materialized("conversation_key", attempted)).toBe("");
   });
 
   it("indexes handled replies and explicit abandonment without placing them in conversation history", () => {
@@ -201,8 +191,8 @@ describe("Agent history provider layout", () => {
     if (call?.id === undefined || call.conversation === undefined)
       throw new Error("Expected complete model call metadata.");
     const outcome = SignalEnvelopes.event({
-      schema: ModelRepliedSchema,
-      message: create(ModelRepliedSchema, {
+      schema: ModelCallSucceededSchema,
+      message: create(ModelCallSucceededSchema, {
         call,
         output: AnyPacker.pack(
           ProposedSupportReplySchema,
@@ -236,6 +226,8 @@ describe("Agent history provider layout", () => {
       whenOccurred: at,
       item: { case: "abandonment", value: abandonedRecord },
     });
+    expect(AgentHistoryKeys.kind("handled")).toBe(5);
+    expect(AgentHistoryKeys.kind("abandoned")).toBe(6);
     expect(materialized("category", handled)).toBe("handled");
     expect(materialized("category", abandoned)).toBe("abandoned");
     expect(materialized("conversation_key", handled)).toBe("");
@@ -292,7 +284,7 @@ describe("Agent history provider layout", () => {
     ).toThrow("call and conversation");
   });
 
-  it("rejects malformed prepared requests and submission attempts before indexing", () => {
+  it("rejects malformed prepared requests before indexing", () => {
     const request = modelRequest("guarded-call", at);
     const absentCall = clone(AgentHistoryEntrySchema, request);
     if (absentCall.item.case !== "modelRequest") throw new Error("Expected model request.");
@@ -305,25 +297,6 @@ describe("Agent history provider layout", () => {
     const wrongRequestTime = clone(AgentHistoryEntrySchema, request);
     wrongRequestTime.whenOccurred = occurredAt(2n);
     expect(() => AgentHistoryKeys.fromEntry(wrongRequestTime)).toThrow("wrapper time");
-    const attempt = submissionAttempt("guarded-attempt", request, at);
-    const missingAttempt = clone(AgentHistoryEntrySchema, attempt);
-    if (missingAttempt.item.case !== "submissionAttempt") throw new Error("Expected attempt.");
-    missingAttempt.item.value.command = undefined;
-    expect(() => AgentHistoryKeys.fromEntry(missingAttempt)).toThrow(
-      "requires a CallModel Command",
-    );
-    const wrongAttemptTime = clone(AgentHistoryEntrySchema, attempt);
-    if (wrongAttemptTime.item.case !== "submissionAttempt") throw new Error("Expected attempt.");
-    wrongAttemptTime.item.value.whenAttempted = occurredAt(2n);
-    expect(() => AgentHistoryKeys.fromEntry(wrongAttemptTime)).toThrow("wrapper time");
-    const wrongSubmissionTime = clone(AgentHistoryEntrySchema, attempt);
-    if (wrongSubmissionTime.item.case !== "submissionAttempt") throw new Error("Expected attempt.");
-    const attemptedCommand = wrongSubmissionTime.item.value.command;
-    if (attemptedCommand?.message === undefined) throw new Error("Expected attempted Command.");
-    const attemptedPayload = AnyPacker.unpack(attemptedCommand.message, CallModelSchema);
-    attemptedPayload.whenSubmissionAttempted = occurredAt(2n);
-    attemptedCommand.message = AnyPacker.pack(CallModelSchema, attemptedPayload);
-    expect(() => AgentHistoryKeys.fromEntry(wrongSubmissionTime)).toThrow("wrapper time");
   });
 
   it("keeps non-ASCII record identities distinct and ordered in provider keys", () => {

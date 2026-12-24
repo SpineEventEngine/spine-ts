@@ -24,13 +24,11 @@ import {
   AiOperationIdSchema,
   CallModelSchema,
   ModelCallSchema,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
   ModelCallFailedSchema,
   ModelRequestRecordSchema,
-  ModelSubmissionAttemptRecordSchema,
   ModelOutcomeHandledRecordSchema,
   ModelCallAbandonedRecordSchema,
-  AiContentDigestSchema,
   AiDiagnosticIdSchema,
   AiOutcome,
   AiToolCallIdSchema,
@@ -72,7 +70,7 @@ import {
 } from "../src/studio-history-record.js";
 import { HistoryDrawer } from "../src/studio-history-view.js";
 
-test("prepared, attempted, handled, and abandoned model calls have distinct timeline records", () => {
+test("prepared, handled, and abandoned model calls have distinct timeline records", () => {
   const whenRequested = create(TimestampSchema, { seconds: 1791979260n });
   const call = create(ModelCallSchema, {
     id: create(AiOperationIdSchema, { value: "call-7" }),
@@ -104,7 +102,7 @@ test("prepared, attempted, handled, and abandoned model calls have distinct time
     ),
   });
   const outcome = create(EventSchema, {
-    message: AnyPacker.pack(ModelRepliedSchema, create(ModelRepliedSchema, { call })),
+    message: AnyPacker.pack(ModelCallSucceededSchema, create(ModelCallSucceededSchema, { call })),
   });
   const entries = [
     create(AgentHistoryEntrySchema, {
@@ -114,17 +112,6 @@ test("prepared, attempted, handled, and abandoned model calls have distinct time
         value: create(ModelRequestRecordSchema, {
           request: command,
           source: { case: "event", value: source },
-        }),
-      },
-    }),
-    create(AgentHistoryEntrySchema, {
-      whenOccurred: create(TimestampSchema, { seconds: 1791979320n }),
-      item: {
-        case: "submissionAttempt",
-        value: create(ModelSubmissionAttemptRecordSchema, {
-          id: "attempt-7",
-          command,
-          whenAttempted: create(TimestampSchema, { seconds: 1791979320n }),
         }),
       },
     }),
@@ -159,28 +146,26 @@ test("prepared, attempted, handled, and abandoned model calls have distinct time
       registry: createRegistry(
         CallModelSchema,
         ReleaseGenerationRequestedSchema,
-        ModelRepliedSchema,
+        ModelCallSucceededSchema,
       ),
     }),
   );
   expect(entries.map(historyKey)).toEqual([
     "request:command-7",
-    "submissionAttempt:attempt-7",
     "handledOutcome:handled-7",
     "abandonment:abandoned-7",
   ]);
-  expect(historyMerge(entries, entries)).toHaveLength(4);
+  expect(historyMerge(entries, entries)).toHaveLength(3);
   expect(entries.map((entry) => historyRecord(entry).title)).toEqual([
     "Model request prepared",
-    "Model submission attempted",
     "Model reply handled",
     "Model call abandoned",
   ]);
   expect(historyRecord(entries[0]).occurredAt).toBe("2026-10-14T12:01:00Z");
   expect(historyRecord(entries[0]).exact).toContain("ReleaseGenerationRequested");
-  expect(historyRecord(entries[1]).preview).toContain("draft-release-notes@1");
-  expect(historyRecord(entries[2]).preview).toContain("call-7");
-  expect(historyRecord(entries[3]).detail).toContain("source-7");
+  expect(historyRecord(entries[0]).preview).toContain("draft-release-notes@1");
+  expect(historyRecord(entries[1]).preview).toContain("call-7");
+  expect(historyRecord(entries[2]).detail).toContain("source-7");
   const failed = create(AgentHistoryEntrySchema, {
     whenOccurred: whenRequested,
     item: {
@@ -255,7 +240,6 @@ test("the prepared request shows actual instructions and typed release input whi
     instructions: "Write for release managers.",
     outputSchemaJson: '{"type":"object"}',
     promptJson: '{"messages":["hello"]}',
-    digest: create(AiContentDigestSchema, { value: "b".repeat(64) }),
   });
   const entry = recorded(GenerationRequestSchema, request, "request");
   const view = historyRecord(entry);
@@ -344,7 +328,7 @@ test("release age uses calendar days, months, and years and tolerates a missing 
 test("a failed model response without output exposes and copies its saved diagnostic record", async () => {
   const failure = create(GenerationResponseSchema, {
     outcome: AiOutcome.FAILED,
-    diagnosticId: create(AiDiagnosticIdSchema, { value: "diagnostic-1" }),
+    diagnostic: create(AiDiagnosticIdSchema, { value: "diagnostic-1" }),
   });
   const entry = recorded(GenerationResponseSchema, failure, "failure");
   const copyMarkdown = vi.fn().mockResolvedValue(undefined);

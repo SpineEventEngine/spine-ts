@@ -25,13 +25,13 @@ import type {
 import {
   deriveOutputSchema,
   type AiCandidateAdmission,
-  type AiAttemptRequest,
-  type AiAttemptTicket,
+  type ModelProviderCallRequest,
+  type ModelProviderCallTicket,
   type AiBackendExecution,
   type AiBackendOutcome,
 } from "@spine-event-engine/ai/spi/adapter";
 import {
-  AiAttemptIdSchema,
+  ModelProviderCallIdSchema as ProviderCallIdSchema,
   AiContentDigestSchema,
   AiDiagnosticIdSchema,
   AiOutcome,
@@ -221,7 +221,7 @@ interface ScriptedAttemptOps {
    * @param record Record for this operation.
    * @returns Typed model-facing request.
    */
-  prepare(request: AiBackendExecution, record: RequestRecord): AiAttemptRequest;
+  prepare(request: AiBackendExecution, record: RequestRecord): ModelProviderCallRequest;
 
   /**
    * Returns the scripted question result.
@@ -252,7 +252,7 @@ interface ScriptedAttemptOps {
    */
   failure(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     code: AiFailure["code"],
     retryable: boolean,
     usage?: AiUsage,
@@ -269,10 +269,28 @@ interface ScriptedAttemptOps {
    */
   generation(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     record: RequestRecord,
     script: TextScript,
   ): Promise<AiBackendOutcome>;
+
+  /**
+   * Admits a generation reply and journals it if application validation throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received generation reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  admitGeneration(
+    request: AiBackendExecution,
+    ticket: ModelProviderCallTicket,
+    record: RequestRecord,
+    script: TextScript,
+    bytes: number,
+  ): Promise<AiCandidateAdmission>;
 
   /**
    * Validates and journals one non-generative decision.
@@ -285,10 +303,28 @@ interface ScriptedAttemptOps {
    */
   decision(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     record: RequestRecord,
     script: DecisionScript,
   ): Promise<AiBackendOutcome>;
+
+  /**
+   * Admits a decision reply and journals it if application mapping throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received decision reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  admitDecision(
+    request: AiBackendExecution,
+    ticket: ModelProviderCallTicket,
+    record: RequestRecord,
+    script: DecisionScript,
+    bytes: number,
+  ): Promise<AiCandidateAdmission>;
 
   /**
    * Builds one provider answer for the decision journal.
@@ -556,7 +592,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
       call: request.call,
       attempt,
       inputJson,
-      ...(prior?.ticketId ? { corrects: prior.ticketId } : {}),
+      ...(prior?.ticketId ? { previousCall: prior.ticketId } : {}),
       ...(prior?.candidateText !== undefined ? { correctionCandidate: prior.candidateText } : {}),
       validationIssues: [],
       correctionIssues: prior?.validationIssues.map((issue) => ({ ...issue })) ?? [],
@@ -581,7 +617,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
       call: record.call,
       attempt: record.attempt,
       inputJson: record.inputJson,
-      ...(record.corrects ? { corrects: record.corrects } : {}),
+      ...(record.previousCall ? { previousCall: record.previousCall } : {}),
       validationIssues: Object.freeze(
         record.validationIssues.map((issue) => Object.freeze({ ...issue })),
       ),
@@ -606,7 +642,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     queue?: ScriptQueue,
   ): Promise<AiBackendOutcome> {
     const prepared = this.prepare(request, record);
-    const ticket = await request.control.beginAttempt(prepared);
+    const ticket = await request.control.beginModelCall(prepared);
     record.ticketId = ticket.id;
     const bytes = toBinary(
       prepared.kind === "generation" ? GenerationRequestSchema : DecisionRequestSchema,
@@ -638,24 +674,20 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
    * @param record Record for this operation.
    * @returns Typed model-facing request.
    */
-  prepare(request: AiBackendExecution, record: RequestRecord): AiAttemptRequest {
+  prepare(request: AiBackendExecution, record: RequestRecord): ModelProviderCallRequest {
     const definition = request.definition;
     const input = AnyPacker.pack(definition.input, request.input);
     if (definition.kind === "decision") {
       const questions = Object.entries(definition.questions).map(([id, question]) =>
         this.question(id, question),
       );
-      const digest = this.digest(JSON.stringify({ input: record.inputJson, questions }));
       return {
         kind: "decision",
-        content: create(DecisionRequestSchema, { input, questions, digest }),
+        content: create(DecisionRequestSchema, { input, questions }),
       };
     }
     const outputSchemaJson = JSON.stringify(deriveOutputSchema(definition.output));
     const promptJson = generationPrompt(record);
-    const digest = this.digest(
-      JSON.stringify({ instructions: definition.instructions, outputSchemaJson, promptJson }),
-    );
     return {
       kind: "generation",
       content: create(GenerationRequestSchema, {
@@ -663,9 +695,8 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
         instructions: definition.instructions,
         outputSchemaJson,
         promptJson,
-        digest,
-        ...(record.corrects
-          ? { corrects: create(AiAttemptIdSchema, { value: record.corrects }) }
+        ...(record.previousCall
+          ? { previousCall: create(ProviderCallIdSchema, { value: record.previousCall }) }
           : {}),
       }),
     };
@@ -727,7 +758,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
    */
   async failure(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     code: AiFailure["code"],
     retryable: boolean,
     usage?: AiUsage,
@@ -737,15 +768,15 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
       request.definition.kind === "generation"
         ? create(GenerationResponseSchema, {
             outcome: code === "REFUSED" ? AiOutcome.REFUSED : AiOutcome.FAILED,
-            diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
             ...(usage ? { usage } : {}),
           })
         : create(DecisionResponseSchema, {
             outcome: code === "REFUSED" ? AiOutcome.REFUSED : AiOutcome.FAILED,
-            diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
             ...(usage ? { usage } : {}),
           });
-    await request.control.finishAttempt({
+    await request.control.finishModelCall({
       ticketId: ticket.id,
       response,
       ...(usage ? { usage } : {}),
@@ -764,7 +795,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
    */
   async generation(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     record: RequestRecord,
     script: TextScript,
   ): Promise<AiBackendOutcome> {
@@ -775,17 +806,13 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (ticket.maxOutputBytes !== undefined && bytes > ticket.maxOutputBytes)
       return this.failure(request, ticket, "BUDGET_EXCEEDED", false, script.usage);
     record.candidateText = script.text;
-    const admitted = await request.control.admitGeneration(
-      script.text,
-      request.definition,
-      request.input,
-    );
+    const admitted = await this.admitGeneration(request, ticket, record, script, bytes);
     record.validationIssues = admitted.ok ? [] : admitted.issues;
     const failure = admitted.ok
       ? undefined
       : await request.control.recordFailure("INVALID_OUTPUT", false);
     const response = this.generationReply(request, script, admitted, failure);
-    await request.control.finishAttempt({
+    await request.control.finishModelCall({
       ticketId: ticket.id,
       receivedBytes: bytes,
       response,
@@ -795,6 +822,45 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (admitted.ok) return { ok: true, value: admitted.value };
     if (failure === undefined) throw new Error("Scripted failure diagnostic was not recorded.");
     return { ok: false, failure };
+  },
+
+  /**
+   * Admits a generation reply and journals it if application validation throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received generation reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  async admitGeneration(
+    ...[request, ticket, record, script, bytes]: Parameters<ScriptedAttemptOps["admitGeneration"]>
+  ): Promise<AiCandidateAdmission> {
+    try {
+      return await request.control.admitGeneration(script.text, request.definition, request.input);
+    } catch (error) {
+      try {
+        const failure = await request.control.recordFailure("UNAVAILABLE", false);
+        await request.control.finishModelCall({
+          ticketId: ticket.id,
+          receivedBytes: bytes,
+          response: create(GenerationResponseSchema, {
+            rawOutput: script.text,
+            outcome: AiOutcome.FAILED,
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            ...(script.usage ? { usage: script.usage } : {}),
+            digest: this.digest(script.text),
+          }),
+          ...(script.usage ? { usage: script.usage } : {}),
+        });
+      } catch (auditError) {
+        throw new AggregateError([error, auditError], "Candidate admission and audit failed");
+      } finally {
+        record.settled = true;
+      }
+      throw error;
+    }
   },
 
   /**
@@ -808,7 +874,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
    */
   async decision(
     request: AiBackendExecution,
-    ticket: AiAttemptTicket,
+    ticket: ModelProviderCallTicket,
     record: RequestRecord,
     script: DecisionScript,
   ): Promise<AiBackendOutcome> {
@@ -819,17 +885,13 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     request.control.onReceived(ticket.id, bytes);
     if (ticket.maxOutputBytes !== undefined && bytes > ticket.maxOutputBytes)
       return this.failure(request, ticket, "BUDGET_EXCEEDED", false, script.usage);
-    const admitted = await request.control.admitDecision(
-      script.result,
-      request.definition,
-      request.input,
-    );
+    const admitted = await this.admitDecision(request, ticket, record, script, bytes);
     record.validationIssues = admitted.ok ? [] : admitted.issues;
     const failure = admitted.ok
       ? undefined
       : await request.control.recordFailure("INVALID_OUTPUT", false);
     const response = this.decisionReply(request, script, admitted, failure);
-    await request.control.finishAttempt({
+    await request.control.finishModelCall({
       ticketId: ticket.id,
       receivedBytes: bytes,
       response,
@@ -839,6 +901,46 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
     if (admitted.ok) return { ok: true, value: admitted.value };
     if (failure === undefined) throw new Error("Scripted failure diagnostic was not recorded.");
     return { ok: false, failure };
+  },
+
+  /**
+   * Admits a decision reply and journals it if application mapping throws.
+   *
+   * @param request Request for this operation.
+   * @param ticket Ticket for this operation.
+   * @param record Record for this operation.
+   * @param script Received decision reply.
+   * @param bytes Received reply size.
+   * @returns Candidate admission.
+   */
+  async admitDecision(
+    ...[request, ticket, record, script, bytes]: Parameters<ScriptedAttemptOps["admitDecision"]>
+  ): Promise<AiCandidateAdmission> {
+    try {
+      return await request.control.admitDecision(script.result, request.definition, request.input);
+    } catch (error) {
+      try {
+        const failure = await request.control.recordFailure("UNAVAILABLE", false);
+        await request.control.finishModelCall({
+          ticketId: ticket.id,
+          receivedBytes: bytes,
+          response: create(DecisionResponseSchema, {
+            answers: Object.entries(script.result.answers).map(([id, answer]) =>
+              this.answer(id, answer),
+            ),
+            outcome: AiOutcome.FAILED,
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            ...(script.usage ? { usage: script.usage } : {}),
+          }),
+          ...(script.usage ? { usage: script.usage } : {}),
+        });
+      } catch (auditError) {
+        throw new AggregateError([error, auditError], "Decision admission and audit failed");
+      } finally {
+        record.settled = true;
+      }
+      throw error;
+    }
   },
 
   /**
@@ -863,7 +965,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
         ? { admittedOutput: AnyPacker.pack(request.definition.output, admitted.value) }
         : {}),
       ...(failure
-        ? { diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
+        ? { diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
         : {}),
       ...(script.usage ? { usage: script.usage } : {}),
       digest: this.digest(script.text),
@@ -892,7 +994,7 @@ export const ScriptedAttempts: ScriptedAttemptOps = Object.freeze({
         ? { admittedOutput: AnyPacker.pack(request.definition.output, admitted.value) }
         : {}),
       ...(failure
-        ? { diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
+        ? { diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
         : {}),
       ...(script.usage ? { usage: script.usage } : {}),
     });

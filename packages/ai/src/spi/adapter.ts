@@ -19,10 +19,10 @@ export { backendDefinition, createBackendRegistration } from "../internal/regist
 export { deriveOutputSchema } from "../internal/schema.js";
 export type { AiBackendDefinition, AiBackendRegistration } from "../internal/registration.js";
 export type {
-  AiAttemptRequest,
-  AiAttemptResponse,
-  AiAttemptTicket,
-  AiAttemptCompletion,
+  ModelProviderCallRequest,
+  ModelProviderCallResponse,
+  ModelProviderCallTicket,
+  ModelProviderCallCompletion,
   AiCandidateAdmission,
   AiToolInvocation,
   AiExecutionControl,

@@ -14,7 +14,17 @@ Implementation is still pending.
 
 ## Non-Blocking Questions
 
-None as of 2026-06-27.
+### Simplification of the AI API (2026-12-22)
+
+The project maintainer considers the current AI API too complex and verbose.
+Review the entire API for simplification. Identify which mechanisms applications
+actually need to choose a model, request a result and handle a reply.
+
+As part of that review, should Agents be prohibited from calling a remote model
+and waiting for its result inside a handler? The maintainer would like to
+require posting `CallModel` and processing its outcome in a separate handler.
+The current [Protobuf work](../tasks/protobuf-processing/TASK.md) retains both
+paths until this question is resolved.
 
 ## Resolved In This Round
 

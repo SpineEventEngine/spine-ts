@@ -30,7 +30,7 @@ import {
   StoragePreparations,
   type EntityStorageInput,
 } from "@spine-event-engine/storage/provider";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Datastore } from "@google-cloud/datastore";
 
 import {
@@ -44,56 +44,41 @@ import {
   checkAgentCurrentMatrix,
   entityInput,
 } from "../../storage/test/entity/agent-live-fixtures.js";
-import { conversation } from "../../storage/test/entity/agent-history-fixtures.js";
+import { conversation, response } from "../../storage/test/entity/agent-history-fixtures.js";
 import { DatastoreStorageFactory } from "../src/index.js";
-import { DatastoreEntityCommitStorage } from "../src/datastore/entity-history.js";
 
 const url = process.env.DATASTORE_EMULATOR_HOST;
 
-describe("Datastore Agent preparation without an emulator", () => {
-  it("propagates one native Agent transaction abort after rollback", async () => {
-    const failure = Object.assign(new Error("native contention"), { code: 10 });
-    const transaction = {
-      run: vi.fn().mockResolvedValue(undefined),
-      save: vi.fn(),
-      commit: vi.fn().mockRejectedValue(failure),
-      rollback: vi.fn().mockResolvedValue(undefined),
-    };
-    const attributes = { transaction: vi.fn(() => transaction) };
-    const commits = new DatastoreEntityCommitStorage(entityInput() as never, () => {
-      throw new Error("unused");
-    });
-    const internal = commits as unknown as {
-      agentLocked: () => Promise<void>;
-      agentTransaction: (...args: unknown[]) => Promise<void>;
-    };
-    vi.spyOn(internal, "agentLocked").mockResolvedValue(undefined);
-    await expect(
-      internal.agentTransaction({ attributes }, "agent", 0, undefined, {}, undefined, []),
-    ).rejects.toBe(failure);
-    expect(attributes.transaction).toHaveBeenCalledOnce();
-    expect(transaction.rollback).toHaveBeenCalledOnce();
-  });
-
-  it("rejects custom storage without invoking its creator during Agent preparation", async () => {
+describe.skipIf(url === undefined)("Datastore live Agent conditional persistence", () => {
+  it("rolls back the entire commit when a history record exceeds the factory limit", async () => {
     const factory = DatastoreStorageFactory.newBuilder()
-      .setClient(new Datastore({ projectId: "spine-env-lifecycle-datastore" }))
-      .useEntityStorage(SupportReplyAgentStateSchema, () => {
-        throw new Error("custom creator invoked");
-      })
+      .setClient(new Datastore({ projectId: "spine-agent-size" }))
+      .setWriteLimits({ maxEntitySizeBytes: 4096 })
       .build();
     const layout = entityInput();
+    const commits = EntityCommitStorageFactories.create(factory, layout);
+    const id = create(SupportReplyAgentIdSchema, { ticketNumber: `size-${String(Date.now())}` });
+    const when = create(TimestampSchema, { seconds: 101n });
+    const first = conversation("request", "thread", when);
+    const large = response("reply", "thread", when, "x".repeat(4096));
+    const change = {
+      entityId: id,
+      expectedVersion: 0,
+      expectedAttributes: undefined,
+      attributes: agentAttributes(id),
+    };
     try {
       await expect(
-        StoragePreparations.for(factory).prepareAgentCommit(layout, "create"),
-      ).rejects.toThrow(/does not support native Agent transactions/i);
+        commits.commitAgent({ ...change, historyEntries: [first, large] }),
+      ).rejects.toThrow(/size limit/);
+      expect((await commits.readAgentCurrent(id)).attributes).toBeUndefined();
+      await commits.commitAgent({ ...change, historyEntries: [first] });
+      expect((await commits.readAgentCurrent(id)).attributes).toBeDefined();
     } finally {
       await factory.close();
     }
   });
-});
 
-describe.skipIf(url === undefined)("Datastore live Agent conditional persistence", () => {
   it("reads every current-state and attributes presence combination", async () => {
     const registry = new StringifierRegistry();
     const factory = DatastoreStorageFactory.newBuilder()

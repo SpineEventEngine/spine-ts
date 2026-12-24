@@ -13,16 +13,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { toBinary } from "@bufbuild/protobuf";
-import {
-  AgentHistoryEntrySchema,
-  type AgentHistoryEntry,
-  type AgentId,
-} from "@spine-event-engine/proto/agent";
+import { type AgentHistoryEntry, type AgentId } from "@spine-event-engine/proto/agent";
 import {
   AgentHistoryKeys,
   AgentHistoryPages,
-  type AgentHistoryCapacity,
   type AgentHistoryPage,
   type AgentHistoryRead,
   type AgentHistoryStorage,
@@ -32,9 +26,11 @@ import { AgentHistoryRecords } from "@spine-event-engine/storage/provider";
 
 import {
   DatastoreRecordStorage,
+  DatastoreTransactions,
   type DatastorePageCursor,
   type DatastoreRangeFilter,
 } from "./record-storage.js";
+import { NativeTransactions, type NativeRow } from "./transaction-rows.js";
 
 /**
  * Hashes complete identities into bounded physical IDs and indexed scope keys.
@@ -77,14 +73,6 @@ export const DatastoreAgentHistoryKinds: Readonly<{ of(groupName: string): strin
  */
 export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
   /**
-   * Native Datastore Agent history transaction capacity declaration.
-   */
-  readonly capacity: AgentHistoryCapacity = Object.freeze({
-    historyRecordBytes: 1_000_000,
-    transactionPayloadBytes: 9 * 1024 * 1024,
-  });
-
-  /**
    * Records whether this handle accepts calls.
    */
   #open = true;
@@ -125,46 +113,62 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
   ): Promise<void> {
     this.requireOpen();
     const agent = this.agent(entityId);
-    const unique = new Map<string, AgentHistoryEntry>();
+    const unique = new Map<string, NativeRow>();
     for (const entry of entries) {
       if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
         throw new RangeError(
           "Agent history ordering key exceeds the Datastore indexed-value limit.",
         );
       const record = AgentHistoryRecords.capture(agent, entry);
-      if (toBinary(AgentHistoryEntrySchema, record).length > 1_000_000)
-        throw new RangeError("Agent history record exceeds the Datastore entity limit.");
       const slot = AgentHistoryRecords.slot(record);
+      const row = this.records.comparisonEntity(record);
       const prior = unique.get(slot);
-      if (prior !== undefined && !this.sameRecord(prior, record))
+      if (prior !== undefined && !NativeTransactions.matchesPayload(prior.data, row))
         throw new Error("Datastore Agent history record ID conflicts with immutable content.");
-      unique.set(slot, record);
+      unique.set(slot, row);
     }
     if (unique.size === 0) return;
-    await this.commitGroup([...unique.values()]);
+    const rows = [...unique.values()];
+    try {
+      await this.commitGroup(rows);
+    } catch (error) {
+      await this.resolveSingleConflict(rows, error);
+    }
+  }
+
+  /**
+   * Returns after confirming an identical winner for an aborted single-row transaction.
+   *
+   * @param rows Prepared rows from the attempted append.
+   * @param error Transaction failure to preserve when no matching row exists.
+   * @returns Completion only when the stored row has identical bytes.
+   */
+  private async resolveSingleConflict(rows: readonly NativeRow[], error: unknown): Promise<void> {
+    if (rows.length !== 1 || !DatastoreTransactions.retry(error)) throw error;
+    const row = rows[0];
+    if (row === undefined) throw error;
+    const stored = await this.records.readTransactionRow(row.key);
+    if (stored === undefined) throw error;
+    if (!NativeTransactions.matchesPayload(stored, row))
+      throw new Error("Datastore Agent history record ID conflicts with immutable content.");
   }
 
   /**
    * Checks immutable rows and stages missing rows in one native transaction.
    *
-   * @param records Complete persisted record group.
+   * @param rows Complete prepared provider rows.
    * @returns Completion after immutable rows commit in one native transaction.
    */
-  private async commitGroup(records: readonly AgentHistoryEntry[]): Promise<void> {
-    const rows = records.map((record) => this.records.transactionEntity(record));
-    this.validateNativeGroup(rows);
+  private async commitGroup(rows: readonly NativeRow[]): Promise<void> {
     const tx = this.records.transaction();
     try {
       await tx.run();
-      for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index];
-        const record = records[index];
-        if (row === undefined || record === undefined) throw new Error("Missing Agent audit row.");
+      for (const row of rows) {
         const value = await tx.get(row.key, { wrapNumbers: true });
         const raw = (Array.isArray(value) ? value[0] : value) as
           Record<string | symbol, unknown> | undefined;
-        if (raw === undefined) tx.save(row);
-        else if (!this.records.matchesTransactionEntity(raw, record))
+        if (raw === undefined) tx.save(this.records.checkedTransactionEntity(row));
+        else if (!NativeTransactions.matchesPayload(raw, row))
           throw new Error("Datastore Agent history record ID conflicts with immutable content.");
       }
       await tx.commit();
@@ -175,51 +179,14 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
   }
 
   /**
-   * Checks native entity-group and serialized payload limits before writing.
-   *
-   * @param rows Complete provider rows for this operation.
-   */
-  private validateNativeGroup(
-    rows: readonly ReturnType<
-      DatastoreRecordStorage<string, AgentHistoryEntry>["transactionEntity"]
-    >[],
-  ): void {
-    if (rows.length > 25)
-      throw new RangeError(
-        "Agent history group exceeds the Datastore transaction entity-group limit.",
-      );
-    const bytes = rows.reduce(
-      (sum, row) =>
-        sum +
-        Buffer.byteLength(
-          JSON.stringify(row.data, (_key, value: unknown) =>
-            value instanceof Uint8Array ? Buffer.from(value).toString("base64") : value,
-          ),
-          "utf8",
-        ),
-      0,
-    );
-    if (bytes > 9 * 1024 * 1024)
-      throw new RangeError("Agent history group exceeds the Datastore transaction payload limit.");
-  }
-
-  /**
    * Writes one original entry or confirms byte-identical content.
    *
    * @param entityId Typed Agent identifier.
    * @param entry Complete history entry.
    * @returns Completion after immutable storage confirms the entry.
    */
-  async append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
-    this.requireOpen();
-    if (AgentHistoryKeys.indexValue(AgentHistoryKeys.fromEntry(entry)).length > 1500)
-      throw new RangeError("Agent history ordering key exceeds the Datastore indexed-value limit.");
-    const record = AgentHistoryRecords.capture(this.agent(entityId), entry);
-    const id = AgentHistoryHash.value(AgentHistoryRecords.slot(record));
-    if (await this.records.compareAndSet(id, undefined, record)) return;
-    const stored = await this.records.read(id);
-    if (stored !== undefined && this.sameRecord(stored, record)) return;
-    throw new Error("Datastore Agent history record ID conflicts with immutable content.");
+  append(entityId: Id, entry: AgentHistoryEntry): Promise<void> {
+    return this.appendAll(entityId, [entry]);
   }
 
   /**
@@ -311,7 +278,7 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
         limit: limit - result.length,
         ...(cursor === undefined ? {} : { cursor }),
       });
-      for (const { record } of page.entries) result.push(this.assertScope(record, agent, request));
+      for (const { record } of page.entries) result.push(this.assertScope(record, request));
       cursor = page.cursor;
       if (!page.hasMore) break;
     } while (result.length < limit && cursor !== undefined);
@@ -342,16 +309,10 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    * Rejects a digest collision rather than exposing another repository's row.
    *
    * @param record Decoded original storage envelope.
-   * @param agent Complete requested Agent identity.
    * @param request Selected view and conversation.
    * @returns Record after its complete scope is checked.
    */
-  private assertScope(
-    record: AgentHistoryEntry,
-    agent: AgentId,
-    request: AgentHistoryRead<Id>,
-  ): AgentHistoryEntry {
-    AgentHistoryRecords.requireIdentity(record, agent);
+  private assertScope(record: AgentHistoryEntry, request: AgentHistoryRead<Id>): AgentHistoryEntry {
     if (
       request.view.kind === "conversation" &&
       (record.item.case !== "conversationRecord" ||
@@ -379,18 +340,5 @@ export class DatastoreAgentHistory<Id> implements AgentHistoryStorage<Id> {
    */
   private requireOpen(): void {
     if (!this.#open) throw new Error("Agent history storage handle is closed.");
-  }
-
-  /**
-   * Compares complete stored Proto bytes for immutable repeats.
-   *
-   * @param left Existing complete storage record.
-   * @param right Requested complete storage record.
-   * @returns Whether both records have identical serialized bytes.
-   */
-  private sameRecord(left: AgentHistoryEntry, right: AgentHistoryEntry): boolean {
-    const first = toBinary(AgentHistoryEntrySchema, left);
-    const second = toBinary(AgentHistoryEntrySchema, right);
-    return first.length === second.length && first.every((byte, index) => byte === second[index]);
   }
 }

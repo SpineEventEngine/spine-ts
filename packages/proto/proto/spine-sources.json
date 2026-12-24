@@ -639,35 +639,35 @@
     },
     {
       "localPath": "packages/proto/proto/spine/agent/commands.proto",
-      "sha256": "f2070ce329d9c30a4fceb9643f516367bb719edb5062d286df35f0826bd73346"
+      "sha256": "a54e5b46216dee51cf52607fd92cb39fd3d9f90167db9fa9cc512133a01eafe4"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/content.proto",
-      "sha256": "cc3a5a2a54656db4f72fe3fba4ff992387bd246fd3da0ae5891abd58d2964232"
+      "sha256": "d71e296c2a557720c09ada654700f2c903e0867fa0da543f2a13d7fd9fc55a99"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/events.proto",
-      "sha256": "7b32e29e362085948a8d4ca1270abaa6411a05151e298f9747ed33bc39a1e930"
+      "sha256": "9de215ae73e565a1310691c23e1f7664d814129a819930d1e66cc3512c0dc2f9"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/history.proto",
-      "sha256": "55c06fd4a0be600a610caa0f56bfc8d86c4647a10648b34d579a4fb6530cc725"
+      "sha256": "baddd6e771cc44c32587d4fd0d11e4794b90f9b13ef95cd39d8dc40b14623801"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/interaction_events.proto",
-      "sha256": "ec422c9206bb2773f651a0d1bb6305c667e1be48d4b02f30c62b3f973682f254"
+      "sha256": "3f944b35116e8ee7e320d359526bd28c1042098576c19d08769da2e9f4d788e1"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model.proto",
-      "sha256": "9b35e22e56c39a5ac62d075db4fdfc174d8b9f1f54254fa85ca8ebad00868bc1"
+      "sha256": "78aaadd4966442b83fbacc2401c73ae18aaae8c804f64ef4d875056fad65d059"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/model_call.proto",
-      "sha256": "ef63b6a9e2bfea8f582189a6f2b271143ccfad386b229a3f48d4703108bbcea6"
+      "sha256": "a0b05799e0031cfe6161eed763b6200c22207e09b92974cb5500cfa7de362434"
     },
     {
       "localPath": "packages/proto/proto/spine/agent/rejections.proto",
-      "sha256": "f38680b033d236c7612dc5f0c04a83b1768f2347a1ddee1732f9ec09dd8e004f"
+      "sha256": "98cc651bdca1a66a963e91578a0776845eff5395843de7e97bca8690eeef6819"
     },
     {
       "localPath": "packages/proto/proto/spine/auth/authenticated_principal.proto",

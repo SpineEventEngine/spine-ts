@@ -226,10 +226,7 @@ export const AgentHistoryRecords: AgentHistoryLayout = Object.freeze({
    * @returns The validated stored entry.
    */
   requireIdentity(entry: AgentHistoryEntry, agent: AgentId): AgentHistoryEntry {
-    if (entry.agent === undefined || AgentIdentity.text(entry.agent) !== AgentIdentity.text(agent))
-      throw new Error("Agent history identity conflict.");
-    AgentHistoryKeys.validate(AgentHistoryKeys.fromEntry(entry));
-    return entry;
+    return HistoryIdentity.check(entry, AgentIdentity.text(agent));
   },
 
   /**
@@ -457,3 +454,22 @@ const AgentSqlColumns = Object.freeze({
     return timestamp;
   },
 });
+
+/**
+ * Compares a decoded history row with the scope prepared for an entire page.
+ */
+export const HistoryIdentity = {
+  /**
+   * Checks a decoded entry against the identity prepared for this read.
+   *
+   * @param entry One stored history entry.
+   * @param expected Complete encoded identity of the requested Agent.
+   * @returns The original entry if its identity and order key are valid.
+   */
+  check(entry: AgentHistoryEntry, expected: string): AgentHistoryEntry {
+    if (entry.agent === undefined || AgentIdentity.text(entry.agent) !== expected)
+      throw new Error("Agent history identity conflict.");
+    AgentHistoryKeys.validate(AgentHistoryKeys.fromEntry(entry));
+    return entry;
+  },
+};

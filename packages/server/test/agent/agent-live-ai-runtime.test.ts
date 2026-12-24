@@ -17,10 +17,11 @@ import { createHash } from "node:crypto";
 import { AiModel, AiRegistry, Mcp, ModelRef } from "@spine-event-engine/ai";
 import {
   createBackendRegistration,
+  type AiBackendOutcome,
   type AiBackendExecution,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker, SignalEnvelopes, Time } from "@spine-event-engine/core";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -28,6 +29,7 @@ import {
   ConversationIdSchema,
   GenerationResponseSchema,
   AiOutcome,
+  AiFailureCode,
   GenerationRequestSchema,
   DecisionRequestSchema,
   DecisionResponseSchema,
@@ -39,13 +41,12 @@ import {
   DecisionAnswerSchema,
   DecisionDistributionSchema,
   DecisionProbabilitySchema,
-  AgentAiResultAdmittedSchema,
-  AiContentDigestSchema,
+  AiOperationFinishedSchema,
   AiDiagnosticIdSchema,
   ModelToolCallSchema,
-  AgentToolCallFinishedSchema,
-  AgentModelAttemptStartedSchema,
-  AgentModelAttemptFinishedSchema,
+  AiToolCallFinishedSchema,
+  CallToModelProviderStartedSchema,
+  CallToModelProviderFinishedSchema,
   ToolResponseSchema,
   type AgentHistoryEntry,
   type ToolResponse,
@@ -92,7 +93,7 @@ function liveFixture(
     tenant: { kind: "single-tenant" as const },
     agent: create(MessageIdSchema, {
       id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      typeName: SupportReplyAgentIdSchema.typeName,
+      typeName: SupportReplyAgentStateSchema.typeName,
     }),
     source: create(MessageIdSchema, {
       id: AnyPacker.pack(
@@ -112,7 +113,6 @@ function liveFixture(
   });
   const saved: AgentHistoryEntry[] = [];
   const history = {
-    capacity: {},
     appendAll: async (_id: unknown, entries: readonly AgentHistoryEntry[]) => {
       await onAppend?.(entries);
       saved.push(...entries);
@@ -134,7 +134,347 @@ function liveFixture(
   return { scope, audit, saved };
 }
 
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+async function liveGeneration(
+  ticket: string,
+  execute: (execution: AiBackendExecution) => Promise<AiBackendOutcome>,
+  options: {
+    controller?: AbortController;
+    deadline?: number;
+    totalInputBytes?: number;
+    onAppend?: (entries: readonly AgentHistoryEntry[]) => void | Promise<void>;
+  } = {},
+) {
+  const controller = options.controller ?? new AbortController();
+  const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+  registry.register(
+    createBackendRegistration({
+      ref,
+      kind: "generation",
+      supports: () => true,
+      resolveIdentity: () => ({
+        provider: "test",
+        account: "support",
+        endpoint: "local",
+        model: "v1",
+      }),
+      authorizeUse: () => true,
+      connect: (_scope, identity) => ({ model: {}, identity }),
+      execute,
+    }),
+  );
+  const { scope, audit, saved } = liveFixture(ticket, options.onAppend);
+  const selected = await AgentModelSelection.selectLiveKind(
+    registry,
+    { models: [model] },
+    scope,
+    [],
+    controller.signal,
+    options.deadline,
+    "generation",
+  );
+  const runtime = new AgentLiveAiRuntime(
+    registry,
+    { models: [model] },
+    scope,
+    new Map([[AiModelKind.GENERATION, selected]]),
+    new AgentLiveBudget({
+      modelRequests: 1,
+      ...(options.totalInputBytes === undefined
+        ? {}
+        : { totalInputBytes: options.totalInputBytes }),
+      totalOutputBytes: 1_024,
+    }),
+    controller.signal,
+    options.deadline,
+    () => undefined,
+    audit,
+  );
+  const invoke = () =>
+    runtime.invoke(model, {
+      call: "draft",
+      conversation: create(ConversationIdSchema, { value: ticket }),
+      input: create(SupportTicketFactsSchema, {
+        ticketNumber: create(SupportTicketNumberSchema, { value: ticket }),
+        customerQuestion: "Draft",
+      }),
+    });
+  const events = () =>
+    saved.flatMap((entry) => (entry.item.case === "systemEvent" ? [entry.item.value.message] : []));
+  return { controller, runtime, saved, invoke, events };
+}
+
+function generationCall(execution: AiBackendExecution) {
+  if (!isMessage(execution.input, SupportTicketFactsSchema))
+    throw new TypeError("Expected support ticket facts.");
+  return execution.control.beginModelCall({
+    kind: "generation",
+    content: create(GenerationRequestSchema, {
+      input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
+      instructions: "Draft a support reply.",
+      outputSchemaJson: "{}",
+      promptJson: "{}",
+    }),
+  });
+}
+
 describe("live Agent AI execution", () => {
+  it.each(["start", "finish", "failed write"] as const)(
+    "waits for an in-progress call %s audit before operation outcome",
+    async (phase) => {
+      const gate = deferred();
+      const writing = deferred();
+      const storageError = new Error("Cannot save the provider reply.");
+      const fixture = await liveGeneration(
+        "T-race",
+        async (execution) => {
+          const call = await generationCall(execution);
+          await execution.control.reserveTransport(call.id, 5, 5);
+          await execution.control.finishModelCall({
+            ticketId: call.id,
+            response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
+          });
+          return { ok: true, value: create(ProposedSupportReplySchema) };
+        },
+        {
+          onAppend: async (entries) => {
+            const target =
+              phase === "start"
+                ? CallToModelProviderStartedSchema
+                : CallToModelProviderFinishedSchema;
+            if (
+              entries.some(
+                (entry) =>
+                  entry.item.case === "systemEvent" &&
+                  AnyPacker.tryUnpack(entry.item.value.message, target),
+              )
+            ) {
+              writing.release();
+              await gate.promise;
+              if (phase === "failed write") throw storageError;
+            }
+          },
+        },
+      );
+      const invocation = fixture.invoke();
+      await writing.promise;
+      fixture.controller.abort();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(
+        fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
+      ).toBe(false);
+      gate.release();
+      if (phase === "failed write") {
+        await expect(invocation).rejects.toMatchObject({
+          errors: [expect.any(Error), storageError],
+        });
+        return;
+      }
+      await expect(invocation).rejects.toThrow();
+      const events = fixture.events();
+      const start = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, CallToModelProviderStartedSchema),
+      );
+      const finish = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema),
+      );
+      const operation = events.findIndex((event) =>
+        AnyPacker.tryUnpack(event, AiOperationFinishedSchema),
+      );
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(finish).toBeGreaterThan(start);
+      expect(operation).toBeGreaterThan(finish);
+    },
+  );
+
+  it.each([
+    { reason: "invocation budget", bytes: 5, totalInputBytes: 1 },
+    { reason: "model budget", bytes: 1_025, totalInputBytes: 2_048 },
+    { reason: "cancellation", bytes: 5, totalInputBytes: 2_048 },
+  ])("finishes an unsent call after $reason", async ({ reason, bytes, totalInputBytes }) => {
+    const fixture = await liveGeneration(
+      "T-budget",
+      async (execution) => {
+        const call = await generationCall(execution);
+        if (reason === "cancellation") fixture.controller.abort();
+        await execution.control.reserveTransport(call.id, bytes, 5);
+        throw new Error("Transport should not start.");
+      },
+      { totalInputBytes },
+    );
+    await expect(fixture.invoke()).rejects.toThrow(
+      reason === "cancellation" ? "cancelled" : "budget",
+    );
+    const events = fixture.events();
+    expect(
+      events.flatMap((item) => AnyPacker.tryUnpack(item, CallToModelProviderStartedSchema) ?? []),
+    ).toHaveLength(1);
+    const finishes = events.flatMap(
+      (item) => AnyPacker.tryUnpack(item, CallToModelProviderFinishedSchema) ?? [],
+    );
+    expect(finishes).toHaveLength(1);
+    const code =
+      reason === "cancellation" ? AiFailureCode.CANCELLED : AiFailureCode.BUDGET_EXCEEDED;
+    expect(finishes[0]?.failure).toBe(code);
+    const operations = events.flatMap(
+      (item) => AnyPacker.tryUnpack(item, AiOperationFinishedSchema) ?? [],
+    );
+    expect(operations.map((operation) => operation.outcome)).toMatchObject([
+      { case: "failure", value: { code, call: finishes[0]?.call } },
+    ]);
+    expect(finishes[0]?.response).toBeUndefined();
+  });
+
+  it("closes a call whose start audit finishes after the deadline", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    try {
+      const writing = deferred();
+      const gate = deferred();
+      const dispatched = vi.fn();
+      const deadline = Time.currentTimeMillis() + 10;
+      const fixture = await liveGeneration(
+        "T-start-deadline",
+        async (execution) => {
+          const call = await generationCall(execution);
+          dispatched();
+          await execution.control.reserveTransport(call.id, 5, 5);
+          return { ok: true, value: create(ProposedSupportReplySchema) };
+        },
+        {
+          deadline,
+          onAppend: async (entries) => {
+            if (
+              entries.some(
+                (entry) =>
+                  entry.item.case === "systemEvent" &&
+                  AnyPacker.tryUnpack(entry.item.value.message, CallToModelProviderStartedSchema),
+              )
+            ) {
+              writing.release();
+              await gate.promise;
+            }
+          },
+        },
+      );
+      const invocation = fixture.invoke();
+      const failed = expect(invocation).rejects.toThrow();
+      await writing.promise;
+      await vi.advanceTimersByTimeAsync(11);
+      gate.release();
+      await failed;
+      expect(dispatched).not.toHaveBeenCalled();
+      const events = fixture.events();
+      const finishes = events.flatMap(
+        (event) => AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema) ?? [],
+      );
+      expect(finishes).toHaveLength(1);
+      expect(finishes[0]).toMatchObject({
+        outcome: AiOutcome.FAILED,
+        failure: AiFailureCode.DEADLINE_EXCEEDED,
+      });
+      expect(finishes[0]?.response).toBeUndefined();
+      expect(fixture.runtime.outcomeUnknown()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles an in-flight call as unknown before the operation finish", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    try {
+      const reserved = deferred();
+      const provider = deferred();
+      const late = deferred();
+      const deadline = Time.currentTimeMillis() + 10;
+      const fixture = await liveGeneration(
+        "T-reserved-deadline",
+        async (execution) => {
+          const call = await generationCall(execution);
+          await execution.control.reserveTransport(call.id, 5, 5);
+          reserved.release();
+          await provider.promise;
+          try {
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
+            });
+          } finally {
+            late.release();
+          }
+          return { ok: true, value: create(ProposedSupportReplySchema) };
+        },
+        { deadline },
+      );
+      const invocation = fixture.invoke();
+      const failed = expect(invocation).rejects.toThrow();
+      await reserved.promise;
+      await vi.advanceTimersByTimeAsync(11);
+      await failed;
+      const before = fixture.saved.length;
+      const events = fixture.events();
+      const finishes = events.flatMap(
+        (event) => AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema) ?? [],
+      );
+      expect(finishes).toHaveLength(1);
+      expect(finishes[0]?.outcome).toBe(AiOutcome.UNKNOWN);
+      expect(finishes[0]?.failure).toBe(AiFailureCode.DEADLINE_EXCEEDED);
+      const operations = events.flatMap(
+        (event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema) ?? [],
+      );
+      expect(operations.map((operation) => operation.outcome)).toMatchObject([
+        {
+          case: "failure",
+          value: {
+            outcome: AiOutcome.UNKNOWN,
+            code: AiFailureCode.DEADLINE_EXCEEDED,
+            call: finishes[0]?.call,
+          },
+        },
+      ]);
+      expect(fixture.runtime.outcomeUnknown()).toBe(true);
+      const order = events.map((event) =>
+        AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema)
+          ? "call"
+          : AnyPacker.tryUnpack(event, AiOperationFinishedSchema)
+            ? "operation"
+            : "other",
+      );
+      expect(order.indexOf("call")).toBeLessThan(order.indexOf("operation"));
+      provider.release();
+      await late.promise;
+      expect(fixture.saved).toHaveLength(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finishes a call when the adapter throws before transport", async () => {
+    const fixture = await liveGeneration("T-before-transport", async (execution) => {
+      await generationCall(execution);
+      throw new Error("Adapter failed before transport.");
+    });
+    await expect(fixture.invoke()).rejects.toThrow("Adapter failed before transport.");
+    const finishes = fixture
+      .events()
+      .flatMap((event) => AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema) ?? []);
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]).toMatchObject({
+      outcome: AiOutcome.FAILED,
+      failure: AiFailureCode.UNAVAILABLE,
+    });
+    expect(finishes[0]?.response).toBeUndefined();
+    expect(fixture.runtime.outcomeUnknown()).toBe(false);
+  });
+
   it("maps a live Decision and retains its typed request, response, and admitted audit", async () => {
     const decision = AiModel.define({
       name: "route-live-support",
@@ -162,7 +502,7 @@ describe("live Agent AI execution", () => {
     });
     const decisionRef = ModelRef.of("live-support-decision", "v1");
     const execute = vi.fn(async (execution: AiBackendExecution) => {
-      const request = await execution.control.beginAttempt({
+      const request = await execution.control.beginModelCall({
         kind: "decision",
         content: create(DecisionRequestSchema, {
           input: AnyPacker.pack(SupportTicketFactsSchema, execution.input as never),
@@ -183,7 +523,6 @@ describe("live Agent AI execution", () => {
               ],
             }),
           ],
-          digest: create(AiContentDigestSchema, { value: "d".repeat(64) }),
         }),
       });
       await execution.control.reserveTransport(request.id, 100, 100);
@@ -204,7 +543,7 @@ describe("live Agent AI execution", () => {
         execution.input,
       );
       if (!admitted.ok) throw new Error("Valid support routing answer was not admitted.");
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: request.id,
         receivedBytes: 50,
         response: create(DecisionResponseSchema, {
@@ -289,28 +628,31 @@ describe("live Agent AI execution", () => {
       entry.item.case === "systemEvent" ? [entry.item.value.message] : [],
     );
     const starts = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentModelAttemptStartedSchema);
+      const value = AnyPacker.tryUnpack(item, CallToModelProviderStartedSchema);
       return value === undefined ? [] : [value];
     });
     const finishes = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentModelAttemptFinishedSchema);
+      const value = AnyPacker.tryUnpack(item, CallToModelProviderFinishedSchema);
       return value === undefined ? [] : [value];
     });
     const admissions = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentAiResultAdmittedSchema);
+      const value = AnyPacker.tryUnpack(item, AiOperationFinishedSchema);
       return value === undefined ? [] : [value];
     });
     expect(starts).toHaveLength(1);
     expect(finishes).toHaveLength(1);
     expect(admissions).toHaveLength(1);
-    expect(finishes[0]?.attempt).toEqual(starts[0]?.attempt);
+    expect(finishes[0]?.call).toEqual(starts[0]?.call);
     expect(finishes[0]?.operation).toEqual(starts[0]?.operation);
     expect(admissions[0]?.operation).toEqual(starts[0]?.operation);
     expect(finishes[0]?.outcome).toBe(AiOutcome.ADMITTED);
     const resultDigest = createHash("sha256")
       .update(toBinary(SupportRoutingResultSchema, result.value))
       .digest("hex");
-    expect(admissions[0]?.result?.value).toBe(resultDigest);
+    expect(admissions[0]?.outcome).toMatchObject({
+      case: "result",
+      value: { output: { value: resultDigest } },
+    });
     const conversation = saved.flatMap((entry) =>
       entry.item.case === "conversationRecord" ? [entry.item.value] : [],
     );
@@ -328,14 +670,12 @@ describe("live Agent AI execution", () => {
     const responseRecord = responses[0];
     if (requestRecord === undefined || responseRecord === undefined)
       throw new Error("Expected the Decision request and response audit rows.");
-    expect(requests[0]?.entry.attempt).toEqual(starts[0]?.attempt);
-    expect(responses[0]?.entry.attempt).toEqual(starts[0]?.attempt);
+    expect(requests[0]?.entry.providerCall).toEqual(starts[0]?.call);
+    expect(responses[0]?.entry.providerCall).toEqual(starts[0]?.call);
     expect(requests[0]?.entry.operation).toEqual(starts[0]?.operation?.operation);
     expect(responses[0]?.entry.operation).toEqual(starts[0]?.operation?.operation);
     expect(requests[0]?.entry.conversation?.value).toBe("support-route");
     expect(responses[0]?.entry.conversation?.value).toBe("support-route");
-    expect(requests[0]?.value.digest?.value).toBe("d".repeat(64));
-    expect(starts[0]?.request).toEqual(requests[0]?.value.digest);
     expect(AnyPacker.tryUnpack(requestRecord.value.input, SupportTicketFactsSchema)).toEqual(
       create(SupportTicketFactsSchema, {
         ticketNumber: create(SupportTicketNumberSchema, { value: "T-decision" }),
@@ -433,7 +773,7 @@ describe("live Agent AI execution", () => {
           customerQuestion: "Please draft",
         }),
       }),
-    ).rejects.toThrow("Selected Agent model use was denied.");
+    ).rejects.toThrow("Agent model use denied.");
     expect(connect).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect(saved).toEqual([]);
@@ -456,16 +796,15 @@ describe("live Agent AI execution", () => {
       if (!isMessage(execution.input, SupportTicketFactsSchema))
         throw new TypeError("Expected support ticket facts.");
       let previous: string | undefined;
-      for (const [number, text] of ["{}", '{"replyText":"Ready"}'].entries()) {
-        const ticket = await execution.control.beginAttempt({
+      for (const text of ["{}", '{"replyText":"Ready"}']) {
+        const ticket = await execution.control.beginModelCall({
           kind: "generation",
           content: create(GenerationRequestSchema, {
             input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
             instructions: "Draft a support reply.",
             outputSchemaJson: "{}",
             promptJson: "{}",
-            digest: create(AiContentDigestSchema, { value: String(number + 1).repeat(64) }),
-            ...(previous === undefined ? {} : { corrects: { value: previous } }),
+            ...(previous === undefined ? {} : { previousCall: { value: previous } }),
           }),
         });
         tickets.push(ticket.id);
@@ -476,7 +815,7 @@ describe("live Agent AI execution", () => {
           execution.definition,
           execution.input,
         );
-        await execution.control.finishAttempt({
+        await execution.control.finishModelCall({
           ticketId: ticket.id,
           receivedBytes: Buffer.byteLength(text),
           response: create(GenerationResponseSchema, {
@@ -553,27 +892,28 @@ describe("live Agent AI execution", () => {
       entry.item.case === "systemEvent" ? [entry.item.value.message] : [],
     );
     const starts = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentModelAttemptStartedSchema);
+      const value = AnyPacker.tryUnpack(item, CallToModelProviderStartedSchema);
       return value === undefined ? [] : [value];
     });
     const finishes = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentModelAttemptFinishedSchema);
+      const value = AnyPacker.tryUnpack(item, CallToModelProviderFinishedSchema);
       return value === undefined ? [] : [value];
     });
     const admitted = system.flatMap((item) => {
-      const value = AnyPacker.tryUnpack(item, AgentAiResultAdmittedSchema);
+      const value = AnyPacker.tryUnpack(item, AiOperationFinishedSchema);
       return value === undefined ? [] : [value];
     });
-    expect(starts.map((item) => item.attempt?.value)).toEqual(tickets);
-    expect(starts[0]?.previousAttempt).toBeUndefined();
-    expect(starts[1]?.previousAttempt?.value).toBe(tickets[0]);
-    expect(finishes.map((item) => item.attempt?.value)).toEqual(tickets);
+    expect(starts.map((item) => item.call?.value)).toEqual(tickets);
+    expect(starts[0]?.previousCall).toBeUndefined();
+    expect(starts[1]?.previousCall?.value).toBe(tickets[0]);
+    expect(finishes.map((item) => item.call?.value)).toEqual(tickets);
     expect(finishes.map((item) => item.outcome)).toEqual([
       AiOutcome.INVALID_OUTPUT,
       AiOutcome.ADMITTED,
     ]);
     expect(finishes.map((item) => item.operation)).toEqual(starts.map((item) => item.operation));
     expect(admitted).toHaveLength(1);
+    expect(admitted[0]?.outcome.case).toBe("result");
     expect(admitted[0]?.operation).toEqual(starts[0]?.operation);
     const conversation = saved.flatMap((entry) =>
       entry.item.case === "conversationRecord" ? [entry.item.value] : [],
@@ -586,8 +926,8 @@ describe("live Agent AI execution", () => {
       const value = AnyPacker.tryUnpack(entry.content, GenerationResponseSchema);
       return value === undefined ? [] : [{ entry, value }];
     });
-    expect(requests.map(({ entry }) => entry.attempt?.value)).toEqual(tickets);
-    expect(responses.map(({ entry }) => entry.attempt?.value)).toEqual(tickets);
+    expect(requests.map(({ entry }) => entry.providerCall?.value)).toEqual(tickets);
+    expect(responses.map(({ entry }) => entry.providerCall?.value)).toEqual(tickets);
     expect(requests.map(({ entry }) => entry.operation)).toEqual(
       starts.map((item) => item.operation?.operation),
     );
@@ -597,7 +937,7 @@ describe("live Agent AI execution", () => {
     expect(conversation.map((entry) => entry.conversation?.value)).toEqual(
       Array.from({ length: 4 }, () => "support-correction"),
     );
-    expect(requests[1]?.value.corrects?.value).toBe(tickets[0]);
+    expect(requests[1]?.value.previousCall?.value).toBe(tickets[0]);
     expect(responses.map(({ value }) => value.outcome)).toEqual([
       AiOutcome.INVALID_OUTPUT,
       AiOutcome.ADMITTED,
@@ -613,14 +953,13 @@ describe("live Agent AI execution", () => {
     const execute = vi.fn(async (execution: AiBackendExecution) => {
       if (!isMessage(execution.input, SupportTicketFactsSchema))
         throw new TypeError("Expected support ticket facts.");
-      const request = await execution.control.beginAttempt({
+      const request = await execution.control.beginModelCall({
         kind: "generation",
         content: create(GenerationRequestSchema, {
           input: AnyPacker.pack(SupportTicketFactsSchema, execution.input),
           instructions: "Draft a support reply.",
           outputSchemaJson: "{}",
           promptJson: "{}",
-          digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
         }),
       });
       physicalRequests();
@@ -628,17 +967,17 @@ describe("live Agent AI execution", () => {
       execution.control.onReceived(request.id, 24);
       if (execution.input.customerQuestion === "Unavailable") {
         const failure = await execution.control.recordFailure("UNAVAILABLE", true);
-        await execution.control.finishAttempt({
+        await execution.control.finishModelCall({
           ticketId: request.id,
           receivedBytes: 24,
           response: create(GenerationResponseSchema, {
             outcome: AiOutcome.FAILED,
-            diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+            diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
           }),
         });
         return { ok: false as const, failure };
       }
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: request.id,
         receivedBytes: 24,
         response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
@@ -673,7 +1012,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -711,9 +1050,10 @@ describe("live Agent AI execution", () => {
     });
     const written: string[] = [];
     const auditFailure = new Error("attempt start history unavailable");
+    const finishFailure = new Error("operation finish history unavailable");
+    let rejectFinish = false;
     let rejectAttemptStart = false;
     const history = {
-      capacity: {},
       appendAll: (_id: unknown, entries: readonly AgentHistoryEntry[]) => {
         if (
           rejectAttemptStart &&
@@ -721,10 +1061,19 @@ describe("live Agent AI execution", () => {
             (entry) =>
               entry.item.case === "systemEvent" &&
               AnyPacker.typeName(entry.item.value.message) ===
-                AgentModelAttemptStartedSchema.typeName,
+                CallToModelProviderStartedSchema.typeName,
           )
         )
           return Promise.reject(auditFailure);
+        if (
+          rejectFinish &&
+          entries.some(
+            ({ item }) =>
+              item.case === "systemEvent" &&
+              AnyPacker.typeName(item.value.message) === AiOperationFinishedSchema.typeName,
+          )
+        )
+          return Promise.reject(finishFailure);
         written.push(...entries.map((entry) => entry.item.case ?? ""));
         return Promise.resolve();
       },
@@ -776,6 +1125,12 @@ describe("live Agent AI execution", () => {
     await expect(make().invoke(model, request)).rejects.toBe(auditFailure);
     expect(execute).toHaveBeenCalledTimes(4);
     expect(physicalRequests).toHaveBeenCalledTimes(3);
+
+    rejectFinish = true;
+    await expect(make().invoke(model, request)).rejects.toMatchObject({
+      errors: [auditFailure, finishFailure],
+    });
+    expect(physicalRequests).toHaveBeenCalledTimes(3);
   });
 
   it("connects only a completed model proposal to the configured MCP tool", async () => {
@@ -809,16 +1164,16 @@ describe("live Agent AI execution", () => {
       ),
       close: () => Promise.resolve(),
     };
+    let exhausted = false;
     const execute = vi.fn(async (execution: AiBackendExecution) => {
       expect(execution.advertisedTools).toHaveLength(1);
-      const attempt = await execution.control.beginAttempt({
+      const attempt = await execution.control.beginModelCall({
         kind: "generation",
         content: create(GenerationRequestSchema, {
           input: AnyPacker.pack(SupportTicketFactsSchema, execution.input as never),
           instructions: "Draft",
           outputSchemaJson: "{}",
           promptJson: "{}",
-          digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
         }),
       });
       await execution.control.reserveTransport(attempt.id, 20, 80);
@@ -827,7 +1182,7 @@ describe("live Agent AI execution", () => {
         toolName: "tool_0",
         argumentsJson: "{}",
       });
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: attempt.id,
         receivedBytes: 10,
         response: create(GenerationResponseSchema, {
@@ -855,6 +1210,19 @@ describe("live Agent AI execution", () => {
       await expect(execution.control.callTool({ ...call, tool: "other" })).resolves.toMatchObject({
         outcome: AiOutcome.FAILED,
       });
+      if (exhausted) {
+        await expect(execution.control.callTool(call)).rejects.toMatchObject({
+          reason: "TOOL_BUDGET_EXCEEDED",
+        });
+        return {
+          ok: false as const,
+          failure: {
+            code: "UNAVAILABLE" as const,
+            diagnosticId: "wrapped-tool",
+            retryableByNewSignal: false,
+          },
+        };
+      }
       await expect(execution.control.callTool(call)).resolves.toMatchObject({ text: ["Found"] });
       return {
         ok: true as const,
@@ -904,7 +1272,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -932,7 +1300,7 @@ describe("live Agent AI execution", () => {
       context: metadata.commandContext({}),
     });
     const saved = vi.fn(() => Promise.resolve());
-    const history = { capacity: {}, appendAll: saved } as unknown as AgentHistoryStorage<unknown>;
+    const history = { appendAll: saved } as unknown as AgentHistoryStorage<unknown>;
     const audit = new AgentLiveAudit(
       {
         source: { case: "command", value: source },
@@ -969,7 +1337,223 @@ describe("live Agent AI execution", () => {
     ).resolves.toMatchObject({ ok: true });
     expect(protocol.call).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenCalled();
+    exhausted = true;
+    const limited = new AgentLiveAiRuntime(
+      registry,
+      { models: [mcpModel] },
+      scope,
+      new Map([[AiModelKind.GENERATION, selected]]),
+      new AgentLiveBudget({ modelRequests: 1, toolCalls: 0, totalOutputBytes: 1_024 }),
+      new AbortController().signal,
+      undefined,
+      () => undefined,
+      audit,
+    );
+    await expect(
+      limited.invoke(mcpModel, {
+        call: "draft",
+        conversation: create(ConversationIdSchema, { value: "support-limited" }),
+        input: create(SupportTicketFactsSchema, {
+          ticketNumber: create(SupportTicketNumberSchema, { value: "T-live" }),
+          customerQuestion: "Help?",
+        }),
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: "BUDGET_EXCEEDED" } });
+    expect(limited.failureCode()).toBe("BUDGET_EXCEEDED");
+    expect(protocol.call).toHaveBeenCalledTimes(1);
   });
+
+  it("finishes an unanswered provider call before a later successful result", async () => {
+    const fixture = await liveGeneration("T-open-success", async (execution) => {
+      const call = await generationCall(execution);
+      await execution.control.reserveTransport(call.id, 5, 5);
+      return { ok: true, value: create(ProposedSupportReplySchema, { replyText: "Ready" }) };
+    });
+    await expect(fixture.invoke()).resolves.toMatchObject({ ok: true });
+    const finishes = fixture
+      .events()
+      .flatMap((event) => AnyPacker.tryUnpack(event, CallToModelProviderFinishedSchema) ?? []);
+    expect(finishes).toHaveLength(1);
+    expect(finishes[0]?.outcome).toBe(AiOutcome.UNKNOWN);
+    const operations = fixture
+      .events()
+      .flatMap((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema) ?? []);
+    expect(operations[0]?.outcome.case).toBe("result");
+  });
+
+  it.each(["UNAVAILABLE", "INVALID_OUTPUT"] as const)(
+    "retains a model request budget refusal wrapped as %s",
+    async (wrappedCode) => {
+      const fixture = await liveGeneration("T-wrapped-budget", async (execution) => {
+        await generationCall(execution);
+        try {
+          await generationCall(execution);
+        } catch {
+          return {
+            ok: false,
+            failure: { code: wrappedCode, diagnosticId: "wrapped", retryableByNewSignal: false },
+          };
+        }
+        throw new Error("Second model request should be refused.");
+      });
+      await expect(fixture.invoke()).resolves.toMatchObject({
+        ok: false,
+        failure: { code: "BUDGET_EXCEEDED" },
+      });
+      expect(fixture.runtime.failureCode()).toBe("BUDGET_EXCEEDED");
+    },
+  );
+
+  it.each(["accepted", "unknown", "setup"] as const)(
+    "retains an %s operation outcome when MCP cleanup fails",
+    async (result) => {
+      const toolModel = AiModel.define({
+        name: "cleanup-after-reply",
+        version: "v1",
+        kind: "generation",
+        input: SupportTicketFactsSchema,
+        output: ProposedSupportReplySchema,
+        instructions: "Prepare a support reply.",
+        outputMode: "prompt-and-validate",
+        tools: [{ server: "knowledge", tool: "lookup" }],
+        limits: { modelRequests: 1, toolCalls: 1, maxInputBytes: 1_024, maxOutputBytes: 1_024 },
+      });
+      const cleanupFailure = new Error("MCP close failed");
+      const protocol = {
+        identity: {
+          serverId: "knowledge",
+          revision: "v1",
+          endpoint: `sha256:${createHash("sha256").update("https://knowledge.test/mcp").digest("hex")}`,
+        },
+        discover: () =>
+          Promise.resolve(
+            result === "setup"
+              ? []
+              : [{ name: "lookup", description: "Read ticket", inputSchemaJson: "{}" }],
+          ),
+        validateArguments: () => undefined,
+        call: () => Promise.resolve({ content: [], isError: false }),
+        close: vi.fn(() => Promise.reject(cleanupFailure)),
+      };
+      const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+      registry.registerTools(
+        Mcp.server({
+          id: "knowledge",
+          revision: "v1",
+          transport: { kind: "streamable-http", url: "https://knowledge.test/mcp" },
+          authorizeConnect: () => true,
+          tools: {
+            lookup: {
+              effect: "read",
+              timeoutMs: 1_000,
+              maxArgumentBytes: 128,
+              maxResultBytes: 128,
+              authorize: () => true,
+            },
+          },
+        }),
+      );
+      registry.register(
+        createBackendRegistration({
+          ref,
+          kind: "generation",
+          supports: () => true,
+          resolveIdentity: () => ({
+            provider: "test",
+            account: "support",
+            endpoint: "local",
+            model: "v1",
+          }),
+          authorizeUse: () => true,
+          connect: (_scope, identity) => ({ model: {}, identity }),
+          execute: () =>
+            Promise.resolve(
+              result === "accepted"
+                ? {
+                    ok: true as const,
+                    value: create(ProposedSupportReplySchema, { replyText: "Ready" }),
+                  }
+                : {
+                    ok: false as const,
+                    failure: {
+                      code: "TOOL_OUTCOME_UNKNOWN" as const,
+                      diagnosticId: "tool-unknown",
+                      retryableByNewSignal: false,
+                    },
+                  },
+            ),
+          mcp: { connect: () => Promise.resolve(protocol) },
+        }),
+      );
+      const { scope, audit, saved } = liveFixture("T-cleanup-after-reply");
+      const selected = await AgentModelSelection.selectLiveKind(
+        registry,
+        { models: [toolModel] },
+        scope,
+        [],
+        new AbortController().signal,
+        undefined,
+        "generation",
+      );
+      const runtime = new AgentLiveAiRuntime(
+        registry,
+        { models: [toolModel] },
+        scope,
+        new Map([[AiModelKind.GENERATION, selected]]),
+        new AgentLiveBudget({ modelRequests: 1, toolCalls: 1, totalOutputBytes: 1_024 }),
+        new AbortController().signal,
+        undefined,
+        () => undefined,
+        audit,
+      );
+      try {
+        await expect(
+          runtime.invoke(toolModel, {
+            call: "draft",
+            conversation: create(ConversationIdSchema, { value: "support" }),
+            input: create(SupportTicketFactsSchema, {
+              ticketNumber: create(SupportTicketNumberSchema, { value: "T-cleanup-after-reply" }),
+              customerQuestion: "Help?",
+            }),
+          }),
+        ).rejects.toThrow("MCP session close failed");
+        expect(protocol.close).toHaveBeenCalledOnce();
+        const finishes = saved
+          .flatMap((entry) =>
+            entry.item.case === "systemEvent"
+              ? [AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)]
+              : [],
+          )
+          .filter((event) => event !== undefined);
+        expect(finishes).toHaveLength(1);
+        expect(finishes[0]?.outcome.case).toBe("failure");
+        expect(finishes[0]?.outcome.value).toMatchObject(
+          result === "unknown"
+            ? {
+                outcome: AiOutcome.UNKNOWN,
+                code: AiFailureCode.TOOL_OUTCOME_UNKNOWN,
+                diagnostic: { value: "tool-unknown" },
+              }
+            : {
+                outcome: AiOutcome.FAILED,
+                code:
+                  result === "setup"
+                    ? AiFailureCode.UNSUPPORTED_CAPABILITY
+                    : AiFailureCode.UNAVAILABLE,
+              },
+        );
+        expect(runtime.failureCode()).toBe(
+          result === "accepted"
+            ? "UNAVAILABLE"
+            : result === "setup"
+              ? "UNSUPPORTED_CAPABILITY"
+              : "TOOL_OUTCOME_UNKNOWN",
+        );
+      } finally {
+        runtime.close();
+      }
+    },
+  );
 
   it("rejects a physical tool result when its mandatory audit append fails", async () => {
     const toolModel = AiModel.define({
@@ -999,18 +1583,17 @@ describe("live Agent AI execution", () => {
     };
     let continued = false;
     const execute = vi.fn(async (execution: AiBackendExecution) => {
-      const attempt = await execution.control.beginAttempt({
+      const attempt = await execution.control.beginModelCall({
         kind: "generation",
         content: create(GenerationRequestSchema, {
           input: AnyPacker.pack(SupportTicketFactsSchema, execution.input as never),
           instructions: "Read the support ticket.",
           outputSchemaJson: "{}",
           promptJson: "{}",
-          digest: create(AiContentDigestSchema, { value: "c".repeat(64) }),
         }),
       });
       await execution.control.reserveTransport(attempt.id, 20, 80);
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: attempt.id,
         receivedBytes: 10,
         response: create(GenerationResponseSchema, {
@@ -1079,7 +1662,7 @@ describe("live Agent AI execution", () => {
       const finished = entries.some(
         (entry) =>
           entry.item.case === "systemEvent" &&
-          AnyPacker.tryUnpack(entry.item.value.message, AgentToolCallFinishedSchema) !== undefined,
+          AnyPacker.tryUnpack(entry.item.value.message, AiToolCallFinishedSchema) !== undefined,
       );
       if (!finished) return;
       finishBatch = entries.some(
@@ -1130,8 +1713,8 @@ describe("live Agent AI execution", () => {
         saved.some(
           (entry) =>
             entry.item.case === "systemEvent" &&
-            AnyPacker.tryUnpack(entry.item.value.message, AgentAiResultAdmittedSchema) !==
-              undefined,
+            AnyPacker.tryUnpack(entry.item.value.message, AiOperationFinishedSchema)?.outcome
+              .case === "result",
         ),
       ).toBe(false);
     } finally {
@@ -1183,18 +1766,17 @@ describe("live Agent AI execution", () => {
     const results: ToolResponse[] = [];
     const execute = vi.fn(async (execution: AiBackendExecution) => {
       expect(execution.advertisedTools).toHaveLength(2);
-      const attempt = await execution.control.beginAttempt({
+      const attempt = await execution.control.beginModelCall({
         kind: "generation",
         content: create(GenerationRequestSchema, {
           input: AnyPacker.pack(SupportTicketFactsSchema, execution.input as never),
           instructions: "Use tools",
           outputSchemaJson: "{}",
           promptJson: "{}",
-          digest: create(AiContentDigestSchema, { value: "b".repeat(64) }),
         }),
       });
       await execution.control.reserveTransport(attempt.id, 20, 80);
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: attempt.id,
         receivedBytes: 10,
         response: create(GenerationResponseSchema, {
@@ -1285,7 +1867,7 @@ describe("live Agent AI execution", () => {
       tenant: { kind: "single-tenant" as const },
       agent: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        typeName: SupportReplyAgentIdSchema.typeName,
+        typeName: SupportReplyAgentStateSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-tools" })),
@@ -1311,7 +1893,6 @@ describe("live Agent AI execution", () => {
     });
     const saved: AgentHistoryEntry[] = [];
     const history = {
-      capacity: {},
       appendAll: (_id: unknown, entries: readonly AgentHistoryEntry[]) => {
         saved.push(...entries);
         return Promise.resolve();
@@ -1357,14 +1938,14 @@ describe("live Agent AI execution", () => {
       }),
     ).resolves.toMatchObject({ ok: true });
     expect(results.map((result) => result.outcome)).toEqual([AiOutcome.FAILED, AiOutcome.UNKNOWN]);
-    expect(results.every((result) => result.diagnosticId?.value)).toBe(true);
+    expect(results.every((result) => result.diagnostic?.value)).toBe(true);
     expect(protocol.call).toHaveBeenCalledTimes(2);
     expect(execute).toHaveBeenCalledTimes(1);
     expect(protocol.close).toHaveBeenCalledTimes(1);
     const finished = saved
       .flatMap((entry) =>
         entry.item.case === "systemEvent"
-          ? [AnyPacker.tryUnpack(entry.item.value.message, AgentToolCallFinishedSchema)]
+          ? [AnyPacker.tryUnpack(entry.item.value.message, AiToolCallFinishedSchema)]
           : [],
       )
       .filter((event) => event !== undefined);

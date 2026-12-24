@@ -552,7 +552,7 @@ postgresBuilder.setEventStoreTable("Support", "support_events");
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
-| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -1093,7 +1093,7 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
-| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -1557,7 +1557,7 @@ The packed Event payload and its context stay in bytes; no table appears for eac
 | Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
-| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event kind also stores the Agent interaction Events. Each entity contains a complete Event envelope, including its typed payload.
 
@@ -2353,7 +2353,7 @@ postgresBuilder.setEventStoreTable("Support", "support_events");
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`            | BYTEA NOT NULL          | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
-| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`             | TEXT                    | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -2912,7 +2912,7 @@ mysqlBuilder.setEventStoreTable("Support", "support_events");
 | `ID` (primary key) | `VARCHAR(512) NOT NULL` | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`            | LONGBLOB NOT NULL       | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`          | BIGINT                  | `Event.context.timestamp`                                     | `42000000007`                                 |
-| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`             | LONGTEXT                | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event table also stores the Agent interaction Events. Each row contains a complete Event envelope, including its typed payload.
 
@@ -3446,7 +3446,7 @@ The packed Event payload and its context stay in bytes; no table appears for eac
 | Native key name (no `ID` property) | Datastore key name | Event.id: EventId, encoded with the configured key conversion | `{"value":"system-event-9"}`                  |
 | `bytes`                            | Unindexed Blob     | Entire serialized `Event`                                     | Protobuf message serialized into binary array |
 | `created`                          | Timestamp          | `Event.context.timestamp`                                     | `1970-01-01T00:00:42.000000007Z`              |
-| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AgentAiOperationStarted`         |
+| `type`                             | String             | `AnyPacker.typeName(Event.message)`                           | `spine.agent.AiOperationStarted`              |
 
 This System Event kind also stores the Agent interaction Events. Each entity contains a complete Event envelope, including its typed payload.
 
@@ -4836,10 +4836,8 @@ and version fields for this record.
 
 ### Audit trail for a reply
 
-After the Agent saves the request, the framework records the complete prepared
-`CallModel` Command and the complete input envelope that caused it. It records
-a separate submission-attempt entry, including the attempted Command envelope,
-before posting. The detached model handler records provider exchanges as they
+The Agent commit records the complete `CallModel` Command and the input
+envelope that caused it. The framework then posts that same Command. The detached model handler records provider exchanges as they
 happen. The later Agent handler saves a handled-outcome entry with its reply or
 rejection, and application code may explicitly save an abandonment entry.
 
@@ -4851,7 +4849,7 @@ These entries go into the Agent audit records:
 | MySQL/MariaDB | `support_reply_history`                              |
 | Datastore     | `spine_agent_history_example.support.ReplyAssistant` |
 
-Each row's `bytes` contains one complete AgentHistoryEntry. The framework fills its `agent` field from the typed repository ID before storage. Prepared and attempted
+Each row's `bytes` contains one complete AgentHistoryEntry. The framework fills its `agent` field from the typed repository ID before storage. Prepared
 Command envelopes retain their IDs, actor metadata, causation, and typed payloads.
 Provider request entries can include typed input, instructions, prompt JSON,
 available tools, and the expected output schema. Provider responses can include
@@ -4871,7 +4869,7 @@ The audit can contain more than a plain text conversation:
 - A decision records the question, answer, and the decision details supplied by
   that interaction.
 - System and domain Event entries retain the complete Event and its typed
-  payload. Prepared requests, submission attempts, handled outcomes, and explicit
+  payload. Prepared requests, handled outcomes, and explicit
   abandonment are separate full-history categories.
 - Provider-specific response fields are retained when supplied. For example,
   Anthropic responses can contain thinking text/signatures or redacted thinking
@@ -4903,16 +4901,16 @@ provider credentials. PostgreSQL and MySQL/MariaDB load current state and
 attributes in one SQL data statement; Datastore uses one transactional batched
 get; memory reads both under one coordinated snapshot.
 The detached model handler later performs an indexed exact request-history read
-to recover the triggering Command or Event for authorization. That read and the
-separate submission-attempt write are outside the ordinary Agent current-data
+to recover the triggering Command or Event for authorization. That read is outside the ordinary Agent current-data
 load. An ordinary handler does not read history unless application code asks.
 
 For each model use, such as `GENERATION` or `DECISION`, selection works in this
 order:
 
-1. Use the Agent instance's explicit preference when one is present.
-2. Otherwise use the repository's setting.
-3. Otherwise use the effective AI registry's default.
+1. Use the model selected by `resolveModel` for this signal, if supplied.
+2. Otherwise use the Agent instance's saved preference.
+3. Otherwise use the repository's setting.
+4. Otherwise use the effective AI registry's default.
 
 The Bounded Context gets that AI registry from `.withAi(ai)` or inherits it from
 `ServerEnvironment`. Setting `inherit_repository_default` removes the Agent's
@@ -4966,13 +4964,9 @@ another current-state table.
 ### Restart and history reads
 
 A saved Agent request and pending call do not create a durable execution queue.
-The Agent handler waits for submission-attempt history to be appended before
-its original Inbox input can become `DELIVERED`. If the process stops while
-that append is pending, the input remains eligible for ordinary redelivery,
-which creates a new call. A failed attempt append prevents submission and
-reports the failure, then the original input can be acknowledged normally. If
-the process stops after acknowledgement while detached model work is pending,
-the saved call is not automatically replayed.
+After the Agent commit the framework posts the prepared Command. If the
+process stops after acknowledgement while model work is pending, the saved
+call is not automatically replayed.
 
 If the original Agent input is still `TO_DELIVER`, ordinary Inbox redelivery can
 run its handler again after restart. That handler creates a _new_ model call ID;
@@ -4980,7 +4974,7 @@ the framework never resumes the saved call from attributes or history.
 
 `repository.agentHistory(...)` exposes `fullHistory`, `conversationHistory`,
 `systemEventHistory`, and `domainEventHistory`. Full history includes the
-request, attempt, handled outcome, and abandonment categories. Conversation
+request, handled outcome, and abandonment categories. Conversation
 history reads provider exchanges only. Each view returns newest entries first
 and provides a continuation for the next page. An exact `modelCallHistory(callId)`
 read uses the existing history identity to find the original request and source.

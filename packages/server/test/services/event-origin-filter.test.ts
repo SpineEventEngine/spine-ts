@@ -57,9 +57,9 @@ import { ProjectMilestoneIdSchema } from "../../test-fixtures/generated/reposito
 import * as routing from "../../test-fixtures/generated/repository-routing/project_routing_events_pb.js";
 import { EntityDeletedSchema } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
-  AgentAiOperationFailedSchema,
-  AgentAiOperationStartedSchema,
-  AgentModelAttemptFinishedSchema,
+  AiOperationFinishedSchema,
+  AiOperationStartedSchema,
+  CallToModelProviderFinishedSchema,
 } from "@spine-event-engine/proto/generated/spine/agent/interaction_events_pb.js";
 import {
   AiFailureCode,
@@ -205,19 +205,21 @@ describe("Event origin filters", () => {
   it("matches an enum field of a generated Agent failure Event", () => {
     const matches = EventOriginFilters.compile(
       payloadCriterion(
-        ["failure"],
+        ["failure", "code"],
         AnyPacker.pack(
           Int32ValueSchema,
           create(Int32ValueSchema, { value: AiFailureCode.INVALID_INPUT }),
         ),
       ),
-      AgentAiOperationFailedSchema,
+      AiOperationFinishedSchema,
     );
     const event = (failure: AiFailureCode) =>
       create(EventSchema, {
         message: AnyPacker.pack(
-          AgentAiOperationFailedSchema,
-          create(AgentAiOperationFailedSchema, { failure }),
+          AiOperationFinishedSchema,
+          create(AiOperationFinishedSchema, {
+            outcome: { case: "failure", value: { code: failure } },
+          }),
         ),
       });
     expect(matches(event(AiFailureCode.INVALID_INPUT))).toBe(true);
@@ -230,13 +232,13 @@ describe("Event origin filters", () => {
         ["limits", "model_requests", "value"],
         AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: 3 })),
       ),
-      AgentAiOperationStartedSchema,
+      AiOperationStartedSchema,
     );
     const started = (value: number) =>
       create(EventSchema, {
         message: AnyPacker.pack(
-          AgentAiOperationStartedSchema,
-          create(AgentAiOperationStartedSchema, {
+          AiOperationStartedSchema,
+          create(AiOperationStartedSchema, {
             limits: create(AiOperationLimitsSchema, {
               modelRequests: create(AiModelRequestLimitSchema, { value }),
             }),
@@ -251,13 +253,13 @@ describe("Event origin filters", () => {
         ["usage", "input_tokens", "value"],
         AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: 8n })),
       ),
-      AgentModelAttemptFinishedSchema,
+      CallToModelProviderFinishedSchema,
     );
     const finished = (value: bigint) =>
       create(EventSchema, {
         message: AnyPacker.pack(
-          AgentModelAttemptFinishedSchema,
-          create(AgentModelAttemptFinishedSchema, {
+          CallToModelProviderFinishedSchema,
+          create(CallToModelProviderFinishedSchema, {
             usage: create(AiUsageSchema, { inputTokens: create(AiTokenCountSchema, { value }) }),
           }),
         ),

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { clone, create, toBinary } from "@bufbuild/protobuf";
+import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import { AgentHistoryEntrySchema, type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import { AgentHistoryKeys, AgentHistoryRecords } from "@spine-event-engine/storage/provider";
@@ -50,10 +50,8 @@ describe("Datastore Agent history kind names", () => {
 describe("Datastore Agent history provider boundary", () => {
   it("returns scoped original entries through ordered native views and immutable append", async () => {
     const stored = new Map<string, AgentHistoryEntry>();
-    const compareAndSet = vi.fn((id: string, _expected: undefined, record: AgentHistoryEntry) => {
-      if (stored.has(id)) return Promise.resolve(false);
-      stored.set(id, clone(AgentHistoryEntrySchema, record));
-      return Promise.resolve(true);
+    const save = vi.fn((row: { key: { name: string }; data: { bytes: Uint8Array } }) => {
+      stored.set(row.key.name, fromBinary(AgentHistoryEntrySchema, row.data.bytes));
     });
     const queryProviderPage = vi.fn(
       (request: {
@@ -99,7 +97,27 @@ describe("Datastore Agent history provider boundary", () => {
     );
     const close = vi.fn();
     const records = {
-      compareAndSet,
+      comparisonEntity: (record: AgentHistoryEntry) => ({
+        key: { name: AgentHistoryRecords.slot(record) },
+        data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
+      }),
+      checkedTransactionEntity: <T>(row: T) => row,
+      transaction: () => ({
+        run: () => Promise.resolve(),
+        get: (key: { name: string }) => {
+          const record = stored.get(key.name);
+          return Promise.resolve([
+            record === undefined
+              ? undefined
+              : {
+                  bytes: toBinary(AgentHistoryEntrySchema, record),
+                },
+          ]);
+        },
+        save,
+        commit: () => Promise.resolve(),
+        rollback: () => Promise.resolve(),
+      }),
       read: vi.fn((id: string) => Promise.resolve(stored.get(id))),
       queryProviderPage,
       close,
@@ -188,7 +206,7 @@ describe("Datastore Agent history provider boundary", () => {
         }),
       ).rejects.toThrow(/category does not match/i);
       expect(queryProviderPage).toHaveBeenCalledTimes(readsBeforeInvalidView);
-      expect(compareAndSet).toHaveBeenCalledTimes(4);
+      expect(save).toHaveBeenCalledTimes(3);
       await expect(
         history.append("ticket-a", event("domain-a", occurredAt(2n), false)),
       ).rejects.toThrow(/immutable content/i);
@@ -308,16 +326,17 @@ describe("Datastore Agent history provider boundary", () => {
   });
 
   it("commits a captured audit group atomically and rolls back an immutable conflict", async () => {
-    const stored = new Map<string, AgentHistoryEntry>();
+    const stored = new Map<string, { bytes: Uint8Array }>();
     const rollback = vi.fn(() => Promise.resolve());
     const saves: string[] = [];
     const records = {
-      transactionEntity(record: AgentHistoryEntry) {
+      comparisonEntity(record: AgentHistoryEntry) {
         return {
           key: { name: AgentHistoryRecords.slot(record) },
           data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
         };
       },
+      checkedTransactionEntity: <T>(row: T) => row,
       transaction() {
         const staged: { key: { name: string }; data: { bytes: Uint8Array } }[] = [];
         return {
@@ -331,7 +350,7 @@ describe("Datastore Agent history provider boundary", () => {
             for (const row of staged) {
               const record = savedEntries.get(row.key.name);
               if (record === undefined) throw new Error("Missing staged audit fixture.");
-              stored.set(row.key.name, clone(AgentHistoryEntrySchema, record));
+              stored.set(row.key.name, { bytes: row.data.bytes });
             }
             return Promise.resolve();
           },
@@ -369,27 +388,10 @@ describe("Datastore Agent history provider boundary", () => {
       /immutable content/i,
     );
     expect(rollback).toHaveBeenCalledOnce();
-    expect(stored.get(AgentHistoryRecords.slot(saved(second)))).toEqual(saved(second));
-    history.close();
-    history.close();
-  });
-
-  it("rejects an audit group above native transaction capacity before opening a transaction", async () => {
-    const transaction = vi.fn();
-    const history = new DatastoreAgentHistory(scope, {
-      transactionEntity: (record: AgentHistoryEntry) => ({
-        key: { name: AgentHistoryRecords.slot(record) },
-        data: { bytes: toBinary(AgentHistoryEntrySchema, record) },
-      }),
-      transaction,
-      close: vi.fn(),
-    } as never);
-    const group = Array.from({ length: 26 }, (_, index) =>
-      event(`event-${String(index)}`, occurredAt(BigInt(index + 1)), false),
+    expect(stored.get(AgentHistoryRecords.slot(saved(second)))?.bytes).toEqual(
+      toBinary(AgentHistoryEntrySchema, saved(second)),
     );
-
-    await expect(history.appendAll("ticket-a", group)).rejects.toThrow(/entity-group limit/i);
-    expect(transaction).not.toHaveBeenCalled();
+    history.close();
     history.close();
   });
 });

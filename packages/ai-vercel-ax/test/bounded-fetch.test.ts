@@ -551,7 +551,7 @@ describe("bounded provider fetch", () => {
     ).rejects.toThrow("unsupported");
     await expect(
       h.transport.fetch(url, { method: "POST", body: new Blob(["abc"]) }),
-    ).rejects.toThrow("unsupported");
+    ).rejects.toThrow("exceeds limit");
     expect(h.reserve).not.toHaveBeenCalled();
   });
 

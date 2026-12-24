@@ -17,7 +17,7 @@ import type { AiRegistry } from "@spine-event-engine/ai";
 import { AnyPacker } from "@spine-event-engine/core";
 import type { AiOperationId } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
-import type { ModelReplied } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
+import type { ModelCallSucceeded } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
 import type { ModelCallFailed } from "@spine-event-engine/proto/generated/spine/agent/rejections_pb.js";
 import {
   Agent,
@@ -59,15 +59,15 @@ import { draftSupportReply } from "./model.js";
 export { draftSupportReply } from "./model.js";
 
 /**
- * Records warehouse facts as a support ticket.
+ * Records the reported incident in a support ticket.
  */
 export class SupportTicket extends Aggregate<SupportTicketId, typeof SupportTicketStateSchema> {
   // prettier-ignore
 
   /**
-   * Opens a ticket with the employee's original incident facts.
+   * Opens a ticket with the employee's original report.
    *
-   * @param command Ticket identity and reported facts.
+   * @param command Ticket identifier and support request.
    * @returns The ticket-opened domain Event.
    */
   @Assign open(command: OpenSupportTicket): SupportTicketOpened {
@@ -86,14 +86,14 @@ export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraf
   // prettier-ignore
 
   /**
-   * Creates a typed model Command after saving current ticket facts.
+   * Updates the draft state and returns a Command for the model.
    *
-   * @param command Current facts and explicit conversation identity.
-   * @returns Model Command submitted after this Agent turn commits.
+   * @param command Support request and conversation identifier.
+   * @returns Model Command posted after this Agent turn commits.
    */
   @Command draft(command: DraftSupportReply): CallModel {
     if (command.conversation === undefined || command.request === undefined)
-      throw new TypeError("A draft requires ticket facts and a conversation.");
+      throw new TypeError("A draft requires a support request and a conversation.");
     const request = command.request;
     const conversation = command.conversation;
     this.update((state) => {
@@ -119,7 +119,7 @@ export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraf
    * @param event Typed model reply for a prepared request.
    * @returns Reviewable reply when this request is still current.
    */
-  @React async onReplied(event: ModelReplied): Promise<SupportReplySuggested | undefined> {
+  @React async onReplied(event: ModelCallSucceeded): Promise<SupportReplySuggested | undefined> {
     const command = await this.originalRequest(event.call?.id);
     if (command.conversation?.value !== this.state.conversation?.value ||
         command.request === undefined || this.state.request === undefined ||

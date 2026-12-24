@@ -304,7 +304,7 @@ Use `EntityQuery.all(...)` when every predicate must match and
 ## Draft with an Agent
 
 An Agent is a stateful Entity that can ask a model for help while handling a
-Command or Event. For example, a support Agent drafts a reply from ticket facts
+Command or Event. For example, a support Agent drafts a reply from a support request
 and emits an Event for a person to review. It keeps provider credentials out of
 the handler and records the model interaction. Like other Entities, its ID and
 state are declared in Proto and its handlers use generated registration.
@@ -319,7 +319,7 @@ complete [domain Protos](https://github.com/SpineEventEngine/spine-ts/blob/maste
 [a model definition](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/src/model.ts), and
 [an Agent implementation](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/src/support-domain.ts).
 
-The Agent prepares a typed model Command and saves the current facts. Its separate
+The Agent prepares a typed model Command and saves the request. Its separate
 `@React` handlers receive a typed reply or failure after the provider finishes.
 This short form uses the actual generated messages:
 
@@ -342,14 +342,14 @@ import { draftSupportReply } from "./model.js";
  */
 class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
     /**
-     * Prepares one model Command from current ticket facts.
+     * Prepares one model Command from the support request.
      *
-     * @param command Ticket facts and conversation identity.
+     * @param command Support request and conversation identifier.
      * @returns Model Command submitted after this Agent saves.
      */
     @Command draft(command: DraftSupportReply): CallModel {
         if (command.conversation === undefined || command.request === undefined)
-            throw new TypeError("A draft requires ticket facts and a conversation.");
+            throw new TypeError("A draft requires a support request and a conversation.");
         const request = command.request;
         const conversation = command.conversation;
         this.update((state) => {
@@ -373,8 +373,8 @@ class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateS
 
 The [complete Agent](https://github.com/SpineEventEngine/spine-ts/blob/master/examples/support/src/support-domain.ts)
 uses `modelCallHistory(callId)` in its reply and failure handlers to recover the
-original request. It compares that request with current facts before emitting a
-reviewable domain Event. A result for replaced facts cannot overwrite the new draft.
+original request. It compares that request with the latest request before emitting a
+reviewable domain Event. A result for an earlier request cannot overwrite the new draft.
 
 Configure the registry outside the Entity. The Bounded Context requires persisted System
 Events, and the Agent registration supplies its permitted capabilities. The

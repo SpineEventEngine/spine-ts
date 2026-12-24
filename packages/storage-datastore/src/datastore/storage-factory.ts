@@ -57,6 +57,7 @@ import {
   type OpenEntityRecords,
 } from "./entity-history.js";
 import { DatastoreInboxMutations } from "./inbox-mutations.js";
+import { datastoreEntityMaxBytes } from "./transaction-rows.js";
 import { DatastoreRecordStorage } from "./record-storage.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
 import { RecordKinds } from "./record-kind.js";
@@ -255,6 +256,15 @@ export interface DatastoreStorageFactoryBuilder {
   setClient(client: Datastore): this;
 
   /**
+   * Sets the maximum complete stored entity size for built-in Datastore records.
+   * False defers size rejection to Datastore.
+   *
+   * @param limits Object with maxEntitySizeBytes set to a positive safe integer or false.
+   * @returns This builder.
+   */
+  setWriteLimits(limits: { readonly maxEntitySizeBytes: number | false }): this;
+
+  /**
    * Sets the reversible converter used for multitenant native namespaces.
    *
    * @param converter Converts complete tenants to and from owned namespaces.
@@ -439,6 +449,8 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
 
   readonly #eventStoreKinds: ReadonlyMap<string, string>;
 
+  readonly #maxEntitySizeBytes: number | false;
+
   /**
    * Native tenant namespace catalog.
    */
@@ -461,6 +473,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         namespaceConverter,
         stringifiers,
         eventStoreKinds,
+        maxEntitySizeBytes,
       ) =>
         new DatastoreStorageFactory(
           client,
@@ -472,6 +485,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
           namespaceConverter,
           stringifiers,
           eventStoreKinds,
+          maxEntitySizeBytes,
         ),
     );
   }
@@ -488,6 +502,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
    * @param namespaceConverter Converts complete tenants to native namespaces.
    * @param stringifiers Converts message-valued IDs and columns.
    * @param eventStoreKinds Explicit native kinds by Event Store identity.
+   * @param maxEntitySizeBytes Maximum complete stored entity size.
    * @internal
    */
   private constructor(
@@ -500,10 +515,15 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
     namespaceConverter: NamespaceConverter,
     stringifiers: StringifierRegistry,
     eventStoreKinds: ReadonlyMap<string, string>,
+    maxEntitySizeBytes: number | false,
   ) {
     super();
     this.#client = client;
-    this.#inbox = new DatastoreInboxMutations(client, (operation) => this.admit(operation));
+    this.#inbox = new DatastoreInboxMutations(
+      client,
+      (operation) => this.admit(operation),
+      maxEntitySizeBytes,
+    );
     this.#recordCreators = recordCreators;
     this.#recordPreparers = recordPreparers;
     this.#layouts = layouts;
@@ -513,6 +533,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
     const shared = stringifiers === defaultStringifierRegistry;
     this.#stringifiers = shared ? stringifiers : new StringifierRegistry(stringifiers);
     this.#eventStoreKinds = eventStoreKinds;
+    this.#maxEntitySizeBytes = maxEntitySizeBytes;
     this.#catalog = new DatastoreTenantCatalog(client, this.#namespaceConverter);
     this.registerPreparation();
   }
@@ -1265,6 +1286,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
       this.#stringifiers,
       mapping.namespace,
       this.#inbox,
+      this.#maxEntitySizeBytes,
     );
     return storage;
   }
@@ -1376,6 +1398,8 @@ class Builder implements DatastoreStorageFactoryBuilder {
    */
   #client: Datastore | undefined;
 
+  #maxEntitySizeBytes: number | false = datastoreEntityMaxBytes;
+
   /**
    * Custom record creators indexed by family.
    */
@@ -1429,6 +1453,7 @@ class Builder implements DatastoreStorageFactoryBuilder {
       namespaceConverter: NamespaceConverter,
       stringifiers: StringifierRegistry,
       eventStoreKinds: ReadonlyMap<string, string>,
+      maxEntitySizeBytes: number | false,
     ) => DatastoreStorageFactory,
   ) {}
 
@@ -1440,6 +1465,22 @@ class Builder implements DatastoreStorageFactoryBuilder {
    */
   setClient(client: Datastore): this {
     this.#client = client;
+    return this;
+  }
+
+  /**
+   * Sets the complete built-in Datastore entity size bound.
+   *
+   * @param limits Object with maxEntitySizeBytes set to a positive safe integer or false.
+   * @returns This builder.
+   */
+  setWriteLimits(limits: { readonly maxEntitySizeBytes: number | false }): this {
+    const value = limits.maxEntitySizeBytes;
+    if (value !== false && (!Number.isSafeInteger(value) || value <= 0))
+      throw new RangeError(
+        "Datastore maxEntitySizeBytes must be a positive safe integer or false.",
+      );
+    this.#maxEntitySizeBytes = value;
     return this;
   }
 
@@ -1577,6 +1618,7 @@ class Builder implements DatastoreStorageFactoryBuilder {
       this.#namespaceConverter,
       this.#stringifiers,
       new Map(this.#eventStoreKinds),
+      this.#maxEntitySizeBytes,
     );
   }
 }

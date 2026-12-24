@@ -1,5 +1,8 @@
 # Spine TS Project Completion Plan
 
+Current work is [Protobuf processing and Agent calls](tasks/protobuf-processing/TASK.md).
+The separate validation project follows its merge into master.
+
 The [internal Entity state changes](tasks/entity-internal/TASK.md) on `entity-internal` passed independent review and local release verification. The branch is ready for human review.
 
 The [shard delivery changes](tasks/shard-delivery-correctness-and-performance/TASK.md) are implemented on the dedicated feature branch. Integration into official master requires a pull request.

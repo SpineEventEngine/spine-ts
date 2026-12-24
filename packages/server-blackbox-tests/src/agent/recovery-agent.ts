@@ -17,7 +17,7 @@ import { AiModel, type AiModel as AiCapability } from "@spine-event-engine/ai";
 import { AnyPacker } from "@spine-event-engine/core";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
-import type { ModelReplied } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
+import type { ModelCallSucceeded } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
 import { Agent, Command, React } from "@spine-event-engine/server";
 
 import {
@@ -93,7 +93,7 @@ export class SupportRecoveryAgent extends Agent<
    * @param event The typed reply to the prepared model Command.
    * @returns Reply proposed for human review.
    */
-  @React replied(event: ModelReplied): SupportReplyDrafted {
+  @React replied(event: ModelCallSucceeded): SupportReplyDrafted {
     const proposal = event.output && AnyPacker.tryUnpack(event.output, SupportReplyProposalSchema);
     if (proposal === undefined) throw new Error("Support reply proposal was not usable.");
     this.update((state) => {

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { create, fromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { clone, create, fromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
   AgentHistoryEntrySchema,
@@ -168,15 +168,71 @@ function draftedEvent(id: string, agent: SupportReplyAgentId, reply: string, ver
     },
   });
 }
-function factory(backend: HistoryDatastoreBackend, client = backend.client()) {
+function factory(backend: HistoryDatastoreBackend, client = backend.client(), limit?: number) {
   const stringifiers = new StringifierRegistry();
-  return DatastoreStorageFactory.newBuilder()
+  const builder = DatastoreStorageFactory.newBuilder()
     .setClient(client as never)
-    .setStringifierRegistry(stringifiers)
-    .build();
+    .setStringifierRegistry(stringifiers);
+  if (limit !== undefined) builder.setWriteLimits({ maxEntitySizeBytes: limit });
+  return builder.build();
 }
 
 describe("Datastore generated Entity records", () => {
+  it.each(["identical", "different"] as const)(
+    "resolves concurrent first Agent appends with %s content",
+    async (content) => {
+      const backend = new HistoryDatastoreBackend();
+      const store = factory(backend);
+      const history = AgentHistoryStorageFactories.create(store, agentScope);
+      const entry = agentEvent("concurrent", occurredAt(1n), false);
+      const other =
+        content === "identical" ? entry : agentEvent("concurrent", occurredAt(2n), false);
+      try {
+        const writes = await Promise.allSettled([
+          history.append("ticket", entry),
+          history.append("ticket", other),
+        ]);
+        const failures = writes.filter((write) => write.status === "rejected");
+        if (content === "identical") expect(failures).toHaveLength(0);
+        else {
+          expect(failures).toHaveLength(1);
+          const conflict: unknown = failures[0]?.reason;
+          expect(conflict).toBeInstanceOf(Error);
+          expect(conflict).toHaveProperty(
+            "message",
+            "Datastore Agent history record ID conflicts with immutable content.",
+          );
+        }
+        expect(backend.entities.size).toBe(1);
+        expect(backend.rollbacks).toBeGreaterThan(0);
+      } finally {
+        history.close();
+        await store.close();
+      }
+    },
+  );
+
+  it("replays a stored Agent audit row after the limit is lowered", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const client = backend.client();
+    const original = agentEvent("replay", occurredAt(1n), false);
+    const next = agentEvent("new", occurredAt(2n), false);
+    const initial = factory(backend, client);
+    const first = AgentHistoryStorageFactories.create(initial, agentScope);
+    await first.append("ticket", original);
+    first.close();
+    await initial.close();
+    const lower = factory(backend, client, 1);
+    const history = AgentHistoryStorageFactories.create(lower, agentScope);
+    try {
+      await history.append("ticket", original);
+      await expect(history.append("ticket", next)).rejects.toThrow(/size limit/);
+      expect(backend.entities.size).toBe(1);
+    } finally {
+      history.close();
+      await lower.close();
+    }
+  });
   it("reads current Agent state and attributes in one native transaction batch", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
@@ -215,52 +271,58 @@ describe("Datastore generated Entity records", () => {
     }
   });
 
-  it("rejects an oversized late Agent audit row before opening a transaction and permits retry", async () => {
+  it("rolls back a group with an oversized Agent history entry and permits retry", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const store = factory(backend, client);
     const history = AgentHistoryStorageFactories.create(store, agentScope);
     const small = agentEvent("capacity-first", occurredAt(1_789_200_010n), false);
     const normal = agentResponse("capacity-response", "dialog", occurredAt(1_789_200_011n));
-    const oversized = fromBinary(
-      AgentHistoryEntrySchema,
-      toBinary(AgentHistoryEntrySchema, normal),
-    );
-    if (oversized.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
-    const original = AnyPacker.tryUnpack(oversized.item.value.content, GenerationResponseSchema);
+    if (normal.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
+    const original = AnyPacker.tryUnpack(normal.item.value.content, GenerationResponseSchema);
     if (original === undefined) throw new Error("Expected GenerationResponse fixture.");
-    oversized.item.value.content = AnyPacker.pack(
-      GenerationResponseSchema,
-      create(GenerationResponseSchema, { ...original, rawOutput: "x".repeat(1_000_000) }),
-    );
+    const response = (bytes: number) =>
+      AnyPacker.pack(
+        GenerationResponseSchema,
+        create(GenerationResponseSchema, { ...original, rawOutput: "x".repeat(bytes) }),
+      );
+    const maxEntitySizeBytes = 1_048_572;
+    const oversized = clone(AgentHistoryEntrySchema, normal);
+    if (oversized.item.case !== "conversationRecord") throw new Error("Expected response fixture.");
+    oversized.item.value.content = response(maxEntitySizeBytes);
+    // A million bytes of output fit with the envelope and indexed properties.
+    normal.item.value.content = response(1_000_000);
     expect(AgentHistoryRecords.bytes(agentScope.agent("ticket"), oversized)).toBeGreaterThan(
-      1_000_000,
+      maxEntitySizeBytes,
     );
     const before = client.transactionCalls;
     try {
       await expect(async () => {
         await history.appendAll("ticket", [small, oversized]);
-      }).rejects.toThrow("Datastore entity limit");
-      expect(client.transactionCalls).toBe(before);
+      }).rejects.toThrow("configured size limit");
+      expect(client.transactionCalls).toBe(before + 1);
       expect(backend.entities.size).toBe(0);
       await history.appendAll("ticket", [small, normal]);
-      expect(client.transactionCalls).toBe(before + 1);
+      expect(client.transactionCalls).toBe(before + 2);
       const page = await history.read({
         entityId: "ticket",
         view: { kind: "full" },
         count: 3,
-        maxBytes: 100_000,
+        maxBytes: maxEntitySizeBytes,
       });
       const expectedAgent = agentScope.agent("ticket");
       expect(page.entries.map((entry) => entry.agent)).toEqual([expectedAgent, expectedAgent]);
-      expect(page.entries.map((entry) => toBinary(AgentHistoryEntrySchema, entry))).toEqual(
-        [normal, small].map((entry) =>
-          toBinary(
-            AgentHistoryEntrySchema,
-            create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent }),
-          ),
+      const expected = [normal, small].map((entry) =>
+        toBinary(
+          AgentHistoryEntrySchema,
+          create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent }),
         ),
       );
+      page.entries.forEach((entry, index) => {
+        const bytes = Buffer.from(toBinary(AgentHistoryEntrySchema, entry));
+        const originalBytes = expected[index];
+        expect(originalBytes !== undefined && bytes.equals(originalBytes)).toBe(true);
+      });
       expect(normal.agent).toBeUndefined();
       expect(small.agent).toBeUndefined();
     } finally {

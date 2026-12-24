@@ -517,11 +517,12 @@ const AgentHistoryPages = Object.freeze({
       return { entries: entry === undefined ? [] : [entry], hasMore: false };
     };
     const present = (page: AgentHistoryPage): Promise<HistoryPage<AgentHistoryEntry>> => {
-      const bytes = page.entries.reduce(
-        (sum, entry) => sum + toBinary(AgentHistoryEntrySchema, entry).length,
-        0,
-      );
-      if (maxBytes !== undefined && bytes > maxBytes)
+      const entry = page.entries[0];
+      if (
+        maxBytes !== undefined &&
+        entry !== undefined &&
+        toBinary(AgentHistoryEntrySchema, entry).length > maxBytes
+      )
         throw new RangeError("Agent history exact request exceeds maxBytes.");
       const result = this.present(binding.scope, view, page);
       return binding.filterPage === undefined
@@ -760,7 +761,6 @@ const AgentHistoryCursorValues = Object.freeze({
         cursor.category !== "system" &&
         cursor.category !== "domain" &&
         cursor.category !== "request" &&
-        cursor.category !== "attempt" &&
         cursor.category !== "handled" &&
         cursor.category !== "abandoned")
     )

@@ -24,7 +24,7 @@ import "spine/options.proto";
 
 // Correlates a model interaction with the Agent and triggering signal.
 message AgentOperationRef {
-  // Logical operation including bounded corrective attempts.
+  // Logical operation including provider calls.
   AiOperationId operation = 1 [
     (required) = true,
     (validate) = true
@@ -59,7 +59,7 @@ message AgentOperationRef {
 }
 
 // Accepted named model operation and its fixed execution contract.
-message AgentAiOperationStarted {
+message AiOperationStarted {
   // Operation and accepted signal identity.
   AgentOperationRef operation = 1 [
     (required) = true,
@@ -78,7 +78,7 @@ message AgentAiOperationStarted {
     (validate) = true
   ];
 
-  // Identity of typed input facts.
+  // Digest of the input message supplied by the Agent.
   AiContentDigest input = 4 [
     (required) = true,
     (validate) = true
@@ -91,47 +91,35 @@ message AgentAiOperationStarted {
   AiConnectionIdentity connection = 6 [(validate) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_started = 7 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_started = 7 [(required) = true];
 
   // Effective generation or direct decision execution mode.
   AiExecutionMode mode = 8 [(required) = true];
 }
 
 // One physical provider request is about to be dispatched.
-message AgentModelAttemptStarted {
-  // Logical interaction to which the request belongs.
+message CallToModelProviderStarted {
+  // Operation that issued the request.
   AgentOperationRef operation = 1 [
     (required) = true,
     (validate) = true
   ];
 
   // Identity unique to this physical request.
-  AiAttemptId attempt = 2 [
+  ModelProviderCallId call = 2 [
     (required) = true,
     (validate) = true
   ];
 
-  // Time the attempt was recorded using Spine Time.
-  google.protobuf.Timestamp when_started = 3 [
-    (required) = true,
-    (validate) = true
-  ];
+  // Time the provider call was recorded using Spine Time.
+  google.protobuf.Timestamp when_started = 3 [(required) = true];
 
-  // Actual prepared request identity, excluding credentials.
-  AiContentDigest request = 4 [
-    (required) = true,
-    (validate) = true
-  ];
-
-  // Earlier attempt being corrected; absent for the first attempt.
-  AiAttemptId previous_attempt = 5 [(validate) = true];
+  // Previous provider call, including one that requested a tool; absent for the first call.
+  ModelProviderCallId previous_call = 4 [(validate) = true];
 }
 
 // Completion or failure of one physical provider request.
-message AgentModelAttemptFinished {
+message CallToModelProviderFinished {
   // Logical operation that admitted the physical request.
   AgentOperationRef operation = 1 [
     (required) = true,
@@ -139,12 +127,12 @@ message AgentModelAttemptFinished {
   ];
 
   // Physical request identity.
-  AiAttemptId attempt = 2 [
+  ModelProviderCallId call = 2 [
     (required) = true,
     (validate) = true
   ];
 
-  // Provider and local result status; TOOL_REQUESTED closes this attempt, not its operation.
+  // Provider and local result status; TOOL_REQUESTED closes this call, not its operation.
   AiOutcome outcome = 3 [(required) = true];
 
   // Received content identity, absent if no response was received.
@@ -154,88 +142,84 @@ message AgentModelAttemptFinished {
   AiUsage usage = 5 [(validate) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_finished = 6 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_finished = 6 [(required) = true];
 
   // Safe diagnostic reference for a non-admitted outcome.
-  AiDiagnosticId diagnostic_id = 7 [(validate) = true];
+  AiDiagnosticId diagnostic = 7 [(validate) = true];
 
-  // Safe failure category when the physical attempt failed.
+  // Safe failure category when the provider call failed.
   AiFailureCode failure = 8;
 }
 
-// Typed result passed local validation during a live Agent invocation.
-message AgentAiResultAdmitted {
-  // Logical operation producing the result.
+// Outcome recorded after an AI operation and its tool session finish.
+message AiOperationFinished {
+  // Operation and accepted signal identity.
   AgentOperationRef operation = 1 [
     (required) = true,
     (validate) = true
   ];
 
-  // Identity of the typed admitted output.
-  AiContentDigest result = 2 [
-    (required) = true,
-    (validate) = true
-  ];
+  // Time the operation finished.
+  google.protobuf.Timestamp when_finished = 2 [(required) = true];
 
-  // Validation revision pinned to the invocation.
-  AiValidationRevision validation_revision = 3 [
-    (required) = true,
-    (validate) = true
-  ];
+  // Exactly one result or failure.
+  oneof outcome {
+    option (choice).required = true;
 
-  // Decision mapping revision, absent for generation.
-  AiMappingRevision mapping_revision = 4 [(validate) = true];
+    // Accepted typed result.
+    AiOperationResult result = 3 [(validate) = true];
 
-  // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_admitted = 5 [
-    (required) = true,
-    (validate) = true
-  ];
+    // Terminal operation failure.
+    AiOperationFailure failure = 4 [(validate) = true];
+  }
 }
 
-// Logical model operation ended without an admitted result.
-message AgentAiOperationFailed {
-  // Logical operation that failed.
-  AgentOperationRef operation = 1 [
+// Accepted result and the rules applied to it.
+message AiOperationResult {
+  // Digest of the accepted output.
+  AiContentDigest output = 1 [
     (required) = true,
     (validate) = true
   ];
 
-  // Safe terminal failure category; TOOL_REQUESTED is invalid here.
-  AiOutcome outcome = 2 [(required) = true];
-
-  // Diagnostic reference containing no credential or raw exception.
-  AiDiagnosticId diagnostic_id = 3 [
+  // Revision of the validation rules.
+  AiValidationRevision validation_revision = 2 [
     (required) = true,
     (validate) = true
   ];
 
-  // Last physical attempt if dispatch began.
-  AiAttemptId attempt = 4 [(validate) = true];
+  // Revision of decision mapping, if used.
+  AiMappingRevision mapping_revision = 3 [(validate) = true];
+}
 
-  // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_failed = 5 [
+// Safe terminal failure details.
+message AiOperationFailure {
+  // Outcome of the operation as a whole.
+  AiOutcome outcome = 1 [(required) = true];
+
+  // Reference to retained diagnostics.
+  AiDiagnosticId diagnostic = 2 [
     (required) = true,
     (validate) = true
   ];
+
+  // Last provider call with a recorded outcome, if any.
+  ModelProviderCallId call = 3 [(validate) = true];
 
   // Safe operational failure category.
-  AiFailureCode failure = 6 [(required) = true];
+  AiFailureCode code = 4 [(required) = true];
 }
 
 // An authorized external tool call was recorded before dispatch.
-message AgentToolCallStarted {
+message AiToolCallStarted {
   // Logical operation requesting the tool.
   AgentOperationRef operation = 1 [
     (required) = true,
     (validate) = true
   ];
 
-  // Provider attempt that requested the tool.
-  AiAttemptId attempt = 2 [
+  // Provider call that requested the tool.
+  ModelProviderCallId provider_call = 2 [
     (required) = true,
     (validate) = true
   ];
@@ -268,14 +252,11 @@ message AgentToolCallStarted {
   ToolEffect effect = 7 [(required) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_started = 8 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_started = 8 [(required) = true];
 }
 
 // Result or uncertain outcome of an external tool call.
-message AgentToolCallFinished {
+message AiToolCallFinished {
   // Logical operation requesting the tool.
   AgentOperationRef operation = 1 [
     (required) = true,
@@ -295,17 +276,14 @@ message AgentToolCallFinished {
   AiContentDigest result = 4 [(validate) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_finished = 5 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_finished = 5 [(required) = true];
 
   // Safe diagnostic reference for failure or uncertainty.
-  AiDiagnosticId diagnostic_id = 6 [(validate) = true];
+  AiDiagnosticId diagnostic = 6 [(validate) = true];
 }
 
 // A later invocation will use a changed deployment preference.
-message AgentModelSelectionChanged {
+message ModelSelectionChanged {
   // Agent whose preference changed.
   spine.core.MessageId agent = 1 [
     (required) = true,
@@ -328,10 +306,7 @@ message AgentModelSelectionChanged {
   ModelRef selected_model = 5 [(validate) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_changed = 6 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_changed = 6 [(required) = true];
 }
 
 // Accepted invocation ended because execution could not complete.
@@ -351,15 +326,12 @@ message AgentInvocationTerminated {
   // Safe termination reason.
   string reason = 3 [(required) = true];
 
-  // Unresolved physical requests whose outcomes remain unknown.
-  repeated AiAttemptId unresolved_attempts = 4 [(validate) = true];
+  // Unresolved provider calls whose outcomes remain unknown.
+  repeated ModelProviderCallId unresolved_calls = 4 [(validate) = true];
 
   // Unresolved external tool calls whose effects may be unknown.
   repeated AiToolCallId unresolved_tool_calls = 5 [(validate) = true];
 
   // Occurrence time from Spine Time.
-  google.protobuf.Timestamp when_terminated = 6 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_terminated = 6 [(required) = true];
 }

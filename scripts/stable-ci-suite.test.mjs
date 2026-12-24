@@ -36,6 +36,7 @@ const expectedInfrastructureFiles = [
   "packages/storage-datastore/test/datastore-cloud.test.ts",
   "packages/storage-datastore/test/datastore-emulator.test.ts",
   "packages/storage-datastore/test/datastore-agent-history.test.ts",
+  "packages/storage-datastore/test/datastore-agent-live-commit.test.ts",
   "packages/storage-postgres/test/postgresql-integration.test.ts",
   "packages/storage-postgres/test/postgres-agent-history.test.ts",
   "packages/storage-mysql/test/mysql-integration.test.ts",
@@ -101,6 +102,7 @@ describe("stable CI test inventory", () => {
     );
     expect(datastore.scripts["test:emulator"]).toContain("inbox-provider-cleanup.test.ts");
     expect(datastore.scripts["test:emulator"]).toContain("datastore-agent-history.test.ts");
+    expect(datastore.scripts["test:emulator"]).toContain("datastore-agent-live-commit.test.ts");
 
     const mysql = JSON.parse(readFileSync(join(root, "packages/storage-mysql/package.json")));
     expect(mysql.scripts["test:mysql"]).toContain("vitest.infrastructure.config.ts");

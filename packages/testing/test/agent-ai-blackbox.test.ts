@@ -24,16 +24,14 @@ import { AnyPacker, EntityQuery } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryCursorSchema,
-  AgentAiOperationStartedSchema,
-  AgentModelAttemptStartedSchema,
-  AgentModelAttemptFinishedSchema,
-  AgentAiResultAdmittedSchema,
-  AgentAiOperationFailedSchema,
-  AgentToolCallStartedSchema,
-  AgentToolCallFinishedSchema,
-  AgentModelSelectionChangedSchema,
+  AiOperationStartedSchema,
+  CallToModelProviderStartedSchema,
+  CallToModelProviderFinishedSchema,
+  AiOperationFinishedSchema,
+  AiToolCallStartedSchema,
+  AiToolCallFinishedSchema,
+  ModelSelectionChangedSchema,
   AgentIdSchema,
-  AiContentDigestSchema,
   AiModelKind,
   AiOutcome,
   ConversationIdSchema,
@@ -61,7 +59,6 @@ import {
 import { InMemoryStorageBackend, InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { agentHistoryView } from "@spine-event-engine/server/testing";
 import type {
-  AgentHistoryCapacity,
   AgentHistoryStorage,
   AgentHistoryStorageInput,
 } from "@spine-event-engine/storage/provider";
@@ -246,18 +243,10 @@ class RecordingHistoryFactory extends InMemoryStorageFactory {
 
   private savedSeed?: ModelCall;
 
-  constructor(
-    private readonly limits: AgentHistoryCapacity = {},
-    backend?: InMemoryStorageBackend,
-  ) {
-    super(backend);
-  }
-
   protected override createAgentHistoryStorage<I>(
     input: AgentHistoryStorageInput<I>,
   ): AgentHistoryStorage<I> {
     const storage = super.createAgentHistoryStorage(input);
-    Object.defineProperty(storage, "capacity", { value: this.limits });
     const appendAll = storage.appendAll.bind(storage);
     storage.appendAll = async (entityId, entries) => {
       await appendAll(entityId, entries);
@@ -392,7 +381,6 @@ function draftingRepository() {
 
 async function configuredBox(
   backend: AiTestBackend,
-  limits: AgentHistoryCapacity = {},
   alternate?: AiTestBackend,
   projection = false,
   sequential = false,
@@ -411,7 +399,7 @@ async function configuredBox(
   }).register(backend.registration);
   if (alternate !== undefined) registry = registry.register(alternate.registration);
   const storageBackend = new InMemoryStorageBackend();
-  const factory = new RecordingHistoryFactory(limits, storageBackend);
+  const factory = new RecordingHistoryFactory(storageBackend);
   const repository = draftingRepository();
   const builder = BoundedContext.singleTenant("AiSupport")
     .withAi(registry)
@@ -540,11 +528,13 @@ async function configuredToolBox(closeFailure?: "throw" | "never") {
         instructions: execution.definition.instructions,
         outputSchemaJson: "{}",
         promptJson: JSON.stringify({ tools: execution.advertisedTools }),
-        digest: create(AiContentDigestSchema, { value: "0".repeat(64) }),
       });
-      const first = await execution.control.beginAttempt({ kind: "generation", content: prepared });
+      const first = await execution.control.beginModelCall({
+        kind: "generation",
+        content: prepared,
+      });
       await execution.control.reserveTransport(first.id, 128, 1024);
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: first.id,
         receivedBytes: 64,
         response: create(GenerationResponseSchema, {
@@ -561,13 +551,13 @@ async function configuredToolBox(closeFailure?: "throw" | "never") {
         argumentsJson: "{}",
       });
       if (tool.outcome !== AiOutcome.ADMITTED) throw new Error("Tool was not admitted.");
-      const second = await execution.control.beginAttempt({
+      const second = await execution.control.beginModelCall({
         kind: "generation",
         content: prepared,
       });
       await execution.control.reserveTransport(second.id, 128, 1024);
       const output = create(ProposedSupportReplySchema, { reply: "Ticket found; we can help." });
-      await execution.control.finishAttempt({
+      await execution.control.finishModelCall({
         ticketId: second.id,
         receivedBytes: 64,
         response: create(GenerationResponseSchema, {
@@ -716,7 +706,7 @@ describe("Agent scripted execution through BlackBox", () => {
         reply: "Project is ready.",
       }),
     );
-    const { blackBox } = await configuredBox(backend, {}, undefined, true);
+    const { blackBox } = await configuredBox(backend, undefined, true);
     try {
       expect(
         (
@@ -768,7 +758,7 @@ describe("Agent scripted execution through BlackBox", () => {
     const script = backend.forModel(proposal);
     script.respondWith(create(ProposedSupportReplySchema, { reply: "First draft" }));
     script.respondWith(create(ProposedSupportReplySchema, { reply: "Second draft" }));
-    const { blackBox, factory } = await configuredBox(backend, {}, undefined, false, true);
+    const { blackBox, factory } = await configuredBox(backend, undefined, false, true);
     try {
       expect(
         (
@@ -813,7 +803,7 @@ describe("Agent scripted execution through BlackBox", () => {
     alternate
       .forModel(proposal)
       .respondWith(create(ProposedSupportReplySchema, { reply: "Second reply" }));
-    const { blackBox, repository, factory } = await configuredBox(primary, {}, alternate);
+    const { blackBox, repository, factory } = await configuredBox(primary, alternate);
     const agent = create(SupportReplyAgentIdSchema, { ticketNumber: "T-47" });
     try {
       factory.seedPending(agent);
@@ -841,7 +831,7 @@ describe("Agent scripted execution through BlackBox", () => {
       });
       const preferenceEvents = preferenceHistory.items.flatMap((entry) =>
         entry.item.case === "systemEvent" &&
-        entry.item.value.message?.typeUrl === `p/${AgentModelSelectionChangedSchema.typeName}`
+        entry.item.value.message?.typeUrl === `p/${ModelSelectionChangedSchema.typeName}`
           ? [entry.item.value]
           : [],
       );
@@ -927,7 +917,7 @@ describe("Agent scripted execution through BlackBox", () => {
           ),
         (events) => events.length === originals.length,
       );
-      for (const schema of [AgentToolCallStartedSchema, AgentToolCallFinishedSchema])
+      for (const schema of [AiToolCallStartedSchema, AiToolCallFinishedSchema])
         expect(copies.map((event) => event.message?.typeUrl)).toContain(`p/${schema.typeName}`);
       expect(
         copies.every(
@@ -1059,10 +1049,10 @@ describe("Agent scripted execution through BlackBox", () => {
       );
       const interactionTypes = new Set(systemEvents.map((event) => event.message?.typeUrl));
       for (const schema of [
-        AgentAiOperationStartedSchema,
-        AgentModelAttemptStartedSchema,
-        AgentModelAttemptFinishedSchema,
-        AgentAiResultAdmittedSchema,
+        AiOperationStartedSchema,
+        CallToModelProviderStartedSchema,
+        CallToModelProviderFinishedSchema,
+        AiOperationFinishedSchema,
       ])
         expect(interactionTypes.has(`p/${schema.typeName}`)).toBe(true);
       expect(
@@ -1079,7 +1069,7 @@ describe("Agent scripted execution through BlackBox", () => {
     const environment = ServerEnvironment.newBuilder()
       .under(EnvironmentType.Local, (setting) => {
         setting.use({
-          storageFactory: new RecordingHistoryFactory({}, storageBackend),
+          storageFactory: new RecordingHistoryFactory(storageBackend),
         });
       })
       .build();
@@ -1153,17 +1143,22 @@ describe("Agent scripted execution through BlackBox", () => {
         (events) => events.length === original.length,
       );
       expect(system.map((event) => event.message?.typeUrl)).toContain(
-        `p/${AgentAiOperationFailedSchema.typeName}`,
+        `p/${AiOperationFinishedSchema.typeName}`,
       );
       const failure = system
         .flatMap((event) =>
           event.message === undefined
             ? []
-            : [AnyPacker.tryUnpack(event.message, AgentAiOperationFailedSchema)],
+            : [AnyPacker.tryUnpack(event.message, AiOperationFinishedSchema)],
         )
         .find(Boolean);
-      expect(failure?.diagnosticId?.value).toBeTruthy();
-      expect(failure?.attempt?.value).toBeTruthy();
+      expect(failure?.outcome).toMatchObject({
+        case: "failure",
+        value: {
+          diagnostic: { value: expect.any(String) as unknown },
+          call: { value: expect.any(String) as unknown },
+        },
+      });
       expect(
         system.every(
           (event, index) =>
@@ -1175,58 +1170,4 @@ describe("Agent scripted execution through BlackBox", () => {
       await blackBox.close();
     }
   });
-
-  it.each([128])("rejects a model fetch when %i-byte history cannot fit", async (maxBytes) => {
-    DraftingAgent.calls = 0;
-    DraftingAgent.failure = undefined;
-    const backend = AiTestBackend.create({
-      ref: ModelRef.of("support-scripted", "v1"),
-      kind: "generation",
-    });
-    backend.forModel(proposal).respondWith(
-      create(ProposedSupportReplySchema, {
-        reply: "A reply that must not be requested.",
-      }),
-    );
-    const { blackBox } = await configuredBox(backend, { historyRecordBytes: maxBytes });
-    try {
-      expect((await postDraft(blackBox)).kind).toBe("ok");
-      const failure = await blackBox.eventually(
-        () => DraftingAgent.failure,
-        (value) => value instanceof Error,
-      );
-      expect(String(failure)).toContain("history");
-      expect(backend.requests()).toHaveLength(0);
-    } finally {
-      await blackBox.close();
-    }
-  });
-
-  it.each([[{ transactionPayloadBytes: 128 }, "group"]] as const)(
-    "rejects before provider fetch when %s capacity is insufficient",
-    async (capacity, reason) => {
-      DraftingAgent.failure = undefined;
-      const backend = AiTestBackend.create({
-        ref: ModelRef.of("support-scripted", "v1"),
-        kind: "generation",
-      });
-      backend.forModel(proposal).respondWith(
-        create(ProposedSupportReplySchema, {
-          reply: "Never fetched",
-        }),
-      );
-      const { blackBox } = await configuredBox(backend, capacity);
-      try {
-        expect((await postDraft(blackBox)).kind).toBe("ok");
-        const failure = await blackBox.eventually(
-          () => DraftingAgent.failure,
-          (value) => value instanceof Error,
-        );
-        expect(String(failure)).toContain(reason);
-        expect(backend.requests()).toHaveLength(0);
-      } finally {
-        await blackBox.close();
-      }
-    },
-  );
 });

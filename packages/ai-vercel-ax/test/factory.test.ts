@@ -96,10 +96,10 @@ function control(): AiExecutionControl {
     deadlineEpochMs: 1_000,
     nowEpochMs: () => 100,
     hasAuthority: () => true,
-    beginAttempt: vi.fn(),
+    beginModelCall: vi.fn(),
     reserveTransport: vi.fn(),
     onReceived: vi.fn(),
-    finishAttempt: vi.fn(),
+    finishModelCall: vi.fn(),
     recordFailure: vi.fn((code: AiFailure["code"], retryableByNewSignal: boolean) =>
       Promise.resolve({
         code,
@@ -211,9 +211,9 @@ function generationFixture(
     }).definition,
   );
   const runtime = control();
-  vi.mocked(runtime.beginAttempt).mockImplementation(() =>
+  vi.mocked(runtime.beginModelCall).mockImplementation(() =>
     Promise.resolve({
-      id: `attempt-${String(vi.mocked(runtime.beginAttempt).mock.calls.length)}`,
+      id: `attempt-${String(vi.mocked(runtime.beginModelCall).mock.calls.length)}`,
       ...(inputCeiling === null ? {} : { maxInputBytes: inputCeiling }),
       ...(withoutTransportBounds ? {} : { maxOutputBytes: 2000, deadlineEpochMs: 1000 }),
       signal: runtime.signal,
@@ -430,9 +430,9 @@ function realAnthropicFixture(
     }).definition,
   );
   const runtime = { ...control(), ...(settings.signal ? { signal: settings.signal } : {}) };
-  vi.mocked(runtime.beginAttempt).mockImplementation(() =>
+  vi.mocked(runtime.beginModelCall).mockImplementation(() =>
     Promise.resolve({
-      id: `anthropic-attempt-${String(vi.mocked(runtime.beginAttempt).mock.calls.length)}`,
+      id: `anthropic-attempt-${String(vi.mocked(runtime.beginModelCall).mock.calls.length)}`,
       maxInputBytes: settings.withTool ? 8000 : 2000,
       maxOutputBytes: settings.maxOutputBytes ?? 4000,
       deadlineEpochMs: 1000,
@@ -463,13 +463,21 @@ function realAnthropicFixture(
   return { run, runtime, network };
 }
 
-function decisionFixture(model: VercelDecisionModel) {
+function decisionFixture(
+  model: VercelDecisionModel,
+  platformFetch?: typeof fetch,
+  onConnect?: (fetch: typeof globalThis.fetch) => void,
+) {
   const registration = VercelDecision.model({
     ref: ModelRef.of("support-safety", "r1"),
     capabilities: VercelDecision.capabilities.openRouterJev(),
+    ...(platformFetch ? { platformFetch } : {}),
     resolveIdentity: () => identity,
     authorizeUse: () => true,
-    connect: () => ({ model, identity }),
+    connect: (_scope, _expected, control) => {
+      onConnect?.(control.fetch);
+      return { model, identity };
+    },
   });
   const definition = executionDefinition(
     AiModel.define({
@@ -493,7 +501,7 @@ function decisionFixture(model: VercelDecisionModel) {
     }).definition,
   );
   const runtime = control();
-  vi.mocked(runtime.beginAttempt).mockResolvedValue({
+  vi.mocked(runtime.beginModelCall).mockResolvedValue({
     id: "decision-scripted",
     maxInputBytes: 2000,
     maxOutputBytes: 2000,
@@ -668,7 +676,7 @@ describe("Vercel connection registration", () => {
       ok: false,
       failure: { code: "UNSUPPORTED_CAPABILITY" },
     });
-    expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
     expect(fixture.network).not.toHaveBeenCalled();
   });
 
@@ -731,7 +739,7 @@ describe("Vercel connection registration", () => {
       },
     });
     expect(fixture.providerCalls[0]?.maxOutputTokens).toBeUndefined();
-    const attempt = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const attempt = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (attempt?.kind !== "generation") throw new Error("Expected generation request");
     expect(JSON.parse(attempt.content.promptJson)).toMatchObject({
       provider: { profile: "chatgpt-plan-responses-v1", outputMode: "prompt-and-validate" },
@@ -769,7 +777,7 @@ describe("Vercel connection registration", () => {
         ok: false,
         failure: { code: "UNAVAILABLE" },
       });
-      const saved = vi.mocked(first.runtime.finishAttempt).mock.calls[0]?.[0].response;
+      const saved = vi.mocked(first.runtime.finishModelCall).mock.calls[0]?.[0].response;
       if (saved?.$typeName !== "spine.agent.GenerationResponse")
         throw new Error("Expected generation response");
       expect(saved).toMatchObject({
@@ -821,7 +829,7 @@ describe("Vercel connection registration", () => {
         failure: { code, retryableByNewSignal: false },
       });
       expect(fixture.runtime.recordFailure).toHaveBeenCalledWith(code, false);
-      expect(JSON.stringify(vi.mocked(fixture.runtime.finishAttempt).mock.calls)).not.toContain(
+      expect(JSON.stringify(vi.mocked(fixture.runtime.finishModelCall).mock.calls)).not.toContain(
         "private provider prose",
       );
       expect(fixture.network).toHaveBeenCalledOnce();
@@ -939,7 +947,7 @@ describe("Vercel connection registration", () => {
       expect(body).not.toHaveProperty(field);
     expect(JSON.stringify(body)).not.toContain("fixture-plan-token");
     const journal = JSON.stringify(
-      vi.mocked(runtime.finishAttempt).mock.calls,
+      vi.mocked(runtime.finishModelCall).mock.calls,
       (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
     );
     expect(journal).not.toContain("fixture-plan-token");
@@ -980,7 +988,7 @@ describe("Vercel connection registration", () => {
         failure: { code: "AUTHENTICATION_REQUIRED", retryableByNewSignal: false },
       });
       const serialized = JSON.stringify(
-        vi.mocked(fixture.runtime.finishAttempt).mock.calls,
+        vi.mocked(fixture.runtime.finishModelCall).mock.calls,
         (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
       );
       expect(serialized).not.toContain("private auth prose");
@@ -1028,7 +1036,7 @@ describe("Vercel connection registration", () => {
       ok: false,
       failure: { code: "REFUSED", retryableByNewSignal: false },
     });
-    const saved = vi.mocked(first.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const saved = vi.mocked(first.runtime.finishModelCall).mock.calls[0]?.[0].response;
     if (saved?.$typeName !== "spine.agent.GenerationResponse")
       throw new Error("Expected generation response");
     expect(saved).toMatchObject({
@@ -1177,7 +1185,7 @@ describe("Vercel connection registration", () => {
       },
     ]);
     expect(prompt.find((entry) => entry.role === "tool")).toBeDefined();
-    const response = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const response = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response;
     expect(response?.$typeName).toBe("spine.agent.GenerationResponse");
     if (response?.$typeName === "spine.agent.GenerationResponse")
       expect(response.openaiContent?.items).toHaveLength(2);
@@ -1273,7 +1281,7 @@ describe("Vercel connection registration", () => {
       value: create(ProposedSupportReplySchema, { replyText: "Done" }),
     });
     await expect(first.run()).resolves.toMatchObject({ ok: true });
-    const saved = vi.mocked(first.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const saved = vi.mocked(first.runtime.finishModelCall).mock.calls[0]?.[0].response;
     if (saved?.$typeName !== "spine.agent.GenerationResponse")
       throw new Error("Expected generation response");
     const restored = fromBinary(
@@ -1389,7 +1397,7 @@ describe("Vercel connection registration", () => {
       providerOptions: { anthropic: { structuredOutputMode: "outputFormat" } },
     });
     expect(fixture.network).toHaveBeenCalledTimes(1);
-    const response = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const response = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response;
     expect(response).toMatchObject({ outcome: AiOutcome.ADMITTED });
     if (response?.$typeName !== "spine.agent.GenerationResponse")
       throw new Error("Expected generation response");
@@ -1404,7 +1412,7 @@ describe("Vercel connection registration", () => {
         ok: false,
         failure: { code: "UNSUPPORTED_CAPABILITY" },
       });
-      expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+      expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
       expect(fixture.network).not.toHaveBeenCalled();
     },
   );
@@ -1436,7 +1444,7 @@ describe("Vercel connection registration", () => {
     await expect(fixture.run()).resolves.toMatchObject({ ok: true });
     expect(fixture.providerCalls[0]?.responseFormat).toEqual({ type: "text" });
     expect(fixture.providerCalls[0]?.providerOptions).toBeUndefined();
-    const attempt = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const attempt = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (attempt?.kind !== "generation") throw new Error("Expected generation request");
     expect(JSON.parse(attempt.content.promptJson)).toMatchObject({
       provider: {
@@ -1475,7 +1483,7 @@ describe("Vercel connection registration", () => {
         output_config: { format: { type: "json_schema" } },
       });
       expect(JSON.stringify(body)).not.toContain('"name":"json"');
-      const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+      const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
       expect(completion?.response).toMatchObject({
         outcome: AiOutcome.ADMITTED,
         rawOutput: '{"replyText":"Hello"}',
@@ -1485,7 +1493,7 @@ describe("Vercel connection registration", () => {
           outputTokens: { value: 2n },
         }),
       });
-      const request = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+      const request = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
       if (request?.kind !== "generation") throw new Error("Expected generation request");
       expect(JSON.parse(request.content.promptJson)).toMatchObject({
         provider: {
@@ -1547,10 +1555,10 @@ describe("Vercel connection registration", () => {
         .mockReturnValue({ ok: true, value: output });
       await expect(fixture.run()).resolves.toMatchObject({ ok: true, value: output });
       expect(fixture.network).toHaveBeenCalledTimes(2);
-      expect(fixture.runtime.beginAttempt).toHaveBeenCalledTimes(2);
-      expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(2);
+      expect(fixture.runtime.beginModelCall).toHaveBeenCalledTimes(2);
+      expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(2);
       const completions = vi
-        .mocked(fixture.runtime.finishAttempt)
+        .mocked(fixture.runtime.finishModelCall)
         .mock.calls.map(([entry]) => entry);
       expect(completions.map((entry) => entry.ticketId)).toEqual([
         "anthropic-attempt-1",
@@ -1560,8 +1568,8 @@ describe("Vercel connection registration", () => {
         AiOutcome.INVALID_OUTPUT,
         AiOutcome.ADMITTED,
       ]);
-      expect(vi.mocked(fixture.runtime.beginAttempt).mock.calls[1]?.[0]).toMatchObject({
-        content: { corrects: { value: "anthropic-attempt-1" } },
+      expect(vi.mocked(fixture.runtime.beginModelCall).mock.calls[1]?.[0]).toMatchObject({
+        content: { previousCall: { value: "anthropic-attempt-1" } },
       });
       const [, init] = vi.mocked(fixture.network).mock.calls[1] ?? [];
       const parsed: unknown = JSON.parse(
@@ -1605,7 +1613,7 @@ describe("Vercel connection registration", () => {
     );
     expect(body).toMatchObject({ model: "claude-3-haiku-20240307", stream: true });
     expect(body).not.toHaveProperty("output_config");
-    const request = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const request = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (request?.kind !== "generation") throw new Error("Expected generation request");
     expect(request.content.instructions).toContain("replyText");
     expect(JSON.stringify(request)).not.toContain("fixture-bearer-secret");
@@ -1626,7 +1634,7 @@ describe("Vercel connection registration", () => {
     });
     expect(fixture.network).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     expect(completion?.receivedBytes).toBe(Buffer.byteLength(wire));
     expect(completion?.response).toMatchObject({
       outcome: failure.outcome,
@@ -1659,7 +1667,7 @@ describe("Vercel connection registration", () => {
       failure: { code: failure.code, retryableByNewSignal: failure.retry },
     });
     expect(fixture.network).toHaveBeenCalledTimes(1);
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     expect(completion?.response).toMatchObject({ outcome: AiOutcome.FAILED });
     expect(JSON.stringify(completion)).not.toContain("private provider diagnostic");
   });
@@ -1669,7 +1677,7 @@ describe("Vercel connection registration", () => {
     const fixture = realAnthropicFixture(partial);
     await expect(fixture.run()).resolves.toMatchObject({ ok: false });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     expect(completion?.receivedBytes).toBe(Buffer.byteLength(partial));
     expect(completion?.response).toMatchObject({
       outcome: AiOutcome.FAILED,
@@ -1702,7 +1710,7 @@ describe("Vercel connection registration", () => {
     expect(firstResult).toMatchObject({ ok: false });
     if (firstResult.ok) throw new Error("Expected interrupted stream failure");
     expect(original.runtime.callTool).not.toHaveBeenCalled();
-    const saved = vi.mocked(original.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const saved = vi.mocked(original.runtime.finishModelCall).mock.calls[0]?.[0].response;
     if (saved?.$typeName !== "spine.agent.GenerationResponse")
       throw new Error("Expected saved generation response");
     expect(saved).toMatchObject({
@@ -1735,12 +1743,12 @@ describe("Vercel connection registration", () => {
     await expect(fixture.run()).resolves.toMatchObject({ ok: false });
     expect(fixture.network).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     expect(completion?.receivedBytes).toBeUndefined();
     expect(completion?.response.outcome).toBe(AiOutcome.FAILED);
   });
 
-  it("cancels a pending Anthropic fetch and journals one cancelled attempt", async () => {
+  it("cancels a pending Anthropic fetch and leaves its uncertain attempt open", async () => {
     const controller = new AbortController();
     const fixture = realAnthropicFixture("", "native-schema", "claude-sonnet-4-5", {
       signal: controller.signal,
@@ -1767,9 +1775,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "CANCELLED" },
     });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response.outcome).toBe(
-      AiOutcome.FAILED,
-    );
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
   });
 
   it("does not call an Anthropic proposed tool after journal persistence fails", async () => {
@@ -1793,11 +1799,63 @@ describe("Vercel connection registration", () => {
       true,
       "anthropic",
     );
-    vi.mocked(fixture.runtime.finishAttempt).mockRejectedValue(new Error("journal unavailable"));
+    vi.mocked(fixture.runtime.finishModelCall).mockRejectedValue(new Error("journal unavailable"));
     await expect(fixture.run()).rejects.toThrow("journal unavailable");
     expect(fixture.network).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.callTool).not.toHaveBeenCalled();
   });
+
+  it.each(["recorded", "audit-failed"] as const)(
+    "journals a received generation response when application admission throws: %s",
+    async (mode) => {
+      const fixture = generationFixture(
+        [
+          [
+            {
+              type: "text-delta",
+              id: "text-1",
+              delta: '{"replyText":"Hello"}',
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: sdkUsage(5, 3),
+            },
+          ],
+        ],
+        1,
+      );
+      const applicationError = new Error("validation failed");
+      vi.mocked(fixture.runtime.admitGeneration).mockImplementation(() => {
+        throw applicationError;
+      });
+      if (mode === "audit-failed")
+        vi.mocked(fixture.runtime.finishModelCall).mockRejectedValue(
+          new Error("journal unavailable"),
+        );
+      const result = fixture.run();
+      if (mode === "recorded") await expect(result).rejects.toBe(applicationError);
+      else
+        await expect(result).rejects.toMatchObject({
+          errors: [applicationError, new Error("journal unavailable")],
+        });
+      expect(fixture.network).toHaveBeenCalledOnce();
+      expect(fixture.runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+      expect(fixture.runtime.finishModelCall).toHaveBeenCalledOnce();
+      expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        ticketId: "attempt-1",
+        response: {
+          outcome: AiOutcome.FAILED,
+          rawOutput: '{"replyText":"Hello"}',
+          usage: { inputTokens: { value: 5n }, outputTokens: { value: 3n } },
+          diagnostic: { value: "diagnostic-1" },
+        },
+      });
+      expect(
+        vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].receivedBytes,
+      ).toBeTypeOf("number");
+    },
+  );
 
   it("records the exact discovered tool schema and mapping in prepared generation input", async () => {
     const outputSchemaJson = JSON.stringify({
@@ -1821,7 +1879,7 @@ describe("Vercel connection registration", () => {
       true,
     );
     await fixture.run([{ ...advertisedLookup, outputSchemaJson }]);
-    const started = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const started = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (started?.kind !== "generation") throw new Error("Expected generation request");
     expect(JSON.parse(started.content.promptJson) as unknown).toMatchObject({
       tools: [
@@ -1854,9 +1912,9 @@ describe("Vercel connection registration", () => {
       true,
     );
     await baseline.run();
-    const original = vi.mocked(baseline.runtime.beginAttempt).mock.calls[0]?.[0];
+    const original = vi.mocked(baseline.runtime.beginModelCall).mock.calls[0]?.[0];
     if (original?.kind !== "generation") throw new Error("Expected original generation request");
-    expect(started.content.digest?.value).not.toBe(original.content.digest?.value);
+    expect(started.content.promptJson).not.toBe(original.content.promptJson);
   });
 
   it("prepares valid tool metadata above the former catalog byte cutoffs", async () => {
@@ -1905,18 +1963,18 @@ describe("Vercel connection registration", () => {
       ok: false,
       failure: { code: "INVALID_OUTPUT" },
     });
-    expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
     expect(fixture.providerCalls).toHaveLength(0);
   });
 
   it("rejects missing and unexpected tool catalogs before a provider attempt", async () => {
     const missing = generationFixture([], 1, true);
     await expect(missing.run([])).resolves.toMatchObject({ ok: false });
-    expect(missing.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(missing.runtime.beginModelCall).not.toHaveBeenCalled();
     expect(missing.providerCalls).toHaveLength(0);
     const unexpected = generationFixture([], 1, false);
     await expect(unexpected.run([advertisedLookup])).resolves.toMatchObject({ ok: false });
-    expect(unexpected.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(unexpected.runtime.beginModelCall).not.toHaveBeenCalled();
     expect(unexpected.providerCalls).toHaveLength(0);
   });
 
@@ -1944,7 +2002,7 @@ describe("Vercel connection registration", () => {
   ])("rejects $label before beginning a model attempt", async ({ catalog }) => {
     const fixture = generationFixture([], 1, true);
     await expect(fixture.run([catalog])).resolves.toMatchObject({ ok: false });
-    expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
     expect(fixture.providerCalls).toHaveLength(0);
   });
 
@@ -1975,10 +2033,10 @@ describe("Vercel connection registration", () => {
       expect.anything(),
       { probabilityDecimals: 0 },
     );
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: { rounding: { probabilityDecimals: 0 }, usage: { outputTokens: { value: 0n } } },
     });
-    const response = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response;
+    const response = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response;
     if (response?.$typeName !== "spine.agent.DecisionResponse")
       throw new Error("Missing decision response");
     expect(response.rounding?.scoreDecimals).toBeUndefined();
@@ -2010,7 +2068,7 @@ describe("Vercel connection registration", () => {
       };
       const fixture = decisionFixture(model);
       expect(await fixture.run()).toMatchObject({ ok: true });
-      const response = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response;
+      const response = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response;
       if (response?.$typeName !== "spine.agent.DecisionResponse")
         throw new Error("Missing decision response");
       if (expected) expect(response.rounding).toMatchObject(expected);
@@ -2030,7 +2088,74 @@ describe("Vercel connection registration", () => {
     };
     const fixture = decisionFixture(model);
     await expect(fixture.run()).rejects.toThrow("unsupported by provider");
-    expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "no reply", ceiling: 2000, code: "UNAVAILABLE", reserved: true },
+    { name: "local input refusal", ceiling: 1, code: "BUDGET_EXCEEDED", reserved: false },
+  ])(
+    "classifies a decision $name without a provider response",
+    async ({ ceiling, code, reserved }) => {
+      let scopedFetch!: typeof fetch;
+      const network = vi.fn<typeof fetch>().mockRejectedValue(new Error("private network detail"));
+      const model: VercelDecisionModel = {
+        specificationVersion: "v4",
+        provider: "fixture",
+        modelId: identity.model,
+        supportedQuestionTypes: ["boolean"],
+        doDecide: async () => {
+          await scopedFetch("https://provider.example/v1/decisions", {
+            method: "POST",
+            body: "large decision request",
+          });
+          throw new Error("Unexpected response");
+        },
+      };
+      const fixture = decisionFixture(model, network, (fetch) => (scopedFetch = fetch));
+      vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
+        id: "decision-failure",
+        maxInputBytes: ceiling,
+        maxOutputBytes: 2000,
+        deadlineEpochMs: 1000,
+        signal: fixture.runtime.signal,
+      });
+      expect(await fixture.run()).toMatchObject({
+        ok: false,
+        failure: { code, retryableByNewSignal: reserved },
+      });
+      expect(fixture.runtime.reserveTransport).toHaveBeenCalledTimes(reserved ? 1 : 0);
+      expect(network).toHaveBeenCalledTimes(reserved ? 1 : 0);
+      expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
+    },
+  );
+
+  it("finishes a failed decision call after an HTTP reply arrives", async () => {
+    let scopedFetch!: typeof fetch;
+    const network = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("unavailable", { status: 503 }));
+    const model: VercelDecisionModel = {
+      specificationVersion: "v4",
+      provider: "fixture",
+      modelId: identity.model,
+      supportedQuestionTypes: ["boolean"],
+      doDecide: async () => {
+        const reply = await scopedFetch("https://provider.example/v1/decisions", {
+          method: "POST",
+          body: "decision request",
+        });
+        if (!reply.ok) throw new Error("Provider unavailable");
+        throw new Error("Unexpected success");
+      },
+    };
+    const fixture = decisionFixture(model, network, (fetch) => (scopedFetch = fetch));
+    expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "UNAVAILABLE" } });
+    expect(fixture.runtime.reserveTransport).toHaveBeenCalledOnce();
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledOnce();
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response.outcome).toBe(
+      AiOutcome.FAILED,
+    );
   });
 
   it("propagates decision cancellation without a fabricated provider failure", async () => {
@@ -2044,7 +2169,7 @@ describe("Vercel connection registration", () => {
     const fixture = decisionFixture(model);
     const controller = new AbortController();
     const runtime = { ...fixture.runtime, signal: controller.signal };
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "decision-cancel",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2053,12 +2178,12 @@ describe("Vercel connection registration", () => {
     });
     const pending = fixture.run(runtime);
     await vi.waitFor(() => {
-      expect(fixture.runtime.beginAttempt).toHaveBeenCalledTimes(1);
+      expect(fixture.runtime.beginModelCall).toHaveBeenCalledTimes(1);
     });
     controller.abort();
     await expect(pending).rejects.toThrow("cancelled");
     expect(fixture.runtime.recordFailure).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
   });
 
   it("journals an expired decision ticket before invoking the provider", async () => {
@@ -2072,7 +2197,7 @@ describe("Vercel connection registration", () => {
     });
     let current = 100;
     const runtime = { ...fixture.runtime, nowEpochMs: () => current };
-    vi.mocked(fixture.runtime.beginAttempt).mockImplementation(() => {
+    vi.mocked(fixture.runtime.beginModelCall).mockImplementation(() => {
       current = 1000;
       return Promise.resolve({
         id: "expired-decision",
@@ -2087,7 +2212,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "DEADLINE_EXCEEDED" },
     });
     expect(doDecide).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("journals a cancelled decision ticket before invoking the provider", async () => {
@@ -2101,7 +2226,7 @@ describe("Vercel connection registration", () => {
     });
     const controller = new AbortController();
     controller.abort();
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "cancelled-decision",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2110,7 +2235,7 @@ describe("Vercel connection registration", () => {
     });
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "CANCELLED" } });
     expect(doDecide).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("classifies a decision deadline while the provider never settles", async () => {
@@ -2128,7 +2253,7 @@ describe("Vercel connection registration", () => {
       deadlineEpochMs: 110,
       nowEpochMs: () => 100 + Date.now() - started,
     };
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "decision-inflight",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2141,7 +2266,7 @@ describe("Vercel connection registration", () => {
     });
     expect(doDecide).toHaveBeenCalledTimes(1);
     expect(fixture.runtime.recordFailure).toHaveBeenCalledWith("DEADLINE_EXCEEDED", false);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("journals decision expiry between the ticket check and gate admission", async () => {
@@ -2155,7 +2280,7 @@ describe("Vercel connection registration", () => {
     });
     let reads = 0;
     const runtime = { ...fixture.runtime, nowEpochMs: () => (++reads === 1 ? 99 : 100) };
-    vi.mocked(fixture.runtime.beginAttempt).mockImplementation(() => {
+    vi.mocked(fixture.runtime.beginModelCall).mockImplementation(() => {
       reads = 0;
       return Promise.resolve({
         id: "racing-decision",
@@ -2170,7 +2295,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "DEADLINE_EXCEEDED" },
     });
     expect(doDecide).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -2187,7 +2312,7 @@ describe("Vercel connection registration", () => {
     });
     let reads = 0;
     const runtime = { ...fixture.runtime, nowEpochMs: () => (++reads <= validReads ? 99 : 100) };
-    vi.mocked(fixture.runtime.beginAttempt).mockImplementation(() => {
+    vi.mocked(fixture.runtime.beginModelCall).mockImplementation(() => {
       reads = 0;
       return Promise.resolve({
         id: "decision-crossing",
@@ -2201,7 +2326,7 @@ describe("Vercel connection registration", () => {
       ok: false,
       failure: { code: "DEADLINE_EXCEEDED", retryableByNewSignal: false },
     });
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
     expect(doDecide).toHaveBeenCalledTimes(validReads === 3 ? 0 : 1);
   });
 
@@ -2220,7 +2345,7 @@ describe("Vercel connection registration", () => {
       deadlineEpochMs: 1000,
       nowEpochMs: () => 100 + Date.now() - started,
     };
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "short-decision",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2232,7 +2357,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "DEADLINE_EXCEEDED", retryableByNewSignal: false },
     });
     expect(doDecide).toHaveBeenCalledTimes(1);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("does not falsely expire a long pending decision timer", async () => {
@@ -2251,7 +2376,7 @@ describe("Vercel connection registration", () => {
         signal: controller.signal,
         deadlineEpochMs: 100 + 2_147_483_648,
       };
-      vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+      vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
         id: "long-decision",
         maxInputBytes: 2000,
         maxOutputBytes: 2000,
@@ -2306,7 +2431,7 @@ describe("Vercel connection registration", () => {
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "INVALID_OUTPUT" } });
     expect(fixture.runtime.callTool).not.toHaveBeenCalled();
     expect(fixture.network).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: {
         outcome: AiOutcome.INVALID_OUTPUT,
         toolCalls: calls.map(({ id, name, input }) => ({
@@ -2328,7 +2453,9 @@ describe("Vercel connection registration", () => {
         ],
       ]);
       if (barrier === "reservation")
-        vi.mocked(fixture.runtime.beginAttempt).mockRejectedValue(new Error("journal unavailable"));
+        vi.mocked(fixture.runtime.beginModelCall).mockRejectedValue(
+          new Error("journal unavailable"),
+        );
       else
         vi.mocked(fixture.runtime.admitGeneration).mockRejectedValue(
           new Error("admission unavailable"),
@@ -2336,7 +2463,16 @@ describe("Vercel connection registration", () => {
       await expect(fixture.run()).rejects.toThrow(
         barrier === "reservation" ? "journal unavailable" : "admission unavailable",
       );
-      expect(fixture.runtime.recordFailure).not.toHaveBeenCalled();
+      if (barrier === "reservation") expect(fixture.runtime.recordFailure).not.toHaveBeenCalled();
+      else {
+        expect(fixture.runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+        expect(
+          vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response,
+        ).toMatchObject({
+          outcome: AiOutcome.FAILED,
+          rawOutput: '{"replyText":"Done"}',
+        });
+      }
       expect(fixture.network).toHaveBeenCalledTimes(barrier === "reservation" ? 0 : 1);
     },
   );
@@ -2369,23 +2505,23 @@ describe("Vercel connection registration", () => {
           : { ok: true, value: { replyText: "Done" } },
       );
       expect(fixture.network).toHaveBeenCalledTimes(maxRequests);
-      expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(maxRequests);
-      expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+      expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(maxRequests);
+      expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
         response: {
           outcome: AiOutcome.INVALID_OUTPUT,
           rawOutput: "{}",
-          diagnosticId: { value: "diagnostic-1" },
+          diagnostic: { value: "diagnostic-1" },
           usage: { inputTokens: { value: 2n } },
         },
         issues: [{ code: "INVALID_OUTPUT", path: "replyText" }],
       });
       if (maxRequests === 2) {
-        expect(vi.mocked(fixture.runtime.beginAttempt).mock.calls[1]?.[0]).toMatchObject({
-          content: { corrects: { value: "attempt-1" } },
+        expect(vi.mocked(fixture.runtime.beginModelCall).mock.calls[1]?.[0]).toMatchObject({
+          content: { previousCall: { value: "attempt-1" } },
         });
         expect(
-          vi.mocked(fixture.runtime.finishAttempt).mock.calls[1]?.[0].response,
-        ).not.toHaveProperty("diagnosticId");
+          vi.mocked(fixture.runtime.finishModelCall).mock.calls[1]?.[0].response,
+        ).not.toHaveProperty("diagnostic");
       }
     },
   );
@@ -2423,7 +2559,7 @@ describe("Vercel connection registration", () => {
       });
     await expect(fixture.run()).resolves.toMatchObject({ ok: true });
     expect(fixture.network).toHaveBeenCalledTimes(5);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(5);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(5);
   });
 
   it("continues through more than 25 tool steps when no request or tool-call ceiling is configured", async () => {
@@ -2489,7 +2625,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "UNSUPPORTED_CAPABILITY" },
     });
     expect(fixture.network).not.toHaveBeenCalled();
-    expect(fixture.runtime.beginAttempt).not.toHaveBeenCalled();
+    expect(fixture.runtime.beginModelCall).not.toHaveBeenCalled();
   });
 
   it("admits a large provider response when output and deadline bounds are omitted", async () => {
@@ -2518,12 +2654,12 @@ describe("Vercel connection registration", () => {
       value: create(ProposedSupportReplySchema, { replyText }),
     });
     await expect(fixture.run()).resolves.toMatchObject({ ok: true });
-    const attempt = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const attempt = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (attempt?.kind !== "generation") throw new Error("Expected generation attempt.");
-    const ticket: unknown = await vi.mocked(fixture.runtime.beginAttempt).mock.results[0]?.value;
+    const ticket: unknown = await vi.mocked(fixture.runtime.beginModelCall).mock.results[0]?.value;
     expect(ticket).not.toHaveProperty("maxOutputBytes");
     expect(ticket).not.toHaveProperty("deadlineEpochMs");
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     if (!completion?.response || !("rawOutput" in completion.response))
       throw new Error("Expected a generation response.");
     expect(completion.response.rawOutput.length).toBeGreaterThan(2_000);
@@ -2554,7 +2690,7 @@ describe("Vercel connection registration", () => {
     });
     await expect(fixture.run()).resolves.toMatchObject({ ok: true });
     expect(fixture.providerCalls[0]?.maxOutputTokens).toBe(64000);
-    const attempt = vi.mocked(fixture.runtime.beginAttempt).mock.calls[0]?.[0];
+    const attempt = vi.mocked(fixture.runtime.beginModelCall).mock.calls[0]?.[0];
     if (attempt?.kind !== "generation") throw new Error("Expected generation request.");
     expect(recordedMaxTokens(attempt.content.promptJson)).toBe(64000);
   });
@@ -2586,8 +2722,8 @@ describe("Vercel connection registration", () => {
     );
     await first.run();
     await changed.run();
-    const firstAttempt = vi.mocked(first.runtime.beginAttempt).mock.calls[0]?.[0];
-    const changedAttempt = vi.mocked(changed.runtime.beginAttempt).mock.calls[0]?.[0];
+    const firstAttempt = vi.mocked(first.runtime.beginModelCall).mock.calls[0]?.[0];
+    const changedAttempt = vi.mocked(changed.runtime.beginModelCall).mock.calls[0]?.[0];
     if (firstAttempt?.kind !== "generation" || changedAttempt?.kind !== "generation")
       throw new Error("Expected durable generation requests.");
     expect(recordedMaxTokens(firstAttempt.content.promptJson)).toBe(100);
@@ -2630,7 +2766,7 @@ describe("Vercel connection registration", () => {
       99,
     );
     await expect(fixture.run()).resolves.toMatchObject({ ok: false });
-    expect(fixture.runtime.beginAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.beginModelCall).toHaveBeenCalledTimes(1);
     expect(fixture.network).not.toHaveBeenCalled();
   });
 
@@ -2676,7 +2812,7 @@ describe("Vercel connection registration", () => {
       );
       const result = await fixture.run();
       expect(result.ok).toBe(outcome === "admitted");
-      const finished = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+      const finished = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
       expect(finished?.usage).toBeUndefined();
       expect(finished?.response.usage).toBeUndefined();
     },
@@ -2709,7 +2845,7 @@ describe("Vercel connection registration", () => {
         value: create(ProposedSupportReplySchema, { replyText: "Done" }),
       });
       expect(await fixture.run()).toMatchObject({ ok: true });
-      const usage = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response.usage;
+      const usage = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response.usage;
       if (known === "input") {
         expect(usage?.inputTokens?.value).toBe(3n);
         expect(usage?.outputTokens).toBeUndefined();
@@ -2730,7 +2866,7 @@ describe("Vercel connection registration", () => {
     vi.mocked(fixture.runtime.admitGeneration).mockReturnValue({ ok: false, issues: [] });
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "INVALID_OUTPUT" } });
     expect(fixture.network).toHaveBeenCalledTimes(1);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it.each(["diagnostic", "finish"] as const)(
@@ -2751,7 +2887,7 @@ describe("Vercel connection registration", () => {
           new Error("diagnostic journal unavailable"),
         );
       else
-        vi.mocked(fixture.runtime.finishAttempt).mockRejectedValue(
+        vi.mocked(fixture.runtime.finishModelCall).mockRejectedValue(
           new Error("response journal unavailable"),
         );
       await expect(fixture.run()).rejects.toThrow(
@@ -2760,7 +2896,9 @@ describe("Vercel connection registration", () => {
           : "response journal unavailable",
       );
       expect(fixture.network).toHaveBeenCalledTimes(1);
-      expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(barrier === "diagnostic" ? 0 : 1);
+      expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(
+        barrier === "diagnostic" ? 0 : 1,
+      );
     },
   );
 
@@ -2777,7 +2915,7 @@ describe("Vercel connection registration", () => {
     const result = await fixture.run();
     expect(result).toMatchObject({ ok: false, failure: { code } });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: {
         outcome,
         rawOutput: '{"replyText":"Done"}',
@@ -2798,13 +2936,45 @@ describe("Vercel connection registration", () => {
       failure: { code: "UNAVAILABLE", retryableByNewSignal: true },
     });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: { outcome: AiOutcome.FAILED, rawOutput: '{"replyText":"partial' },
     });
-    expect(JSON.stringify(vi.mocked(fixture.runtime.finishAttempt).mock.calls)).not.toContain(
+    expect(JSON.stringify(vi.mocked(fixture.runtime.finishModelCall).mock.calls)).not.toContain(
       "private provider response",
     );
     expect(fixture.network).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a generation call open when the platform fetch rejects without a reply", async () => {
+    const fixture = generationFixture([[]]);
+    fixture.network.mockRejectedValue(new Error("private network detail"));
+    expect(await fixture.run()).toMatchObject({
+      ok: false,
+      failure: { code: "UNAVAILABLE" },
+    });
+    expect(fixture.runtime.reserveTransport).toHaveBeenCalledOnce();
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(fixture.runtime.recordFailure).mock.calls)).not.toContain(
+      "private network detail",
+    );
+  });
+
+  it("classifies a generation request body above its accepted ceiling before transport", async () => {
+    const fixture = generationFixture([[]]);
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
+      id: "generation-input-limit",
+      maxInputBytes: 1,
+      maxOutputBytes: 2000,
+      deadlineEpochMs: 1000,
+      signal: fixture.runtime.signal,
+    });
+    expect(await fixture.run()).toMatchObject({
+      ok: false,
+      failure: { code: "BUDGET_EXCEEDED", retryableByNewSignal: false },
+    });
+    expect(fixture.runtime.reserveTransport).not.toHaveBeenCalled();
+    expect(fixture.network).not.toHaveBeenCalled();
+    expect(fixture.runtime.finishModelCall).not.toHaveBeenCalled();
   });
 
   it("journals a parsed output byte limit before admitting text", async () => {
@@ -2814,7 +2984,7 @@ describe("Vercel connection registration", () => {
         { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: sdkUsage(1, 1) },
       ],
     ]);
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "attempt-1",
       maxInputBytes: 2000,
       maxOutputBytes: 10,
@@ -2823,7 +2993,7 @@ describe("Vercel connection registration", () => {
     });
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "BUDGET_EXCEEDED" } });
     expect(fixture.runtime.admitGeneration).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("reports known partial response bytes after an interrupted stream", async () => {
@@ -2841,7 +3011,7 @@ describe("Vercel connection registration", () => {
     );
     expect(await fixture.run()).toMatchObject({ ok: false });
     expect(fixture.runtime.onReceived).toHaveBeenCalled();
-    const completion = vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0];
+    const completion = vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0];
     expect(completion).toBeDefined();
     expect(completion?.receivedBytes).toBe(Buffer.byteLength("partial"));
   });
@@ -2850,7 +3020,7 @@ describe("Vercel connection registration", () => {
     const fixture = generationFixture([[]]);
     const controller = new AbortController();
     controller.abort();
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "cancelled-ticket",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2859,12 +3029,12 @@ describe("Vercel connection registration", () => {
     });
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "CANCELLED" } });
     expect(fixture.model.doStreamCalls).toHaveLength(0);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("journals a generation ticket expired before gate admission", async () => {
     const fixture = generationFixture([[]]);
-    vi.mocked(fixture.runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(fixture.runtime.beginModelCall).mockResolvedValue({
       id: "expired-generation",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2877,7 +3047,7 @@ describe("Vercel connection registration", () => {
     });
     expect(fixture.model.doStreamCalls).toHaveLength(0);
     expect(fixture.network).not.toHaveBeenCalled();
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("journals generation expiry between the ticket check and gate admission", async () => {
@@ -2886,7 +3056,7 @@ describe("Vercel connection registration", () => {
     Object.defineProperty(fixture.runtime, "nowEpochMs", {
       value: () => (++reads === 1 ? 99 : 100),
     });
-    vi.mocked(fixture.runtime.beginAttempt).mockImplementation(() => {
+    vi.mocked(fixture.runtime.beginModelCall).mockImplementation(() => {
       reads = 0;
       return Promise.resolve({
         id: "racing-generation",
@@ -2901,7 +3071,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "DEADLINE_EXCEEDED" },
     });
     expect(fixture.model.doStreamCalls).toHaveLength(0);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("journals cancellation that crosses generation gate admission", async () => {
@@ -2914,7 +3084,7 @@ describe("Vercel connection registration", () => {
         return 99;
       },
     });
-    vi.mocked(fixture.runtime.beginAttempt).mockImplementation(() => {
+    vi.mocked(fixture.runtime.beginModelCall).mockImplementation(() => {
       reads = 0;
       return Promise.resolve({
         id: "generation-racing-cancel",
@@ -2929,7 +3099,7 @@ describe("Vercel connection registration", () => {
       failure: { code: "CANCELLED", retryableByNewSignal: false },
     });
     expect(fixture.model.doStreamCalls).toHaveLength(0);
-    expect(fixture.runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(fixture.runtime.finishModelCall).toHaveBeenCalledTimes(1);
   });
 
   it("does not reclassify a failed decision journal barrier as provider failure", async () => {
@@ -2973,7 +3143,7 @@ describe("Vercel connection registration", () => {
       }).definition,
     );
     const runtime = control();
-    vi.mocked(runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
       id: "decision-barrier",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -2984,7 +3154,7 @@ describe("Vercel connection registration", () => {
       ok: true,
       value: create(SupportRoutingResultSchema, { queue: { value: "tier-one" } }),
     });
-    vi.mocked(runtime.finishAttempt).mockRejectedValue(new Error("journal unavailable"));
+    vi.mocked(runtime.finishModelCall).mockRejectedValue(new Error("journal unavailable"));
     const selected = await backendDefinition(registration).connect(scope, identity, runtime);
     await expect(
       backendDefinition(registration).execute({
@@ -3001,7 +3171,7 @@ describe("Vercel connection registration", () => {
         control: runtime,
       }),
     ).rejects.toThrow("journal unavailable");
-    expect(runtime.finishAttempt).toHaveBeenCalledTimes(1);
+    expect(runtime.finishModelCall).toHaveBeenCalledTimes(1);
     expect(runtime.recordFailure).not.toHaveBeenCalled();
   });
 
@@ -3072,7 +3242,7 @@ describe("Vercel connection registration", () => {
       }).definition,
     );
     const runtime = control();
-    vi.mocked(runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
       id: "bad-proposals",
       maxInputBytes: 2000,
       maxOutputBytes: 2000,
@@ -3097,7 +3267,7 @@ describe("Vercel connection registration", () => {
     expect(result).toMatchObject({ ok: false, failure: { code: "INVALID_OUTPUT" } });
     expect(runtime.callTool).not.toHaveBeenCalled();
     expect(network).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: {
         outcome: AiOutcome.INVALID_OUTPUT,
         rawOutput: "Checking policy",
@@ -3129,7 +3299,7 @@ describe("Vercel connection registration", () => {
     );
     expect(await fixture.run()).toMatchObject({ ok: false, failure: { code: "INVALID_OUTPUT" } });
     expect(fixture.runtime.callTool).not.toHaveBeenCalled();
-    expect(vi.mocked(fixture.runtime.finishAttempt).mock.calls[0]?.[0].response).toMatchObject({
+    expect(vi.mocked(fixture.runtime.finishModelCall).mock.calls[0]?.[0].response).toMatchObject({
       outcome: AiOutcome.INVALID_OUTPUT,
       toolCalls: [{ providerCallId: id, toolName: name, argumentsJson: input }],
     });
@@ -3184,7 +3354,7 @@ describe("Vercel connection registration", () => {
       }).definition,
     );
     const runtime = control();
-    vi.mocked(runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
       id: "failed-1",
       maxInputBytes: 4000,
       maxOutputBytes: 4000,
@@ -3208,8 +3378,8 @@ describe("Vercel connection registration", () => {
     expect(result).toMatchObject({ ok: false, failure: { code, retryableByNewSignal: retryable } });
     expect(network).toHaveBeenCalledTimes(1);
     expect(runtime.recordFailure).toHaveBeenCalledWith(code, retryable);
-    expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
-      response: { outcome: AiOutcome.FAILED, diagnosticId: { value: "diagnostic-1" } },
+    expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+      response: { outcome: AiOutcome.FAILED, diagnostic: { value: "diagnostic-1" } },
     });
   });
 
@@ -3273,7 +3443,7 @@ describe("Vercel connection registration", () => {
       }).definition,
     );
     const runtime = control();
-    vi.mocked(runtime.beginAttempt).mockResolvedValue({
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
       id: "openai-1",
       maxInputBytes: 4000,
       maxOutputBytes: 4000,
@@ -3301,7 +3471,7 @@ describe("Vercel connection registration", () => {
     expect(result).toMatchObject({ ok: true, value: { replyText: "Provider reply" } });
     expect(network).toHaveBeenCalledTimes(1);
     expect(vi.mocked(runtime.reserveTransport).mock.calls).toHaveLength(1);
-    expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
       response: {
         actualModel: { value: identity.model },
         usage: { inputTokens: { value: 5n }, outputTokens: { value: 3n } },
@@ -3309,155 +3479,167 @@ describe("Vercel connection registration", () => {
     });
   });
 
-  it.each(["admitted", "invalid", "unavailable", "boolean", "score", "no-usage"] as const)(
-    "sends one actual Jev decision request with outcome %s",
-    async (mode) => {
-      const success = mode !== "invalid" && mode !== "unavailable";
-      const question =
-        mode === "boolean"
-          ? { type: "boolean" as const, instructions: "Is this safe?" }
-          : mode === "score"
-            ? {
-                type: "score" as const,
-                instructions: "Rate urgency",
-                criteria: ["Routine", "Urgent"],
-              }
-            : {
-                type: "choice" as const,
-                instructions: "Select support queue",
-                criteria: { "tier-one": "General support", "tier-two": "Specialist support" },
-              };
-      const answer =
-        mode === "boolean"
-          ? { type: "noul", noul: 0.8 }
-          : mode === "score"
-            ? { type: "score", score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
-            : {
-                type: "choice",
-                choice: "tier-one",
-                probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
-              };
-      const expectedAnswer =
-        mode === "boolean"
-          ? { type: "boolean" as const, probability: 0.8 }
-          : mode === "score"
-            ? { type: "score" as const, score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
-            : {
-                type: "choice" as const,
-                choice: "tier-one",
-                probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
-              };
-      const expectedQueue =
-        expectedAnswer.type === "choice"
-          ? expectedAnswer.choice
-          : expectedAnswer.type === "score"
-            ? String(expectedAnswer.score)
-            : String(expectedAnswer.probability);
-      const decisionIdentity = {
-        ...identity,
-        provider: "openrouter",
-        endpoint: "https://provider.example/alpha",
-        model: "typesafe/jev-1.13",
-      };
-      const network = vi.fn<typeof fetch>().mockResolvedValue(
-        mode === "unavailable"
-          ? new Response('{"error":"temporary"}', {
-              status: 500,
-              headers: { "content-type": "application/json" },
-            })
-          : new Response(
-              JSON.stringify({
-                answers: { lane: answer },
-                ...(mode === "no-usage" ? {} : { usage: { input_tokens: 0 } }),
-              }),
-              { headers: { "content-type": "application/json" } },
-            ),
-      );
-      const registration = VercelDecision.model({
-        ref: ModelRef.of("support-routing", "r1"),
-        capabilities: VercelDecision.capabilities.openRouterJev(),
-        platformFetch: network,
-        resolveIdentity: () => decisionIdentity,
-        authorizeUse: () => true,
-        connect: (_scope, _expected, runtime) => ({
-          model: createOpenRouter({
-            apiKey: "fixture",
-            decisionsBaseURL: decisionIdentity.endpoint,
-            fetch: runtime.fetch,
-          }).evaluationModel(decisionIdentity.model),
-          identity: decisionIdentity,
-        }),
-      });
-      const definition = executionDefinition(
-        AiModel.define({
-          name: "support-routing",
-          version: "v1",
-          kind: "decision",
-          input: SupportTicketFactsSchema,
-          output: SupportRoutingResultSchema,
-          limits: {
-            modelRequests: 1,
-            toolCalls: 0,
-            deadlineMs: 900,
-            maxInputBytes: 2000,
-            maxOutputBytes: 2000,
-          },
-          questions: { lane: question },
-          mapping: {
-            version: "v1",
-            toMessage: (decision) => {
-              const lane = decision.answers.lane;
-              const value =
-                lane?.type === "choice"
-                  ? lane.choice
-                  : lane?.type === "score"
-                    ? String(lane.score)
-                    : lane?.type === "boolean"
-                      ? String(lane.probability)
-                      : "missing";
-              return create(SupportRoutingResultSchema, { queue: { value } });
-            },
-          },
-        }).definition,
-      );
-      const runtime = control();
-      vi.mocked(runtime.beginAttempt).mockResolvedValue({
-        id: "decision-1",
-        maxInputBytes: 2000,
-        maxOutputBytes: 2000,
-        deadlineEpochMs: 1000,
-        signal: runtime.signal,
-      });
-      vi.mocked(runtime.admitDecision).mockImplementation((decision) =>
-        success
+  it.each([
+    "admitted",
+    "invalid",
+    "unavailable",
+    "boolean",
+    "score",
+    "no-usage",
+    "callback-throws",
+    "callback-audit-throws",
+  ] as const)("sends one actual Jev decision request with outcome %s", async (mode) => {
+    const success = mode !== "invalid" && mode !== "unavailable";
+    const question =
+      mode === "boolean"
+        ? { type: "boolean" as const, instructions: "Is this safe?" }
+        : mode === "score"
           ? {
-              ok: true,
-              value: create(SupportRoutingResultSchema, {
-                queue: {
-                  value:
-                    decision.answers.lane?.type === "choice"
-                      ? decision.answers.lane.choice
-                      : decision.answers.lane?.type === "score"
-                        ? String(decision.answers.lane.score)
-                        : decision.answers.lane?.type === "boolean"
-                          ? String(decision.answers.lane.probability)
-                          : "missing",
-                },
-              }),
+              type: "score" as const,
+              instructions: "Rate urgency",
+              criteria: ["Routine", "Urgent"],
             }
           : {
-              ok: false,
-              issues: [
-                { code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" },
-              ],
-            },
-      );
-      const selected = await backendDefinition(registration).connect(
-        scope,
-        decisionIdentity,
-        runtime,
-      );
-      const result = await backendDefinition(registration).execute({
+              type: "choice" as const,
+              instructions: "Select support queue",
+              criteria: { "tier-one": "General support", "tier-two": "Specialist support" },
+            };
+    const answer =
+      mode === "boolean"
+        ? { type: "noul", noul: 0.8 }
+        : mode === "score"
+          ? { type: "score", score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
+          : {
+              type: "choice",
+              choice: "tier-one",
+              probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
+            };
+    const expectedAnswer =
+      mode === "boolean"
+        ? { type: "boolean" as const, probability: 0.8 }
+        : mode === "score"
+          ? { type: "score" as const, score: 0.7, probabilities: { "0": 0.3, "1": 0.7 } }
+          : {
+              type: "choice" as const,
+              choice: "tier-one",
+              probabilities: { "tier-one": 0.75, "tier-two": 0.25 },
+            };
+    const expectedQueue =
+      expectedAnswer.type === "choice"
+        ? expectedAnswer.choice
+        : expectedAnswer.type === "score"
+          ? String(expectedAnswer.score)
+          : String(expectedAnswer.probability);
+    const decisionIdentity = {
+      ...identity,
+      provider: "openrouter",
+      endpoint: "https://provider.example/alpha",
+      model: "typesafe/jev-1.13",
+    };
+    const network = vi.fn<typeof fetch>().mockResolvedValue(
+      mode === "unavailable"
+        ? new Response('{"error":"temporary"}', {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        : new Response(
+            JSON.stringify({
+              answers: { lane: answer },
+              ...(mode === "no-usage" ? {} : { usage: { input_tokens: 0 } }),
+            }),
+            { headers: { "content-type": "application/json" } },
+          ),
+    );
+    const registration = VercelDecision.model({
+      ref: ModelRef.of("support-routing", "r1"),
+      capabilities: VercelDecision.capabilities.openRouterJev(),
+      platformFetch: network,
+      resolveIdentity: () => decisionIdentity,
+      authorizeUse: () => true,
+      connect: (_scope, _expected, runtime) => ({
+        model: createOpenRouter({
+          apiKey: "fixture",
+          decisionsBaseURL: decisionIdentity.endpoint,
+          fetch: runtime.fetch,
+        }).evaluationModel(decisionIdentity.model),
+        identity: decisionIdentity,
+      }),
+    });
+    const definition = executionDefinition(
+      AiModel.define({
+        name: "support-routing",
+        version: "v1",
+        kind: "decision",
+        input: SupportTicketFactsSchema,
+        output: SupportRoutingResultSchema,
+        limits: {
+          modelRequests: 1,
+          toolCalls: 0,
+          deadlineMs: 900,
+          maxInputBytes: 2000,
+          maxOutputBytes: 2000,
+        },
+        questions: { lane: question },
+        mapping: {
+          version: "v1",
+          toMessage: (decision) => {
+            const lane = decision.answers.lane;
+            const value =
+              lane?.type === "choice"
+                ? lane.choice
+                : lane?.type === "score"
+                  ? String(lane.score)
+                  : lane?.type === "boolean"
+                    ? String(lane.probability)
+                    : "missing";
+            return create(SupportRoutingResultSchema, { queue: { value } });
+          },
+        },
+      }).definition,
+    );
+    const runtime = control();
+    vi.mocked(runtime.beginModelCall).mockResolvedValue({
+      id: "decision-1",
+      maxInputBytes: 2000,
+      maxOutputBytes: 2000,
+      deadlineEpochMs: 1000,
+      signal: runtime.signal,
+    });
+    vi.mocked(runtime.admitDecision).mockImplementation((decision) =>
+      success
+        ? {
+            ok: true,
+            value: create(SupportRoutingResultSchema, {
+              queue: {
+                value:
+                  decision.answers.lane?.type === "choice"
+                    ? decision.answers.lane.choice
+                    : decision.answers.lane?.type === "score"
+                      ? String(decision.answers.lane.score)
+                      : decision.answers.lane?.type === "boolean"
+                        ? String(decision.answers.lane.probability)
+                        : "missing",
+              },
+            }),
+          }
+        : {
+            ok: false,
+            issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
+          },
+    );
+    const selected = await backendDefinition(registration).connect(
+      scope,
+      decisionIdentity,
+      runtime,
+    );
+    if (mode === "callback-throws" || mode === "callback-audit-throws") {
+      const applicationError = new Error("mapping failed");
+      vi.mocked(runtime.admitDecision).mockImplementation(() => {
+        throw applicationError;
+      });
+      if (mode === "callback-audit-throws")
+        vi.mocked(runtime.finishModelCall).mockRejectedValue(new Error("journal unavailable"));
+      const execution = backendDefinition(registration).execute({
         operationId: create(AiOperationIdSchema, { value: "decision-op" }),
         call: "support-request",
         scope,
@@ -3470,53 +3652,87 @@ describe("Vercel connection registration", () => {
         }),
         control: runtime,
       });
-      if (success)
-        expect(result).toMatchObject({ ok: true, value: { queue: { value: expectedQueue } } });
+      if (mode === "callback-throws") await expect(execution).rejects.toBe(applicationError);
       else
-        expect(result).toMatchObject({
-          ok: false,
-          failure: { code: mode === "invalid" ? "INVALID_OUTPUT" : "UNAVAILABLE" },
+        await expect(execution).rejects.toMatchObject({
+          errors: [applicationError, new Error("journal unavailable")],
         });
-      expect(network).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(runtime.reserveTransport).mock.calls).toHaveLength(1);
-      const sent = network.mock.calls[0]?.[1]?.body;
-      if (!(sent instanceof Uint8Array)) throw new Error("Expected bounded request bytes");
-      const body = JSON.parse(new TextDecoder().decode(sent)) as Record<string, unknown>;
-      expect(body).toMatchObject({
-        model: "typesafe/jev-1.13",
-        questions: { lane: { type: mode === "boolean" ? "noul" : question.type } },
-      });
-      if (mode === "unavailable") expect(runtime.admitDecision).not.toHaveBeenCalled();
-      else
-        expect(runtime.admitDecision).toHaveBeenCalledWith(
-          { answers: { lane: expectedAnswer } },
-          definition,
-          expect.anything(),
-          { probabilityDecimals: 2, scoreDecimals: 2 },
-        );
-      expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+      expect(network).toHaveBeenCalledOnce();
+      expect(runtime.recordFailure).toHaveBeenCalledWith("UNAVAILABLE", false);
+      expect(runtime.finishModelCall).toHaveBeenCalledOnce();
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        ticketId: "decision-1",
         response: {
-          outcome: success
-            ? AiOutcome.ADMITTED
-            : mode === "invalid"
-              ? AiOutcome.INVALID_OUTPUT
-              : AiOutcome.FAILED,
+          outcome: AiOutcome.FAILED,
+          answers: [{ id: { value: "lane" } }],
+          usage: { inputTokens: { value: 0n } },
+          diagnostic: { value: "diagnostic-1" },
         },
       });
-      if (mode !== "unavailable") {
-        const response = vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0].response;
-        if (!response) throw new Error("Expected recorded decision response");
-        expect(response).toMatchObject({ rounding: { probabilityDecimals: 2, scoreDecimals: 2 } });
-        if (mode === "no-usage") expect(response.usage).toBeUndefined();
-        else expect(response.usage).toMatchObject({ inputTokens: { value: 0n } });
-      }
-      if (mode === "invalid")
-        expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
-          issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
-          response: { diagnosticId: { value: "diagnostic-1" } },
-        });
-    },
-  );
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].receivedBytes).toBeTypeOf(
+        "number",
+      );
+      return;
+    }
+    const result = await backendDefinition(registration).execute({
+      operationId: create(AiOperationIdSchema, { value: "decision-op" }),
+      call: "support-request",
+      scope,
+      identity: decisionIdentity,
+      model: selected.model,
+      definition,
+      input: create(SupportTicketFactsSchema, {
+        ticketNumber: { value: "T-7" },
+        customerQuestion: "Where is it?",
+      }),
+      control: runtime,
+    });
+    if (success)
+      expect(result).toMatchObject({ ok: true, value: { queue: { value: expectedQueue } } });
+    else
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: mode === "invalid" ? "INVALID_OUTPUT" : "UNAVAILABLE" },
+      });
+    expect(network).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runtime.reserveTransport).mock.calls).toHaveLength(1);
+    const sent = network.mock.calls[0]?.[1]?.body;
+    if (!(sent instanceof Uint8Array)) throw new Error("Expected bounded request bytes");
+    const body = JSON.parse(new TextDecoder().decode(sent)) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      model: "typesafe/jev-1.13",
+      questions: { lane: { type: mode === "boolean" ? "noul" : question.type } },
+    });
+    if (mode === "unavailable") expect(runtime.admitDecision).not.toHaveBeenCalled();
+    else
+      expect(runtime.admitDecision).toHaveBeenCalledWith(
+        { answers: { lane: expectedAnswer } },
+        definition,
+        expect.anything(),
+        { probabilityDecimals: 2, scoreDecimals: 2 },
+      );
+    expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+      response: {
+        outcome: success
+          ? AiOutcome.ADMITTED
+          : mode === "invalid"
+            ? AiOutcome.INVALID_OUTPUT
+            : AiOutcome.FAILED,
+      },
+    });
+    if (mode !== "unavailable") {
+      const response = vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].response;
+      if (!response) throw new Error("Expected recorded decision response");
+      expect(response).toMatchObject({ rounding: { probabilityDecimals: 2, scoreDecimals: 2 } });
+      if (mode === "no-usage") expect(response.usage).toBeUndefined();
+      else expect(response.usage).toMatchObject({ inputTokens: { value: 0n } });
+    }
+    if (mode === "invalid")
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
+        issues: [{ code: "INVALID_OUTPUT", path: "answers.lane", message: "Invalid decision" }],
+        response: { diagnostic: { value: "diagnostic-1" } },
+      });
+  });
 
   it.each([AiOutcome.ADMITTED, AiOutcome.FAILED, AiOutcome.UNKNOWN])(
     "journals a proposal before runtime tool outcome %s",
@@ -3605,13 +3821,13 @@ describe("Vercel connection registration", () => {
       );
       const runtime = control();
       let release!: () => void;
-      vi.mocked(runtime.finishAttempt).mockImplementationOnce(
+      vi.mocked(runtime.finishModelCall).mockImplementationOnce(
         () =>
           new Promise((resolve) => {
             release = resolve;
           }),
       );
-      vi.mocked(runtime.beginAttempt)
+      vi.mocked(runtime.beginModelCall)
         .mockResolvedValueOnce({
           id: "attempt-1",
           maxInputBytes: 2000,
@@ -3653,11 +3869,11 @@ describe("Vercel connection registration", () => {
         control: runtime,
       });
       await vi.waitFor(() => {
-        expect(runtime.finishAttempt).toHaveBeenCalledTimes(1);
+        expect(runtime.finishModelCall).toHaveBeenCalledTimes(1);
       });
       expect(runtime.callTool).not.toHaveBeenCalled();
       expect(backend.doStreamCalls).toHaveLength(1);
-      expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
         ticketId: "attempt-1",
         response: {
           outcome: AiOutcome.TOOL_REQUESTED,
@@ -3667,7 +3883,7 @@ describe("Vercel connection registration", () => {
           ],
         },
       });
-      expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0].usage).toBeUndefined();
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0].usage).toBeUndefined();
       release();
       const completed = await result;
       expect(runtime.callTool).toHaveBeenCalledTimes(1);
@@ -3755,7 +3971,7 @@ describe("Vercel connection registration", () => {
         ticketNumber: create(SupportTicketNumberSchema, { value: "T-1" }),
         customerQuestion: "When will my order arrive?",
       });
-      vi.mocked(runtime.beginAttempt).mockResolvedValue({
+      vi.mocked(runtime.beginModelCall).mockResolvedValue({
         id: "attempt-1",
         maxInputBytes: 2000,
         maxOutputBytes: 2000,
@@ -3785,10 +4001,10 @@ describe("Vercel connection registration", () => {
       if (outputMode === "prompt-and-validate")
         expect(JSON.stringify(backend.doStreamCalls[0]?.prompt)).toContain("replyText");
       expect(backend.doGenerateCalls).toHaveLength(0);
-      const actualRequest = vi.mocked(runtime.beginAttempt).mock.calls[0]?.[0];
+      const actualRequest = vi.mocked(runtime.beginModelCall).mock.calls[0]?.[0];
       if (actualRequest?.kind !== "generation") throw new Error("Expected generation request");
       expect(actualRequest.content.instructions).toContain("Draft a reply");
-      expect(vi.mocked(runtime.finishAttempt).mock.calls[0]?.[0]).toMatchObject({
+      expect(vi.mocked(runtime.finishModelCall).mock.calls[0]?.[0]).toMatchObject({
         response: {
           rawOutput: '{"replyText":"Hello"}',
           usage: create(AiUsageSchema, {

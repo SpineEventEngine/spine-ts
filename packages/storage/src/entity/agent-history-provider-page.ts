@@ -28,7 +28,7 @@ import {
 } from "./agent-history.js";
 import type { RecordQueryBuilder } from "../record/record-query.js";
 import type { RecordStorage } from "../record/record-storage.js";
-import { AgentHistoryRecords } from "./agent-history-record-spec.js";
+import { AgentHistoryRecords, HistoryIdentity } from "./agent-history-record-spec.js";
 
 /**
  * Reads one entry-count or byte-bounded history page.
@@ -197,9 +197,10 @@ const HistoryPage = {
     let bytes = 0;
     // A JavaScript array cannot fill a page of MAX_SAFE_INTEGER entries.
     const limit = input.count === Number.MAX_SAFE_INTEGER ? input.count : input.count + 1;
+    const expected = AgentHistoryRecords.scope(agent);
     const records = await fetch(after, limit);
     for (const record of records) {
-      const entry = AgentHistoryPages.entry(record, agent);
+      const entry = HistoryIdentity.check(record, expected);
       if (entries.length === input.count) return { entries: Object.freeze(entries), hasMore: true };
       if (input.maxBytes !== undefined) {
         const length = toBinary(AgentHistoryEntrySchema, entry).length;

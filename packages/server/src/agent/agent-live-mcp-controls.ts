@@ -23,17 +23,19 @@ import type {
 } from "@spine-event-engine/ai/spi/adapter";
 import {
   AiToolCallIdSchema as ToolCallIdSchema,
+  AiOutcome,
   ToolRequestSchema,
   type AgentHistoryEntry,
   type ToolRequest,
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
-import { Validate } from "@spine-event-engine/core";
+import { Time, Validate } from "@spine-event-engine/core";
 import type { AgentLiveAiAudit } from "./agent-live-ai-audit.js";
 import type { AgentPhysicalTicket } from "./agent-live-budget.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";
 import type { AgentLiveMcpHost } from "./agent-live-mcp-host.js";
 import type { AgentOperationIdentity } from "./agent-live-inputs.js";
+import { AgentLiveFault } from "./agent-live-fault.js";
 
 interface LiveToolClaim {
   readonly proposal: string;
@@ -70,6 +72,7 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
       audit: AgentLiveAiAudit;
       maxToolCalls?: number;
       onProposal: (invocation: AiToolInvocation) => void;
+      onBudgetRefusal?: () => void;
     },
   ) {}
 
@@ -207,9 +210,17 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
     this.input.onProposal(invocation);
     const proposal = `${invocation.ticketId}\u0000${invocation.providerCallId}`;
     if (this.#proposals.has(proposal)) throw new Error("MCP model proposal was already admitted.");
-    if (this.input.maxToolCalls !== undefined && this.#toolCount >= this.input.maxToolCalls)
-      throw new Error("Agent tool call budget is exhausted.");
-    this.input.budget.reserveToolCall();
+    if (this.input.maxToolCalls !== undefined && this.#toolCount >= this.input.maxToolCalls) {
+      this.input.onBudgetRefusal?.();
+      throw new AgentLiveFault("TOOL_BUDGET_EXCEEDED", "Agent tool call budget is exhausted.");
+    }
+    try {
+      this.input.budget.reserveToolCall();
+    } catch (error) {
+      if (error instanceof AgentLiveFault && error.reason === "TOOL_BUDGET_EXCEEDED")
+        this.input.onBudgetRefusal?.();
+      throw error;
+    }
     this.#toolCount++;
     this.#proposals.add(proposal);
     const id = randomUUID();
@@ -252,7 +263,8 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
     const claim = this.#tools.get(callId);
     if (
       claim === undefined ||
-      !claim.dispatched ||
+      (!claim.dispatched &&
+        (response.outcome !== AiOutcome.FAILED || !this.cancelledOrExpired())) ||
       claim.finished ||
       response.call?.value !== callId
     )
@@ -288,6 +300,18 @@ export class AgentLiveMcpControls implements AgentLiveMcpHost {
    * Rejects callbacks after handler cancellation.
    */
   private requireActive(): void {
-    if (this.signal.aborted) throw new Error("MCP invocation is closed.");
+    if (this.cancelledOrExpired()) throw new Error("MCP invocation is closed.");
+  }
+
+  /**
+   * Checks the invocation signal and its absolute deadline.
+   *
+   * @returns Whether protocol dispatch authority has expired.
+   */
+  private cancelledOrExpired(): boolean {
+    return (
+      this.signal.aborted ||
+      (this.deadlineEpochMs !== undefined && Time.currentTimeMillis() >= this.deadlineEpochMs)
+    );
   }
 }

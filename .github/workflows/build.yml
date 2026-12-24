@@ -13,7 +13,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/prepare-release
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: ${{ runner.temp }}/release
@@ -32,13 +32,13 @@ jobs:
           node-version: 24.18.0
           package-manager-cache: false
       - run: node --version | grep -Fx 'v24.18.0' && npm --version | grep -Fx '11.16.0'
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: ${{ runner.temp }}/release
       - run: node scripts/release-trial.mjs --input "$RUNNER_TEMP/release" --output "$RUNNER_TEMP/publication-trial-report"
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publication-trial-report
           path: ${{ runner.temp }}/publication-trial-report

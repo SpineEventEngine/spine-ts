@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { AgentAiOperationStartedSchema } from "@spine-event-engine/proto/agent";
+import { AiOperationStartedSchema } from "@spine-event-engine/proto/agent";
 import { AnyPacker } from "@spine-event-engine/core";
 import { EventSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -61,7 +61,7 @@ function stateChange(typeName: string) {
 
 describe("internal Entity System Events", () => {
   it("recognizes an internal Agent identified by its operation reference", () => {
-    const started = create(AgentAiOperationStartedSchema, {
+    const started = create(AiOperationStartedSchema, {
       operation: {
         agent: {
           typeName: QueueMonitorSchema.typeName,
@@ -70,7 +70,7 @@ describe("internal Entity System Events", () => {
       },
     });
     const envelope = create(EventSchema, {
-      message: AnyPacker.pack(AgentAiOperationStartedSchema, started),
+      message: AnyPacker.pack(AiOperationStartedSchema, started),
     });
     expect(InternalEntityEvents.contains(envelope)).toBe(true);
   });

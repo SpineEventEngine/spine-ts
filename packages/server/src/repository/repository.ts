@@ -113,14 +113,13 @@ import {
   AgentHistoryEntrySchema,
   CallModelSchema,
   ModelCallSchema,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
   ModelCallFailedSchema,
   ModelRequestRecordSchema,
-  ModelSubmissionAttemptRecordSchema as SubmissionAttemptSchema,
   ModelOutcomeHandledRecordSchema as HandledOutcomeSchema,
   ModelCallAbandonedRecordSchema as AbandonmentSchema,
   AgentInvocationTerminatedSchema,
-  AgentModelSelectionChangedSchema as SelectionChangedSchema,
+  ModelSelectionChangedSchema as SelectionChangedSchema,
   AiModelKind,
   ModelRefSchema,
   ModelPreferenceSchema,
@@ -144,11 +143,7 @@ import type {
   HistoryRead,
 } from "@spine-event-engine/ai";
 import type { ModelPreference, ModelRef } from "@spine-event-engine/proto/agent";
-import {
-  backendDefinition,
-  registryOptions,
-  selectDeployment,
-} from "@spine-event-engine/ai/spi/runtime";
+import { registryOptions, selectDeployment } from "@spine-event-engine/ai/spi/runtime";
 
 import { CommandValidationError } from "../bus/command-errors.js";
 import { SignalPublisher } from "../runtime/signal-publisher.js";
@@ -644,7 +639,9 @@ export interface RepositoryAiOptions {
   readonly invocationLimits?: Partial<AiInvocationLimits>;
 
   /**
-   * Resolves a deployment for one accepted source signal before its Agent handler.
+   * Returns a permitted deployment for one signal before its Agent handler.
+   * Return undefined to inherit a model. Throw to deny the operation.
+   * The repository still checks the model against its registration and allowlist.
    *
    * @param kind Generation or decision capability kind.
    * @param scope Accepted actor, Agent, tenant and source identity.
@@ -660,7 +657,8 @@ export interface RepositoryAiOptions {
   ) => ModelRef | undefined | Promise<ModelRef | undefined>;
 
   /**
-   * Checks one explicit model change or inheritance selection.
+   * Checks a changed preference staged by an Agent for future signals.
+   * A choice returned by `resolveModel` does not invoke this callback.
    *
    * @param scope Accepted actor, source, Bounded Context, and tenant.
    * @param reference Selected model deployment, or inheritance.
@@ -1377,14 +1375,6 @@ const RepositoryAgentReads = {
         facts,
       );
       if (value !== null) visible = { case: "modelRequest", value };
-    } else if (item.case === "submissionAttempt") {
-      const value = await standAccess.filterState(
-        stand,
-        SubmissionAttemptSchema,
-        item.value,
-        facts,
-      );
-      if (value !== null) visible = { case: "submissionAttempt", value };
     } else if (item.case === "handledOutcome") {
       const value = await standAccess.filterState(stand, HandledOutcomeSchema, item.value, facts);
       if (value !== null) visible = { case: "handledOutcome", value };
@@ -5073,14 +5063,7 @@ class AgentLiveRunner {
     const preferences =
       expected?.modelPreferences.map((entry) => clone(ModelPreferenceSchema, entry)) ?? [];
     const audit = this.audit(loaded);
-    let selected: ReadonlyMap<AiModelKind, AgentLiveModel>;
-    try {
-      selected = await this.select(preferences);
-    } catch (error) {
-      if (!(error instanceof AgentLiveFault) || error.reason !== "MODEL_USE_DENIED") throw error;
-      await this.recordModelDenial(audit, error);
-      throw error;
-    }
+    const selected = await this.select(preferences);
     await this.runSelected(loaded, expected, preferences, audit, selected, ai);
   }
 
@@ -5213,8 +5196,8 @@ class AgentLiveRunner {
    * Writes a definite model-use denial with its original source.
    *
    * @param audit Retained history audit for this invocation.
-   * @param denial Typed model-use denial from selection or invocation.
-   * @returns Completion after the exact pre-handler denial is saved to Agent history.
+   * @param denial Model-use denial raised while running the handler.
+   * @returns Completion after the interrupted invocation is recorded in Agent history.
    */
   private async recordModelDenial(
     audit: AgentLiveAudit<unknown>,
@@ -5657,7 +5640,7 @@ class AgentLiveRunner {
     ];
     await this.commit(loaded, expected, nextPreferences, pending, history);
     for (const event of preferenceEvents) await this.runtime.publishAgentSystemEvent(event);
-    await this.publish(outputs, loaded);
+    this.publish(outputs);
   }
 
   /**
@@ -5733,7 +5716,7 @@ class AgentLiveRunner {
   private handledOutcome() {
     const source = this.invocation.source;
     if (source.case !== "event" || source.value.message === undefined) return undefined;
-    const replied = AnyPacker.tryUnpack(source.value.message, ModelRepliedSchema);
+    const replied = AnyPacker.tryUnpack(source.value.message, ModelCallSucceededSchema);
     const failed = AnyPacker.tryUnpack(source.value.message, ModelCallFailedSchema);
     const call = replied?.call ?? failed?.call;
     if (call?.id === undefined || call.conversation === undefined) return undefined;
@@ -5999,77 +5982,17 @@ class AgentLiveRunner {
   }
 
   /**
-   * Records model submission attempts before ordinary tracked publication.
+   * Posts committed Commands unchanged and emits committed Events.
    *
-   * @param outputs Declared outgoing Command or Event envelopes.
-   * @param loaded Retained Agent history handle and typed ID.
-   * @returns Completion after every model attempt is recorded or reported.
+   * @param outputs Signals returned by the Agent handler.
    */
-  private async publish(
-    outputs: readonly AgentOutput[],
-    loaded: LoadedRepositoryEntity,
-  ): Promise<void> {
+  private publish(outputs: readonly AgentOutput[]): void {
     for (const output of outputs) {
-      if (output.case === "command") {
-        const attempted = await this.attemptedModelCommand(output.value, loaded);
-        if (attempted !== undefined) void this.runtime.publisher.publishCommand(attempted);
-      } else if (output.value.context?.rejection !== undefined)
+      if (output.case === "command") void this.runtime.publisher.publishCommand(output.value);
+      else if (output.value.context?.rejection !== undefined)
         void this.runtime.publisher.publishRejectionEvent(output.value);
       else void this.runtime.publisher.publishReactorEvent(output.value);
     }
-  }
-
-  /**
-   * Records the complete attempted Command before posting a model request.
-   *
-   * @param command Prepared outgoing Command envelope.
-   * @param loaded Agent history used for immutable attempt evidence.
-   * @returns Attempted envelope, or undefined when its append failed.
-   */
-  private async attemptedModelCommand(
-    command: Command,
-    loaded: LoadedRepositoryEntity,
-  ): Promise<Command | undefined> {
-    const payload = command.message && AnyPacker.tryUnpack(command.message, CallModelSchema);
-    if (payload === undefined) return command;
-    const history = loaded.agentHistory;
-    if (history === undefined) throw new Error("Agent model attempts require history storage.");
-    const { attempted, entry } = this.prepareAttempt(command, payload);
-    try {
-      await history.appendAll(this.entityId, [entry]);
-      return attempted;
-    } catch (error) {
-      this.runtime.publisher.reportFailure("command", attempted, error);
-      return undefined;
-    }
-  }
-
-  /**
-   * Prepares the exact attempted Command and immutable history row.
-   *
-   * @param command Original prepared outgoing Command.
-   * @param payload Validated CallModel payload.
-   * @returns Attempted envelope and indexed history entry.
-   */
-  private prepareAttempt(command: Command, payload: CallModel) {
-    const whenOccurred = Time.currentTime();
-    const attempted = clone(CommandSchema, command);
-    attempted.message = AnyPacker.pack(
-      CallModelSchema,
-      create(CallModelSchema, { ...payload, whenSubmissionAttempted: whenOccurred }),
-    );
-    const entry = create(AgentHistoryEntrySchema, {
-      whenOccurred,
-      item: {
-        case: "submissionAttempt",
-        value: create(SubmissionAttemptSchema, {
-          id: randomUUID(),
-          command: attempted,
-          whenAttempted: whenOccurred,
-        }),
-      },
-    });
-    return { attempted, entry };
   }
 }
 
@@ -6225,7 +6148,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
    * @param request Admitted CallModel payload.
    * @returns A validated model reply for ordinary Event publication.
    */
-  async callModel(request: CallModel): Promise<MessageShape<typeof ModelRepliedSchema>> {
+  async callModel(request: CallModel): Promise<MessageShape<typeof ModelCallSucceededSchema>> {
     const admitted = this.takeAdmitted();
     const call = this.requiredCall(request);
     const model = request.model;
@@ -6243,7 +6166,9 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
         throw error;
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
-        reason: error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE",
+        reason:
+          execution?.failureCode() ??
+          (error instanceof AgentLiveFault ? error.reason : "UNAVAILABLE"),
         outcomeUnknown: execution?.outcomeUnknown() ?? false,
         whenStarted,
         whenFailed: Time.currentTime(),
@@ -6304,7 +6229,11 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
   ): Promise<AgentLiveAiRuntime> {
     const { source, metadata, scope } = await this.executionScope(admitted, call);
     const signal = new AbortController().signal;
-    const selected = await this.selectedModel(admitted, model, scope, signal, deadlineEpochMs);
+    const kind = admitted.definition.definition.kind;
+    const selected: AgentLiveModel = {
+      kind: AgentModelSelection.kind(kind),
+      model,
+    };
     const audit = this.executionAudit(admitted, source, metadata);
     return new AgentLiveAiRuntime(
       this.ai,
@@ -6392,71 +6321,20 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
    * @param submittedCommand Admitted complete Command envelope.
    * @param request Saved prepared Command envelope.
    * @param call Trusted call identity from admission.
-   * @returns Whether the envelopes differ only by the attempt timestamp.
+   * @returns Whether the original Command and call identity match.
    */
   private matchesSavedRequest(
     submittedCommand: Command,
     request: Command | undefined,
     call: ModelCall,
   ): boolean {
-    const submitted =
-      submittedCommand.message && AnyPacker.tryUnpack(submittedCommand.message, CallModelSchema);
     const prepared = request?.message && AnyPacker.tryUnpack(request.message, CallModelSchema);
-    if (prepared !== undefined) prepared.whenSubmissionAttempted = undefined;
-    if (submitted !== undefined) submitted.whenSubmissionAttempted = undefined;
     return (
-      submitted !== undefined &&
-      prepared !== undefined &&
       request !== undefined &&
+      prepared !== undefined &&
       prepared.call?.id?.value === call.id?.value &&
-      equals(CallModelSchema, prepared, submitted) &&
-      equals(
-        CommandSchema,
-        create(CommandSchema, {
-          ...submittedCommand,
-          message: AnyPacker.pack(CallModelSchema, submitted),
-        }),
-        request,
-      )
+      equals(CommandSchema, submittedCommand, request)
     );
-  }
-
-  /**
-   * Validates the pinned deployment and captures its authenticated connection.
-   *
-   * @param admitted Bound registered capability.
-   * @param model Pinned deployment from the Command.
-   * @param scope Trusted invocation scope.
-   * @param signal Cancellation for this detached operation.
-   * @param deadlineEpochMs Configured operation deadline, when present.
-   * @returns Authorized model and connection for this operation.
-   */
-  private async selectedModel(
-    admitted: AdmittedModelCommand,
-    model: ModelRef,
-    scope: AiScope,
-    signal: AbortSignal,
-    deadlineEpochMs: number | undefined,
-  ): Promise<AgentLiveModel> {
-    const kind = admitted.definition.definition.kind;
-    const deployment = selectDeployment(this.ai, {
-      kind,
-      models: admitted.policy.models,
-      instancePreference: model,
-      ...(admitted.policy.allowedModels?.[kind] === undefined
-        ? {}
-        : { allowedModels: admitted.policy.allowedModels[kind] }),
-    });
-    return {
-      kind: kind === "generation" ? AiModelKind.GENERATION : AiModelKind.DECISION,
-      model,
-      connection: await AgentModelSelection.connection(
-        backendDefinition(deployment),
-        scope,
-        signal,
-        deadlineEpochMs,
-      ),
-    };
   }
 
   /**
@@ -6507,7 +6385,7 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
     admitted: AdmittedModelCommand,
     call: ModelCall,
     whenStarted: Timestamp,
-  ): Promise<MessageShape<typeof ModelRepliedSchema>> {
+  ): Promise<MessageShape<typeof ModelCallSucceededSchema>> {
     if (call.id === undefined || call.conversation === undefined)
       throw new TypeError("Model Command call identity is absent.");
     const result = await execution.executeAdmitted(
@@ -6523,12 +6401,11 @@ export class AgentModelCommandHandler extends AsyncCommandHandler {
       throw RejectionThrowable.create(ModelCallFailedSchema, {
         call,
         reason: result.failure.code,
-        outcomeUnknown:
-          result.failure.code === "TOOL_OUTCOME_UNKNOWN" || execution.outcomeUnknown(),
+        outcomeUnknown: execution.outcomeUnknown(),
         whenStarted,
         whenFailed: Time.currentTime(),
       });
-    return create(ModelRepliedSchema, {
+    return create(ModelCallSucceededSchema, {
       call: clone(ModelCallSchema, call),
       output: AnyPacker.pack(admitted.definition.definition.output, result.value),
       whenStarted,
@@ -6550,7 +6427,7 @@ export const agentModelCommandHandlers = (): GeneratedStandaloneHandlerGroup => 
       kind: "command-assignment",
       methodName: "callModel",
       input: { schema: CallModelSchema, origin: "domestic" },
-      outcomes: { returned: [ModelRepliedSchema], thrown: [ModelCallFailedSchema] },
+      outcomes: { returned: [ModelCallSucceededSchema], thrown: [ModelCallFailedSchema] },
       parameterCount: 1,
     },
   ],
@@ -9824,7 +9701,8 @@ const RepositoryRoutes = {
   ): RoutingSchemas {
     const accepted = RepositoryRoutes.acceptedSchemas(handlers);
     const produced = RepositoryRoutes.producedSchemas(handlers, producedEvents);
-    const outcomes = entityFamily === "agent" ? [ModelRepliedSchema, ModelCallFailedSchema] : [];
+    const outcomes =
+      entityFamily === "agent" ? [ModelCallSucceededSchema, ModelCallFailedSchema] : [];
     return {
       ...accepted,
       event: RepositoryHandlers.uniqueSchemas([...accepted.event, ...outcomes]),
@@ -10335,14 +10213,14 @@ const RepositoryRoutes = {
    */
   modelOutcomeRoute(repository: RepositoryView, event: Event): RepositoryEventRoute | undefined {
     if (repository.entityFamily !== "agent" || event.message === undefined) return undefined;
-    const schema = [ModelRepliedSchema, ModelCallFailedSchema].find(
+    const schema = [ModelCallSucceededSchema, ModelCallFailedSchema].find(
       (candidate) => candidate.typeName === AnyPacker.typeName(event.message),
     );
     if (schema === undefined) return undefined;
     const routing = repositoryRoutings.get(repository);
     if (!routing?.eventSchemas.some((candidate) => candidate.typeName === schema.typeName))
       return undefined;
-    const replied = AnyPacker.tryUnpack(event.message, ModelRepliedSchema);
+    const replied = AnyPacker.tryUnpack(event.message, ModelCallSucceededSchema);
     const failed = AnyPacker.tryUnpack(event.message, ModelCallFailedSchema);
     const call = replied?.call ?? failed?.call;
     if (call?.agent?.entityId === undefined || call.replyContext === undefined)
@@ -10403,7 +10281,7 @@ const RepositoryRoutes = {
    * @returns Whether the Event carries a model outcome.
    */
   isModelOutcome(event: Event): boolean {
-    return [ModelRepliedSchema, ModelCallFailedSchema].some(
+    return [ModelCallSucceededSchema, ModelCallFailedSchema].some(
       (schema) => AnyPacker.typeName(event.message) === schema.typeName,
     );
   },

@@ -263,7 +263,7 @@ const answerSetIssues = (
  * @typeParam O - Output message descriptor.
  * @param definition Declared decision mapping.
  * @param result Checked answers.
- * @param input Typed facts.
+ * @param input Input message supplied by the Agent.
  * @returns Validated output or issues.
  */
 const mappedOutput = <I extends MessageSchema, O extends MessageSchema>(

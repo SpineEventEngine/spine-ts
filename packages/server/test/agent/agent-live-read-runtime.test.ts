@@ -105,7 +105,7 @@ describe("live Agent reads", () => {
     expect(live).toHaveBeenCalledOnce();
   });
 
-  it("rejects invalid history page bounds before reading and oversized responses afterward", async () => {
+  it("checks page bounds and leaves byte measurement to the reader", async () => {
     const reads = new AgentLiveReadRuntime(scope, new AgentLiveBudget({ recordedReads: 3 }));
     const live = vi.fn(() => Promise.resolve(page));
     await expect(reads.history(scope, { pageSize: 0 }, live, undefined)).rejects.toThrow(
@@ -114,14 +114,10 @@ describe("live Agent reads", () => {
     await expect(reads.history(scope, { pageSize: 1 }, live, 0)).rejects.toThrow("maxBytes");
     expect(live).not.toHaveBeenCalled();
     const entry = modelRequest("oversized-response", create(TimestampSchema, { seconds: 1n }));
+    const stored = { entries: [entry], hasMore: false };
     await expect(
-      reads.history(
-        scope,
-        { pageSize: 1 },
-        () => Promise.resolve({ entries: [entry], hasMore: false }),
-        1,
-      ),
-    ).rejects.toThrow("exceeds maxBytes");
+      reads.history(scope, { pageSize: 1 }, () => Promise.resolve(stored), 4096),
+    ).resolves.toBe(stored);
     reads.finish();
   });
 

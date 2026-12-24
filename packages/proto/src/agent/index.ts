@@ -64,7 +64,7 @@ export type {
   ModelPreference,
   ConversationId,
   AiOperationId,
-  AiAttemptId,
+  ModelProviderCallId,
   AiContentDigest,
   AiToolCallId,
   AiCapabilityName,
@@ -98,7 +98,7 @@ export {
   ModelPreferenceSchema,
   ConversationIdSchema,
   AiOperationIdSchema,
-  AiAttemptIdSchema,
+  ModelProviderCallIdSchema,
   AiContentDigestSchema,
   AiToolCallIdSchema,
   AiCapabilityNameSchema,
@@ -200,7 +200,6 @@ export type {
   AgentHistoryCursor,
   ConversationRecord,
   ModelRequestRecord,
-  ModelSubmissionAttemptRecord,
   ModelOutcomeHandledRecord,
   ModelCallAbandonedRecord,
   AgentHistoryEntry,
@@ -212,7 +211,6 @@ export {
   AgentHistoryCursorSchema,
   ConversationRecordSchema,
   ModelRequestRecordSchema,
-  ModelSubmissionAttemptRecordSchema,
   ModelOutcomeHandledRecordSchema,
   ModelCallAbandonedRecordSchema,
   AgentHistoryEntrySchema,
@@ -220,28 +218,30 @@ export {
 
 export type {
   AgentOperationRef,
-  AgentAiOperationStarted,
-  AgentModelAttemptStarted,
-  AgentModelAttemptFinished,
-  AgentAiResultAdmitted,
-  AgentAiOperationFailed,
-  AgentToolCallStarted,
-  AgentToolCallFinished,
-  AgentModelSelectionChanged,
+  AiOperationStarted,
+  CallToModelProviderStarted,
+  CallToModelProviderFinished,
+  AiOperationFinished,
+  AiOperationResult,
+  AiOperationFailure,
+  AiToolCallStarted,
+  AiToolCallFinished,
+  ModelSelectionChanged,
   AgentInvocationTerminated,
 } from "../../generated/spine/agent/interaction_events_pb.js";
 
 export {
   file_spine_agent_interaction_events,
   AgentOperationRefSchema,
-  AgentAiOperationStartedSchema,
-  AgentModelAttemptStartedSchema,
-  AgentModelAttemptFinishedSchema,
-  AgentAiResultAdmittedSchema,
-  AgentAiOperationFailedSchema,
-  AgentToolCallStartedSchema,
-  AgentToolCallFinishedSchema,
-  AgentModelSelectionChangedSchema,
+  AiOperationStartedSchema,
+  CallToModelProviderStartedSchema,
+  CallToModelProviderFinishedSchema,
+  AiOperationFinishedSchema,
+  AiOperationResultSchema,
+  AiOperationFailureSchema,
+  AiToolCallStartedSchema,
+  AiToolCallFinishedSchema,
+  ModelSelectionChangedSchema,
   AgentInvocationTerminatedSchema,
 } from "../../generated/spine/agent/interaction_events_pb.js";
 
@@ -266,11 +266,11 @@ export {
   CallModelSchema,
 } from "../../generated/spine/agent/commands_pb.js";
 
-export type { ModelReplied } from "../../generated/spine/agent/events_pb.js";
+export type { ModelCallSucceeded } from "../../generated/spine/agent/events_pb.js";
 
 export {
   file_spine_agent_events,
-  ModelRepliedSchema,
+  ModelCallSucceededSchema,
 } from "../../generated/spine/agent/events_pb.js";
 
 export type { ModelCallFailed } from "../../generated/spine/agent/rejections_pb.js";

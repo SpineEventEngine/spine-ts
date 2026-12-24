@@ -178,10 +178,10 @@ export interface AiModelBase<I extends MessageSchema, O extends MessageSchema> {
     readonly version: string;
 
     /**
-     * Applies a pure application rule to candidate output and invocation facts.
+     * Applies a pure application rule to candidate output and the input message.
      *
      * @param value Candidate output after Proto validation.
-     * @param input Application facts supplied to the invocation.
+     * @param input Input message supplied by the Agent.
      * @returns Domain validation issues, or an empty list when valid.
      */
     check(value: MessageShape<O>, input: MessageShape<I>): readonly AiValidationIssue[];
@@ -370,7 +370,7 @@ export type AiModelDefinition<I extends MessageSchema, O extends MessageSchema> 
            * Maps validated decision answers to typed application output.
            *
            * @param result Validated provider answers.
-           * @param input Application facts supplied to this invocation.
+           * @param input Input message supplied by the Agent.
            * @returns Typed application output.
            */
           readonly toMessage: (result: AiDecisionResult, input: MessageShape<I>) => MessageShape<O>;
@@ -459,7 +459,7 @@ export interface AgentAi {
    * @typeParam I - Input message descriptor.
    * @typeParam O - Output message descriptor.
    * @param model Capability registered for this repository.
-   * @param request Named call, explicit conversation and typed facts.
+   * @param request Named call, explicit conversation and typed input message.
    * @returns Validated output or bounded operational failure.
    */
   invoke<I extends MessageSchema, O extends MessageSchema>(
@@ -476,7 +476,7 @@ export interface AgentAi {
       readonly conversation: ConversationId;
 
       /**
-       * Validated application input facts for this invocation.
+       * Validated input message for this invocation.
        */
       readonly input: MessageShape<I>;
     },
@@ -587,7 +587,14 @@ export interface AiRegistryOptions {
   readonly invocationLimits?: AiInvocationLimits;
 
   /**
-   * Maximum duration allowed for an application callback.
+   * Optional timeout for `resolveModel` and `authorizeSelection` callbacks and
+   * MCP connection authorization, configuration, connection, identity check,
+   * discovery, tool authorization, and session cleanup. Selection callbacks
+   * also observe the invocation deadline. MCP work also observes the operation
+   * deadline. MCP tool calls use their tool policy timeout.
+   * Model connection `resolveIdentity` and `authorizeUse` use the capability
+   * operation deadline for direct and posted calls. This setting does not
+   * bound those callbacks.
    */
   readonly hookTimeoutMs?: number;
 }

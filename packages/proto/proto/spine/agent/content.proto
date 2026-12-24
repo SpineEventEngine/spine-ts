@@ -21,32 +21,31 @@ import "google/protobuf/wrappers.proto";
 import "spine/agent/model.proto";
 import "spine/options.proto";
 
-// The actual prepared generation request, including a corrective request.
+// Describes one request prepared for a model provider.
 message GenerationRequest {
-  // Typed application facts supplied to this request.
+  // Retired generation request digest in stored Agent history.
+  reserved 6;
+
+  // Message passed by the Agent as input to this operation.
   google.protobuf.Any input = 1 [
     (required) = true,
     (validate) = true
   ];
 
-  // Rendered developer instructions sent to the model.
+  // Instructions from the operation definition, including any output
+  // format requirement added by the adapter.
   string instructions = 2 [(required) = true];
 
-  // Canonical JSON schema supplied to the provider.
+  // JSON Schema derived from the Protobuf type of the expected output.
   string output_schema_json = 3 [(required) = true];
 
-  // Actual prepared conversation and advertised tool definitions as canonical JSON.
-  // Includes model-visible names mapped to configured server/tool names, without credentials.
+  // JSON representation of the prepared messages, available tools,
+  // and any provider settings recorded by the adapter.
   string prompt_json = 4 [(required) = true];
 
-  // Correction target; absent on the first attempt.
-  AiAttemptId corrects = 5 [(validate) = true];
-
-  // Digest of the actual prepared request.
-  AiContentDigest digest = 6 [
-    (required) = true,
-    (validate) = true
-  ];
+  // Previous provider call, including a call that requested a tool.
+  // Absent on the first call.
+  ModelProviderCallId previous_call = 5 [(validate) = true];
 }
 
 // One model-proposed external call before tool policy and argument validation.
@@ -202,7 +201,7 @@ message GenerationResponse {
   AiContentDigest digest = 5 [(validate) = true];
 
   // Safe diagnostic reference, never a raw provider exception.
-  AiDiagnosticId diagnostic_id = 6 [(validate) = true];
+  AiDiagnosticId diagnostic = 6 [(validate) = true];
 
   // Concrete provider model identity when the provider reports it.
   AiProviderModelName actual_model = 7 [(validate) = true];
@@ -280,7 +279,10 @@ message DecisionQuestion {
 
 // Actual non-generative decision request.
 message DecisionRequest {
-  // Typed facts supplied by the application.
+  // Retired decision request digest in stored Agent history.
+  reserved 3;
+
+  // Message passed by the Agent as input to this operation.
   google.protobuf.Any input = 1 [
     (required) = true,
     (validate) = true
@@ -288,12 +290,6 @@ message DecisionRequest {
 
   // Exact questions sent to the backend.
   repeated DecisionQuestion questions = 2 [
-    (required) = true,
-    (validate) = true
-  ];
-
-  // Digest of the materialized request.
-  AiContentDigest digest = 3 [
     (required) = true,
     (validate) = true
   ];
@@ -376,7 +372,7 @@ message DecisionResponse {
   AiUsage usage = 4 [(validate) = true];
 
   // Safe diagnostic reference for a failed outcome.
-  AiDiagnosticId diagnostic_id = 5 [(validate) = true];
+  AiDiagnosticId diagnostic = 5 [(validate) = true];
 
   // Provider-declared precision applied during answer admission.
   DecisionRounding rounding = 6 [(validate) = true];
@@ -442,5 +438,5 @@ message ToolResponse {
   bool tool_error = 5;
 
   // Safe diagnostic reference; never an HTTP body with credentials.
-  AiDiagnosticId diagnostic_id = 6 [(validate) = true];
+  AiDiagnosticId diagnostic = 6 [(validate) = true];
 }

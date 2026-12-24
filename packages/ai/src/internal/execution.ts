@@ -38,7 +38,7 @@ import type { AiMcpAdvertisedTool } from "./mcp-protocol.js";
 /**
  * One model-facing request already recorded against the signal budget.
  */
-export type AiAttemptRequest =
+export type ModelProviderCallRequest =
   | {
       /**
        * Identifies a generation request.
@@ -65,14 +65,14 @@ export type AiAttemptRequest =
 /**
  * One model-facing response journaled before result admission.
  */
-export type AiAttemptResponse = GenerationResponse | DecisionResponse;
+export type ModelProviderCallResponse = GenerationResponse | DecisionResponse;
 
 /**
  * One persisted physical request identity and its reserved resource bounds.
  */
-export interface AiAttemptTicket {
+export interface ModelProviderCallTicket {
   /**
-   * Runtime-assigned attempt ID; one ticket admits at most one transport fetch.
+   * Runtime-assigned provider call ID; one ticket admits at most one transport fetch.
    */
   readonly id: string;
 
@@ -98,11 +98,11 @@ export interface AiAttemptTicket {
 }
 
 /**
- * Fenced completion record for one physical model attempt.
+ * Fenced completion record for one provider call.
  */
-export interface AiAttemptCompletion {
+export interface ModelProviderCallCompletion {
   /**
-   * Previously allocated physical attempt identity.
+   * Previously allocated provider call identity.
    */
   readonly ticketId: string;
 
@@ -114,7 +114,7 @@ export interface AiAttemptCompletion {
   /**
    * Complete bounded provider and validation response content.
    */
-  readonly response: AiAttemptResponse;
+  readonly response: ModelProviderCallResponse;
 
   /**
    * Actual bounded local validation issues, when applicable.
@@ -159,7 +159,7 @@ export type AiCandidateAdmission =
  */
 export interface AiToolInvocation {
   /**
-   * Physical attempt whose recorded response proposed this call.
+   * Provider call whose recorded response proposed this call.
    */
   readonly ticketId: string;
 
@@ -208,17 +208,17 @@ export interface AiExecutionControl extends AiControl {
   readonly hasAuthority: () => boolean;
 
   /**
-   * Records the actual request and reserves one physical attempt.
+   * Records the actual request and reserves one provider call.
    *
    * @param request Typed generation or decision content, including correction text.
    * @returns Runtime-assigned ticket after the journal and budget barrier.
    */
-  readonly beginAttempt: (request: AiAttemptRequest) => Promise<AiAttemptTicket>;
+  readonly beginModelCall: (request: ModelProviderCallRequest) => Promise<ModelProviderCallTicket>;
 
   /**
-   * Records transport bytes against the existing attempt ticket.
+   * Records transport bytes against the existing provider call ticket.
    *
-   * @param ticketId Runtime-assigned attempt ID.
+   * @param ticketId Runtime-assigned provider call ID.
    * @param inputBytes Actual serialized provider request-body bytes.
    * @param outputCredit Configured output allowance, if present.
    * @returns Effective finite credit after the durable reservation barrier, if any.
@@ -232,21 +232,24 @@ export interface AiExecutionControl extends AiControl {
   /**
    * Records a received platform chunk before parser delivery.
    *
-   * @param ticketId Runtime-assigned attempt ID.
+   * @param ticketId Runtime-assigned provider call ID.
    * @param bytes Actual received byte count for this chunk.
    */
   readonly onReceived: (ticketId: string, bytes: number) => void;
 
   /**
-   * Records bounded response content and known receipt before output returns.
+   * Records the response received for this provider call, including an error reply.
+   * If no reply arrives, return the failure to the runtime without inventing a response.
    *
    * @param completion Fenced response, usage, receipt, and local validation issues.
    * @returns Completion of the durable journal barrier.
    */
-  readonly finishAttempt: (completion: AiAttemptCompletion) => Promise<void>;
+  readonly finishModelCall: (completion: ModelProviderCallCompletion) => Promise<void>;
 
   /**
-   * Persists a bounded safe diagnostic without finishing the attempt or operation.
+   * Registers a failure for the current operation and assigns its diagnostic ID.
+   * The call and operation remain open. The runtime records the diagnostic in
+   * history when it records the corresponding outcome.
    *
    * @param code Allowlisted failure category.
    * @param retryableByNewSignal Whether a later accepted signal may retry.
@@ -262,7 +265,7 @@ export interface AiExecutionControl extends AiControl {
    *
    * @param candidate Exact bounded provider text candidate.
    * @param definition Registered typed generation capability.
-   * @param input Validated application facts for this invocation.
+   * @param input Validated input message for this invocation.
    * @returns Admitted output or actual issues for a bounded Ax correction.
    */
   readonly admitGeneration: (
@@ -276,7 +279,7 @@ export interface AiExecutionControl extends AiControl {
    *
    * @param result Provider's non-generative answers and rounding.
    * @param definition Registered typed decision capability.
-   * @param input Validated application facts for this invocation.
+   * @param input Validated input message for this invocation.
    * @param rounding Provider-declared decimal precision, if known.
    * @returns Admitted mapped output or local issues; no chat correction.
    */
@@ -311,7 +314,7 @@ export interface AiBackendExecution {
   readonly call: string;
 
   /**
-   * Runtime-assigned logical operation spanning physical attempts.
+   * Runtime-assigned logical operation spanning provider calls.
    */
   readonly operationId: AiOperationId;
 
@@ -338,7 +341,7 @@ export interface AiBackendExecution {
   >;
 
   /**
-   * Validated application facts.
+   * Validated input message.
    */
   readonly input: MessageShape<MessageSchema>;
 

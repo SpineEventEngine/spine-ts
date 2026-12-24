@@ -21,6 +21,7 @@ import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/stora
 import { describe, expect, it } from "vitest";
 
 import { DatastoreRecordStorage } from "../src/datastore/record-storage.js";
+import { DatastoreStorageFactory } from "../src/index.js";
 
 describe("DatastoreRecordStorage", () => {
   it.each([
@@ -75,6 +76,92 @@ describe("DatastoreRecordStorage", () => {
     );
 
     expect(client.batches).toEqual([500, 1]);
+  });
+
+  it("checks complete rows at the configured boundary through the factory", async () => {
+    const client = new FlatDatastore();
+    const unchecked = storage(client);
+    const exact = message("same-size");
+    const row = unchecked.transactionEntity(exact);
+    const textBytes = (value: string) => Buffer.byteLength(value, "utf8") + 1;
+    const keyBytes =
+      16 +
+      (row.key.namespace ? textBytes(row.key.namespace) : 0) +
+      row.key.path.reduce<number>(
+        (sum, part) => sum + (typeof part === "number" ? 8 : textBytes(part)),
+        0,
+      );
+    const propertyBytes = Object.entries(row.data).reduce(
+      (sum, [name, value]) =>
+        sum +
+        textBytes(name) +
+        (value instanceof Uint8Array ? value.byteLength : textBytes(String(value))),
+      0,
+    );
+    const bytes = keyBytes + propertyBytes + 32;
+    const factory = DatastoreStorageFactory.newBuilder()
+      .setClient(client as never)
+      .setWriteLimits({ maxEntitySizeBytes: bytes })
+      .build();
+    const records = factory.createRecordStorage({ name: "test", multitenant: false }, recordSpec());
+    try {
+      await records.write(exact);
+      expect(client.batches).toEqual([1]);
+      await expect(records.write(message("one-byte-more"))).rejects.toThrow(/size limit/);
+      expect(client.batches).toEqual([1]);
+      await expect(records.writeAll([message("short"), message("one-byte-more")])).rejects.toThrow(
+        /size limit/,
+      );
+      expect(client.batches).toEqual([1]);
+      await expect(
+        records.compareAndSet("one-byte-more", undefined, message("one-byte-more")),
+      ).rejects.toThrow(/size limit/);
+      expect(await records.read("one-byte-more")).toBeUndefined();
+      const lower = DatastoreStorageFactory.newBuilder()
+        .setClient(client as never)
+        .setWriteLimits({ maxEntitySizeBytes: bytes - 1 })
+        .build();
+      const lowerRecords = lower.createRecordStorage(
+        { name: "test", multitenant: false },
+        recordSpec(),
+      );
+      try {
+        expect((await lowerRecords.read("same-size"))?.value).toBe(exact.value);
+        await expect(lowerRecords.compareAndSet("same-size", exact, undefined)).resolves.toBe(true);
+        await expect(lowerRecords.write(exact)).rejects.toThrow(/size limit/);
+      } finally {
+        lowerRecords.close();
+        await lower.close();
+      }
+    } finally {
+      records.close();
+      unchecked.close();
+      await factory.close();
+    }
+  });
+
+  it("passes larger rows to the provider when the local size check is disabled", async () => {
+    const client = new FlatDatastore();
+    const factory = DatastoreStorageFactory.newBuilder()
+      .setClient(client as never)
+      .setWriteLimits({ maxEntitySizeBytes: false })
+      .build();
+    const records = factory.createRecordStorage(
+      { name: "test", multitenant: false },
+      new RecordSpec<string, StringValue>({
+        sourceType: StringValueSchema,
+        recordType: StringValueSchema,
+        idKind: "string",
+        extractId: () => "short-id",
+      }),
+    );
+    try {
+      await records.write(message("x".repeat(1_048_573)));
+      expect(client.batches).toEqual([1]);
+    } finally {
+      records.close();
+      await factory.close();
+    }
   });
 
   it("looks up unfiltered ID selections above native IN size without a table query", async () => {
@@ -728,20 +815,24 @@ function message(value: string): StringValue {
 function storage(client: FlatDatastore): DatastoreRecordStorage<string, StringValue> {
   return new DatastoreRecordStorage(
     { name: "test", multitenant: false },
-    new RecordSpec<string, StringValue>({
-      sourceType: StringValueSchema,
-      recordType: StringValueSchema,
-      idKind: "string",
-      extractId: (record) => record.value,
-      columns: [
-        new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
-        new RecordColumn("initial", ColumnTypes.scalar(ScalarType.STRING), (record) =>
-          record.value.slice(0, 1),
-        ),
-      ],
-    }),
+    recordSpec(),
     client as never,
   );
+}
+
+function recordSpec(): RecordSpec<string, StringValue> {
+  return new RecordSpec<string, StringValue>({
+    sourceType: StringValueSchema,
+    recordType: StringValueSchema,
+    idKind: "string",
+    extractId: (record) => record.value,
+    columns: [
+      new RecordColumn("value", ColumnTypes.scalar(ScalarType.STRING), (record) => record.value),
+      new RecordColumn("initial", ColumnTypes.scalar(ScalarType.STRING), (record) =>
+        record.value.slice(0, 1),
+      ),
+    ],
+  });
 }
 
 interface Key {

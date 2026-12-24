@@ -50,7 +50,7 @@ an instance preference cannot bypass it. See the
 [server reference](../server/REFERENCE.md) for configuration precedence and
 execution lifecycle.
 
-An Agent can instead return a `CallModel` Command from `this.modelCommands.create(model, { conversation, input })`. The framework saves the request with the Agent turn, then runs the registered operation through a process-local asynchronous Command handler. The reply or `ModelCallFailed` rejection returns through ordinary Agent delivery. A constructed Command that is not returned does nothing. The [server Agent reference](../server/REFERENCE.md#agent-execution) describes pending calls, history, and interruption behavior. Direct `ai.invoke()` remains available when the handler needs the result before it can commit; provider connection and use authorization run when the invocation starts.
+An Agent can instead return a `CallModel` Command from `this.modelCommands.create(model, { conversation, input })`. The framework saves the request with the Agent turn, then runs the registered operation through a process-local asynchronous Command handler. The `ModelCallSucceeded` Event or `ModelCallFailed` rejection returns through ordinary Agent delivery. A constructed Command that is not returned does nothing. The [server Agent reference](../server/REFERENCE.md#agent-execution) describes pending calls, history, and interruption behavior. Direct `ai.invoke()` remains available when the handler needs the result before it can commit; provider connection and use authorization run when the invocation starts.
 
 ## Generation validation and corrections
 
@@ -63,11 +63,11 @@ Both paths parse and validate the model response against the declared output mes
 A versioned `validation.check(value, input)` then applies a pure application rule.
 Return concrete issues with a code, field path, and safe message. A field path can
 be empty for an issue affecting the whole result. The callback receives the same
-input facts as the operation; it must not fetch new data or perform side effects.
+input message as the operation. It must not fetch new data or perform side effects.
 
 A response that fails validation may lead to a corrective request, subject to any
 configured request, time and byte ceilings. The correction includes the actual detected issues, and the
-runtime retains that request as another attempt. It cannot describe an alleged
+runtime retains that request as another provider call. It cannot describe an alleged
 hallucination that no validation rule detected. Refusal, cancellation, exhausted
 configured limits and unknown external write outcomes have explicit failure paths.
 
@@ -140,7 +140,7 @@ import { AiModel, AiRegistry, Mcp, type AiBackendRegistration } from "@spine-eve
 import { DraftSupportReplySchema } from "../generated/spine/examples/support/commands_pb.js";
 import { SupportReplySchema } from "../generated/spine/examples/support/types_pb.js";
 
-/** Drafts a reply using supplied facts and the permitted knowledge lookup. */
+/** Drafts a reply using the support request and the permitted knowledge lookup. */
 const knowledgeDraft = AiModel.define({
     name: "knowledge-support-reply",
     version: "1",
@@ -149,7 +149,7 @@ const knowledgeDraft = AiModel.define({
     output: SupportReplySchema,
     outputMode: "prompt-and-validate",
     instructions:
-        "Use the reported facts and relevant knowledge articles to draft a reply for human review.",
+        "Use the support request and relevant knowledge articles to draft a reply for human review.",
     tools: [{ server: "knowledge", tool: "lookup" }],
 });
 
@@ -205,7 +205,8 @@ for an executable local protocol example.
 
 Agent history is retained by its repository. `fullHistory()` returns
 `AgentHistoryEntry` messages whose oneof contains a conversation record, System
-Event, or emitted domain Event. The other methods read a single category:
+Event, emitted domain Event, prepared model request, handled outcome or
+abandonment. The other methods read a single category:
 `conversationHistory()` requires a conversation ID, `systemEventHistory()` reads
 System Events, and `domainEventHistory()` reads emitted domain Events.
 
@@ -225,6 +226,51 @@ entrance for Commands, Events, state and audit. See the
 Entity code uses the public SDK-free facade. Adapter authors use the separate
 `spi/adapter` entry point. Server integration uses the internal runtime SPI;
 application code must not call those controls to bypass signal handling.
+
+### Provider replies and missing responses
+
+An adapter calls `beginModelCall()` with the prepared request. It uses the
+returned ticket to call `reserveTransport()` before sending the request.
+In a generation request, `previousCall` links to the preceding provider call
+in the same operation, including one that asked for a tool.
+
+When the provider replies, the adapter passes the response to
+`finishModelCall()`. If the reply is an error, `recordFailure()` gives the
+adapter a diagnostic ID. The adapter copies `failure.diagnosticId` into
+`response.diagnostic.value` so history connects that response to its failure.
+Registering the failure alone does not write history or finish the call.
+
+If the connection drops before any response arrives, the adapter has no
+response to pass to `finishModelCall()`. It returns the failure to the server.
+
+<!-- docs-snippet-path: packages/ai/src/spi/adapter.ts -->
+
+```ts
+import type { AiBackendOutcome, AiExecutionControl } from "@spine-event-engine/ai/spi/adapter";
+
+/**
+ * Reports a lost connection after reserving transport for a provider call.
+ *
+ * @param control Runtime controls for this operation.
+ * @returns The failure associated with the interrupted call.
+ */
+async function missingReply(control: AiExecutionControl): Promise<AiBackendOutcome> {
+  const failure = await control.recordFailure("UNAVAILABLE", false);
+  return { ok: false, failure };
+}
+```
+
+The server records `CallToModelProviderFinished` with `UNKNOWN` when transport
+was reserved and no reply was confirmed. A refusal before reservation, such
+as exceeding a request byte budget, produces `FAILED`. Neither case adds a
+response to the conversation. After tool cleanup the server records
+`AiOperationFinished` with the result or failure of the operation.
+
+If a custom adapter makes a second call after losing the first reply, the
+two calls have separate outcomes. The server closes the first reserved
+call as `UNKNOWN` even when the second reply completes the operation
+successfully.
+
 Unknown usage stays absent in `AiUsage`; a reported zero has an explicit
 `AiTokenCount` message. Applications supply credentials in connection callbacks
 and are not part of recorded model identity or diagnostic messages.

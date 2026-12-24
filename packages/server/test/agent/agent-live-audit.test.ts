@@ -18,7 +18,7 @@ import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandIdSchema, MessageIdSchema, type Event } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
-  AgentModelSelectionChangedSchema,
+  ModelSelectionChangedSchema,
   AgentInvocationTerminatedSchema,
   AiModelKind,
   ModelRefSchema,
@@ -50,7 +50,7 @@ const invocation = {
   recipientId: recipient,
   stateType: SupportReplyAgentStateSchema.typeName,
 };
-const payload = create(AgentModelSelectionChangedSchema, {
+const payload = create(ModelSelectionChangedSchema, {
   agent: create(MessageIdSchema, {
     id: recipient,
     typeName: SupportReplyAgentStateSchema.typeName,
@@ -73,7 +73,7 @@ describe("live Agent audit", () => {
       order.push("append");
       return Promise.resolve();
     });
-    const history = { capacity: {}, appendAll } as unknown as AgentHistoryStorage<string>;
+    const history = { appendAll } as unknown as AgentHistoryStorage<string>;
     const published: Event[] = [];
     const audit = new AgentLiveAudit(
       invocation,
@@ -98,12 +98,12 @@ describe("live Agent audit", () => {
           invocation,
           metadata,
           recipient,
-          AgentModelSelectionChangedSchema,
+          ModelSelectionChangedSchema,
           payload,
         ),
       },
     });
-    await audit.save(AgentModelSelectionChangedSchema, payload, [earlier]);
+    await audit.save(ModelSelectionChangedSchema, payload, [earlier]);
     expect(order).toEqual(["register", "append", "publish"]);
     expect(published).toHaveLength(1);
     const saved = appendAll.mock.calls[0]?.[1][1];
@@ -112,7 +112,6 @@ describe("live Agent audit", () => {
 
   it("does not publish when the atomic history group rejects", async () => {
     const history = {
-      capacity: {},
       appendAll: () => Promise.reject(new Error("history failed")),
     } as unknown as AgentHistoryStorage<string>;
     const publish = vi.fn(() => Promise.resolve());
@@ -125,7 +124,7 @@ describe("live Agent audit", () => {
       () => undefined,
       publish,
     );
-    await expect(audit.save(AgentModelSelectionChangedSchema, payload)).rejects.toThrow(
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).rejects.toThrow(
       "history failed",
     );
     expect(publish).not.toHaveBeenCalled();
@@ -134,7 +133,6 @@ describe("live Agent audit", () => {
   it("retains the committed audit fact when System publication fails", async () => {
     const retained: AgentHistoryEntry[] = [];
     const history = {
-      capacity: {},
       appendAll: (_id: string, entries: readonly AgentHistoryEntry[]) => {
         retained.push(...entries);
         return Promise.resolve();
@@ -150,7 +148,7 @@ describe("live Agent audit", () => {
       () => undefined,
       () => Promise.reject(failed),
     );
-    await expect(audit.save(AgentModelSelectionChangedSchema, payload)).rejects.toBe(failed);
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).rejects.toBe(failed);
     expect(retained).toHaveLength(1);
     expect(retained[0]?.item.case).toBe("systemEvent");
   });
@@ -160,7 +158,7 @@ describe("live Agent audit", () => {
     const appendAll = vi.fn(() =>
       phase === "append" ? Promise.reject(failure) : Promise.resolve(),
     );
-    const history = { capacity: {}, appendAll } as unknown as AgentHistoryStorage<string>;
+    const history = { appendAll } as unknown as AgentHistoryStorage<string>;
     const denial = new Error("Selected model use denied");
     const audit = new AgentLiveAudit(
       invocation,

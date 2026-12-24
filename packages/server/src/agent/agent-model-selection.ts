@@ -166,7 +166,7 @@ interface AgentModelSelectionAccess {
    * @param kind Generation or decision kind.
    * @param sourceMessage Original accepted payload.
    * @param optional Whether an absent selection returns without error.
-   * @returns A registered authorized deployment.
+   * @returns A registered deployment permitted by model constraints.
    */
   deployment(
     registry: AiRegistry,
@@ -253,7 +253,7 @@ interface AgentModelSelectionAccess {
    * @param kind Registered generation or decision role.
    * @returns Corresponding generated model kind.
    */
-  kind(kind: "generation" | "decision"): AiModelKind;
+  kind(kind: "generation" | "decision"): AiModelKind.GENERATION | AiModelKind.DECISION;
 
   /**
    * Awaits a selection hook under cancellation and the invocation deadline.
@@ -420,7 +420,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
   },
 
   /**
-   * Finds a deployment and checks a concrete resolver choice before identity work.
+   * Finds a deployment and checks model constraints before identity work.
    *
    * @param registry Effective registry and hook bound.
    * @param repository Repository selection policy.
@@ -458,8 +458,6 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
       ...normal,
       ...(override === undefined ? {} : { instancePreference: override }),
     });
-    if (override !== undefined)
-      await this.authorizeSelection(registry, repository, scope, override, signal, deadlineEpochMs);
     return registration;
   },
 
@@ -561,7 +559,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
     const deadline = selectionHookDeadline(registry, deadlineEpochMs);
     if (signal.aborted) throw new Error("Agent model selection cancelled.");
     if (deadline !== undefined && deadline <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const controller = new AbortController();
     const linked = AbortSignal.any([signal, controller.signal]);
     const timer =
@@ -640,23 +638,24 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
   ): Promise<AiConnectionIdentity> {
     if (signal.aborted) throw new Error("Agent model selection cancelled.");
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const control = { signal, ...(deadlineEpochMs === undefined ? {} : { deadlineEpochMs }) };
-    const identity = await this.awaitHook(
+    const resolved = await this.awaitHook(
       backend.resolveIdentity(scope, control),
       signal,
       deadlineEpochMs,
     );
+    const { provider, account, endpoint, model } = resolved;
+    const identity = Object.freeze({ provider, account, endpoint, model });
     signal.throwIfAborted();
     if (deadlineEpochMs !== undefined && deadlineEpochMs <= Time.currentTimeMillis())
-      throw new Error("Agent model selection expired.");
+      throw new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired.");
     const allowed = await this.awaitHook(
       backend.authorizeUse(scope, identity, control),
       signal,
       deadlineEpochMs,
     );
-    if (!allowed)
-      throw new AgentLiveFault("MODEL_USE_DENIED", "Selected Agent model use was denied.");
+    if (!allowed) throw new AgentLiveFault("MODEL_USE_DENIED", "Agent model use denied.");
     const connection = create(AiConnectionIdentitySchema, {
       provider: create(AiProviderNameSchema, { value: identity.provider }),
       account: create(AiAccountIdentitySchema, { value: identity.account }),
@@ -673,7 +672,7 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
    * @param kind Registered generation or decision role.
    * @returns Matching generated model kind.
    */
-  kind(kind: "generation" | "decision"): AiModelKind {
+  kind(kind: "generation" | "decision"): AiModelKind.GENERATION | AiModelKind.DECISION {
     return kind === "generation" ? AiModelKind.GENERATION : AiModelKind.DECISION;
   },
 
@@ -695,13 +694,19 @@ export const AgentModelSelection: AgentModelSelectionAccess = Object.freeze({
       deadlineEpochMs === undefined ? undefined : deadlineEpochMs - Time.currentTimeMillis();
     if (signal.aborted) return Promise.reject(new Error("Agent model selection cancelled."));
     if (remaining !== undefined && remaining <= 0)
-      return Promise.reject(new Error("Agent model selection expired."));
+      return Promise.reject(
+        new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired."),
+      );
     return new Promise<Value>((resolve, reject) => {
       const abort = () => {
         if (timer !== undefined) clearTimeout(timer);
         reject(new Error("Agent model selection cancelled."));
       };
-      const timer = remaining === undefined ? undefined : setTimeout(abort, remaining);
+      const expire = () => {
+        signal.removeEventListener("abort", abort);
+        reject(new AgentLiveFault("DEADLINE_EXCEEDED", "Agent model selection expired."));
+      };
+      const timer = remaining === undefined ? undefined : setTimeout(expire, remaining);
       signal.addEventListener("abort", abort, { once: true });
       Promise.resolve(work)
         .then(resolve, reject)

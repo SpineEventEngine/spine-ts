@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "5a1a669c-be99-4f9a-8500-b34e583bd9ed",
+  "generationId": "6531004b-98e0-4bcb-ae1d-e95bd8bb6e2a",
   "packageName": "@spine-event-engine/example-fieldnotes-model",
-  "packageVersion": "2.0.0-snapshot.38",
+  "packageVersion": "2.0.0-snapshot.39",
   "protoFiles": [
     "spine/examples/fieldnotes/commands.proto",
     "spine/examples/fieldnotes/entities.proto",

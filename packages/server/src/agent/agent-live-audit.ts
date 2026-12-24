@@ -17,16 +17,12 @@ import { type MessageSchema } from "@spine-event-engine/core";
 import type { Event } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
-  AgentIdSchema,
   AgentInvocationTerminatedSchema,
   type AgentHistoryEntry,
   type AgentInvocationTerminated,
   type AgentOperationRef,
 } from "@spine-event-engine/proto/agent";
-import {
-  AgentHistoryRecords,
-  type AgentHistoryStorage,
-} from "@spine-event-engine/storage/provider";
+import { type AgentHistoryStorage } from "@spine-event-engine/storage/provider";
 import type { SignalMetadata } from "../runtime/signal-metadata.js";
 import { AgentLiveInteractionEvents } from "./agent-live-interaction-events.js";
 import type {
@@ -96,20 +92,6 @@ export class AgentLiveAudit<Id> {
       payload,
     );
     const entries = [...history, this.entry(event)];
-    const agent = create(AgentIdSchema, {
-      stateTypeName: this.invocation.stateType,
-      entityId: this.invocation.recipientId,
-    });
-    const sizes = entries.map((entry) => AgentHistoryRecords.bytes(agent, entry));
-    const capacity = this.history.capacity;
-    const maxRecord = capacity.historyRecordBytes;
-    if (maxRecord !== undefined && sizes.some((size) => size > maxRecord))
-      throw new RangeError("Agent audit history row exceeds provider capacity.");
-    if (
-      capacity.transactionPayloadBytes !== undefined &&
-      sizes.reduce((sum, size) => sum + size, 0) > capacity.transactionPayloadBytes
-    )
-      throw new RangeError("Agent audit history group exceeds provider capacity.");
     this.onRegisterSchema(schema);
     await this.history.appendAll(this.entityId, entries);
     await this.onPublish(event);
@@ -117,7 +99,7 @@ export class AgentLiveAudit<Id> {
 
   /**
    * Writes a definite model-use denial and preserves both denial and audit failure.
-   * @param fact Source-correlated pre-handler termination fact.
+   * @param fact Termination of the handler processing the original signal.
    * @param denial Original model authorization failure.
    * @returns Completion after the fact is retained and published.
    */

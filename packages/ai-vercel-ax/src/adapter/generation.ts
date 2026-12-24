@@ -34,10 +34,10 @@ import {
   type AiBackendExecution,
   type AiBackendOutcome,
   type AiCandidateAdmission,
-  type AiAttemptTicket,
+  type ModelProviderCallTicket,
 } from "@spine-event-engine/ai/spi/adapter";
 import {
-  AiAttemptIdSchema,
+  ModelProviderCallIdSchema as ProviderCallIdSchema,
   AiContentDigestSchema,
   AiDiagnosticIdSchema,
   AiOutcome,
@@ -347,7 +347,7 @@ const toolPrompt = (
 const rejectClosedTicket = async (
   request: AiBackendExecution,
   state: GenerationState,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<void> => {
   const expired =
     ticket.deadlineEpochMs !== undefined && request.control.nowEpochMs() >= ticket.deadlineEpochMs;
@@ -373,7 +373,7 @@ const rejectClosedTicket = async (
 const admitGenerationTicket = async (
   request: AiBackendExecution,
   state: GenerationState,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<void> => {
   await rejectClosedTicket(request, state, ticket);
   try {
@@ -466,7 +466,7 @@ const preparedProvider = (request: AiBackendExecution, settings: ProviderSetting
  * @param request Selected execution.
  * @param prepared Actual prompt.
  * @param schema Native schema.
- * @param previous Correction target.
+ * @param previous Previous provider call in this operation.
  * @param settings Selected provider options for this physical attempt.
  * @returns Persistable exact request.
  */
@@ -474,7 +474,7 @@ const requestContent = (
   request: AiBackendExecution,
   prepared: PreparedRequest,
   schema: JSONSchema7,
-  previous: Pick<AiAttemptTicket, "id"> | undefined,
+  previous: Pick<ModelProviderCallTicket, "id"> | undefined,
   settings: ProviderSettings,
 ) => {
   const definition = request.definition;
@@ -487,8 +487,7 @@ const requestContent = (
     instructions,
     outputSchemaJson,
     promptJson,
-    ...(previous ? { corrects: create(AiAttemptIdSchema, { value: previous.id }) } : {}),
-    digest: digest(JSON.stringify({ instructions, outputSchemaJson, promptJson })),
+    ...(previous ? { previousCall: create(ProviderCallIdSchema, { value: previous.id }) } : {}),
   });
 };
 
@@ -638,7 +637,7 @@ const responseContent = (
       : {}),
     ...(output ? { admittedOutput: AnyPacker.pack(schema, output) } : {}),
     ...(failure
-      ? { diagnosticId: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
+      ? { diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }) }
       : {}),
     ...(partial.actualModelId
       ? { actualModel: create(ProviderNameSchema, { value: partial.actualModelId }) }
@@ -684,14 +683,19 @@ const axCandidate = (candidate: string): string => {
  */
 interface GenerationState {
   /**
+   * Application exception to propagate after Ax exits.
+   */
+  callbackError?: Error;
+
+  /**
    * Journaled assistant responses in the same order Ax emits their turns.
    */
   readonly assistantTurns: { response: GenerationResponse; axContent: string }[];
 
   /**
-   * Most recent physical attempt for correction correlation.
+   * Previous provider call before a correction or tool continuation.
    */
-  previous?: Pick<AiAttemptTicket, "id">;
+  previous?: Pick<ModelProviderCallTicket, "id">;
 
   /**
    * Most recent definitive local admission.
@@ -928,13 +932,13 @@ const recordFailure = async (
  * @param state Program state.
  * @param completion One physical response.
  */
-const finishAttempt = async (
+const finishModelCall = async (
   request: AiBackendExecution,
   state: GenerationState,
-  completion: Parameters<AiBackendExecution["control"]["finishAttempt"]>[0],
+  completion: Parameters<AiBackendExecution["control"]["finishModelCall"]>[0],
 ): Promise<void> => {
   try {
-    await request.control.finishAttempt(completion);
+    await request.control.finishModelCall(completion);
   } catch (error) {
     state.barrierFailed = true;
     throw error;
@@ -946,7 +950,7 @@ const finishAttempt = async (
  * @param ticket Attempt identity.
  * @returns Known receipt only.
  */
-const receipt = (request: AiBackendExecution, ticket: AiAttemptTicket) => {
+const receipt = (request: AiBackendExecution, ticket: ModelProviderCallTicket) => {
   const bytes = providerConnection(request.model).receivedBytes(ticket.id);
   return bytes === undefined ? {} : { receivedBytes: bytes };
 };
@@ -958,7 +962,7 @@ const receipt = (request: AiBackendExecution, ticket: AiAttemptTicket) => {
  * @param ticket Attempt identity and output allowance.
  * @returns Bounded receipt, if known.
  */
-const failureReceipt = (request: AiBackendExecution, ticket: AiAttemptTicket) => {
+const failureReceipt = (request: AiBackendExecution, ticket: ModelProviderCallTicket) => {
   const known = receipt(request, ticket);
   return known.receivedBytes !== undefined &&
     (ticket.maxOutputBytes === undefined || known.receivedBytes <= ticket.maxOutputBytes)
@@ -977,11 +981,17 @@ const journalCandidate = async (
   request: AiBackendExecution,
   state: GenerationState,
   partial: StreamedPartialResult,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<AxChatResponse> => {
-  state.admission = await runtimeBarrier(state, () =>
-    request.control.admitGeneration(partial.text, request.definition, request.input),
-  );
+  try {
+    state.admission = await request.control.admitGeneration(
+      partial.text,
+      request.definition,
+      request.input,
+    );
+  } catch (error) {
+    return handleCandidateAdmissionError(request, state, partial, ticket, error);
+  }
   const admitted = state.admission;
   if (!admitted.ok) state.failure = await recordFailure(request, state, "INVALID_OUTPUT", false);
   const response = responseContent(
@@ -991,7 +1001,7 @@ const journalCandidate = async (
     admitted.ok ? admitted.value : undefined,
     request.definition.output,
   );
-  await finishAttempt(request, state, {
+  await finishModelCall(request, state, {
     ticketId: ticket.id,
     ...receipt(request, ticket),
     response,
@@ -1000,6 +1010,68 @@ const journalCandidate = async (
   });
   state.assistantTurns.push({ response, axContent: axCandidate(partial.text) });
   return { results: [{ index: 0, content: axCandidate(partial.text), finishReason: "stop" }] };
+};
+
+/**
+ * Journals a received candidate and retains the application exception.
+ *
+ * @param request Selected execution.
+ * @param state Program state.
+ * @param partial Complete provider response.
+ * @param ticket Physical attempt.
+ * @param error Application exception.
+ */
+const handleCandidateAdmissionError = async (
+  request: AiBackendExecution,
+  state: GenerationState,
+  partial: StreamedPartialResult,
+  ticket: ModelProviderCallTicket,
+  error: unknown,
+): Promise<never> => {
+  try {
+    await journalCandidateFailure(request, state, partial, ticket);
+  } catch (auditError) {
+    state.barrierFailed = true;
+    const combined = new AggregateError(
+      [error, auditError],
+      "Candidate admission and audit failed",
+    );
+    state.callbackError = combined;
+    throw combined;
+  }
+  state.barrierFailed = true;
+  state.callbackError = error instanceof Error ? error : new Error(String(error), { cause: error });
+  throw state.callbackError;
+};
+
+/**
+ * Records a received candidate after application admission throws.
+ *
+ * @param request Selected execution.
+ * @param state Program state.
+ * @param partial Complete provider response.
+ * @param ticket Physical attempt.
+ */
+const journalCandidateFailure = async (
+  request: AiBackendExecution,
+  state: GenerationState,
+  partial: StreamedPartialResult,
+  ticket: ModelProviderCallTicket,
+): Promise<void> => {
+  const failure = await recordFailure(request, state, "UNAVAILABLE", false);
+  const response = responseContent(
+    partial,
+    AiOutcome.FAILED,
+    failure,
+    undefined,
+    request.definition.output,
+  );
+  await finishModelCall(request, state, {
+    ticketId: ticket.id,
+    ...receipt(request, ticket),
+    response,
+    ...(response.usage ? { usage: response.usage } : {}),
+  });
 };
 
 /**
@@ -1012,15 +1084,20 @@ const journalFailure = async (
   request: AiBackendExecution,
   state: GenerationState,
   error: StreamCollectionError,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<void> => {
-  const classification = classifyStreamFailure(error);
+  const requestStatus = providerConnection(request.model).gate.status(ticket.id);
+  const classification =
+    requestStatus === "input-exceeded"
+      ? { code: "BUDGET_EXCEEDED" as const, retryable: false, outcome: AiOutcome.FAILED }
+      : classifyStreamFailure(error);
   state.failure = await recordFailure(
     request,
     state,
     classification.code,
     classification.retryable,
   );
+  if (requestStatus === "input-exceeded" || requestStatus === "reserved") return;
   const response = responseContent(
     error.partial,
     classification.outcome,
@@ -1028,7 +1105,7 @@ const journalFailure = async (
     undefined,
     request.definition.output,
   );
-  await finishAttempt(request, state, {
+  await finishModelCall(request, state, {
     ticketId: ticket.id,
     ...failureReceipt(request, ticket),
     response,
@@ -1160,7 +1237,7 @@ const journalToolProposals = async (
   request: AiBackendExecution,
   state: GenerationState,
   partial: StreamedPartialResult,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
 ): Promise<AxChatResponse> => {
   const coherent = coherentProposals(partial, request);
   if (!coherent) state.failure = await recordFailure(request, state, "INVALID_OUTPUT", false);
@@ -1171,7 +1248,7 @@ const journalToolProposals = async (
     undefined,
     request.definition.output,
   );
-  await finishAttempt(request, state, {
+  await finishModelCall(request, state, {
     ticketId: ticket.id,
     ...receipt(request, ticket),
     response,
@@ -1235,7 +1312,7 @@ const providerOptions = (
   request: AiBackendExecution,
   prepared: PreparedRequest,
   schema: JSONSchema7,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
   settings: ProviderSettings,
 ): V3Options => {
   const definition = request.definition;
@@ -1303,10 +1380,9 @@ const chat = async (
   if (!("doStream" in connection.model)) throw new TypeError("Streaming generation model required");
   const settings = chatgptPlanOptions(request) ?? anthropicOptions(request);
   const content = requestContent(request, prepared, schema, state.previous, settings);
-  const attempt = await runtimeBarrier(state, () =>
-    request.control.beginAttempt({ kind: "generation", content }),
+  const ticket = await runtimeBarrier(state, () =>
+    request.control.beginModelCall({ kind: "generation", content }),
   );
-  const ticket = attempt;
   state.previous = ticket;
   await admitGenerationTicket(request, state, ticket);
   return collectAttempt(request, state, prepared, schema, ticket, settings);
@@ -1320,7 +1396,7 @@ const collectAttempt = async (
   state: GenerationState,
   prepared: PreparedRequest,
   schema: JSONSchema7,
-  ticket: AiAttemptTicket,
+  ticket: ModelProviderCallTicket,
   settings: ProviderSettings,
 ): Promise<AxChatResponse> => {
   const connection = providerConnection(request.model);
@@ -1460,6 +1536,7 @@ export const executeGeneration = async (request: AiBackendExecution): Promise<Ai
     await runProgram(request, connection.model, schema, state);
     if (state.admission?.ok) return { ok: true, value: state.admission.value };
   } catch (error) {
+    if (state.callbackError !== undefined) throw state.callbackError;
     if (state.barrierFailed) {
       throw error;
     }

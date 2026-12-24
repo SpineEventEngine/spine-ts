@@ -578,7 +578,6 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
       await tx.run();
       const staged: NativeRow[] = [];
       await this.agentLocked(tx, staged, rows, id, version, expected, next, mutation, history);
-      NativeTransactions.validateRows(staged);
       for (const row of staged) tx.save(row);
       await tx.commit();
     } catch (error) {
@@ -690,11 +689,12 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     storage: DatastoreRecordStorage<Id, R>,
     record: R,
   ): Promise<void> {
+    const row = storage.comparisonEntity(record);
     const raw = NativeTransactions.first(
-      (await tx.get(storage.transactionEntity(record).key, { wrapNumbers: true })) as unknown,
+      (await tx.get(row.key, { wrapNumbers: true })) as unknown,
     ) as Record<string | symbol, unknown> | undefined;
-    if (raw === undefined) staged.push(storage.transactionEntity(record));
-    else if (!storage.matchesTransactionEntity(raw, record))
+    if (raw === undefined) staged.push(storage.checkedTransactionEntity(row));
+    else if (!NativeTransactions.matchesPayload(raw, row))
       throw new Error("Immutable Agent history record has divergent content.");
   }
 

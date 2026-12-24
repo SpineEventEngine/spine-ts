@@ -168,6 +168,77 @@ function connectSelected(
   return AgentModelSelection.connection(backendDefinition(deployment), scope, signal, deadline);
 }
 
+it("keeps the identity authorized when a resolver shares a mutable account", async () => {
+  const identity = { provider: "fixture", account: "first", endpoint: "memory", model: "primary" };
+  const authorized = vi.fn((_scope, checked: typeof identity) => {
+    expect(checked).toEqual({ ...identity });
+    identity.account = "second";
+    return true;
+  });
+  const ref = ModelRef.of("mutable-account", "v1");
+  const registry = AiRegistry.create({ defaultModels: { generation: ref } });
+  registry.register(
+    createBackendRegistration({
+      ref,
+      kind: "generation",
+      supports: () => true,
+      resolveIdentity: () => identity,
+      authorizeUse: authorized,
+      connect: (_scope, selected) => ({ model: {}, identity: selected }),
+      execute: () => Promise.reject(new Error("No model call expected.")),
+    }),
+  );
+  const connected = await connectSelected(
+    registry,
+    ref,
+    supportScope(),
+    new AbortController().signal,
+    undefined,
+  );
+  expect(authorized).toHaveBeenCalledOnce();
+  expect(connected.account?.value).toBe("first");
+});
+
+it("keeps connection hooks on the operation deadline rather than the selection hook timeout", async () => {
+  const ref = ModelRef.of("deadline-distinction", "v1");
+  const registry = AiRegistry.create({
+    defaultModels: { generation: ref },
+    hookTimeoutMs: 1_000,
+  });
+  const observed: number[] = [];
+  registry.register(
+    createBackendRegistration({
+      ref,
+      kind: "generation",
+      supports: () => true,
+      resolveIdentity: (_scope, control) => {
+        observed.push(control.deadlineEpochMs ?? 0);
+        return { provider: "fixture", account: "support", endpoint: "memory", model: "primary" };
+      },
+      authorizeUse: (_scope, _identity, control) => {
+        observed.push(control.deadlineEpochMs ?? 0);
+        return true;
+      },
+      connect: (_scope, identity) => ({ model: {}, identity }),
+      execute: () => Promise.reject(new Error("No model call expected.")),
+    }),
+  );
+  const deadline = Time.currentTimeMillis() + 10_000;
+  let selectionDeadline: number | undefined;
+  await AgentModelSelection.invokeHook(
+    registry,
+    new AbortController().signal,
+    deadline,
+    (control) => {
+      selectionDeadline = control.deadlineEpochMs;
+      return true;
+    },
+  );
+  await connectSelected(registry, ref, supportScope(), new AbortController().signal, deadline);
+  expect(selectionDeadline).toBeLessThan(deadline);
+  expect(observed).toEqual([deadline, deadline]);
+});
+
 describe("Agent model authorization scope", () => {
   it("reports a missing required deployment without running connection hooks", async () => {
     const authorized = vi.fn(() => true);
@@ -295,6 +366,24 @@ describe("Agent model authorization scope", () => {
     );
     expect(connection.model?.value).toBe("preferred");
   });
+  it("reports timer expiry separately from caller cancellation", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const controller = new AbortController();
+      const pending = AgentModelSelection.awaitHook(
+        new Promise<never>(() => undefined),
+        controller.signal,
+        Time.currentTimeMillis() + 1_000,
+      );
+      const rejected = expect(pending).rejects.toMatchObject({ reason: "DEADLINE_EXCEEDED" });
+      await vi.advanceTimersByTimeAsync(1_000);
+      await rejected;
+      expect(controller.signal.aborted).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("awaits an unbounded hook until cancellation when no deadline is configured", async () => {
     const controller = new AbortController();
     const timeout = vi.spyOn(globalThis, "setTimeout");
@@ -467,6 +556,7 @@ describe("Agent model authorization scope", () => {
     );
     let received: typeof source | undefined;
     const returned = ModelRef.of("support-preferred", "v1");
+    const authorizeSelection = vi.fn(() => false);
     const selected = await AgentModelSelection.selectLiveKind(
       registry,
       {
@@ -476,12 +566,7 @@ describe("Agent model authorization scope", () => {
           payload.value[0] = 0;
           return returned;
         },
-        authorizeSelection: (_scope, reference) => {
-          expect(reference).not.toBe(returned);
-          expect(reference).toEqual(preferred);
-          if (returned.name) returned.name.value = "different";
-          return true;
-        },
+        authorizeSelection,
       },
       supportScope(),
       [],
@@ -491,6 +576,8 @@ describe("Agent model authorization scope", () => {
       source,
     );
     expect(selected.model).toEqual(preferred);
+    expect(authorizeSelection).not.toHaveBeenCalled();
+    if (returned.name) returned.name.value = "different";
     expect(received).not.toBe(source);
     expect(AnyPacker.tryUnpack(source, DraftSupportReplySchema)?.question).toBe("Choose account B");
   });
@@ -561,7 +648,7 @@ describe("Agent model authorization scope", () => {
     );
     expect(selected.model).toEqual(preferred);
     expect(facts(scope)).toEqual(acceptedFacts);
-    expect(observed.map((item) => item.phase)).toEqual(["selection"]);
+    expect(observed.map((item) => item.phase)).toEqual([]);
     await connectSelected(
       registry,
       selected.model,
@@ -569,15 +656,11 @@ describe("Agent model authorization scope", () => {
       new AbortController().signal,
       Time.currentTimeMillis() + 1_000,
     );
-    expect(observed.map((item) => item.phase)).toEqual(["selection", "identity", "use"]);
-    expect(observed.map((item) => facts(item.scope))).toEqual([
-      acceptedFacts,
-      acceptedFacts,
-      acceptedFacts,
-    ]);
+    expect(observed.map((item) => item.phase)).toEqual(["identity", "use"]);
+    expect(observed.map((item) => facts(item.scope))).toEqual([acceptedFacts, acceptedFacts]);
   });
 
-  it("rejects a denied resolver choice before identity resolution", async () => {
+  it("accepts a resolver choice without checking saved preference authorization", async () => {
     const resolveIdentity = vi.fn();
     const { registry, preferred } = selectionRegistry(() => true, resolveIdentity);
     const authorizeSelection = vi.fn(() => false);
@@ -592,8 +675,8 @@ describe("Agent model authorization scope", () => {
         "generation",
         AnyPacker.pack(DraftSupportReplySchema, create(DraftSupportReplySchema)),
       ),
-    ).rejects.toThrow("unauthorized");
-    expect(authorizeSelection).toHaveBeenCalledOnce();
+    ).resolves.toMatchObject({ model: preferred });
+    expect(authorizeSelection).not.toHaveBeenCalled();
     expect(resolveIdentity).not.toHaveBeenCalled();
   });
 

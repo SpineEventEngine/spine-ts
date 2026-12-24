@@ -193,6 +193,33 @@ describe("MySQL Agent history native boundary", () => {
     history.close();
   });
 
+  it("prepares immutable history values once across a transaction retry", async () => {
+    const prepareImmutableRow = vi.fn((row: unknown) => ({ id: "row", row }));
+    const appendPreparedImmutableRow = vi.fn(() => Promise.resolve());
+    const records = {
+      tableName: "history",
+      prepareImmutableRow,
+      appendPreparedImmutableRow,
+      close: vi.fn(),
+    };
+    const commit = vi.fn(async (_tables: unknown, work: (connection: unknown) => Promise<void>) => {
+      await work({});
+      await work({});
+    });
+    const history = new MysqlAgentHistory(
+      scope,
+      historySpec,
+      records as never,
+      (work) => work(),
+      { commit } as never,
+      () => Promise.resolve(),
+    );
+    await history.append("ticket-a", event("once", occurredAt(1n), true));
+    expect(prepareImmutableRow).toHaveBeenCalledOnce();
+    expect(appendPreparedImmutableRow).toHaveBeenCalledTimes(2);
+    history.close();
+  });
+
   it("uses a MariaDB statement-local sort setting with a conversation selector", async () => {
     const { calls, records } = sqlHistory("11.4-MariaDB");
     const history = new MysqlAgentHistory(

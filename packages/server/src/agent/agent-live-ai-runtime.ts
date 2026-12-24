@@ -33,9 +33,10 @@ import {
 } from "@spine-event-engine/ai/spi/runtime";
 import {
   AiMcpSetupFailure,
-  type AiAttemptCompletion,
-  type AiAttemptRequest,
+  type ModelProviderCallCompletion,
+  type ModelProviderCallRequest,
   type AiBackendDefinition,
+  type AiBackendOutcome,
   type AiExecutionControl,
   type AiMcpAdvertisedTool,
 } from "@spine-event-engine/ai/spi/adapter";
@@ -57,13 +58,22 @@ import type { AgentLiveModel } from "./agent-live-inputs.js";
 import type { AgentOperationIdentity } from "./agent-live-inputs.js";
 import { AgentLiveMcpControls } from "./agent-live-mcp-controls.js";
 import { AgentLiveMcpRuntime } from "./agent-live-mcp-runtime.js";
+import { AgentLiveFault } from "./agent-live-fault.js";
 
+/**
+ * Tracks one provider call from its history entry through the transport receipt.
+ */
 interface LiveAttempt {
   readonly id: string;
+  budgetRefused?: boolean;
   reservation?: AgentPhysicalTicket;
-  response?: AiAttemptCompletion["response"];
+  response?: ModelProviderCallCompletion["response"];
   completed: boolean;
 }
+
+/**
+ * A model with its concrete input and output types checked at invocation.
+ */
 type Model = AiModel<MessageSchema, MessageSchema>;
 
 /**
@@ -82,13 +92,32 @@ export class AgentLiveAiRuntime implements AgentAi {
 
   #unsettledTransports = 0;
 
+  #operationFailure: AiFailure | undefined;
+
+  #toolOutcomeUnknown = false;
+
+  #budgetRefused = false;
+
   /**
-   * Determines whether a reserved physical request still lacks a confirmed response.
+   * Returns the recorded category for a model Command that threw during execution.
+   *
+   * @returns The same safe code as the history entry, if the operation started.
+   */
+  failureCode(): AiFailure["code"] | undefined {
+    return this.#operationFailure?.code;
+  }
+
+  /**
+   * Determines whether a model request or tool write has an unknown remote outcome.
    *
    * @returns Whether remote work may have happened without a known result.
    */
   outcomeUnknown(): boolean {
-    return this.#unsettledTransports > 0;
+    return (
+      this.#unsettledTransports > 0 ||
+      this.#toolOutcomeUnknown ||
+      this.#operationFailure?.code === "TOOL_OUTCOME_UNKNOWN"
+    );
   }
 
   /**
@@ -290,22 +319,72 @@ export class AgentLiveAiRuntime implements AgentAi {
     },
     operationId: MessageShape<typeof AiOperationIdSchema>,
   ) {
+    this.resetOutcome();
     const { backend, selected } = this.selectedBackend(model);
     const operation = { operation: operationId, conversation: request.conversation };
     const deadline = this.operationDeadline(model);
-    const { identity, connection } = await this.authorize(backend, selected, deadline);
+    const { identity, connection } = await this.authorize(backend, deadline);
     const audit = new AgentLiveAiAudit(this.audit, operation, { ...selected, connection }, model);
     await audit.started(request.input);
-    return this.runAuthorized(
-      model,
-      request,
-      operationId,
-      backend,
-      identity,
-      operation,
-      audit,
-      deadline,
-    );
+    let result: Awaited<ReturnType<typeof this.runAuthorized>>;
+    try {
+      result = await this.runAuthorized(
+        model,
+        request,
+        operationId,
+        backend,
+        identity,
+        operation,
+        audit,
+        deadline,
+      );
+    } catch (error) {
+      await this.auditError(audit, error, deadline);
+      throw error;
+    }
+    await audit.outcome(result);
+    return result;
+  }
+
+  /**
+   * Records an operation failure and preserves an audit failure with its cause.
+   *
+   * @param audit Retained history audit.
+   * @param error Original operation error.
+   * @param deadline Operation deadline, when configured.
+   * @returns Completion after the outcome is saved.
+   */
+  private async auditError(
+    audit: AgentLiveAiAudit,
+    error: unknown,
+    deadline: number | undefined,
+  ): Promise<void> {
+    this.#operationFailure ??= this.classify(error, deadline);
+    try {
+      await audit.outcome({ ok: false, failure: this.#operationFailure });
+    } catch (auditError) {
+      throw new AggregateError([error, auditError], "Agent operation and outcome audit failed.");
+    }
+  }
+
+  /**
+   * Maps an execution error to a safe failure before history writes or cleanup.
+   *
+   * @param error Error raised while invoking the backend.
+   * @param deadline Effective operation deadline.
+   * @returns Safe reason for the call, operation and any Command rejection.
+   */
+  private classify(error: unknown, deadline: number | undefined): AiFailure {
+    if (error instanceof AgentLiveFault) {
+      if (error.reason === "MODEL_BUDGET_EXCEEDED" || error.reason === "TOOL_BUDGET_EXCEEDED")
+        return this.failure("BUDGET_EXCEEDED", false);
+      if (error.reason === "DEADLINE_EXCEEDED") return this.failure(error.reason, false);
+    }
+    if (this.#budgetRefused) return this.failure("BUDGET_EXCEEDED", false);
+    if (this.#signal.aborted) return this.failure("CANCELLED", false);
+    if (deadline !== undefined && Time.currentTimeMillis() >= deadline)
+      return this.failure("DEADLINE_EXCEEDED", false);
+    return this.failure("UNAVAILABLE", false);
   }
 
   /**
@@ -335,15 +414,15 @@ export class AgentLiveAiRuntime implements AgentAi {
   ) {
     const attempts = new Map<string, LiveAttempt>();
     const mcp = this.mcp(model, backend, operation, audit, attempts, deadline);
-    return this.withMcp(mcp, async () => {
+    return this.withMcp(mcp, audit, async () => {
       this.#signal.throwIfAborted();
       let advertised: readonly AiMcpAdvertisedTool[] | undefined;
       try {
         advertised = await mcp?.prepare();
       } catch (error) {
-        return this.setupFailure(error, audit);
+        return this.setupFailure(error);
       }
-      return this.runAndAudit(
+      return this.runPrepared(
         model,
         request,
         operationId,
@@ -361,19 +440,18 @@ export class AgentLiveAiRuntime implements AgentAi {
   /**
    * Records a safe setup failure without disguising unrelated errors.
    *
-   * @param audit Retained history audit for this invocation.
    * @param error Original operation or cleanup error.
-   * @returns The recorded safe failure for an MCP setup error.
+   * @returns A safe failure for an MCP setup error.
    */
-  private async setupFailure(error: unknown, audit: AgentLiveAiAudit) {
+  private setupFailure(error: unknown) {
     if (!(error instanceof AiMcpSetupFailure)) throw error;
     const outcome = { ok: false as const, failure: this.failure(error.code, false) };
-    await audit.outcome(outcome);
+    this.#operationFailure = outcome.failure;
     return outcome;
   }
 
   /**
-   * Invokes the prepared backend and validates its result before audit.
+   * Invokes the prepared backend and validates its result.
    *
    * @typeParam I Generated input schema used for validation.
    * @typeParam O Generated output schema validated before audit.
@@ -387,9 +465,9 @@ export class AgentLiveAiRuntime implements AgentAi {
    * @param model Selected AI model for this invocation.
    * @param operationId Typed AI operation identifier.
    * @param request Typed request for the current operation.
-   * @returns The validated backend outcome after its audit is saved.
+   * @returns The validated backend outcome before operation finish is recorded.
    */
-  private async runAndAudit<I extends MessageSchema, O extends MessageSchema>(
+  private async runPrepared<I extends MessageSchema, O extends MessageSchema>(
     model: AiModel<I, O>,
     request: { call: string; input: MessageShape<I> },
     operationId: MessageShape<typeof AiOperationIdSchema>,
@@ -402,19 +480,66 @@ export class AgentLiveAiRuntime implements AgentAi {
     advertised: readonly AiMcpAdvertisedTool[] | undefined,
   ) {
     const control = this.control(model, audit, deadline, attempts, mcp);
-    const outcome = await this.runConnected(
-      backend,
-      model,
-      request,
-      operationId,
-      identity,
-      control,
+    const outcome = await this.runAndClose(
+      () =>
+        this.runConnected(
+          backend,
+          model,
+          request,
+          operationId,
+          identity,
+          control,
+          deadline,
+          advertised,
+        ),
+      attempts,
+      audit,
       deadline,
-      advertised,
     );
     if (outcome.ok) Validate.check(model.definition.output, outcome.value as MessageShape<O>);
-    await audit.outcome(outcome);
     return outcome;
+  }
+
+  /**
+   * Executes a backend and records the outcome of interrupted calls.
+   *
+   * @param run Authorized backend execution.
+   * @param attempts Physical calls in this operation.
+   * @param audit Retained history audit.
+   * @param deadline Operation deadline, when configured.
+   * @returns Operation result with any local budget refusal preserved.
+   */
+  private async runAndClose(
+    run: () => Promise<AiBackendOutcome>,
+    attempts: Map<string, LiveAttempt>,
+    audit: AgentLiveAiAudit,
+    deadline: number | undefined,
+  ): Promise<AiBackendOutcome> {
+    let outcome: AiBackendOutcome;
+    try {
+      outcome = await run();
+    } catch (error) {
+      this.#operationFailure = this.classify(error, deadline);
+      try {
+        this.#operationFailure = await this.closeCalls(attempts, audit, this.#operationFailure);
+      } catch (closeError) {
+        throw new AggregateError([error, closeError], "Agent execution and call audit failed.");
+      }
+      throw error;
+    }
+    if (outcome.ok) {
+      if (this.hasOpenCall(attempts))
+        await this.closeCalls(attempts, audit, this.failure("UNAVAILABLE", false));
+      return outcome;
+    }
+    const reported =
+      this.#budgetRefused &&
+      (outcome.failure.code === "UNAVAILABLE" || outcome.failure.code === "INVALID_OUTPUT")
+        ? this.failure("BUDGET_EXCEEDED", false)
+        : outcome.failure;
+    const failure = await this.closeCalls(attempts, audit, reported);
+    this.#operationFailure = failure;
+    return { ok: false, failure };
   }
 
   /**
@@ -422,11 +547,13 @@ export class AgentLiveAiRuntime implements AgentAi {
    *
    * @typeParam T Operation result retained through MCP cleanup.
    * @param mcp Selected MCP session, when present.
+   * @param audit Retained history for unknown external outcomes.
    * @param run Callback executed inside the guarded session.
    * @returns The operation result after MCP cleanup succeeds.
    */
   private async withMcp<T>(
     mcp: AgentLiveMcpRuntime | undefined,
+    audit: AgentLiveAiAudit,
     run: () => Promise<T>,
   ): Promise<T> {
     let failed: unknown;
@@ -436,8 +563,21 @@ export class AgentLiveAiRuntime implements AgentAi {
       failed = error;
       throw error;
     } finally {
-      await this.closeMcp(mcp, failed);
+      try {
+        await this.closeMcp(mcp, failed);
+      } finally {
+        this.#toolOutcomeUnknown = audit.outcomeUnknown();
+      }
     }
+  }
+
+  /**
+   * Clears the retained outcome before a new operation starts.
+   */
+  private resetOutcome(): void {
+    this.#operationFailure = undefined;
+    this.#toolOutcomeUnknown = false;
+    this.#budgetRefused = false;
   }
 
   /**
@@ -477,6 +617,9 @@ export class AgentLiveAiRuntime implements AgentAi {
         : { maxToolCalls: model.definition.limits.toolCalls }),
       onProposal: (invocation) => {
         this.checkProposal(attempts, invocation);
+      },
+      onBudgetRefusal: () => {
+        this.#budgetRefused = true;
       },
       ...(deadline === undefined ? {} : { deadlineEpochMs: deadline }),
     });
@@ -618,39 +761,21 @@ export class AgentLiveAiRuntime implements AgentAi {
   }
 
   /**
-   * Opens the selected connection identity and rechecks it before backend use.
+   * Returns the authorized connection, checking access once per operation.
    *
    * @param backend Selected AI backend registration.
    * @param deadline Operation deadline, when configured.
-   * @param selected Models or selection retained for this invocation.
-   * @returns The revalidated authenticated connection identity.
+   * @returns The authorized connection identity.
    */
-  private async authorize(
-    backend: AiBackendDefinition,
-    selected: AgentLiveModel,
-    deadline: number | undefined,
-  ) {
+  private async authorize(backend: AiBackendDefinition, deadline: number | undefined) {
     this.#signal.throwIfAborted();
-    const connection =
-      selected.connection ??
-      (await AgentModelSelection.connection(backend, this.scope, this.#signal, deadline));
-    const control = {
-      signal: this.#signal,
-      ...(deadline === undefined ? {} : { deadlineEpochMs: deadline }),
-    };
-    const identity = await AgentModelSelection.awaitHook(
-      backend.resolveIdentity(this.scope, control),
+    const connection = await AgentModelSelection.connection(
+      backend,
+      this.scope,
       this.#signal,
       deadline,
     );
-    this.#signal.throwIfAborted();
-    const allowed = await AgentModelSelection.awaitHook(
-      backend.authorizeUse(this.scope, identity, control),
-      this.#signal,
-      deadline,
-    );
-    if (!allowed || !this.sameIdentity(identity, this.savedIdentity(connection)))
-      throw new Error("Agent model identity or authorization changed.");
+    const identity = Object.freeze(this.savedIdentity(connection));
     return { identity, connection };
   }
 
@@ -711,15 +836,15 @@ export class AgentLiveAiRuntime implements AgentAi {
       ...(deadline === undefined ? {} : { deadlineEpochMs: deadline }),
       nowEpochMs: () => Time.currentTimeMillis(),
       hasAuthority: () => this.hasAuthority(deadline),
-      beginAttempt: (request) =>
-        this.beginAttempt(attempts, model, request, ++count, audit, deadline),
+      beginModelCall: (request) =>
+        this.beginModelCall(attempts, model, request, ++count, audit, deadline),
       reserveTransport: (id, bytes, credit) =>
-        Promise.resolve(this.reserveTransport(attempts, id, bytes, credit, model)),
+        Promise.resolve(this.reserveTransport(attempts, id, bytes, credit, model, deadline)),
       onReceived: (id, bytes) => {
         this.budget.onReceived(this.ticket(attempts, id), bytes);
       },
-      finishAttempt: (completion) => this.finishAttempt(attempts, completion, audit),
-      recordFailure: (code, retryable) => Promise.resolve(this.failure(code, retryable)),
+      finishModelCall: (reply) => audit.track(this.finishModelCall(attempts, reply, audit)),
+      recordFailure: (code, retry) => audit.recordFailure(this.failure(code, retry)),
       admitGeneration: (candidate, definition, input) =>
         parseCandidate(
           definition.output,
@@ -747,7 +872,7 @@ export class AgentLiveAiRuntime implements AgentAi {
   /**
    * Creates one fresh physical request with per-capability request count.
    *
-   * @param _request Original request retained for callback compatibility.
+   * @param request Prepared generation or decision input.
    * @param attempts Physical attempt state for this invocation.
    * @param audit Retained history audit for this invocation.
    * @param deadline Operation deadline, when configured.
@@ -755,10 +880,10 @@ export class AgentLiveAiRuntime implements AgentAi {
    * @param number Physical attempt sequence number.
    * @returns The admitted physical attempt or a safe failure.
    */
-  private beginAttempt(
+  private beginModelCall(
     attempts: Map<string, LiveAttempt>,
     model: Model,
-    _request: AiAttemptRequest,
+    request: ModelProviderCallRequest,
     number: number,
     audit: AgentLiveAiAudit,
     deadline: number | undefined,
@@ -768,12 +893,19 @@ export class AgentLiveAiRuntime implements AgentAi {
     if (
       model.definition.limits.modelRequests !== undefined &&
       number > model.definition.limits.modelRequests
-    )
-      throw new Error("Agent physical model request budget is exhausted.");
+    ) {
+      this.#budgetRefused = true;
+      throw new AgentLiveFault(
+        "MODEL_BUDGET_EXCEEDED",
+        "Agent physical model request budget is exhausted.",
+      );
+    }
     const id = randomUUID();
-    return audit
-      .attemptStarted(_request, id)
-      .then(() => this.newTicket(attempts, id, model, deadline));
+    return audit.track(audit.providerCallStarted(request, id)).then(() => {
+      const ticket = this.newTicket(attempts, id, model, deadline);
+      if (!this.hasAuthority(deadline)) throw new Error("Agent model attempt deadline expired.");
+      return ticket;
+    });
   }
 
   /**
@@ -813,6 +945,7 @@ export class AgentLiveAiRuntime implements AgentAi {
    * @param credit Reserved input and output byte credit.
    * @param id Typed identifier of the requested item.
    * @param model Selected AI model for this invocation.
+   * @param deadline Operation deadline, when configured.
    * @returns The transport ticket with full response credit reserved.
    */
   private reserveTransport(
@@ -821,23 +954,50 @@ export class AgentLiveAiRuntime implements AgentAi {
     bytes: number,
     credit: number | undefined,
     model: Model,
+    deadline: number | undefined,
   ): number | undefined {
     this.requireOpen();
+    if (!this.hasAuthority(deadline)) throw new Error("Agent model attempt deadline expired.");
     const attempt = attempts.get(id);
-    if (attempt === undefined || attempt.reservation !== undefined || attempt.completed)
+    if (!attempt || attempt.reservation || attempt.budgetRefused || attempt.completed)
       throw new Error("Agent transport ticket was already reserved or unknown.");
     const limits = model.definition.limits;
+    let ticket: AgentPhysicalTicket;
+    try {
+      this.checkByteBounds(limits, bytes, credit);
+      ticket = this.budget.reservePhysical(bytes, credit ?? limits.maxOutputBytes, "model");
+    } catch (error) {
+      if (error instanceof AgentLiveFault && error.reason === "MODEL_BUDGET_EXCEEDED")
+        attempt.budgetRefused = true;
+      throw error;
+    }
+    attempt.reservation = ticket;
+    this.#unsettledTransports++;
+    return ticket.maxOutputBytes;
+  }
+
+  /**
+   * Checks the configured byte bounds before reserving transport.
+   *
+   * @param limits Selected model limits.
+   * @param bytes Serialized request bytes.
+   * @param credit Requested response byte credit.
+   */
+  private checkByteBounds(
+    limits: Model["definition"]["limits"],
+    bytes: number,
+    credit: number | undefined,
+  ): void {
     if (
       (limits.maxInputBytes !== undefined && bytes > limits.maxInputBytes) ||
       (limits.maxOutputBytes !== undefined &&
         credit !== undefined &&
         credit > limits.maxOutputBytes)
     )
-      throw new Error("Agent provider request exceeds its operation byte bounds.");
-    const ticket = this.budget.reservePhysical(bytes, credit ?? limits.maxOutputBytes, "model");
-    attempt.reservation = ticket;
-    this.#unsettledTransports++;
-    return ticket.maxOutputBytes;
+      throw new AgentLiveFault(
+        "MODEL_BUDGET_EXCEEDED",
+        "Agent provider request exceeds its operation byte budget.",
+      );
   }
 
   /**
@@ -854,29 +1014,89 @@ export class AgentLiveAiRuntime implements AgentAi {
   }
 
   /**
-   * Completes measured response bytes without recorded state.
+   * Records a received response or a confirmed failure before dispatch.
    *
    * @param attempts Physical attempt state for this invocation.
    * @param audit Retained history audit for this invocation.
    * @param completion Completed provider attempt or operation.
    * @returns Completion after response accounting and audit settle.
    */
-  private async finishAttempt(
+  private async finishModelCall(
     attempts: Map<string, LiveAttempt>,
-    completion: AiAttemptCompletion,
+    completion: ModelProviderCallCompletion,
     audit: AgentLiveAiAudit,
   ): Promise<void> {
     this.requireOpen();
     const attempt = attempts.get(completion.ticketId);
     if (attempt === undefined || attempt.completed)
       throw new Error("Agent model attempt is unknown or completed.");
-    const ticket = this.ticket(attempts, completion.ticketId);
+    const ticket = attempt.reservation;
+    if (ticket === undefined && completion.response.outcome !== AiOutcome.FAILED)
+      throw new Error("Agent successful model attempt has no live reservation.");
+    if (ticket === undefined) {
+      const failure = audit.failureFor(completion.response.diagnostic?.value);
+      await this.closeCall(attempt, audit, failure ?? this.failure("UNAVAILABLE", false));
+      return;
+    }
     this.#unsettledTransports--;
-    await audit.attemptFinished(completion);
+    attempt.completed = true;
+    await audit.providerCallFinished(completion);
     if (completion.receivedBytes !== undefined)
       this.budget.settlePhysical(ticket, completion.receivedBytes);
     attempt.response = completion.response;
+  }
+
+  /**
+   * Closes calls left open by an interrupted adapter before the operation ends.
+   *
+   * @param attempts Calls in this operation.
+   * @param audit History for this operation.
+   * @param reported Failure reported by the backend or execution control.
+   * @returns The failure recorded for this operation.
+   */
+  private async closeCalls(
+    attempts: Map<string, LiveAttempt>,
+    audit: AgentLiveAiAudit,
+    reported: AiFailure,
+  ): Promise<AiFailure> {
+    await audit.waitForWrites();
+    let failure = audit.failureFor(reported.diagnosticId) ?? reported;
+    for (const attempt of attempts.values()) {
+      if (!attempt.completed) failure = await this.closeCall(attempt, audit, failure);
+    }
+    return failure;
+  }
+
+  /**
+   * Checks for a started provider call without a paired finish.
+   *
+   * @param attempts Physical calls in this operation.
+   * @returns Whether one call still needs a finish event.
+   */
+  private hasOpenCall(attempts: Map<string, LiveAttempt>): boolean {
+    for (const attempt of attempts.values()) if (!attempt.completed) return true;
+    return false;
+  }
+
+  /**
+   * Closes a call without a confirmed reply. A reservation leaves delivery uncertain.
+   *
+   * @param attempt Interrupted call.
+   * @param audit History for this operation.
+   * @param reported Diagnostic received from the adapter or operation.
+   * @returns The original diagnostic with any local budget refusal preserved.
+   */
+  private async closeCall(
+    attempt: LiveAttempt,
+    audit: AgentLiveAiAudit,
+    reported: AiFailure,
+  ): Promise<AiFailure> {
     attempt.completed = true;
+    const failure: AiFailure = attempt.budgetRefused
+      ? { ...reported, code: "BUDGET_EXCEEDED", retryableByNewSignal: false }
+      : reported;
+    await audit.finishWithoutReply(attempt.id, failure, attempt.reservation !== undefined);
+    return failure;
   }
 
   /**

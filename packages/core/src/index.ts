@@ -870,9 +870,34 @@ export interface PackEventInput<
 
 /**
  * Packs and unpacks Protobuf messages in `google.protobuf.Any` envelopes.
+ *
+ * Treat envelopes and decoded messages as read-only. Repeated reads of the
+ * same envelope with the same descriptor share a message. Clone it before editing.
  */
 // eslint-disable-next-line @typescript-eslint/no-extraneous-class -- Static overloads mirror the JVM utility API.
 export class AnyPacker {
+  static readonly #decoded = new WeakMap<MessageSchema, WeakMap<Any, Message>>();
+
+  /**
+   * Shares a successful decode while the caller retains this envelope.
+   *
+   * @param packed Envelope whose type name has already been checked.
+   * @param schema Descriptor selected for this read.
+   * @returns The decoded message for this descriptor.
+   */
+  static #decode(packed: Any, schema: MessageSchema): Message {
+    let messages = AnyPacker.#decoded.get(schema);
+    if (messages === undefined) {
+      messages = new WeakMap<Any, Message>();
+      AnyPacker.#decoded.set(schema, messages);
+    }
+    const cached = messages.get(packed);
+    if (cached !== undefined) return cached;
+    const message = fromBinary(schema, packed.value);
+    messages.set(packed, message);
+    return message;
+  }
+
   /**
    * Creates no public instances of this utility class.
    */
@@ -976,14 +1001,14 @@ export class AnyPacker {
       const metadata = KnownTypes.instance().findByFullName(AnyPacker.typeName(packed));
       if (metadata === undefined)
         throw new TypeError(`Unregistered Any type name "${AnyPacker.typeName(packed)}".`);
-      return fromBinary(metadata.schema, packed.value);
+      return AnyPacker.#decode(packed, metadata.schema);
     }
     if (AnyPacker.typeName(packed) !== schema.typeName) {
       throw new TypeError(
         `Expected Any type name "${schema.typeName}", got "${AnyPacker.typeName(packed)}".`,
       );
     }
-    return fromBinary(schema, packed.value);
+    return AnyPacker.#decode(packed, schema);
   }
 
   /**
@@ -1018,7 +1043,7 @@ export class AnyPacker {
       if (schema === undefined) return undefined;
     } else if (AnyPacker.typeName(packed) !== schema.typeName) return undefined;
     try {
-      return fromBinary(schema, packed.value);
+      return AnyPacker.#decode(packed, schema);
     } catch {
       return undefined;
     }

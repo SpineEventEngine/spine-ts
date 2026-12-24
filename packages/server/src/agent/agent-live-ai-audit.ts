@@ -17,26 +17,28 @@ import { createHash, randomUUID } from "node:crypto";
 import { AnyPacker, Time, type MessageSchema } from "@spine-event-engine/core";
 import type { AiFailure, AiModel } from "@spine-event-engine/ai";
 import type {
-  AiAttemptCompletion,
-  AiAttemptRequest,
+  ModelProviderCallCompletion,
+  ModelProviderCallRequest,
   AiBackendOutcome,
   AiToolInvocation,
 } from "@spine-event-engine/ai/spi/adapter";
 import {
-  AgentAiOperationStartedSchema as OperationStartedSchema,
-  AgentModelAttemptStartedSchema as AttemptStartedSchema,
-  AgentModelAttemptFinishedSchema as AttemptFinishedSchema,
-  AgentAiResultAdmittedSchema as ResultAdmittedSchema,
-  AgentAiOperationFailedSchema as OperationFailedSchema,
+  AiOperationStartedSchema as OperationStartedSchema,
+  CallToModelProviderStartedSchema as CallStartedSchema,
+  CallToModelProviderFinishedSchema as CallFinishedSchema,
+  AiOperationFinishedSchema as OperationFinishedSchema,
+  AiOperationResultSchema,
+  AiOperationFailureSchema,
   AgentHistoryEntrySchema,
   ConversationRecordSchema,
   ConversationRecordIdSchema,
-  AiAttemptIdSchema,
+  ModelProviderCallIdSchema as ProviderCallIdSchema,
   AiCapabilityNameSchema,
   AiCapabilityRevisionSchema,
   AiContentDigestSchema,
   AiDiagnosticIdSchema,
   AiValidationRevisionSchema,
+  AiMappingRevisionSchema,
   AiOperationLimitsSchema,
   AiModelRequestLimitSchema as ModelRequestLimitSchema,
   AiToolCallLimitSchema as ToolCallLimitSchema,
@@ -51,8 +53,8 @@ import {
   GenerationResponseSchema,
   DecisionRequestSchema,
   DecisionResponseSchema,
-  AgentToolCallStartedSchema as ToolStartedSchema,
-  AgentToolCallFinishedSchema as ToolFinishedSchema,
+  AiToolCallStartedSchema as ToolStartedSchema,
+  AiToolCallFinishedSchema as ToolFinishedSchema,
   ToolRequestSchema,
   ToolResponseSchema,
   AiToolCallIdSchema as ToolCallIdSchema,
@@ -80,10 +82,72 @@ const failureCodes: Readonly<Record<AiFailure["code"], AiFailureCode>> = Object.
 });
 
 /**
- * Emits exact live AI audit facts with paired conversation rows.
+ * Records AI operations, provider calls and their conversation entries.
  */
 export class AgentLiveAiAudit {
-  #lastAttempt: { id: string; outcome: AiOutcome } | undefined;
+  #lastCall: string | undefined;
+
+  #unknown = false;
+
+  /**
+   * Returns whether a model request or tool write has an unknown outcome.
+   *
+   * @returns Whether remote work may have completed without a confirmed reply.
+   */
+  outcomeUnknown(): boolean {
+    return this.#unknown;
+  }
+
+  readonly #failures = new Map<string, AiFailure>();
+
+  readonly #writes = new Set<Promise<void>>();
+
+  /**
+   * Adds a call history write to the set of pending writes for this operation.
+   *
+   * @param write History operation already in progress.
+   * @returns The same promise so the adapter still receives persistence errors.
+   */
+  track(write: Promise<void>): Promise<void> {
+    this.#writes.add(write);
+    const remove = () => this.#writes.delete(write);
+    void write.then(remove, remove);
+    return write;
+  }
+
+  /**
+   * Awaits local history writes when execution ends before the adapter settles.
+   *
+   * @returns Completion after all started writes settle.
+   */
+  async waitForWrites(): Promise<void> {
+    if (!this.#writes.size) return;
+    const results = await Promise.allSettled(this.#writes);
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
+  }
+
+  /**
+   * Records a diagnostic for the provider call that will reference it.
+   *
+   * @param failure Safe recorded failure.
+   * @returns The same failure for the adapter.
+   */
+  recordFailure(failure: AiFailure): Promise<AiFailure> {
+    this.#failures.set(failure.diagnosticId, failure);
+    return Promise.resolve(failure);
+  }
+
+  /**
+   * Finds a failure by its exact diagnostic reference.
+   *
+   * @param diagnostic Diagnostic identifier, when present.
+   * @returns Recorded failure, when it matches.
+   */
+  failureFor(diagnostic: string | undefined): AiFailure | undefined {
+    return diagnostic === undefined ? undefined : this.#failures.get(diagnostic);
+  }
 
   /**
    * Binds one named operation to original typed source and selected model.
@@ -141,21 +205,20 @@ export class AgentLiveAiAudit {
    * @param request Typed request for the current operation.
    * @returns Completion after the physical request and input history are saved.
    */
-  async attemptStarted(request: AiAttemptRequest, id: string): Promise<void> {
+  async providerCallStarted(request: ModelProviderCallRequest, id: string): Promise<void> {
     const content =
       request.kind === "generation"
         ? AnyPacker.pack(GenerationRequestSchema, request.content)
         : AnyPacker.pack(DecisionRequestSchema, request.content);
     const history = this.conversation(id, content);
     await this.audit.save(
-      AttemptStartedSchema,
-      create(AttemptStartedSchema, {
+      CallStartedSchema,
+      create(CallStartedSchema, {
         operation: this.audit.reference(this.operation, this.selected),
-        attempt: create(AiAttemptIdSchema, { value: id }),
+        call: create(ProviderCallIdSchema, { value: id }),
         whenStarted: Time.currentTime(),
-        request: request.content.digest,
-        ...(request.kind === "generation" && request.content.corrects !== undefined
-          ? { previousAttempt: request.content.corrects }
+        ...(request.kind === "generation" && request.content.previousCall !== undefined
+          ? { previousCall: request.content.previousCall }
           : {}),
       }),
       [history],
@@ -168,68 +231,124 @@ export class AgentLiveAiAudit {
    * @param completion Completed provider attempt or operation.
    * @returns Completion after the measured response history is saved.
    */
-  async attemptFinished(completion: AiAttemptCompletion): Promise<void> {
+  async providerCallFinished(completion: ModelProviderCallCompletion): Promise<void> {
     const response = completion.response;
     const generation = response.$typeName === GenerationResponseSchema.typeName;
     const content = generation
       ? AnyPacker.pack(GenerationResponseSchema, response)
       : AnyPacker.pack(DecisionResponseSchema, response);
-    this.#lastAttempt = { id: completion.ticketId, outcome: response.outcome };
     await this.audit.save(
-      AttemptFinishedSchema,
-      create(AttemptFinishedSchema, {
+      CallFinishedSchema,
+      create(CallFinishedSchema, {
         operation: this.audit.reference(this.operation, this.selected),
-        attempt: create(AiAttemptIdSchema, { value: completion.ticketId }),
+        call: create(ProviderCallIdSchema, { value: completion.ticketId }),
         outcome: response.outcome,
         whenFinished: Time.currentTime(),
         ...(generation && response.digest !== undefined ? { response: response.digest } : {}),
         ...(response.usage === undefined ? {} : { usage: response.usage }),
-        ...(response.diagnosticId === undefined ? {} : { diagnosticId: response.diagnosticId }),
+        ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
+        ...(response.outcome === AiOutcome.ADMITTED || response.outcome === AiOutcome.TOOL_REQUESTED
+          ? {}
+          : {
+              failure:
+                failureCodes[this.failureFor(response.diagnostic?.value)?.code ?? "UNAVAILABLE"],
+            }),
       }),
       [this.conversation(completion.ticketId, content)],
     );
+    this.#lastCall = completion.ticketId;
   }
 
   /**
-   * Writes the admitted output identity or safe logical failure.
+   * Writes a call finish without inventing a response from the provider.
+   *
+   * @param id Started physical call identifier.
+   * @param failure Safe failure associated with this call.
+   * @param unknown Whether transport was reserved and the outcome is uncertain.
+   * @returns Completion after the finish is saved.
+   */
+  async finishWithoutReply(id: string, failure: AiFailure, unknown: boolean): Promise<void> {
+    this.#unknown ||= unknown;
+    this.#failures.set(failure.diagnosticId, failure);
+    await this.audit.save(
+      CallFinishedSchema,
+      create(CallFinishedSchema, {
+        operation: this.audit.reference(this.operation, this.selected),
+        call: create(ProviderCallIdSchema, { value: id }),
+        outcome: unknown ? AiOutcome.UNKNOWN : AiOutcome.FAILED,
+        failure: failureCodes[failure.code],
+        diagnostic: create(AiDiagnosticIdSchema, { value: failure.diagnosticId }),
+        whenFinished: Time.currentTime(),
+      }),
+    );
+    this.#lastCall = id;
+  }
+
+  /**
+   * Writes one operation outcome after its tool session closes.
    *
    * @param result Completed operation result.
    * @returns Completion after the logical outcome history is saved.
    */
   async outcome(result: AiBackendOutcome): Promise<void> {
-    if (result.ok) {
-      const digest = createHash("sha256")
-        .update(toBinary(this.model.definition.output, result.value))
-        .digest("hex");
-      await this.audit.save(
-        ResultAdmittedSchema,
-        create(ResultAdmittedSchema, {
-          operation: this.audit.reference(this.operation, this.selected),
-          result: create(AiContentDigestSchema, { value: digest }),
-          validationRevision: create(AiValidationRevisionSchema, {
-            value: this.model.definition.validation?.version ?? this.model.definition.version,
+    const outcome = result.ok
+      ? { case: "result" as const, value: this.acceptedResult(result) }
+      : {
+          case: "failure" as const,
+          value: create(AiOperationFailureSchema, {
+            outcome: this.failureOutcome(result.failure.code),
+            diagnostic: create(AiDiagnosticIdSchema, { value: result.failure.diagnosticId }),
+            ...(this.#lastCall === undefined
+              ? {}
+              : { call: create(ProviderCallIdSchema, { value: this.#lastCall }) }),
+            code: failureCodes[result.failure.code],
           }),
-          whenAdmitted: Time.currentTime(),
-        }),
-      );
-      return;
-    }
+        };
     await this.audit.save(
-      OperationFailedSchema,
-      create(OperationFailedSchema, {
+      OperationFinishedSchema,
+      create(OperationFinishedSchema, {
         operation: this.audit.reference(this.operation, this.selected),
-        outcome:
-          this.#lastAttempt?.outcome === AiOutcome.TOOL_REQUESTED
-            ? AiOutcome.FAILED
-            : (this.#lastAttempt?.outcome ?? AiOutcome.FAILED),
-        diagnosticId: create(AiDiagnosticIdSchema, { value: result.failure.diagnosticId }),
-        ...(this.#lastAttempt === undefined
-          ? {}
-          : { attempt: create(AiAttemptIdSchema, { value: this.#lastAttempt.id }) }),
-        whenFailed: Time.currentTime(),
-        failure: failureCodes[result.failure.code],
+        whenFinished: Time.currentTime(),
+        outcome,
       }),
     );
+  }
+
+  /**
+   * Maps the terminal failure independently of earlier calls that may have succeeded.
+   *
+   * @param code Safe reason for the operation failure.
+   * @returns The operation outcome recorded in history.
+   */
+  private failureOutcome(code: AiFailure["code"]): AiOutcome {
+    if (this.#unknown || code === "TOOL_OUTCOME_UNKNOWN") return AiOutcome.UNKNOWN;
+    if (code === "REFUSED") return AiOutcome.REFUSED;
+    if (code === "INVALID_OUTPUT") return AiOutcome.INVALID_OUTPUT;
+    return AiOutcome.FAILED;
+  }
+
+  /**
+   * Builds the result from accepted output and the rules applied to it.
+   *
+   * @param result Successful operation.
+   * @returns Output digest and rule revisions.
+   */
+  private acceptedResult(result: Extract<AiBackendOutcome, { ok: true }>) {
+    const definition = this.model.definition;
+    const digest = createHash("sha256")
+      .update(toBinary(definition.output, result.value))
+      .digest("hex");
+    return create(AiOperationResultSchema, {
+      output: create(AiContentDigestSchema, { value: digest }),
+      validationRevision: create(AiValidationRevisionSchema, {
+        value: definition.validation?.version ?? definition.version,
+      }),
+      ...(definition.kind === "decision"
+        ? {
+            mappingRevision: create(AiMappingRevisionSchema, { value: definition.mapping.version }),
+          }
+        : {}),
+    });
   }
 
   /**
@@ -246,7 +365,7 @@ export class AgentLiveAiAudit {
       ToolStartedSchema,
       create(ToolStartedSchema, {
         operation: this.audit.reference(this.operation, this.selected),
-        attempt: create(AiAttemptIdSchema, { value: invocation.ticketId }),
+        providerCall: create(ProviderCallIdSchema, { value: invocation.ticketId }),
         call: request.call,
         server: request.server,
         tool: request.tool,
@@ -266,6 +385,7 @@ export class AgentLiveAiAudit {
    * @returns Completion after the tool response and conversation row are saved.
    */
   async toolFinished(response: ToolResponse, history: AgentHistoryEntry): Promise<void> {
+    this.#unknown ||= response.outcome === AiOutcome.UNKNOWN;
     await this.audit.save(
       ToolFinishedSchema,
       create(ToolFinishedSchema, {
@@ -275,7 +395,7 @@ export class AgentLiveAiAudit {
         result: create(AiContentDigestSchema, {
           value: createHash("sha256").update(toBinary(ToolResponseSchema, response)).digest("hex"),
         }),
-        ...(response.diagnosticId === undefined ? {} : { diagnosticId: response.diagnosticId }),
+        ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
         whenFinished: Time.currentTime(),
       }),
       [history],
@@ -330,7 +450,7 @@ export class AgentLiveAiAudit {
           id: create(ConversationRecordIdSchema, { value: randomUUID() }),
           conversation: this.operation.conversation,
           operation: this.operation.operation,
-          attempt: create(AiAttemptIdSchema, { value: id }),
+          providerCall: create(ProviderCallIdSchema, { value: id }),
           whenOccurred: occurredAt,
           content,
         }),

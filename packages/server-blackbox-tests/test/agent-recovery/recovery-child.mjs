@@ -17,7 +17,11 @@ import { Datastore } from "@google-cloud/datastore";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { Client } from "@spine-event-engine/client-node";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
-import { CallModelSchema, GenerationResponseSchema } from "@spine-event-engine/proto/agent";
+import {
+  AgentHistoryEntrySchema,
+  CallModelSchema,
+  GenerationResponseSchema,
+} from "@spine-event-engine/proto/agent";
 import {
   Application,
   BoundedContext,
@@ -77,6 +81,7 @@ async function nativeFactory(stringifiers) {
     return PostgresStorageFactory.newBuilder()
       .setOptions({ url, schema: process.env.SPINE_TS_POSTGRESQL_SCHEMA })
       .setStringifierRegistry(stringifiers)
+      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "mysql") {
@@ -85,6 +90,7 @@ async function nativeFactory(stringifiers) {
     return MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)
+      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "datastore") {
@@ -107,10 +113,6 @@ function hasResponse(entries) {
   );
 }
 
-function hasSubmissionAttempt(entries) {
-  return entries.some((entry) => entry.item.case === "submissionAttempt");
-}
-
 function savedCallIds(entries) {
   return entries.flatMap((entry) => {
     if (entry.item.case !== "modelRequest") return [];
@@ -129,7 +131,23 @@ class CutStorageFactory extends StorageFactory {
       createAgentHistoryStorage: (input) => this.history(input),
     });
     EntityCommitStorageFactories.register(this, {
-      createEntityCommitStorage: (input) => EntityCommitStorageFactories.create(native, input),
+      createEntityCommitStorage: (input) => {
+        const storage = EntityCommitStorageFactories.create(native, input);
+        const commit = storage.commitAgent.bind(storage);
+        storage.commitAgent = async (change) => {
+          await commit(change);
+          if (
+            mode === "crash" &&
+            cutName === "request" &&
+            !this.cut &&
+            savedCallIds(change.historyEntries).length
+          ) {
+            this.cut = true;
+            await barrier("request-saved");
+          }
+        };
+        return storage;
+      },
     });
     StoragePreparations.register(this, StoragePreparations.for(native));
   }
@@ -142,10 +160,6 @@ class CutStorageFactory extends StorageFactory {
       if (mode === "crash" && cutName === "response" && !this.cut && hasResponse(entries)) {
         this.cut = true;
         await barrier("response-saved");
-      }
-      if (mode === "crash" && cutName === "attempt" && !this.cut && hasSubmissionAttempt(entries)) {
-        this.cut = true;
-        await barrier("attempt-saved");
       }
     };
     return storage;

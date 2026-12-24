@@ -144,7 +144,20 @@ export interface BoundedProviderFetch {
    * Closes this connection's gate and cancels active network/body reads.
    */
   readonly revoke: () => void;
+
+  /**
+   * Reads the current physical request status.
+   *
+   * @param ticketId Durable physical-attempt identity.
+   * @returns Latest request status, if the ticket is active.
+   */
+  readonly status: (ticketId: string) => ProviderRequestStatus | undefined;
 }
+
+/**
+ * Request progress recorded before provider SDK error handling.
+ */
+export type ProviderRequestStatus = "admitted" | "reserved" | "replied" | "input-exceeded";
 
 interface ActiveAttempt {
   readonly ticket: ProviderAttemptTicket;
@@ -159,6 +172,7 @@ interface ActiveAttempt {
   closed: boolean;
   closeReason?: string;
   received: number;
+  status: ProviderRequestStatus;
   effectiveOutputBytes?: number;
 }
 
@@ -167,12 +181,18 @@ interface ActiveAttempt {
  */
 class TransportFailure extends Error {
   /**
+   * Fixed local reason, separate from provider and callback error text.
+   */
+  readonly reason: string;
+
+  /**
    * Creates a diagnostic without provider or callback content.
    *
    * @param reason Fixed transport failure description.
    */
   constructor(reason: string) {
     super(`Provider transport ${reason}`);
+    this.reason = reason;
   }
 }
 
@@ -282,6 +302,7 @@ class FetchGate implements BoundedProviderFetch {
       consumed: false,
       closed: false,
       received: 0,
+      status: "admitted",
       ...(accepted.maxOutputBytes === undefined
         ? {}
         : { effectiveOutputBytes: accepted.maxOutputBytes }),
@@ -310,6 +331,7 @@ class FetchGate implements BoundedProviderFetch {
         this.options.reserve(attempt.ticket.id, body.byteLength, attempt.ticket.maxOutputBytes),
         attempt.cancelled,
       ]);
+      attempt.status = "reserved";
       if (reserved !== undefined) {
         if (!Number.isSafeInteger(reserved) || reserved <= 0) throw failure("invalid reservation");
         attempt.effectiveOutputBytes =
@@ -345,6 +367,8 @@ class FetchGate implements BoundedProviderFetch {
       this.check(attempt);
       return bytes;
     } catch (error) {
+      if (error instanceof TransportFailure && error.reason === "request body exceeds limit")
+        attempt.status = "input-exceeded";
       throw error instanceof TransportFailure ? error : failure("request body unavailable");
     } finally {
       attempt.claiming = false;
@@ -382,6 +406,7 @@ class FetchGate implements BoundedProviderFetch {
       () => undefined,
     );
     const response = await Promise.race([pending, attempt.cancelled]);
+    attempt.status = "replied";
     this.check(attempt);
     if (response.status >= 300 && response.status < 400) {
       void response.body?.cancel().catch(() => undefined);
@@ -393,6 +418,11 @@ class FetchGate implements BoundedProviderFetch {
   readonly revoke = (): void => {
     this.revoked = true;
     if (this.active) this.close(this.active, "revoked");
+  };
+
+  readonly status = (ticketId: string): ProviderRequestStatus | undefined => {
+    const attempt = this.active;
+    return attempt?.ticket.id === ticketId ? attempt.status : undefined;
   };
 }
 
@@ -447,8 +477,10 @@ const materializeBody = async (
   if (body instanceof ArrayBuffer) return boundedBytes(new Uint8Array(body), limit);
   if (ArrayBuffer.isView(body))
     return boundedBytes(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), limit);
-  if (body instanceof Blob && (limit === undefined || body.size <= limit))
+  if (body instanceof Blob) {
+    if (limit !== undefined && body.size > limit) throw failure("request body exceeds limit");
     return boundedBytes(new Uint8Array(await body.arrayBuffer()), limit);
+  }
   throw failure("request body unsupported or exceeds limit");
 };
 

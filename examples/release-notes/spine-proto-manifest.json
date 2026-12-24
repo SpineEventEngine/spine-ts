@@ -1,8 +1,8 @@
 {
   "formatVersion": 2,
-  "generationId": "cd2630fd-9b2a-48ff-91a8-fe5d84d03d04",
+  "generationId": "48156531-196b-4f98-8625-1cebdb8ba0a7",
   "packageName": "@spine-event-engine/example-release-notes",
-  "packageVersion": "2.0.0-snapshot.38",
+  "packageVersion": "2.0.0-snapshot.39",
   "protoFiles": [
     "spine/examples/releasenotes/commands.proto",
     "spine/examples/releasenotes/events.proto",

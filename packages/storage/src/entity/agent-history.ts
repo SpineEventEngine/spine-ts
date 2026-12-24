@@ -35,8 +35,7 @@ export interface AgentHistoryOrderKey {
   /**
    * Selects the category tie-break after equal timestamps.
    */
-  readonly category:
-    "conversation" | "system" | "domain" | "request" | "attempt" | "handled" | "abandoned";
+  readonly category: "conversation" | "system" | "domain" | "request" | "handled" | "abandoned";
 
   /**
    * Immutable record or Event ID.
@@ -191,31 +190,11 @@ export interface AgentHistoryPage {
 }
 
 /**
- * Provider bounds for complete stored Agent audit rows and one atomic group.
- */
-export interface AgentHistoryCapacity {
-  /**
-   * Maximum encoded AgentHistoryEntry bytes, when the provider imposes one.
-   */
-  readonly historyRecordBytes?: number;
-
-  /**
-   * Maximum native transaction payload bytes, when the provider imposes one.
-   */
-  readonly transactionPayloadBytes?: number;
-}
-
-/**
  * Provider handle for one repository state type and tenant boundary.
  *
  * @typeParam Id Typed Agent identifier.
  */
 export interface AgentHistoryStorage<Id> {
-  /**
-   * Physical bounds used to preflight live Agent audit writes.
-   */
-  readonly capacity: AgentHistoryCapacity;
-
   /**
    * Adds one immutable history entry. Repeating the append with identical content succeeds.
    *
@@ -264,7 +243,7 @@ const categoryRank: Readonly<Record<AgentHistoryOrderKey["category"], number>> =
   system: 1,
   domain: 2,
   request: 3,
-  attempt: 4,
+  // These ranks are part of stored record IDs and ordering keys.
   handled: 5,
   abandoned: 6,
 };
@@ -360,8 +339,7 @@ export const AgentHistoryKeys: AgentHistoryKeyOperations = Object.freeze({
       HistoryValidation.sameTime(occurredAt, record.whenOccurred);
       return { occurredAt, category: "conversation", recordId: record.id?.value ?? "" };
     }
-    if (item.case === "modelRequest" || item.case === "submissionAttempt")
-      return HistoryValidation.modelCommandKey(entry, occurredAt);
+    if (item.case === "modelRequest") return HistoryValidation.modelCommandKey(entry, occurredAt);
     if (item.case === "handledOutcome" || item.case === "abandonment")
       return HistoryValidation.modelOutcomeKey(entry, occurredAt);
     const event = item.value;
@@ -460,29 +438,25 @@ const HistoryValidation = Object.freeze({
   /**
    * Validates the prepared Command envelope and indexes its logical call.
    *
-   * @param entry Prepared model request or submission attempt.
+   * @param entry Prepared model request.
    * @param occurredAt Wrapper occurrence time.
    * @returns Complete order key for a model Command entry.
    */
   modelCommandKey(entry: AgentHistoryEntry, occurredAt: Timestamp): AgentHistoryOrderKey {
     const item = entry.item;
-    if (item.case !== "modelRequest" && item.case !== "submissionAttempt")
+    if (item.case !== "modelRequest")
       throw new TypeError("Expected a model Command history entry.");
-    const command = item.case === "modelRequest" ? item.value.request : item.value.command;
+    const command = item.value.request;
     const payload = command?.message && AnyPacker.tryUnpack(command.message, CallModelSchema);
     const callId = payload?.call?.id?.value;
     if (!callId) throw new TypeError("Model request history requires a CallModel Command.");
-    if (item.case === "modelRequest" && item.value.source.case === undefined)
+    if (item.value.source.case === undefined)
       throw new TypeError("Model request history requires its triggering signal.");
-    const time =
-      item.case === "modelRequest" ? payload.call?.whenRequested : item.value.whenAttempted;
-    HistoryValidation.sameTime(occurredAt, time);
-    if (item.case === "submissionAttempt")
-      HistoryValidation.sameTime(occurredAt, payload.whenSubmissionAttempted);
+    HistoryValidation.sameTime(occurredAt, payload.call?.whenRequested);
     return {
       occurredAt,
-      category: item.case === "modelRequest" ? "request" : "attempt",
-      recordId: item.case === "modelRequest" ? callId : item.value.id,
+      category: "request",
+      recordId: callId,
     };
   },
 

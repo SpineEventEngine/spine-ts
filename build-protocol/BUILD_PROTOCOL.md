@@ -146,6 +146,13 @@ senior engineer specializing in the assigned aspect.
 Use Standard speed. Do not enable Fast/boost mode. Max and Ultra reasoning are
 outside the normal autonomous cycle.
 
+For every task that calls for an Opus review, use Opus 5.6 with high effort
+through the local `claude` CLI and the maintainer's Claude Max subscription.
+Start each review in a fresh session with memory and session persistence
+disabled. Check the subscription before dispatch and the model reported by
+the CLI afterward. If the requested model or subscription is unavailable,
+report it to the maintainer. A substitution requires explicit approval.
+
 Use the configured GPT-6 profile for each function and pass the model plus
 reasoning explicitly when spawning. An omitted model inherits the parent and is
 a protocol defect. The main project chat is intentionally fixed at Astra High;
@@ -619,6 +626,32 @@ the examples/docs affected by the task. Reviewer prompts must also state that
 historical or superseded text outside the current task state is not a finding
 unless the current task brief, work log, review log, decision log, or changed
 docs claim that text as active behavior.
+
+### Text review
+
+Apply [Text review](TEXT_REVIEW.md) to all human-facing text. Include the
+audience, reader profile and reading objective in the review assignment.
+Keep format-specific requirements and the applicable specialist scope.
+
+For the maintainer's full independent text review, run these rounds in order.
+This sequence applies when the maintainer requests the usual rounds. Ordinary
+specialist reviews retain their configured profiles.
+
+1. Dispatch a fresh `gpt-6.3-astra` reviewer with `reasoning_effort="high"`
+   and `fork_turns="none"`.
+2. Dispatch another fresh reviewer with the same explicit settings.
+3. Start a fresh local `claude` process with `--model claude-opus-5-6`,
+   `--effort high` and `--no-session-persistence`. Disable memory and check
+   Claude Max and the reported model as required by [Model Allocation](#model-allocation).
+
+Give each reviewer the complete current text, relevant sources and requirements,
+without prior conversations, memory or earlier verdicts. Each reviewer makes
+both passes described in [Review method and findings](TEXT_REVIEW.md#review-method-and-findings).
+Require [evidence for every criterion](TEXT_REVIEW.md#evidence-required-from-each-reviewer)
+and [check it before accepting a round](TEXT_REVIEW.md#acceptance-of-a-text-review).
+An incomplete review does not count, even if the reviewer reports no findings.
+Resolve gaps before closing the session. Apply corrections before the next
+round and recheck the complete text after the last edit.
 
 ### Significance in pull request descriptions
 

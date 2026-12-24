@@ -17,13 +17,15 @@ syntax = "proto3";
 package spine.agent;
 
 import "google/protobuf/any.proto";
-import "google/protobuf/timestamp.proto";
 import "spine/agent/model.proto";
 import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
 // Requests asynchronous execution of a registered model operation.
 message CallModel {
+  // Retired submission timestamp in stored Agent history.
+  reserved 4;
+
   // Immutable metadata used to correlate the request and its outcome.
   ModelCall call = 1 [
     (required) = true,
@@ -41,7 +43,4 @@ message CallModel {
     (required) = true,
     (validate) = true
   ];
-
-  // Time at which posting this Command was first attempted, when attempted.
-  google.protobuf.Timestamp when_submission_attempted = 4 [(validate) = true];
 }

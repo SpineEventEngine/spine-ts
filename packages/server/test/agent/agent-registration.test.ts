@@ -29,7 +29,6 @@ import {
   AgentIdSchema,
   AgentHistoryCursorSchema,
   type AgentHistoryCursor,
-  AiContentDigestSchema,
   AiOperationIdSchema,
   ConversationIdSchema,
   ConversationRecordIdSchema,
@@ -781,7 +780,6 @@ describe("Agent registration readiness", () => {
             instructions: "Draft for review.",
             outputSchemaJson: "{}",
             promptJson: "[]",
-            digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
           }),
         ),
       });
@@ -1101,7 +1099,6 @@ describe("Agent registration readiness", () => {
               instructions: "Draft for review.",
               outputSchemaJson: "{}",
               promptJson: "[]",
-              digest: create(AiContentDigestSchema, { value: "a".repeat(64) }),
             }),
           ),
         });

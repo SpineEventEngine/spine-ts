@@ -14,15 +14,19 @@
 
 /**
  * Application builds compete with each other for memory. Running them alongside
- * compiler, startup and RPC timing tests can exhaust those tests' deadlines.
- * Vitest runs these files in sequence in the same coverage run.
+ * compiler, live Git worker startup, and large RPC suites can exhaust those
+ * tests' deadlines. Vitest runs these files in sequence in the same coverage run.
  */
 export const sequentialTestFiles = Object.freeze([
   "packages/proto-tools/test/external-consumer.test.ts",
   "packages/proto-tools/test/proto-tools.test.ts",
+  "packages/proto-tools/test/application-vite.test.ts",
+  "packages/proto-tools/test/standalone-model-freshness.test.ts",
   "scripts/snapshot-artifacts.test.mjs",
   "packages/server/test/handler/handler-decorators.test.ts",
+  "packages/server/test/services/spine-services.test.ts",
   "packages/delivery-client/test/e2e/multi-machine-delivery.test.ts",
+  "examples/release-notes/test/studio-service.test.ts",
   "examples/orders/test/load-runner.test.ts",
 ]);
 
@@ -42,6 +46,7 @@ export const infrastructureTestFiles = Object.freeze([
   "packages/storage-datastore/test/datastore-cloud.test.ts",
   "packages/storage-datastore/test/datastore-emulator.test.ts",
   "packages/storage-datastore/test/datastore-agent-history.test.ts",
+  "packages/storage-datastore/test/datastore-agent-live-commit.test.ts",
   "packages/storage-postgres/test/postgresql-integration.test.ts",
   "packages/storage-postgres/test/postgres-agent-history.test.ts",
   "packages/storage-mysql/test/mysql-integration.test.ts",

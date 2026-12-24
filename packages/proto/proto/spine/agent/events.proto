@@ -22,7 +22,7 @@ import "spine/agent/model_call.proto";
 import "spine/options.proto";
 
 // Reports validated output from one model operation to its requesting Agent.
-message ModelReplied {
+message ModelCallSucceeded {
   // Metadata identifying the request and exact Agent destination.
   ModelCall call = 1 [
     (required) = true,
@@ -36,14 +36,8 @@ message ModelReplied {
   ];
 
   // Time at which the model operation began executing.
-  google.protobuf.Timestamp when_started = 3 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_started = 3 [(required) = true];
 
   // Time at which valid output became available.
-  google.protobuf.Timestamp when_completed = 4 [
-    (required) = true,
-    (validate) = true
-  ];
+  google.protobuf.Timestamp when_completed = 4 [(required) = true];
 }

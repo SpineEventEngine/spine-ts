@@ -45,6 +45,11 @@ import {
   type StorageQueryCapabilities,
 } from "@spine-event-engine/storage";
 import { RecordPredicateTraversal, TenantBoundary } from "@spine-event-engine/storage/provider";
+import {
+  DatastoreSizeError,
+  datastoreEntityMaxBytes,
+  NativeTransactions,
+} from "./transaction-rows.js";
 
 import { DatastoreColumnMapping } from "./column-mapping.js";
 import { DatastoreRecordIndexes } from "./record-indexes.js";
@@ -279,15 +284,23 @@ class FlatEntityCodec<I, R extends Message> {
    * Decodes the message and storage revision returned in a single inbox page result.
    *
    * @param item Native entity and storage metadata.
+   * @param client Client used to construct the complete physical key.
+   * @param maxEntitySizeBytes Configured entity size limit.
    * @returns A detached entry with the revision of a pending inbox message.
    */
-  inboxEntry(item: google.datastore.v1.IEntityResult): InboxRecordEntry<I, R> {
+  inboxEntry(
+    item: google.datastore.v1.IEntityResult,
+    client: Datastore,
+    maxEntitySizeBytes: number | false,
+  ): InboxRecordEntry<I, R> {
     const properties = item.entity?.properties;
     const key = item.entity?.key?.path?.at(-1)?.name;
     const bytes = properties?.bytes?.blobValue;
-    if (!key || bytes == null) throw new Error("Datastore inbox message is incomplete.");
-    const status: InboxMessageStatus = Number(properties?.status?.integerValue);
-    const until = properties?.when_keep_until?.timestampValue;
+    if (!key || !properties || bytes == null)
+      throw new Error("Datastore inbox message is incomplete.");
+    const id = this.#idColumn.read(key);
+    const status: InboxMessageStatus = Number(properties.status?.integerValue);
+    const until = properties.when_keep_until?.timestampValue;
     const record = this.decode({
       bytes: typeof bytes === "string" ? Buffer.from(bytes, "base64") : bytes,
       status,
@@ -295,13 +308,39 @@ class FlatEntityCodec<I, R extends Message> {
         ? new Date(Number(until.seconds) * 1000 + Math.floor((until.nanos ?? 0) / 1_000_000))
         : undefined,
     });
+    const mutationToken = this.inboxToken(item, client, maxEntitySizeBytes, status, id, properties);
     return {
-      id: this.#idColumn.read(key),
+      id,
       record,
-      ...(status === InboxMessageStatus.TO_DELIVER && item.version != null
-        ? { mutationToken: String(item.version) }
-        : {}),
+      ...(mutationToken === undefined ? {} : { mutationToken }),
     };
+  }
+
+  /**
+   * Attaches the projected delivery size to a pending page revision when required.
+   *
+   * @param item Native page result.
+   * @param client Client used to construct the complete key.
+   * @param maxEntitySizeBytes Configured entity size limit.
+   * @param status Stored inbox status.
+   * @param id Decoded inbox record ID.
+   * @param properties Complete native property map.
+   * @returns Opaque revision token with optional size metadata.
+   */
+  private inboxToken(
+    item: google.datastore.v1.IEntityResult,
+    client: Datastore,
+    maxEntitySizeBytes: number | false,
+    status: InboxMessageStatus,
+    id: I,
+    properties: NonNullable<google.datastore.v1.IEntity["properties"]>,
+  ): unknown {
+    if (status !== InboxMessageStatus.TO_DELIVER || item.version == null) return undefined;
+    const version = String(item.version);
+    if (maxEntitySizeBytes === false || maxEntitySizeBytes >= datastoreEntityMaxBytes)
+      return version;
+    const size = NativeTransactions.inboxDeliverySize(this.key(client, id), properties);
+    return { version, size };
   }
 
   /**
@@ -442,6 +481,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @param stringifiers Converts message-valued IDs and declared columns.
    * @param namespace Preselected native tenant namespace.
    * @param inboxMutations Native inbox channel shared by the factory.
+   * @param maxEntitySizeBytes Maximum complete stored entity size, or false.
    */
   constructor(
     context: StorageContext,
@@ -453,6 +493,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     stringifiers: StringifierRegistry = defaultStringifierRegistry,
     namespace?: string,
     private readonly inboxMutations?: DatastoreInboxMutations | undefined,
+    private readonly maxEntitySizeBytes: number | false = false,
   ) {
     super(context, recordSpec);
     this.#codec = new FlatEntityCodec(
@@ -490,13 +531,55 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     readonly data: Record<string, unknown>;
     readonly excludeFromIndexes: readonly string[];
   } {
-    const materialized = this.recordSpec.materialize(record);
-    const data = this.#codec.encode(materialized.record, materialized.columns);
-    return {
-      key: this.#codec.key(this.client, materialized.id),
+    return this.prepareRow(this.recordSpec.materialize(record));
+  }
+
+  /**
+   * Prepares an immutable row for comparison before deciding whether to write it.
+   *
+   * @param record Expected immutable record.
+   * @returns Encoded row without a write-size check.
+   */
+  comparisonEntity(record: R): ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]> {
+    return this.prepareRow(this.recordSpec.materialize(record), false);
+  }
+
+  /**
+   * Checks a prepared row only when it will be written.
+   *
+   * @param row Already encoded transaction row.
+   * @returns The same row after the configured size check.
+   */
+  checkedTransactionEntity(
+    row: ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]>,
+  ): ReturnType<DatastoreRecordStorage<I, R>["transactionEntity"]> {
+    NativeTransactions.validateEntity(row, this.maxEntitySizeBytes);
+    return row;
+  }
+
+  /**
+   * Prepares and checks a materialized row before any provider mutation.
+   *
+   * @param record Materialized record to encode.
+   * @param check Whether this row will be written immediately.
+   * @returns Complete native row.
+   */
+  private prepareRow(
+    record: ReturnType<RecordSpec<I, R>["materialize"]>,
+    check = true,
+  ): {
+    readonly key: ReturnType<Datastore["key"]>;
+    readonly data: Record<string, unknown>;
+    readonly excludeFromIndexes: readonly string[];
+  } {
+    const data = this.#codec.encode(record.record, record.columns);
+    const row = {
+      key: this.#codec.key(this.client, record.id),
       data,
       excludeFromIndexes: this.#codec.unindexedProperties(data),
     };
+    if (check) this.checkedTransactionEntity(row);
+    return row;
   }
 
   /**
@@ -518,6 +601,20 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    */
   decodeTransactionEntity(entity: Record<string | symbol, unknown>): R {
     return this.#codec.decode(entity);
+  }
+
+  /**
+   * Reads a raw row after a single immutable transaction was aborted.
+   *
+   * @param key Complete native key to inspect.
+   * @returns Current encoded row or absence.
+   */
+  async readTransactionRow(
+    key: ReturnType<Datastore["key"]>,
+  ): Promise<Record<string | symbol, unknown> | undefined> {
+    return DatastoreResults.first(
+      await this.provider(() => this.client.get(key, wrappedReadOptions)),
+    );
   }
 
   /**
@@ -550,7 +647,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
   matchesTransactionEntity(entity: Record<string | symbol, unknown>, expected: R): boolean {
     if (this.#codec.inbox)
       return equals(this.recordSpec.recordType, this.#codec.decode(entity), expected);
-    const expectedData = this.transactionEntity(expected).data[payloadProperty];
+    const expectedData = this.comparisonEntity(expected).data[payloadProperty];
     return RecordValues.payloadEqual(entity[payloadProperty], expectedData);
   }
 
@@ -670,7 +767,9 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     );
     if (request.limit !== undefined) query.limit(request.limit);
     const messages = await this.provider(() => inbox.page(query));
-    return messages.map((item) => this.#codec.inboxEntry(item));
+    return messages.map((item) =>
+      this.#codec.inboxEntry(item, this.client, this.maxEntitySizeBytes),
+    );
   }
 
   /**
@@ -897,6 +996,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
       try {
         return await this.attemptCompareAndSet(id, expected, next);
       } catch (error) {
+        if (error instanceof DatastoreSizeError) throw error;
         if (attempt + 1 < maxCasAttempts && DatastoreTransactions.retry(error)) {
           await DatastoreTransactions.wait(attempt);
           continue;
@@ -935,10 +1035,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
         return false;
       }
       if (next === undefined) transaction.delete(key);
-      else {
-        const data = this.#codec.encode(next.record, next.columns);
-        transaction.save({ key, data, excludeFromIndexes: this.#codec.unindexedProperties(data) });
-      }
+      else transaction.save(this.prepareRow(next));
       await transaction.commit();
       return true;
     } catch (error) {
@@ -957,14 +1054,9 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     records: readonly ReturnType<RecordSpec<I, R>["materialize"]>[],
   ): Promise<void> {
     for (let offset = 0; offset < records.length; offset += maxMutationsPerBatch) {
-      const rows = records.slice(offset, offset + maxMutationsPerBatch).map((record) => {
-        const data = this.#codec.encode(record.record, record.columns);
-        return {
-          key: this.#codec.key(this.client, record.id),
-          data,
-          excludeFromIndexes: this.#codec.unindexedProperties(data),
-        };
-      });
+      const rows = records
+        .slice(offset, offset + maxMutationsPerBatch)
+        .map((record) => this.prepareRow(record));
       await this.provider(() => this.client.save(rows));
     }
   }
@@ -976,15 +1068,8 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
    * @returns Completes when the record is written.
    */
   protected async writeRecord(record: ReturnType<RecordSpec<I, R>["materialize"]>): Promise<void> {
-    const data = this.#codec.encode(record.record, record.columns);
-    const key = this.#codec.key(this.client, record.id);
-    await this.provider(() =>
-      this.client.save({
-        key,
-        data,
-        excludeFromIndexes: this.#codec.unindexedProperties(data),
-      }),
-    );
+    const row = this.prepareRow(record);
+    await this.provider(() => this.client.save(row));
   }
 
   /**
@@ -998,6 +1083,7 @@ export class DatastoreRecordStorage<I, R extends Message> extends RecordStorage<
     try {
       return await operation();
     } catch (error) {
+      if (error instanceof DatastoreSizeError) throw error;
       throw new Error("Datastore provider operation failed.", { cause: error });
     }
   }
@@ -1319,7 +1405,9 @@ class DatastoreTransactionsHelper {
 /**
  * Frozen Datastore transaction retry and redaction operations.
  */
-const DatastoreTransactions = Object.freeze(new DatastoreTransactionsHelper());
+export const DatastoreTransactions: Readonly<DatastoreTransactionsHelper> = Object.freeze(
+  new DatastoreTransactionsHelper(),
+);
 
 /**
  * Validates Datastore read and query response shapes.
