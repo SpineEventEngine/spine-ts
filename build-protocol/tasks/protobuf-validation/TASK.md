@@ -1,0 +1,79 @@
+# Protobuf validation, Entity identity and Event delivery
+
+The maintainer is reviewing the design on `protobuf-validation` from official
+master `3f50975b2`. This is a decision record. Runtime implementation has not
+been authorized. The current edit changes only the protocol and this record.
+Use `verify:task -- --no-tests` for these documentation changes. The proposed
+runtime work affects public APIs and persistence and will require release checks.
+
+## Maintainer decisions through 29 December 2026
+
+### Validation
+
+- Put KnownTypes, TypeRegistry and AnyPacker with its unpack cache in base.
+  Move clocks to time. Keep validation standalone in browsers and Node.js.
+  Use the JVM validation error types, publish the packages together and use the
+  TypeRegistry constructor instead of TypeRegistry.spineCore(). Keep Entity
+  query columns in core. Remove the opaque Any substitution and the four
+  duplicate checks on Event payload, Agent model reference and preferences,
+  and Agent System Event preparation. Remove set_once enforcement and
+  transition-only validation APIs.
+- The same extensible registry applies to every validation, including nested
+  messages. Registrations are additive, cannot replace or remove other rules
+  and cannot be selected per call. The maintainer prefers one registration
+  method. Load the command and Entity conventions from core, including browser
+  use. Identify command files by commands.proto or *_commands.proto and use
+  declaration order. Respect explicit required options. Apply the same value
+  checks to explicit and implicit requirements, including collection members.
+  Decide schema eligibility separately from value validation.
+- Preserve the general allowance for unknown Any types. Register the server
+  rule for Event.message using the unknown type from the existing lookup.
+
+### Repositories and Stand
+
+- The latest decision replaces the proposal to move state from A to B.
+  Match JVM identity. A route selects the ID of an Entity independently of the
+  fields in its state. Load, save and address history using that ID for every
+  Entity kind, including Agents. Do not query or overwrite B merely because a
+  handler changed a state field. Do not restore set_once or check ID equality.
+- Stand provides read-only Entity access through registered repositories as in
+  the JVM. A repository uses its storage for all callers. Remove Stand storage
+  management, direct writes, direct observers, the 16-error limit and the
+  direct Event subscription wrapper in Bounded Context. The Projection
+  repository performs cleanup. Test real Topic and Subscription flows.
+  Follow JVM source selection internally. The client chooses targets only.
+  [Message-only Event subscriptions](../../questions/UNRESOLVED.md) are deferred.
+- Add AGENT = 5 as a documented TS difference from JVM options.proto. Preserve
+  ENTITY = 4 in the schema and reject it for concrete TS registration.
+  Read the kind from the option, remove the duplicate string API, and generate
+  Agent queries and columns. Remove redundant State endings across maintained
+  models, examples and tests. Preserve meaningful uses of the word. No migrations.
+
+### Writes and error handling
+
+- Follow the JVM Event Store API. Within the framework only EventBus writes
+  to Event Store. Store before routing. Remove repository writes to Event Store,
+  shortcuts for already stored Events and acceptance before append. Review
+  direct application access against the JVM API. Ordinary writes replace by
+  ID without existence checks, conditional inserts or additional reads.
+  The maintainer explicitly requires exclusive shard pickup. Retain its
+  conditional behavior, including the protection against competing workers.
+- No common database transaction across record types. Save current state
+  first, then relevant histories. An Agent writes its active data separately.
+  A mandatory local write failure ends the sender's Spine transaction with
+  an error. An EventBus, Inbox or recipient failure occurs outside it.
+  Failure to publish one signal must not prevent the others from being written.
+- Treat handler and local write errors as failed receptions under
+  DeliveryMonitor. Distinguish model provider failures from failures writing
+  Agent history before or after a provider call. Do not convert a storage
+  error to ModelCallFailed or repeat the remote request automatically.
+- Remove redundant Protobuf copies. Retain only copies with an identified,
+  reproducible need. No speculative operations or checks.
+
+## Outstanding design work
+
+Confirm the rule API, exact JVM schema restrictions, handling of empty
+message IDs, effects on public readers, subscription and history writes,
+and the remaining questions on publication, validation and DeliveryMonitor.
+The maintainer requires self-contained decisions with examples. The full
+proposal and open questions are delivered separately for review.

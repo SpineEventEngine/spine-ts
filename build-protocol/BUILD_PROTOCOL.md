@@ -702,6 +702,20 @@ correction cannot address it. If the example already meets the requirement,
 omit the workaround. For example, an extra query after every full page needs
 evidence that the supported pagination path loses records.
 
+## Self-contained documents
+
+Every document must be understandable without opening the links. A link to a
+test, an example application, an implementation or a previous discussion
+provides evidence. It cannot replace the explanation or the example. Include
+the relevant declarations, inputs, calls and observable results in the text.
+Explain what changes for the same input and use a diagram when order matters.
+
+Read each question separately before delivery. A reader who starts there must
+understand the current behavior, each option, its consequences and the reason
+for the recommendation. Move settled decisions out of the list of questions.
+Apply the [independent reading check](TEXT_REVIEW.md#3-sufficient-context)
+during each review.
+
 ## Human-facing review documents
 
 Write each issue as a numbered section with subsections. Every section and

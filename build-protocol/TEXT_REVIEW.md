@@ -54,6 +54,13 @@ Introduce the actor, situation and prior behavior before explaining a change.
 first check ran and which protection remains. Supply that information where
 readers need it. A link should let them verify an explanation.
 
+During the critic pass, read each question in isolation with links hidden.
+For each question, record the input, the current result, the proposed result
+and the passage that explains the choice. Flag missing context even when a
+test, example application, source link or another section supplies the answer.
+A summary of all questions cannot substitute for this check. For other
+documents, apply the same check to each independently usable topic.
+
 ### 4. Significance and prominence
 
 Rank topics by consequences for readers. A change affecting every caller of
