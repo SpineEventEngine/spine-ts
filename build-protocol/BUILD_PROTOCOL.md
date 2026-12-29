@@ -668,6 +668,25 @@ a section on time. Use the Inbox section to explain how paging uses timestamps.
 Call out the opposite problem too when a local detail reads like a framework
 guarantee. Give the author a specific correction and check the revised text.
 
+## Necessity of additional operations
+
+Never perform an extra operation anywhere in the project unless it is
+strictly necessary. Apply this rule to every layer and every kind of work,
+including reads, writes, validation, copying, serialization and network calls.
+Trace the whole path through libraries and storage adapters. Reuse an existing
+result or guarantee whenever it already meets the requirement.
+
+Before proposing additional work, demonstrate a real, supported scenario.
+Show the maintainer the input, the existing calls, what goes wrong without
+the operation, why the existing result cannot be reused, and the simplest
+correction with its cost. Ask for the maintainer's decision before adding it.
+Omit speculative scenarios and the extra work they would introduce from both
+proposals and implementations.
+
+For example, when a database can reject a duplicate ID on insertion, use that
+result. Do not query the ID first, even inside a shared storage method. During
+review, check the actual database operations as well as the caller.
+
 ## Framework behavior and example applications
 
 When an example appears to need a workaround, trace the real application call
