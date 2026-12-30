@@ -13,6 +13,21 @@ messages, logs, task records, and review decisions. The language of a chat
 does not change this rule. Translate instructions and excerpts into English
 before recording them. Check the diff for untranslated text before committing.
 
+## Spine terminology in Russian explanations
+
+In Russian chat, proposals, review questions and reports, use the English
+domain terms `command`, `event`, `domain event`, `System Event`, `rejection`,
+`query`, `subscription`, `envelope`, `producer ID`, `draft` and `model provider`.
+Use the established names of Spine concepts, including Entity, Aggregate,
+Projection, Process Manager, Agent, Bounded Context, Event Store and Inbox.
+Keep API identifiers unchanged. Name the concrete message or value when
+introducing a term. For example, identify the event, show where its producer
+ID appears in the envelope and distinguish it from the ID in the payload.
+Distinguish a draft reply in a domain model from a mutable draft of Entity
+state. Use ordinary language for everything else. Do not invent terminology
+or import unrelated terms from a third-party library. Reviewers check
+headings, illustrations and standalone questions as well as running text.
+
 ## Temporary files and test worktrees
 
 Each build, test, experiment and review must clean up the temporary files,

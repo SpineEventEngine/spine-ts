@@ -20,7 +20,7 @@ runtime work affects public APIs and persistence and will require release checks
   transition-only validation APIs.
 - The same extensible registry applies to every validation, including nested
   messages. Registrations are additive, cannot replace or remove other rules
-  and cannot be selected per call. The maintainer prefers one registration
+  and cannot be selected per call. Use one registration
   method. Load the command and Entity conventions from core, including browser
   use. Identify command files by commands.proto or *_commands.proto and use
   declaration order. Respect explicit required options. Apply the same value
@@ -66,8 +66,7 @@ runtime work affects public APIs and persistence and will require release checks
 - Follow the JVM Event Store API. Within the framework only EventBus writes
   to Event Store. Store before routing. Remove repository writes to Event Store,
   shortcuts for already stored Events and acceptance before append. Keep
-  direct access as specified below. Ordinary writes replace by
-  ID without existence checks, conditional inserts or additional reads.
+  direct access as specified below. Ordinary writes replace by ID without existence checks, conditional inserts or additional reads.
   The maintainer explicitly requires exclusive shard pickup. Retain its
   conditional behavior, including the protection against competing workers.
 - No common database transaction across record types. Save current state
@@ -112,9 +111,8 @@ the Spine TS maintainer’s directions. They describe the target behavior.
   pickup. The maintainer distinguished a sender’s local storage error from
   later failures of EventBus, Inbox or a recipient.
 - **Entity API discussion, 30 December 2026.** Preserve typed public ID
-  access. Use a separate Buf plugin to generate Entity types. Keep the
-  existing Entity query plugin. The TypeScript class declaration and plugin
-  invocation strategy are proposals.
+  access. The initial request for a separate Buf plugin was superseded
+  by the single plugin decision below.
 - **Full proposal review, 30 December 2026, I–III, V and VII.** Register
   validator objects. A validator returns zero or more violations. A programming
   error is not a violation of the input. Reject every ID type prohibited by
@@ -125,10 +123,47 @@ the Spine TS maintainer’s directions. They describe the target behavior.
   settles direct access for application developers, including append,
   appendAll and read. Inside the framework only EventBus writes to Event Store.
 
+## Maintainer review of the revised design on 30 December 2026
+
+The following answers to the review of `validation-decisions-and-rules.md`
+and the accompanying chat instructions supersede earlier proposals.
+
+- **I–III.** An object validator performs validation and returns zero or more
+  `DetectedViolation` instances, including `FieldViolation` and
+  `MessageViolation`. Follow JVM conversion to `ConstraintViolation`.
+  Do not expose a switch to enable another rule. Log validator failures
+  and keep the application running.
+- **IV–VII.** Reject a real oneof member as the first field of a Command or
+  Entity state during generation. An ID message can contain its own oneof.
+  Preserve unknown fields when determining whether a message ID is empty.
+- **VIII–XI.** Compare ID types and collection paths with the JVM before
+  choosing. Retain the same default Event route across Entity kinds. Prefer
+  a compatible producer ID, then a compatible first field. The two requested
+  JVM issue descriptions are drafts only.
+- **XII–XV.** Use the language rules in BUILD_PROTOCOL. Publish the entire
+  saved version for every Entity kind. Keep the AI registry requirement for
+  Agents. Generated Entity query names retain the full message name, including
+  any State suffix, before Query. Naming cleanup applies only to redundant
+  words in framework-authored declarations, never to a user schema by rule.
+- **XVI–XX.** Preserve JVM `EventStreamQuery.after` and `before` as the two
+  approved Timestamp naming exceptions. Require InnoDB only where rollback
+  of an Agent history group in one table depends on it. Do not revalidate
+  the stored state on load. Validate the final state exactly once for each
+  version saved, even when fields are unchanged. Reuse the stored old and new
+  messages for System Events.
+- **XXI–XXVI.** No new server monitor setting. Once a repository receives
+  a signal, failures including loading, handling, result checks and mandatory
+  writes go through the DeliveryMonitor. Keep stored values in state query
+  results. For every Entity kind set its state ID from the independent ID
+  on loading and before and after the handler. No extra protection or copying
+  for manual construction or intentional changes by an onCreate function.
+- **XXVII–XXVIII and the subsequent chat instruction.** Keep both generic
+  arguments. Add the ID contract to the original generated schema and export
+  its type and value under the same name. Generate schemas with ID types
+  first, then other outputs inside one Buf plugin. No separate schema module.
+
 ## Outstanding design work
 
-Confirm the validator object shape, oneof branches as IDs, handling of empty
-message IDs, effects on public readers, subscription and history writes,
-and the remaining questions on publication, validation and DeliveryMonitor.
-The maintainer requires self-contained decisions with examples. The full
-proposal and open questions are delivered separately for review.
+Settle the remaining choices in the full proposal, including ID support,
+collection paths and the Buf invocation strategy. No runtime work is
+authorized by this documentation revision.
