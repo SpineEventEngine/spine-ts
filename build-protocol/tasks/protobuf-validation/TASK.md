@@ -65,8 +65,8 @@ runtime work affects public APIs and persistence and will require release checks
 
 - Follow the JVM Event Store API. Within the framework only EventBus writes
   to Event Store. Store before routing. Remove repository writes to Event Store,
-  shortcuts for already stored Events and acceptance before append. Review
-  direct application access against the JVM API. Ordinary writes replace by
+  shortcuts for already stored Events and acceptance before append. Keep
+  direct access as specified below. Ordinary writes replace by
   ID without existence checks, conditional inserts or additional reads.
   The maintainer explicitly requires exclusive shard pickup. Retain its
   conditional behavior, including the protection against competing workers.
@@ -82,9 +82,52 @@ runtime work affects public APIs and persistence and will require release checks
 - Remove redundant Protobuf copies. Retain only copies with an identified,
   reproducible need. No speculative operations or checks.
 
+## Sources and scope of the maintainer’s answers
+
+The dates below identify the review or its written record. The answers are
+the Spine TS maintainer’s directions. They describe the target behavior.
+
+- **Package and validation reviews, recorded 29 December 2026.** The package
+  split supersedes the proposed signals package. Keep Entity columns in core
+  for browser queries. The answer on rule scope was all validations. In the
+  rules review, answers II and V selected shared registration in core and
+  identical value checks for explicit and implicit requirements. Answers VI
+  and VII selected the existing unknown-type lookup and registry constructor.
+  The subsequent instruction to drop set_once supersedes the earlier idea
+  to register a server validator for it.
+- **Stand and repository reviews, recorded 28–29 December 2026.** The five
+  decisions cover both method removals, cleanup of their infrastructure,
+  Topic-based subscriptions and testing through that API. Follow JVM
+  repository registration in Stand, superseding lookup through Bounded
+  Context for every query.
+  Answers IX and X put cleanup and storage lifetime in repositories. Answers
+  XI and XVIII–XXII selected the independent Entity ID, concrete kind checks,
+  option-based metadata, Agent queries and removal of redundant State suffixes.
+  The independent ID supersedes the earlier instruction to write to the ID
+  found in the changed state.
+- **Event Store and write reviews, recorded 29 December 2026.** Answers XII–XV,
+  XXIII, XXXIII–XXXV and the instructions on publication placed persistence
+  before routing, excluded shared database transactions across record types
+  and required independent publication attempts. Preserve exclusive shard
+  pickup. The maintainer distinguished a sender’s local storage error from
+  later failures of EventBus, Inbox or a recipient.
+- **Entity API discussion, 30 December 2026.** Preserve typed public ID
+  access. Use a separate Buf plugin to generate Entity types. Keep the
+  existing Entity query plugin. The TypeScript class declaration and plugin
+  invocation strategy are proposals.
+- **Full proposal review, 30 December 2026, I–III, V and VII.** Register
+  validator objects. A validator returns zero or more violations. A programming
+  error is not a violation of the input. Reject every ID type prohibited by
+  the JVM at build time. Do not infer a choice about unknown fields from the
+  decision to apply the same value rule.
+- **Same review, XII and XV.** All common Entity attributes, lifecycle
+  transitions and System Events apply to Agents. The JVM Event Store API
+  settles direct access for application developers, including append,
+  appendAll and read. Inside the framework only EventBus writes to Event Store.
+
 ## Outstanding design work
 
-Confirm the rule API, exact JVM schema restrictions, handling of empty
+Confirm the validator object shape, oneof branches as IDs, handling of empty
 message IDs, effects on public readers, subscription and history writes,
 and the remaining questions on publication, validation and DeliveryMonitor.
 The maintainer requires self-contained decisions with examples. The full
