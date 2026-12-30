@@ -6,7 +6,7 @@ been authorized. The current edit changes only the protocol and this record.
 Use `verify:task -- --no-tests` for these documentation changes. The proposed
 runtime work affects public APIs and persistence and will require release checks.
 
-## Maintainer decisions through 29 December 2026
+## Maintainer decisions through 30 December 2026
 
 ### Validation
 
@@ -36,6 +36,18 @@ runtime work affects public APIs and persistence and will require release checks
   fields in its state. Load, save and address history using that ID for every
   Entity kind, including Agents. Do not query or overwrite B merely because a
   handler changed a state field. Do not restore set_once or check ID equality.
+- On 30 December the maintainer specified the intended Spine JVM behavior
+  for the next design revision. The Entity ID and the first field of its
+  Protobuf state are distinct. On load, always set the field from the Entity
+  ID. Before each handler, expose that ID in both the state and the builder,
+  including on first creation. After the handler returns, unconditionally
+  set the field from the Entity ID again, before evaluating or saving the
+  resulting state. Ignore any change to this field and keep other edits.
+  For example, an Entity addressed as `42` loads with `42` even if the
+  stored field says `43`. If the handler sets it to `43` again, save `42`
+  under `42`. This is the requested JVM behavior, not a description of the
+  current implementation. In the TS proposal, distinguish this value rule
+  from compile-time checking of the first field's type.
 - Stand provides read-only Entity access through registered repositories as in
   the JVM. A repository uses its storage for all callers. Remove Stand storage
   management, direct writes, direct observers, the 16-error limit and the
