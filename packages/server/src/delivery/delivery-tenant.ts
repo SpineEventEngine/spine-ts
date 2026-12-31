@@ -13,7 +13,7 @@
  */
 
 import { clone } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   CommandSchema,
   EventSchema,
@@ -31,15 +31,7 @@ import type { InboxMessage } from "./inbox.js";
  * @returns Detached tenant ID, or the neutral single-tenant scope.
  */
 export function deliveryTenant(message: InboxMessage): TenantId | undefined {
-  if (message.signal === undefined) throw new Error("Inbox signal is missing.");
-  let tenantId: TenantId | undefined;
-  if (message.label === "HANDLE_COMMAND") {
-    tenantId = AnyPacker.unpack(message.signal, CommandSchema).context?.actorContext?.tenantId;
-  } else {
-    const origin = AnyPacker.unpack(message.signal, EventSchema).context?.origin;
-    if (origin?.case === "importContext") tenantId = origin.value.tenantId;
-    if (origin?.case === "pastMessage") tenantId = origin.value.actorContext?.tenantId;
-  }
+  const tenantId = InboxTenants.read(message);
   return tenantId === undefined ? undefined : clone(TenantIdSchema, tenantId);
 }
 
@@ -50,8 +42,29 @@ export function deliveryTenant(message: InboxMessage): TenantId | undefined {
  * @returns Stable tenant key, including the neutral single-tenant boundary.
  */
 export function deliveryTenantKey(message: InboxMessage): string {
-  const tenantId = deliveryTenant(message);
+  const tenantId = InboxTenants.read(message);
   return String(
     tenantId === undefined ? TenantBoundary.single.key : TenantBoundary.from(tenantId).key,
   );
 }
+
+/**
+ * Reads an ID from the cached signal without exposing it to callers.
+ */
+const InboxTenants = {
+  /**
+   * Returns the tenant referenced by a Command or an Event.
+   *
+   * @param message Stored Inbox message.
+   * @returns The original tenant ID, or undefined for a single tenant.
+   */
+  read(message: InboxMessage): TenantId | undefined {
+    if (message.signal === undefined) throw new Error("Inbox signal is missing.");
+    if (message.label === "HANDLE_COMMAND")
+      return AnyPacker.unpack(message.signal, CommandSchema).context?.actorContext?.tenantId;
+    const origin = AnyPacker.unpack(message.signal, EventSchema).context?.origin;
+    if (origin?.case === "importContext") return origin.value.tenantId;
+    if (origin?.case === "pastMessage") return origin.value.actorContext?.tenantId;
+    return undefined;
+  },
+};

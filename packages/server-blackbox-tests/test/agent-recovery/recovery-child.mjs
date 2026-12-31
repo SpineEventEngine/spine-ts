@@ -16,7 +16,7 @@ import { create } from "@bufbuild/protobuf";
 import { Datastore } from "@google-cloud/datastore";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import {
   AgentHistoryEntrySchema,
   CallModelSchema,
@@ -46,7 +46,7 @@ import { setTimeout } from "node:timers";
 import * as Commands from "../../dist/generated/spine/server/testing/support_recovery_commands_pb.js";
 import "../../dist/generated/spine-bootstrap.js";
 import { SupportReplyAgentIdSchema } from "../../dist/generated/spine/server/testing/support_agent_states_pb.js";
-import { SupportRecoveryStateSchema } from "../../dist/generated/spine/server/testing/support_recovery_states_pb.js";
+import { SupportRecoverySchema } from "../../dist/generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyProposalSchema } from "../../dist/generated/spine/server/testing/support_recovery_types_pb.js";
 import { SupportRecoveryAgent, recoveryReplyModel } from "../../dist/src/agent/recovery-agent.js";
 import {
@@ -81,7 +81,7 @@ async function nativeFactory(stringifiers) {
     return PostgresStorageFactory.newBuilder()
       .setOptions({ url, schema: process.env.SPINE_TS_POSTGRESQL_SCHEMA })
       .setStringifierRegistry(stringifiers)
-      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
+      .setTableName(SupportRecoverySchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "mysql") {
@@ -90,7 +90,7 @@ async function nativeFactory(stringifiers) {
     return MysqlStorageFactory.newBuilder()
       .setOptions({ url })
       .setStringifierRegistry(stringifiers)
-      .setTableName(SupportRecoveryStateSchema, AgentHistoryEntrySchema, "support_recovery_history")
+      .setTableName(SupportRecoverySchema, AgentHistoryEntrySchema, "support_recovery_history")
       .build();
   }
   if (provider === "datastore") {
@@ -266,7 +266,7 @@ async function run() {
   try {
     const stateBefore = await context
       .stand()
-      .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+      .queryVersioned(SupportRecoverySchema, { ids: [id] })
       .then((rows) => rows[0]?.state);
     const before = await box.readAgentHistory(repository, id, { pageSize: 40 });
     await send({
@@ -290,7 +290,7 @@ async function run() {
         () =>
           context
             .stand()
-            .queryVersioned(SupportRecoveryStateSchema, { ids: [id] })
+            .queryVersioned(SupportRecoverySchema, { ids: [id] })
             .then((rows) => rows[0]?.state),
         (value) => value?.proposedReply === "A reviewer can help.",
       );

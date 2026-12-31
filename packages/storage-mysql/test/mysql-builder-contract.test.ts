@@ -12,30 +12,19 @@
  * the License.
  */
 
-import { create, fromBinary, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
+import { create, ScalarType, type Message } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createPool } from "mysql2/promise";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
-import {
-  EventIdSchema,
-  EventSchema,
-  type Event,
-  TenantIdSchema,
-  UserIdSchema,
-} from "@spine-event-engine/proto";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
+import { EventSchema, type Event, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 // prettier-ignore
 import {
-  ActiveAgentRecordSchema,
-} from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
-import {
   AgentHistoryStorageFactories,
-  AgentHistoryRecords,
-  AgentAttributes,
   eventStoreRecordSpec,
   EntityCommitStorageFactories,
   EventStoreGroups,
@@ -59,11 +48,11 @@ import {
   TaskSchema,
   type Task,
 } from "../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
-import { conversation, scope } from "../../storage/test/entity/agent-history-fixtures.js";
+import { scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { entityInput as supportAgentInput } from "../../storage/test/entity/agent-live-fixtures.js";
 import type {
   SupportReplyAgentId,
-  SupportReplyAgentState,
+  SupportReplyDraft,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 // prettier-ignore
 import {
@@ -81,7 +70,6 @@ import { mysqlRecordTableName } from "../src/mysql/testing.js";
 import { AgentHistoryIndexes } from "../src/mysql/agent-history.js";
 // prettier-ignore
 import {
-  SupportReplyDraftedSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 
 vi.mock("mysql2/promise", () => ({ createPool: vi.fn() }));
@@ -307,7 +295,7 @@ describe("MysqlStorageFactory builder contract", () => {
       ...supportAgentInput(),
       stateHistory: true,
       eventHistory: true,
-    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyAgentState>;
+    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyDraft>;
     try {
       await expect(
         StoragePreparations.for(factory).prepareAgentCommit(input, "check"),
@@ -317,8 +305,8 @@ describe("MysqlStorageFactory builder contract", () => {
           ? [values[0]]
           : [],
       );
-      expect(checkedTables).toHaveLength(6);
-      expect(new Set(checkedTables).size).toBe(6);
+      expect(checkedTables).toHaveLength(5);
+      expect(new Set(checkedTables).size).toBe(5);
       expect(query.mock.calls.every(([sql]) => sql.trimStart().startsWith("SELECT"))).toBe(true);
     } finally {
       await factory.close();
@@ -336,7 +324,7 @@ describe("MysqlStorageFactory builder contract", () => {
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-columns" }),
         ),
       ],
-    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyAgentState>;
+    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyDraft>;
     try {
       await expect(
         StoragePreparations.for(factory).prepareAgentCommit(input, "check"),
@@ -393,7 +381,7 @@ describe("MysqlStorageFactory builder contract", () => {
           entityInput(context, enabled === "state", enabled === "event"),
           "create",
         );
-        expect(requested).toHaveLength(3);
+        expect(requested).toHaveLength(2);
         expect(requested.slice(0, 2)).toEqual([
           { source: TaskSchema.typeName, record: EntityRecordSchema.typeName },
           {
@@ -402,12 +390,7 @@ describe("MysqlStorageFactory builder contract", () => {
             group: TaskSchema.typeName,
           },
         ]);
-        expect(requested[2]).toMatchObject({
-          source: EventSchema.typeName,
-          record: EventSchema.typeName,
-        });
-        expect(requested[2]?.group).toBe(EventStoreGroups.forContext(context.name).name);
-        expect(probed).toHaveLength(3);
+        expect(probed).toHaveLength(2);
         expect(new Set(probed)).toEqual(new Set(tables.keys()));
         expect(opened).not.toHaveBeenCalled();
       } finally {
@@ -503,181 +486,6 @@ describe("MysqlStorageFactory builder contract", () => {
       });
       expect(execute).toHaveBeenCalledOnce();
       expect(execute.mock.calls[0]?.[0]).toContain("LEFT JOIN");
-    } finally {
-      await commits.close();
-      await factory.close();
-    }
-  });
-
-  it("rolls back stale Agent admission and optional writes after a late audit failure", async () => {
-    const rows = new Map<string, Uint8Array>();
-    let staged: Map<string, Uint8Array> | undefined;
-    let failAuditWrite = false;
-    const query = vi.fn((sql: string, values: readonly unknown[] = []) => {
-      if (sql.startsWith("INSERT INTO `agent_history_")) {
-        if (failAuditWrite) throw new Error("late Agent audit write failed");
-        const table = /INTO `([^`]+)`/.exec(sql)?.[1];
-        const key = values[6] instanceof Uint8Array ? Buffer.from(values[6]).toString("hex") : "";
-        if (table === undefined || !(values[7] instanceof Uint8Array))
-          throw new Error("Expected complete native history row.");
-        (staged ?? rows).set(`${table}/${key}`, values[7]);
-        return Promise.resolve([{ affectedRows: 1 }, []]);
-      }
-      return agentMetadataQuery(sql, values, true);
-    });
-    const execute = vi.fn((sql: string, values: readonly unknown[] = []) => {
-      const table = /(?:FROM|INTO) `([^`]+)`/u.exec(sql)?.[1];
-      if (table === undefined) throw new Error(`Agent SQL lacks a table: ${sql}`);
-      const key = `${table}/${String(values[0])}`;
-      if (sql.startsWith("SELECT")) {
-        const bytes = (staged ?? rows).get(key);
-        return Promise.resolve([bytes === undefined ? [] : [{ bytes }], []]);
-      }
-      if (sql.startsWith("INSERT") && values[1] instanceof Uint8Array) {
-        if (failAuditWrite && table.includes("agent_history"))
-          throw new Error("late Agent audit write failed");
-        (staged ?? rows).set(key, values[1]);
-        return Promise.resolve([{ affectedRows: 1 }, []]);
-      }
-      throw new Error(`Unexpected Agent SQL: ${sql}`);
-    });
-    const rollback = vi.fn(() => {
-      staged = undefined;
-      return Promise.resolve();
-    });
-    const connection = {
-      query,
-      execute,
-      beginTransaction: () => {
-        if (staged !== undefined) throw new Error("Prior Agent transaction was not rolled back.");
-        staged = new Map(rows);
-        return Promise.resolve();
-      },
-      commit: () => {
-        if (staged !== undefined) {
-          rows.clear();
-          for (const [key, value] of staged) rows.set(key, value);
-          staged = undefined;
-        }
-        return Promise.resolve();
-      },
-      rollback,
-      release: vi.fn(),
-    };
-    vi.mocked(createPool).mockReturnValue({
-      getConnection: vi.fn(() => Promise.resolve(connection)),
-      end: vi.fn(() => Promise.resolve()),
-    } as never);
-    const stringifiers = new StringifierRegistry();
-    const factory = await MysqlStorageFactory.newBuilder()
-      .setOptions({ url: "mysql://db.example/agent_transaction" })
-      .setStringifierRegistry(stringifiers)
-      .build();
-    const layout = {
-      ...supportAgentInput(),
-      stateHistory: true,
-      eventHistory: true,
-    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyAgentState>;
-    const commits = EntityCommitStorageFactories.create(factory, layout);
-    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-stale" });
-    const input = {
-      entityId: id,
-      expectedVersion: 1,
-      expectedAttributes: undefined,
-      attributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-      historyEntries: [conversation("stale", "support", create(TimestampSchema, { seconds: 1n }))],
-    };
-    try {
-      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
-      await expect(commits.commitAgent(input)).rejects.toThrow("Version");
-      expect(
-        query.mock.calls.filter(([sql]) =>
-          /^(CREATE TABLE|CREATE INDEX).*agent_history_/u.test(sql),
-        ),
-      ).toHaveLength(0);
-      expect(execute.mock.calls.some(([sql]) => sql.startsWith("INSERT"))).toBe(true);
-      expect(rollback).toHaveBeenCalledTimes(1);
-      expect(rows.size).toBe(0);
-      await commits.commitAgent({ ...input, expectedVersion: 0 });
-      expect(rows.size).toBe(2);
-      expect([...rows.keys()].some((key) => key.includes("agent_history"))).toBe(true);
-      expect([...rows.keys()].some((key) => key.includes("agent_attributes"))).toBe(true);
-      const auditBytes = [...rows].find(([key]) => key.includes("agent_history"))?.[1];
-      const preferenceBytes = [...rows].find(([key]) => key.includes("agent_attributes"))?.[1];
-      expect(auditBytes).toBeInstanceOf(Uint8Array);
-      expect(preferenceBytes).toBeInstanceOf(Uint8Array);
-      if (!(auditBytes instanceof Uint8Array) || !(preferenceBytes instanceof Uint8Array))
-        throw new Error("The retry did not persist both Agent records.");
-      const historyEntry = input.historyEntries[0];
-      if (historyEntry === undefined) throw new Error("Expected the Agent history fixture.");
-      expect(fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes))).toEqual(
-        AgentHistoryRecords.capture(AgentAttributes.id(layout, id), historyEntry),
-      );
-      expect(fromBinary(ActiveAgentRecordSchema, preferenceBytes).agent?.stateTypeName).toBe(
-        AgentAttributes.id(layout, id).stateTypeName,
-      );
-      const before = new Map(rows);
-      const next = create(EntityRecordSchema, {
-        entityId: layout.id.pack(id),
-        state: AnyPacker.pack(
-          layout.stateSchema,
-          create(layout.stateSchema, { id, proposedReply: "ready" }),
-        ),
-        version: { number: 1 },
-      });
-      const finalInput = {
-        ...input,
-        expectedVersion: 0,
-        expectedAttributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-        entityCommit: {
-          context: layout.context,
-          entity: layout,
-          entityId: id,
-          next,
-          states: [next],
-          diagnostics: [supportDraftedEvent("diagnostic", id, "diagnostic", 1)],
-          events: [supportDraftedEvent("delivery", id, "delivery", 1)],
-        },
-        historyEntries: [
-          conversation("final", "support", create(TimestampSchema, { seconds: 2n })),
-        ],
-      };
-      failAuditWrite = true;
-      const attemptedBefore = execute.mock.calls.length;
-      await expect(commits.commitAgent(finalInput)).rejects.toThrow(
-        "late Agent audit write failed",
-      );
-      const attemptedInserts = execute.mock.calls
-        .slice(attemptedBefore)
-        .map(([sql]) => sql)
-        .filter((sql) => sql.startsWith("INSERT"));
-      expect(attemptedInserts.some((sql) => sql.includes("_EntityRecord"))).toBe(true);
-      expect(attemptedInserts.filter((sql) => sql.includes("_Event"))).toHaveLength(2);
-      expect(rows).toEqual(before);
-      expect(rollback).toHaveBeenCalledTimes(2);
-      failAuditWrite = false;
-      const currentTable = layout.stateSchema.typeName.replaceAll(".", "_");
-      await commits.commitAgent(finalInput);
-      const currentBytes = [...rows].find(([key]) => key.startsWith(`${currentTable}/`))?.[1];
-      const stateHistoryBytes = [...rows].find(([key]) =>
-        key.split("/")[0]?.endsWith("_EntityRecord"),
-      )?.[1];
-      const diagnosticBytes = [...rows].find(
-        ([key, bytes]) =>
-          key.split("/")[0]?.endsWith("_Event") &&
-          fromBinary(EventSchema, bytes).id?.value === "diagnostic",
-      )?.[1];
-      expect(currentBytes).toBeInstanceOf(Uint8Array);
-      expect(stateHistoryBytes).toBeInstanceOf(Uint8Array);
-      expect(diagnosticBytes).toBeInstanceOf(Uint8Array);
-      if (!(currentBytes instanceof Uint8Array)) throw new Error("The Agent state was not stored.");
-      expect(fromBinary(EntityRecordSchema, currentBytes)).toEqual(next);
-      if (!stateHistoryBytes || !diagnosticBytes) throw new Error("Missing Entity history rows.");
-      expect(Uint8Array.from(stateHistoryBytes)).toEqual(toBinary(EntityRecordSchema, next));
-      const expectedDiagnostic = finalInput.entityCommit.diagnostics[0];
-      if (expectedDiagnostic === undefined) throw new Error("The diagnostic Event is missing.");
-      expect(Uint8Array.from(diagnosticBytes)).toEqual(toBinary(EventSchema, expectedDiagnostic));
-      expect(rows.size).toBeGreaterThan(before.size);
     } finally {
       await commits.close();
       await factory.close();
@@ -1970,11 +1778,6 @@ describe("MysqlStorageFactory builder contract", () => {
     ).rejects.toThrow(/event history is disabled/i);
     await disabled.close();
 
-    const missingId = EntityCommitStorageFactories.create(factory, entity);
-    await expect(missingId.commit({ ...mutation, events: [create(EventSchema)] })).rejects.toThrow(
-      /requires non-blank unique delivery event IDs/i,
-    );
-    await missingId.close();
     await factory.close();
   });
 
@@ -2254,26 +2057,6 @@ async function agentIndexRace() {
     createAttempts: () =>
       query.mock.calls.filter(([sql]) => sql.startsWith(`CREATE INDEX \`${name}\``)).length,
   };
-}
-
-function supportDraftedEvent(
-  id: string,
-  agent: SupportReplyAgentId,
-  reply: string,
-  version: number,
-) {
-  return create(EventSchema, {
-    id: create(EventIdSchema, { value: id }),
-    message: AnyPacker.pack(
-      SupportReplyDraftedSchema,
-      create(SupportReplyDraftedSchema, { agent, reply }),
-    ),
-    context: {
-      producerId: AnyPacker.pack(SupportReplyAgentIdSchema, agent),
-      version: { number: version },
-      timestamp: create(TimestampSchema, { seconds: BigInt(version) }),
-    },
-  });
 }
 
 function userStringifier(prefix: string) {

@@ -41,7 +41,7 @@ message PublicQueueStats {
 
 // Agent that monitors queues inside the serving Bounded Context.
 message QueueMonitor {
-  option (entity).kind = ENTITY;
+  option (entity).kind = AGENT;
 
   // Identifies the queue monitored by this Agent.
   string id = 1;

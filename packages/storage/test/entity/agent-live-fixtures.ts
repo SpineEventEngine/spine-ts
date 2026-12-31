@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   AgentHistoryEntrySchema,
   type ModelCall,
@@ -40,10 +40,10 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
-  SupportReplyReviewAgentStateSchema,
+  SupportReplyDraftSchema,
+  SupportReplyReviewSchema,
   type SupportReplyAgentId,
-  type SupportReplyAgentState,
+  type SupportReplyDraft,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 import { occurredAt, response } from "./agent-history-fixtures.js";
@@ -54,7 +54,7 @@ const idTypeName = SupportReplyAgentIdSchema.typeName;
  * Builds a typed support Agent repository layout for provider execution checks.
  * @returns Complete Entity storage input.
  */
-export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportReplyAgentState> {
+export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportReplyDraft> {
   return {
     context: { name: "Support", multitenant: false },
     id: {
@@ -65,7 +65,7 @@ export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportRe
     },
     columns: [],
     recordSpec: new RecordSpec<SupportReplyAgentId, EntityRecord>({
-      sourceType: SupportReplyAgentStateSchema,
+      sourceType: SupportReplyDraftSchema,
       recordType: EntityRecordSchema,
       idSchema: SupportReplyAgentIdSchema,
       extractId: (record) => {
@@ -74,8 +74,8 @@ export function entityInput(): EntityStorageInput<SupportReplyAgentId, SupportRe
         return AnyPacker.unpack(record.entityId, SupportReplyAgentIdSchema);
       },
     }),
-    sourceType: SupportReplyAgentStateSchema,
-    stateSchema: SupportReplyAgentStateSchema,
+    sourceType: SupportReplyDraftSchema,
+    stateSchema: SupportReplyDraftSchema,
   };
 }
 
@@ -119,8 +119,8 @@ export async function checkAgentCurrentMatrix(
     create(EntityRecordSchema, {
       entityId: layout.id.pack(entityId),
       state: AnyPacker.pack(
-        SupportReplyAgentStateSchema,
-        create(SupportReplyAgentStateSchema, { id: entityId }),
+        SupportReplyDraftSchema,
+        create(SupportReplyDraftSchema, { id: entityId }),
       ),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -138,12 +138,7 @@ export async function checkAgentCurrentMatrix(
       toBinary(EntityRecordSchema, savedCurrent),
     );
     const savedAttributes = agentAttributes(onlyAttributes);
-    await commits.commitAgent({
-      entityId: onlyAttributes,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: savedAttributes,
-    });
+    await commits.writeAgentAttributes(onlyAttributes, savedAttributes);
     const loadedAttributes = await commits.readAgentCurrent(onlyAttributes);
     expect(loadedAttributes.current).toBeUndefined();
     if (loadedAttributes.attributes === undefined)
@@ -153,13 +148,8 @@ export async function checkAgentCurrentMatrix(
     );
     const next = record(both);
     const nextAttributes = agentAttributes(both);
-    await commits.commitAgent({
-      entityId: both,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: nextAttributes,
-      entityCommit: { context: layout.context, entity: layout, entityId: both, next },
-    });
+    await commits.commit({ context: layout.context, entity: layout, entityId: both, next });
+    await commits.writeAgentAttributes(both, nextAttributes);
     const loadedBoth = await commits.readAgentCurrent(both);
     if (loadedBoth.current === undefined || loadedBoth.attributes === undefined)
       throw new Error("Complete Agent current data is absent.");
@@ -171,10 +161,10 @@ export async function checkAgentCurrentMatrix(
     );
     const reviewLayout = {
       ...layout,
-      sourceType: SupportReplyReviewAgentStateSchema,
-      stateSchema: SupportReplyReviewAgentStateSchema,
+      sourceType: SupportReplyReviewSchema,
+      stateSchema: SupportReplyReviewSchema,
       recordSpec: new RecordSpec<SupportReplyAgentId, EntityRecord>({
-        sourceType: SupportReplyReviewAgentStateSchema,
+        sourceType: SupportReplyReviewSchema,
         recordType: EntityRecordSchema,
         idSchema: SupportReplyAgentIdSchema,
         extractId: (value) => {
@@ -211,10 +201,10 @@ export async function checkLargeReply(
   const layout = { ...entityInput(), stateHistory: true };
   const id = create(SupportReplyAgentIdSchema, { ticketNumber });
   const replyText = "R".repeat(1024 * 1024 - 1) + "!";
-  const state = create(SupportReplyAgentStateSchema, { id, proposedReply: replyText });
+  const state = create(SupportReplyDraftSchema, { id, proposedReply: replyText });
   const next = create(EntityRecordSchema, {
     entityId: layout.id.pack(id),
-    state: AnyPacker.pack(SupportReplyAgentStateSchema, state),
+    state: AnyPacker.pack(SupportReplyDraftSchema, state),
     version: create(VersionSchema, { number: 1 }),
   });
   const agent = (value: SupportReplyAgentId) => AgentAttributes.id(layout, value);
@@ -228,14 +218,15 @@ export async function checkLargeReply(
     agent,
   });
   try {
-    await commits.commitAgent({
+    await commits.commit({
+      context: layout.context,
+      entity: layout,
       entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: agentAttributes(id),
-      entityCommit: { context: layout.context, entity: layout, entityId: id, next, states: [next] },
-      historyEntries: [exchange],
+      next,
+      states: [next],
     });
+    await commits.writeAgentAttributes(id, agentAttributes(id));
+    await commits.appendAgentHistory(id, [exchange]);
     const { current } = await commits.readAgentCurrent(id);
     const page = await history.read({ entityId: id, view: { kind: "full" }, count: 1 });
     if (!current || !page.entries[0])

@@ -14,8 +14,9 @@
 
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
-import { Time } from "@spine-event-engine/core/time";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   CommandContextSchema,

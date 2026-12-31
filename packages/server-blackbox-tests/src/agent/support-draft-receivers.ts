@@ -18,7 +18,7 @@ import type { SupportReplyAgentId } from "../../generated/spine/server/testing/s
 import type { SupportReplyDrafted } from "../../generated/spine/server/testing/support_agent_events_pb.js";
 // prettier-ignore
 import {
-  SupportDraftProjectionStateSchema as DraftStateSchema,
+  SupportDraftViewSchema as DraftStateSchema,
 } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 
 /**

@@ -20,7 +20,7 @@ import { setTimeout } from "node:timers";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { create, equals, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { DeliveryClient, RemoteDelivery } from "@spine-event-engine/delivery-client";
 import {
   ActorContextSchema,
@@ -47,15 +47,15 @@ import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 import { CreateProjectSchema } from "../dist/generated/spine/server/testing/project_commands_pb.js";
 import { ProjectCreatedSchema } from "../dist/generated/spine/server/testing/project_events_pb.js";
 import {
-  PlanningStateSchema,
+  PlanningSchema,
   PlanningIdSchema,
   PortfolioIdSchema,
-  PortfolioStateSchema,
+  PortfolioSchema,
   ProjectIdSchema,
-  ProjectProjectionStateSchema,
-  ProjectStateSchema,
+  ProjectViewSchema,
+  ProjectSchema,
   StaffingIdSchema,
-  StaffingStateSchema,
+  StaffingSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflow, projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 import { serverEnvironmentAccess } from "../../server/test-fixtures/internal.mjs";
@@ -203,23 +203,23 @@ async function inspect(request) {
     const [project, planning, staffing, portfolio, projection] = await Promise.all([
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: [ids.project] })
+        .queryVersioned(ProjectSchema, { ids: [ids.project] })
         .then((rows) => rows[0]?.state),
       context
         .stand()
-        .queryVersioned(PlanningStateSchema, { ids: [ids.planning] })
+        .queryVersioned(PlanningSchema, { ids: [ids.planning] })
         .then((rows) => rows[0]?.state),
       context
         .stand()
-        .queryVersioned(StaffingStateSchema, { ids: [ids.staffing] })
+        .queryVersioned(StaffingSchema, { ids: [ids.staffing] })
         .then((rows) => rows[0]?.state),
       context
         .stand()
-        .queryVersioned(PortfolioStateSchema, { ids: [ids.portfolio] })
+        .queryVersioned(PortfolioSchema, { ids: [ids.portfolio] })
         .then((rows) => rows[0]?.state),
       context
         .stand()
-        .queryVersioned(ProjectProjectionStateSchema, { ids: [ids.project] })
+        .queryVersioned(ProjectViewSchema, { ids: [ids.project] })
         .then((rows) => rows[0]?.state),
     ]);
     projects.push({

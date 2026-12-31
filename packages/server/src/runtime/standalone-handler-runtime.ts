@@ -14,12 +14,9 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { AsyncLocalStorage } from "node:async_hooks";
-import {
-  AnyPacker,
-  RejectionThrowable,
-  Validate,
-  type MessageSchema,
-} from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { RejectionThrowable } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/validation";
 import {
   CommandContextSchema,
   CommandSchema,

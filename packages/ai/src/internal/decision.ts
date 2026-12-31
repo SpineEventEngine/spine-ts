@@ -13,7 +13,8 @@
  */
 
 import type { MessageShape } from "@bufbuild/protobuf";
-import { Validate, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import type {
   AiAnswer,
   AiDecisionResult,

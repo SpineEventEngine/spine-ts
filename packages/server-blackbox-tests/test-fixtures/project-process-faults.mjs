@@ -27,10 +27,10 @@ import { toBinary } from "@bufbuild/protobuf";
 import { classifyCrashReplay, completeInboxRows } from "./project-process-fault-observations.mjs";
 import {
   PlanningIdSchema,
-  PortfolioStateSchema,
+  PortfolioSchema,
   ProjectIdSchema,
-  ProjectProjectionStateSchema,
-  StaffingStateSchema,
+  ProjectViewSchema,
+  StaffingSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 
@@ -424,9 +424,9 @@ async function beforeEffect(settings) {
   const priorPids = ready.map((worker) => worker.pid);
   const freshPids = restarted.map((worker) => worker.pid);
   const replayable = [
-    ["staffing", StaffingStateSchema],
-    ["portfolio", PortfolioStateSchema],
-    ["projection", ProjectProjectionStateSchema],
+    ["staffing", StaffingSchema],
+    ["portfolio", PortfolioSchema],
+    ["projection", ProjectViewSchema],
   ];
   const extraReplays = [];
   for (const [method, schema] of replayable) {

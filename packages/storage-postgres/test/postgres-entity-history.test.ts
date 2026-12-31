@@ -14,7 +14,8 @@
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,

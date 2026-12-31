@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { EventSchema } from "@spine-event-engine/proto";
-import { MessageInterfaces } from "@spine-event-engine/core";
+import { MessageInterfaces } from "@spine-event-engine/base";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { EventRouting } from "../../src/index.js";

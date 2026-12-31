@@ -108,12 +108,12 @@ and collisions before DDL, DML, or catalog inspection.
 ## Entity commit behavior
 
 The provider captures and validates one Entity commit input before database I/O,
-then prepares its record families. It writes state history, diagnostic Events,
-canonical delivery Events, and finally the current state as ordered independent
-records. A later failure leaves the completed prefix in place; an Event row
-alone does not prove that the current state was written. Concurrent commits can
-interleave, including their current-state writes. This is not one SQL
-transaction across the four families.
+then prepares its record families. It writes current state, state history, and
+diagnostic Entity Events as ordered independent records. A later failure leaves
+the completed prefix in place; a diagnostic Event row alone does not prove
+that the state-history write completed. Concurrent commits can interleave.
+These records do not share one SQL transaction. EventBus writes delivery
+Events through the separate Event Store path.
 
 After preparation succeeds, a PostgreSQL deadlock (`40P01`) or serialization
 failure (`40001`) during the ordered record writes triggers one replay of the
@@ -155,12 +155,14 @@ The provider returns a page of entries plus a cursor when more entries exist.
 
 Agent history entries use the per-type tenant table above.
 `appendAll()` writes the complete immutable group in one PostgreSQL transaction.
-Agent saves use `EntityCommitStorage.commitAgent()` to compare the
-exact Entity state and Agent attributes, then commit state, attributes,
-and history atomically. An attributes-only turn need not advance the
+An Agent turn writes changed Entity state, replaces active attributes, then
+appends its audit entries. The three operations settle in order and can leave
+a completed prefix after a failure. `writeAgentAttributes()` replaces the
+complete active record; `appendAgentHistory()` writes one immutable audit group
+in a PostgreSQL transaction. An attributes-only turn need not advance the
 Entity Version. A saved pending call does not replay execution after restart.
-No database transaction remains open while a model request runs. Factory shutdown drains admitted operations before
-closing their retained connections.
+No database transaction remains open while a model request runs. Factory
+shutdown drains admitted operations before closing their retained connections.
 
 ## Lifecycle and errors
 

@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { MessageShape } from "@bufbuild/protobuf";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import {
   ModelNameSchema,
   ModelRefSchema,

@@ -15,15 +15,11 @@ syntax = "proto3";
 
 package entity_metadata;
 
+// Creates a project with a string identifier.
 message CreateProject {
+  // Identifies the target of this Command.
   string id = 1;
+
+  // Specifies the name to assign.
   string name = 2;
-}
-
-message InviteProjectMembers {
-  repeated string id = 1;
-}
-
-message AssignProjectMemberRoles {
-  map<string, string> id = 1;
 }

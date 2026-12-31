@@ -17,7 +17,7 @@ import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 
 import { CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import {

@@ -12,9 +12,10 @@
  * the License.
  */
 
-import { create } from "@bufbuild/protobuf";
+import type { AggregateState } from "@spine-event-engine/core/codegen/entity-state.js";
+import { create, getOption } from "@bufbuild/protobuf";
 import { SignalEnvelopes } from "@spine-event-engine/core";
-import { CommandContextSchema } from "@spine-event-engine/proto";
+import { CommandContextSchema, entity, EntityOption_Kind } from "@spine-event-engine/proto";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
@@ -36,13 +37,14 @@ import {
 } from "../../src/index.js";
 import { HandlerMetadataValues } from "../../src/handler/handler-metadata.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectSearchStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  NativeSubscribedProjectSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
-import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
+import { ProjectSearchSchema } from "../../test-fixtures/generated/entity-metadata/invalid_entity_states_pb.js";
+import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
   SupportReplyAgentIdSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
@@ -74,33 +76,33 @@ function expectRepositoryIdentityError(
   }
 }
 
-class TaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
-class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
-class TaskProcessManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {}
-class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class TaskAggregate extends Aggregate<string, typeof ProjectSchema> {}
+class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {}
+class TaskProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {}
+class SupportReplyAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   draft(command: DraftSupportReply): SupportReplyDrafted {
     void command;
     throw Error("Fixture method is not invoked.");
   }
 }
-class RequiredTaskAssignment extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class RequiredTaskAssignment extends ProcessManager<string, typeof QueueAssignmentSchema> {
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     readonly service: string,
   ) {
     super(options);
   }
 }
-class OptionalTaskAssignment extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class OptionalTaskAssignment extends ProcessManager<string, typeof QueueAssignmentSchema> {
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     readonly service?: string,
   ) {
     super(options);
   }
 }
-class RuntimeCheckedAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
-class CommandTransformingProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class RuntimeCheckedAggregate extends Aggregate<string, typeof ProjectSchema> {}
+class CommandTransformingProjection extends Projection<string, typeof ProjectOverviewSchema> {
   transformTask(command: CreateReviewProject): CreateReviewProject {
     return command;
   }
@@ -109,7 +111,7 @@ class CommandTransformingProjection extends Projection<string, typeof ProjectOve
     return command;
   }
 }
-class CommandTransformingAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class CommandTransformingAggregate extends Aggregate<string, typeof ProjectSchema> {
   transformTask(command: CreateReviewProject): CreateReviewProject {
     return command;
   }
@@ -122,7 +124,7 @@ const DomainEntityBase = {
   Aggregate,
 };
 const AggregateAlias = Aggregate;
-abstract class DomainAggregateBase extends Aggregate<string, typeof ProjectStateSchema> {}
+abstract class DomainAggregateBase extends Aggregate<string, typeof ProjectSchema> {}
 class OtherRepositoryEntityBase {
   otherBase(): string {
     return "other";
@@ -136,15 +138,15 @@ class PlainEntityClass {
 
 describe("repository identity", () => {
   it("rejects Agent history reads on a non-Agent repository", () => {
-    const aggregate = new Repository({ entityType: TaskAggregate, schema: ProjectStateSchema });
+    const aggregate = new Repository({ entityType: TaskAggregate, schema: ProjectSchema });
     const compileOnly = () => {
       const projection = new Repository({
         entityType: TaskProjection,
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       });
       const processManager = new Repository({
         entityType: TaskProcessManager,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
       });
       // @ts-expect-error Aggregate repositories cannot request Agent history.
       aggregate.agentHistory("task-1", {});
@@ -165,23 +167,23 @@ describe("repository identity", () => {
   it("accepts an Agent repository backed by the canonical ENTITY kind", () => {
     const repository = new Repository({
       entityType: SupportReplyAgent,
-      schema: SupportReplyAgentStateSchema,
+      schema: SupportReplyDraftSchema,
     });
 
     expect(repository.entityFamily).toBe("agent");
-    expect(repository.metadata.kind).toBe("entity");
+    expect(getOption(SupportReplyDraftSchema, entity).kind).toBe(EntityOption_Kind.AGENT);
     expectTypeOf<SupportReplyAgent["entityFamily"]>().toEqualTypeOf<"agent">();
   });
 
   it("routes an Agent assignment to its typed support-ticket identifier", async () => {
     const handlers = EntityHandlers.define(
       SupportReplyAgent,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       (builder) => [builder.assign(DraftSupportReplySchema, "draft")],
     );
     const repository = new Repository({
       entityType: SupportReplyAgent,
-      schema: SupportReplyAgentStateSchema,
+      schema: SupportReplyDraftSchema,
       handlers,
       events: [SupportReplyDraftedSchema],
     });
@@ -200,7 +202,7 @@ describe("repository identity", () => {
     expect(() =>
       HandlerMetadataValues.defineArity(
         CommandTransformingAggregate,
-        ProjectStateSchema,
+        ProjectSchema,
         (builder) => [builder.substitute(CreateReviewProjectSchema, "transformTask")],
         [{ kind: "command-substitution", methodName: "transformTask", parameterCount: 1 }],
       ),
@@ -211,7 +213,7 @@ describe("repository identity", () => {
     expect(() =>
       HandlerMetadataValues.defineArity(
         CommandTransformingProjection,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         (builder) => [builder.substitute(CreateReviewProjectSchema, "transformTask")],
         [{ kind: "command-substitution", methodName: "transformTask", parameterCount: 1 }],
       ),
@@ -222,7 +224,7 @@ describe("repository identity", () => {
     expect(() =>
       HandlerMetadataValues.defineArity(
         CommandTransformingAggregate,
-        ProjectStateSchema,
+        ProjectSchema,
         (builder) => [builder.command(CreateReviewProjectSchema, "reactWithCommand")],
         [{ kind: "command-reaction", methodName: "reactWithCommand", parameterCount: 1 }],
       ),
@@ -230,7 +232,7 @@ describe("repository identity", () => {
     expect(() =>
       HandlerMetadataValues.defineArity(
         CommandTransformingProjection,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         (builder) => [builder.command(CreateReviewProjectSchema, "reactWithCommand")],
         [{ kind: "command-reaction", methodName: "reactWithCommand", parameterCount: 1 }],
       ),
@@ -240,45 +242,45 @@ describe("repository identity", () => {
   it("constructs metadata-only identity for aggregate, projection, and process-manager entities", () => {
     const aggregate = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const projection = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const processManager = new Repository({
       entityType: TaskProcessManager,
-      schema: ProcessManagerStateSchema,
+      schema: QueueAssignmentSchema,
     });
 
     expect(aggregate.entityType).toBe(TaskAggregate);
     expect(aggregate.entityFamily).toBe("aggregate");
-    expect(aggregate.metadata).toEqual(describeEntityMetadata(ProjectStateSchema));
-    expect(aggregate.stateFullTypeName).toBe(ProjectStateSchema.typeName);
+    expect(aggregate.metadata).toEqual(describeEntityMetadata(ProjectSchema));
+    expect(aggregate.stateFullTypeName).toBe(ProjectSchema.typeName);
     expect(aggregate.idField.name).toBe("id");
     expect(projection.entityFamily).toBe("projection");
-    expect(projection.stateFullTypeName).toBe(ProjectOverviewStateSchema.typeName);
+    expect(projection.stateFullTypeName).toBe(ProjectOverviewSchema.typeName);
     expect(processManager.entityFamily).toBe("process-manager");
-    expect(processManager.stateFullTypeName).toBe(ProcessManagerStateSchema.typeName);
-    expectTypeOf(aggregate.metadata).toEqualTypeOf<EntityMetadata<typeof ProjectStateSchema>>();
+    expect(processManager.stateFullTypeName).toBe(QueueAssignmentSchema.typeName);
+    expectTypeOf(aggregate.metadata).toEqualTypeOf<EntityMetadata<typeof ProjectSchema>>();
     expectTypeOf(aggregate.snapshot).toEqualTypeOf<
       RepositoryIdentitySnapshot<typeof TaskAggregate>
     >();
   });
 
   it("accepts valid same-realm subclass chains through aliases, members, and domain bases", () => {
-    class AliasedAggregate extends AggregateAlias<string, typeof ProjectStateSchema> {}
-    class MemberAggregate extends DomainEntityBase.Aggregate<string, typeof ProjectStateSchema> {}
+    class AliasedAggregate extends AggregateAlias<string, typeof ProjectSchema> {}
+    class MemberAggregate extends DomainEntityBase.Aggregate<string, typeof ProjectSchema> {}
     class DomainAggregate extends DomainAggregateBase {}
 
     for (const entityType of [AliasedAggregate, MemberAggregate, DomainAggregate]) {
       const repository = new Repository({
         entityType,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
 
       expect(repository.entityFamily).toBe("aggregate");
-      expect(repository.stateSchema).toBe(ProjectStateSchema);
+      expect(repository.stateSchema).toBe(ProjectSchema);
     }
   });
 
@@ -287,14 +289,14 @@ describe("repository identity", () => {
       () =>
         new Repository({
           entityType: RuntimeCheckedAggregate,
-          schema: ProjectOverviewStateSchema as unknown as typeof ProjectStateSchema,
+          schema: ProjectOverviewSchema as unknown as typeof ProjectSchema,
         }),
     ).toThrow(RepositoryIdentityError);
 
     try {
       new Repository({
         entityType: RuntimeCheckedAggregate,
-        schema: ProjectOverviewStateSchema as unknown as typeof ProjectStateSchema,
+        schema: ProjectOverviewSchema as unknown as typeof ProjectSchema,
       });
       throw new Error("Expected repository identity construction to fail.");
     } catch (error) {
@@ -303,7 +305,7 @@ describe("repository identity", () => {
         "supplied state schema",
       ]);
       expect((error as RepositoryIdentityError).message).not.toContain(
-        ProjectOverviewStateSchema.typeName,
+        ProjectOverviewSchema.typeName,
       );
       expect((error as RepositoryIdentityError).message).not.toContain("projection");
     }
@@ -314,14 +316,14 @@ describe("repository identity", () => {
       () =>
         new Repository({
           entityType: RuntimeCheckedAggregate,
-          schema: ProjectSearchStateSchema as unknown as typeof ProjectStateSchema,
+          schema: ProjectSearchSchema as unknown as typeof ProjectSchema,
         }),
     ).toThrow(RepositoryIdentityError);
 
     try {
       new Repository({
         entityType: RuntimeCheckedAggregate,
-        schema: ProjectSearchStateSchema as unknown as typeof ProjectStateSchema,
+        schema: ProjectSearchSchema as unknown as typeof ProjectSchema,
       });
       throw new Error("Expected generic state schema to fail.");
     } catch (error) {
@@ -334,7 +336,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: PlainEntityClass as unknown as typeof TaskProjection,
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       });
       throw new Error("Expected plain entity class to fail.");
     } catch (error) {
@@ -344,7 +346,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: PlainEntityClass as unknown as typeof TaskProjection,
-        schema: undefined as unknown as typeof ProjectOverviewStateSchema,
+        schema: undefined as unknown as typeof ProjectOverviewSchema,
       });
       throw new Error("Expected unsupported entity type to fail before schema introspection.");
     } catch (error) {
@@ -360,7 +362,7 @@ describe("repository identity", () => {
           name: "FakeAggregate",
           prototype: forgedAggregatePrototype,
         } as unknown as typeof RuntimeCheckedAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       throw new Error("Expected forged non-function entity type to fail.");
     } catch (error) {
@@ -376,7 +378,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: ForgedAggregateConstructor as unknown as typeof RuntimeCheckedAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       throw new Error("Expected forged function entity type to fail.");
     } catch (error) {
@@ -402,12 +404,12 @@ describe("repository identity", () => {
     for (const entityType of [ForgedAggregateClass, ForgedAggregateSubclass]) {
       const repository = new Repository({
         entityType: entityType as unknown as typeof RuntimeCheckedAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
 
       expect(repository.entityType).toBe(entityType);
       expect(repository.entityFamily).toBe("aggregate");
-      expect(repository.stateSchema).toBe(ProjectStateSchema);
+      expect(repository.stateSchema).toBe(ProjectSchema);
     }
   });
 
@@ -429,7 +431,7 @@ describe("repository identity", () => {
       try {
         new Repository({
           entityType: entityType as unknown as typeof RuntimeCheckedAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
         });
         throw new Error("Expected malformed entity type to fail.");
       } catch (error) {
@@ -450,7 +452,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: volatileNamedEntityType as unknown as typeof RuntimeCheckedAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       throw new Error("Expected volatile named entity type to fail.");
     } catch (error) {
@@ -464,7 +466,7 @@ describe("repository identity", () => {
       try {
         new Repository({
           entityType: RuntimeCheckedAggregate,
-          schema: schema as unknown as typeof ProjectStateSchema,
+          schema: schema as unknown as typeof ProjectSchema,
         });
         throw new Error("Expected malformed repository schema to fail.");
       } catch (error) {
@@ -478,7 +480,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: RuntimeCheckedAggregate,
-        schema: { typeName: "BrokenState" } as unknown as typeof ProjectStateSchema,
+        schema: { typeName: "BrokenState" } as unknown as typeof ProjectSchema,
       });
       throw new Error("Expected malformed named schema to fail.");
     } catch (error) {
@@ -496,7 +498,7 @@ describe("repository identity", () => {
           get typeName(): string {
             throw new Error("schema typeName accessor should not escape diagnostics");
           },
-        } as unknown as typeof ProjectStateSchema,
+        } as unknown as typeof ProjectSchema,
       });
       throw new Error("Expected malformed schema with throwing typeName to fail.");
     } catch (error) {
@@ -525,7 +527,7 @@ describe("repository identity", () => {
       get entityType(): typeof RuntimeCheckedAggregate {
         throw new Error("entityType accessor should not escape construction");
       },
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     } as unknown as RepositoryOptions<typeof RuntimeCheckedAggregate>;
 
     try {
@@ -539,7 +541,7 @@ describe("repository identity", () => {
 
     const schemaThrowingOptions = {
       entityType: RuntimeCheckedAggregate,
-      get schema(): typeof ProjectStateSchema {
+      get schema(): typeof ProjectSchema {
         throw new Error("schema accessor should not escape construction");
       },
     } as unknown as RepositoryOptions<typeof RuntimeCheckedAggregate>;
@@ -557,7 +559,7 @@ describe("repository identity", () => {
     const revokedOptions = Proxy.revocable(
       {
         entityType: RuntimeCheckedAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       },
       {},
     );
@@ -574,7 +576,7 @@ describe("repository identity", () => {
   });
 
   it("rejects hostile entity inheritance chains with simple errors", () => {
-    class HostileAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
+    class HostileAggregate extends Aggregate<string, typeof ProjectSchema> {}
     class StaticParent {
       marker(): string {
         return "static-parent";
@@ -590,7 +592,7 @@ describe("repository identity", () => {
     try {
       new Repository({
         entityType: HostileAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       throw new Error("Expected hostile entity inheritance chain to fail.");
     } catch (error) {
@@ -608,7 +610,7 @@ describe("repository identity", () => {
       },
       get schema() {
         schemaReadCount += 1;
-        return schemaReadCount === 1 ? ProjectStateSchema : ProjectOverviewStateSchema;
+        return schemaReadCount === 1 ? ProjectSchema : ProjectOverviewSchema;
       },
     } as unknown as RepositoryOptions<typeof TaskAggregate>;
 
@@ -616,7 +618,7 @@ describe("repository identity", () => {
 
     expect(repository.entityType).toBe(TaskAggregate);
     expect(repository.entityFamily).toBe("aggregate");
-    expect(repository.stateSchema).toBe(ProjectStateSchema);
+    expect(repository.stateSchema).toBe(ProjectSchema);
     expect(repository.snapshot.entityType).toBe(TaskAggregate);
     expect(entityTypeReadCount).toBe(1);
     expect(schemaReadCount).toBe(1);
@@ -625,7 +627,7 @@ describe("repository identity", () => {
   it("returns frozen fresh snapshots for later builder duplicate and conflict checks", () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
 
     const first = repository.snapshot;
@@ -649,7 +651,7 @@ describe("repository identity", () => {
       constructor() {
         super({
           entityType: TaskProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
         });
         this.label = "task-projections";
       }
@@ -661,7 +663,7 @@ describe("repository identity", () => {
   it("does not expose direct registration as public repository API", () => {
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
 
     expect("isRegistered" in repository).toBe(false);
@@ -694,7 +696,7 @@ describe("repository identity", () => {
   it("does not expose repository query, routing, cache, delivery, or default factory APIs", () => {
     const repository = new Repository({
       entityType: TaskAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
     });
     const forbiddenMembers = [
       "create",
@@ -729,66 +731,67 @@ describe("repository identity", () => {
     const assertRepositoryOptionTypes = () => {
       new Repository({
         entityType: TaskAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       new Repository({
         entityType: TaskProjection,
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       });
       new Repository({
         entityType: TaskProcessManager,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
       });
       // @ts-expect-error required service constructor needs onCreate.
       new Repository({
         entityType: RequiredTaskAssignment,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
       });
       new Repository({
         entityType: RequiredTaskAssignment,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
         onCreate(options) {
           expectTypeOf(options).toEqualTypeOf<
-            EntityOptions<string, typeof ProcessManagerStateSchema>
+            EntityOptions<string, typeof QueueAssignmentSchema>
           >();
           return new RequiredTaskAssignment(options, "ready");
         },
       });
       new Repository({
         entityType: OptionalTaskAssignment,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
       });
       new Repository({
         entityType: OptionalTaskAssignment,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
         onCreate: (options) => new OptionalTaskAssignment(options, "optional"),
       });
       new Repository({
         entityType: TaskProcessManager,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
         // @ts-expect-error onCreate must return the registered Process Manager.
-        onCreate: () => new TaskAggregate({} as EntityOptions<string, typeof ProjectStateSchema>),
+        onCreate: () => new TaskAggregate({} as EntityOptions<string, typeof ProjectSchema>),
       });
       new Repository({
         entityType: TaskProcessManager,
-        schema: ProcessManagerStateSchema,
+        schema: QueueAssignmentSchema,
         // @ts-expect-error asynchronous creation is unsupported.
         onCreate: (options) => Promise.resolve(new TaskProcessManager(options)),
       });
       new Repository({
         entityType: TaskAggregate,
         // @ts-expect-error aggregate repository identity must use the aggregate's state schema.
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       });
       new Repository({
         entityType: TaskProjection,
         // @ts-expect-error projection repository identity must use the projection's state schema.
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       });
       new Repository({
         // @ts-expect-error plain classes are not valid repository entity constructors.
         entityType: PlainEntityClass,
-        schema: ProjectOverviewStateSchema,
+        // @ts-expect-error a plain class supplies no state schema.
+        schema: ProjectOverviewSchema,
       });
       new Repository({
         // @ts-expect-error non-function object literals are not valid repository entity constructors.
@@ -796,87 +799,87 @@ describe("repository identity", () => {
           name: "ObjectLiteralAggregate",
           prototype: TaskAggregate.prototype,
         },
-        schema: ProjectStateSchema,
+        // @ts-expect-error a plain object supplies no state schema.
+        schema: ProjectSchema,
       });
       // @ts-expect-error bare RepositoryOptions annotations must not erase the constructor-carried schema.
       const erasedAnnotatedOptions: RepositoryOptions = {
         entityType: TaskAggregate,
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       };
       void erasedAnnotatedOptions;
       const mismatchedAnnotatedOptions: RepositoryOptions<typeof TaskAggregate> = {
         entityType: TaskAggregate,
         // @ts-expect-error annotated repository options must preserve the entity constructor's state schema.
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       };
       expectTypeOf(mismatchedAnnotatedOptions).not.toBeAny();
       // @ts-expect-error broad repository options must not erase constructor/schema pairing.
       const broadAnnotatedOptions: RepositoryOptions<RepositoryEntityType> = {
         entityType: TaskAggregate,
-        // @ts-expect-error broad repository entity types do not carry one concrete state schema.
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
       };
       void broadAnnotatedOptions;
       type BroadAggregateEntityType = RepositoryEntityType<
-        Aggregate<unknown, DescriptorMessageSchema>
+        Aggregate<string, DescriptorMessageSchema & AggregateState<string>>
       >;
       // @ts-expect-error family-broad repository options must not erase extracted state schemas.
       const familyBroadAnnotatedOptions: RepositoryOptions<BroadAggregateEntityType> = {
         entityType: TaskAggregate,
-        schema: ProjectOverviewStateSchema,
+        // @ts-expect-error a Projection schema cannot describe an Aggregate.
+        schema: ProjectOverviewSchema,
       };
       void familyBroadAnnotatedOptions;
       type ConcreteSchemaFamilyBroadAggregateEntityType = RepositoryEntityType<
-        Aggregate<unknown, typeof ProjectStateSchema>
+        Aggregate<string, ProjectSchema>
       >;
       // @ts-expect-error family-broad repository options must not erase a concrete state schema.
       const concreteSchemaFamilyBroadAnnotatedOptions: RepositoryOptions<ConcreteSchemaFamilyBroadAggregateEntityType> =
         {
           entityType: TaskAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
         };
       void concreteSchemaFamilyBroadAnnotatedOptions;
       type TaskConstructorAlias = (abstract new (
-        options: EntityOptions<string, typeof ProjectStateSchema>,
+        options: EntityOptions<string, typeof ProjectSchema>,
       ) => TaskAggregate) & {
         readonly name: string;
         readonly prototype: TaskAggregate;
       };
       const aliasedOptions: RepositoryOptions<TaskConstructorAlias> = {
         entityType: TaskAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
         onCreate: (options) => new TaskAggregate(options),
       };
       void aliasedOptions;
       const wrongAliasedSchema: RepositoryOptions<TaskConstructorAlias> = {
         entityType: TaskAggregate,
         // @ts-expect-error an alias cannot pair this Entity with a different state schema.
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         onCreate: (options) => new TaskAggregate(options),
       };
       void wrongAliasedSchema;
       const asyncAliasedCreation: RepositoryOptions<TaskConstructorAlias> = {
         entityType: TaskAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
         // @ts-expect-error an alias still requires synchronous Entity creation.
         onCreate: (options) => Promise.resolve(new TaskAggregate(options)),
       };
       void asyncAliasedCreation;
       type SchemaUnionAggregateEntityType = RepositoryEntityType<
-        Aggregate<unknown, typeof ProjectStateSchema | typeof ProjectOverviewStateSchema>
+        Aggregate<string, ProjectSchema | NativeSubscribedProjectSchema>
       >;
       // @ts-expect-error schema-union repository options must not erase the concrete state schema.
       const schemaUnionAnnotatedOptions: RepositoryOptions<SchemaUnionAggregateEntityType> = {
         entityType: TaskAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
       };
       void schemaUnionAnnotatedOptions;
       // @ts-expect-error union repository options must not erase constructor/schema pairing.
       const unionAnnotatedOptions: RepositoryOptions<typeof TaskAggregate | typeof TaskProjection> =
         {
           entityType: TaskAggregate,
-          // @ts-expect-error union repository entity types do not carry one concrete state schema.
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
         };
       void unionAnnotatedOptions;
       // @ts-expect-error subclasses must bind the repository entity constructor type explicitly.
@@ -910,16 +913,16 @@ describe("repository identity", () => {
           super({
             entityType: TaskProjection,
             // @ts-expect-error subclass repository identity must preserve its bound entity schema.
-            schema: ProjectStateSchema,
+            schema: ProjectSchema,
           });
         }
       }
       void MismatchedRepositorySubclass;
       type AggregateSnapshot = RepositoryIdentitySnapshot<typeof TaskAggregate>;
-      expectTypeOf<AggregateSnapshot["stateSchema"]>().toEqualTypeOf<typeof ProjectStateSchema>();
+      expectTypeOf<AggregateSnapshot["stateSchema"]>().toEqualTypeOf<typeof ProjectSchema>();
       // @ts-expect-error repository snapshots derive the state schema from their constructor generic.
       const impossibleSnapshot: RepositoryIdentitySnapshot<
-        typeof ProjectOverviewStateSchema,
+        typeof ProjectOverviewSchema,
         typeof TaskAggregate
       > = undefined as never;
       void impossibleSnapshot;

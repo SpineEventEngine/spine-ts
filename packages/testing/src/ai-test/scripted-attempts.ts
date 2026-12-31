@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary, toJsonString, type MessageShape } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import type {
   AiAnswer,
   AiDecisionResult,

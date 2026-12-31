@@ -31,7 +31,7 @@ processes; its asynchronous factory prepares selected structures by default.
 
 ```ts
 import { OpaqueSessions } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 
 const password = process.env.SESSION_SEAL_PASSWORD;
 if (!password) throw new Error("Configure SESSION_SEAL_PASSWORD");
@@ -60,7 +60,7 @@ already exist.
 
 ```ts
 import { OpaqueSessions, PersistentOpaqueSessionStore } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { StorageGroup } from "@spine-event-engine/storage";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 

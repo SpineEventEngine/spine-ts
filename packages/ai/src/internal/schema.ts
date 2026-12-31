@@ -14,7 +14,8 @@
 
 import { fromJsonString, getOption, ScalarType } from "@bufbuild/protobuf";
 import type { DescField, DescMessage, MessageShape } from "@bufbuild/protobuf";
-import { Validate, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import { choice, max, min, pattern, range, required } from "@spine-event-engine/proto/agent";
 import type { AiValidationIssue } from "./contracts.js";
 

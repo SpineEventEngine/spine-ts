@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 
 import { clone } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, type Any, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 
 import type { InboxStorage } from "./inbox-storage.js";
 import type { InboxPage } from "./inbox-page.js";

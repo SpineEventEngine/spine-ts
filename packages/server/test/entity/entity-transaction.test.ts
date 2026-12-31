@@ -14,17 +14,17 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { VersionSchema } from "@spine-event-engine/proto";
 import { describe, expect, it } from "vitest";
 import {
-  ProjectOverviewStateSchema,
+  ProjectOverviewSchema,
   ProjectProfileSchema,
-  ProjectProfileStateSchema,
-  ProjectRecordStateSchema,
-  type ProjectOverviewState,
-  type ProjectProfileState,
-  type ProjectRecordState,
+  ProjectProfileViewSchema,
+  ProjectRecordSchema,
+  type ProjectOverview,
+  type ProjectProfileView,
+  type ProjectRecord,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 import * as serverRoot from "../../src/index.js";
@@ -35,10 +35,8 @@ import {
   EntityTransactionStateError,
 } from "../../src/index.js";
 
-function createProjectOverviewState(
-  overrides: Partial<ProjectOverviewState> = {},
-): ProjectOverviewState {
-  return create(ProjectOverviewStateSchema, {
+function createProjectOverviewState(overrides: Partial<ProjectOverview> = {}): ProjectOverview {
+  return create(ProjectOverviewSchema, {
     id: "task-1",
     name: "Draft",
     priority: 1,
@@ -46,8 +44,8 @@ function createProjectOverviewState(
   });
 }
 
-function createRichState(overrides: Partial<ProjectProfileState> = {}): ProjectProfileState {
-  return create(ProjectProfileStateSchema, {
+function createRichState(overrides: Partial<ProjectProfileView> = {}): ProjectProfileView {
+  return create(ProjectProfileViewSchema, {
     id: "task-1",
     fingerprint: new Uint8Array([1, 2]),
     tags: ["alpha"],
@@ -60,8 +58,8 @@ function createRichState(overrides: Partial<ProjectProfileState> = {}): ProjectP
   });
 }
 
-function createSingularState(overrides: Partial<ProjectRecordState> = {}): ProjectRecordState {
-  return create(ProjectRecordStateSchema, {
+function createSingularState(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
+  return create(ProjectRecordSchema, {
     id: "task-1",
     fingerprint: new Uint8Array([1, 2]),
     details: create(ProjectProfileSchema, {
@@ -80,7 +78,7 @@ describe("entity transactions", () => {
     try {
       const version = create(VersionSchema, { number: 3 });
       const transaction = createEntityTransaction({
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         previous: createProjectOverviewState(),
         version: { previous: version, draft: version },
       });
@@ -97,7 +95,7 @@ describe("entity transactions", () => {
   it("advances Spine Version once for a state change and preserves it for a no-op", () => {
     const version = create(VersionSchema, { number: 3 });
     const changed = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: { previous: version, draft: version },
     });
@@ -109,7 +107,7 @@ describe("entity transactions", () => {
     expect(accepted.version.committed.timestamp).toBeDefined();
 
     const noOp = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: { previous: version, draft: version },
     });
@@ -121,7 +119,7 @@ describe("entity transactions", () => {
   it("advances Version for an already different draft of an existing Entity", () => {
     const version = create(VersionSchema, { number: 3 });
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       draft: createProjectOverviewState({ name: "Already changed" }),
       version: { previous: version, draft: version },
@@ -137,9 +135,9 @@ describe("entity transactions", () => {
   it("validates an already invalid draft against an existing Entity before commit", () => {
     const version = create(VersionSchema, { number: 3 });
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
-      draft: createProjectOverviewState({ id: "task-2" }),
+      draft: createProjectOverviewState({ id: "" }),
       version: { previous: version, draft: version },
     });
 
@@ -153,7 +151,7 @@ describe("entity transactions", () => {
   it("keeps version zero when a new Entity transaction makes no change", () => {
     const version = create(VersionSchema);
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: undefined,
       draft: createProjectOverviewState(),
       version: { previous: version, draft: version },
@@ -167,7 +165,7 @@ describe("entity transactions", () => {
   it("accepts an unchanged incomplete new Entity without validating or advancing it", () => {
     const version = create(VersionSchema);
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: undefined,
       version: { previous: version, draft: version },
     });
@@ -186,7 +184,7 @@ describe("entity transactions", () => {
   it("starts active with previous state, draft next state, version, and lifecycle defaults", () => {
     const previous = createProjectOverviewState();
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 7 }),
@@ -206,7 +204,7 @@ describe("entity transactions", () => {
   it("mutates the live draft and returns its resulting snapshot without mutating previous state", () => {
     const previous = createProjectOverviewState();
     const transaction = new EntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -228,7 +226,7 @@ describe("entity transactions", () => {
 
   it("ignores a mutator return value and keeps only live draft mutations", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -246,7 +244,7 @@ describe("entity transactions", () => {
 
   it("applies a valid tryUpdate candidate and returns an immutable empty violation list", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -266,9 +264,9 @@ describe("entity transactions", () => {
     );
   });
 
-  it("keeps the live draft untouched when tryUpdate finds a transition violation", () => {
+  it("keeps the live draft untouched when tryUpdate finds a missing ID", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -278,7 +276,7 @@ describe("entity transactions", () => {
     const before = transaction.currentDraft;
 
     const violations = transaction.tryUpdate((draft) => {
-      draft.id = "task-2";
+      draft.id = "";
     });
 
     expect(violations).not.toEqual([]);
@@ -288,7 +286,7 @@ describe("entity transactions", () => {
 
   it("returns deeply immutable cloned violations", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -296,7 +294,7 @@ describe("entity transactions", () => {
       },
     });
     const violations = transaction.tryUpdate((draft) => {
-      draft.id = "task-2";
+      draft.id = "";
     });
     const violation = violations[0];
 
@@ -314,12 +312,12 @@ describe("entity transactions", () => {
     expect(() => {
       fieldName.push("mutated");
     }).toThrow(TypeError);
-    expect(transaction.tryUpdate((draft) => void (draft.id = "task-2"))).toEqual(violations);
+    expect(transaction.tryUpdate((draft) => void (draft.id = ""))).toEqual(violations);
   });
 
   it("rejects async mutators and isolates their later mutations", async () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -327,7 +325,7 @@ describe("entity transactions", () => {
       },
     });
     const before = transaction.currentDraft;
-    const asyncMutator = async (draft: ProjectOverviewState) => {
+    const asyncMutator = async (draft: ProjectOverview) => {
       await Promise.resolve();
       draft.id = "task-2";
     };
@@ -341,7 +339,7 @@ describe("entity transactions", () => {
 
   it("detaches a live draft when update discovers an async mutator", async () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -349,7 +347,7 @@ describe("entity transactions", () => {
       },
     });
     const before = transaction.currentDraft;
-    const asyncMutator = async (draft: ProjectOverviewState) => {
+    const asyncMutator = async (draft: ProjectOverview) => {
       draft.name = "Synchronous async prefix";
       await Promise.resolve();
       draft.id = "task-2";
@@ -364,18 +362,19 @@ describe("entity transactions", () => {
 
   it("keeps nested and repeated scratch state independent on invalid, thrown, and valid paths", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectProfileStateSchema,
+      schema: ProjectProfileViewSchema,
       previous: createRichState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
         draft: create(VersionSchema, { number: 2 }),
       },
     });
-    let retained: ProjectProfileState | undefined;
+    let retained: ProjectProfileView | undefined;
 
     expect(
       transaction.tryUpdate((draft) => {
         retained = draft;
+        draft.id = "";
         draft.tags.push("invalid");
         if (draft.details?.child !== undefined) {
           draft.details.child.value = "invalid";
@@ -396,14 +395,14 @@ describe("entity transactions", () => {
     expect(transaction.currentDraft).toEqual(createRichState());
 
     const validTransaction = createEntityTransaction({
-      schema: ProjectRecordStateSchema,
+      schema: ProjectRecordSchema,
       previous: createSingularState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
         draft: create(VersionSchema, { number: 2 }),
       },
     });
-    let retainedValid: ProjectRecordState | undefined;
+    let retainedValid: ProjectRecord | undefined;
     expect(
       validTransaction.tryUpdate((draft) => {
         retainedValid = draft;
@@ -418,7 +417,7 @@ describe("entity transactions", () => {
 
   it("propagates unrelated tryUpdate errors without changing the live draft", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -439,7 +438,7 @@ describe("entity transactions", () => {
 
   it("composes successful tryUpdates while discarding failed candidates", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -454,7 +453,7 @@ describe("entity transactions", () => {
     ).toEqual([]);
     expect(
       transaction.tryUpdate((draft) => {
-        draft.id = "task-2";
+        draft.id = "";
       }),
     ).not.toEqual([]);
     expect(
@@ -471,7 +470,7 @@ describe("entity transactions", () => {
   it("archives and unarchives only draft lifecycle metadata reflected in results", () => {
     const previous = createProjectOverviewState();
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -490,7 +489,7 @@ describe("entity transactions", () => {
     expect(accepted.lifecycle).toEqual({ archived: true, deleted: false });
 
     const rollbackTransaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -509,7 +508,7 @@ describe("entity transactions", () => {
   it("marks deleted and restores only draft lifecycle metadata reflected in results", () => {
     const previous = createProjectOverviewState();
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -528,7 +527,7 @@ describe("entity transactions", () => {
     expect(accepted.lifecycle).toEqual({ archived: false, deleted: true });
 
     const rollbackTransaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -546,7 +545,7 @@ describe("entity transactions", () => {
 
   it("requires active non-archived non-deleted draft state for active-only mutation", () => {
     const active = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -557,7 +556,7 @@ describe("entity transactions", () => {
     active.requireActive();
 
     const archived = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -577,7 +576,7 @@ describe("entity transactions", () => {
     );
 
     const deleted = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -594,7 +593,7 @@ describe("entity transactions", () => {
     }).toThrow("Cannot mutate active entity state while the draft is deleted.");
 
     const committed = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -611,7 +610,7 @@ describe("entity transactions", () => {
     }).toThrow(/status "committed"/);
 
     const rolledBack = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -630,7 +629,7 @@ describe("entity transactions", () => {
 
   it("guards tryUpdate before invoking its callback", () => {
     const archived = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -639,7 +638,7 @@ describe("entity transactions", () => {
       lifecycle: { archived: true },
     });
     const deleted = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -648,7 +647,7 @@ describe("entity transactions", () => {
       lifecycle: { deleted: true },
     });
     const committed = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -656,7 +655,7 @@ describe("entity transactions", () => {
       },
     });
     const rolledBack = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -679,7 +678,7 @@ describe("entity transactions", () => {
 
   it("requires active transaction status for lifecycle helper mutation", () => {
     const committed = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -694,7 +693,7 @@ describe("entity transactions", () => {
     expect(() => committed.restore()).toThrow(/committed/);
 
     const rolledBack = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -712,7 +711,7 @@ describe("entity transactions", () => {
   it("returns an accepted commit result when transition validation passes", () => {
     const previous = createProjectOverviewState();
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -734,9 +733,9 @@ describe("entity transactions", () => {
     expect(transaction.status).toBe("committed");
   });
 
-  it("returns a rejected commit result with validator violations when set-once state changes", () => {
+  it("returns a rejected commit result with validator violations when a required ID is absent", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState({ id: "task-1" }),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -744,19 +743,19 @@ describe("entity transactions", () => {
       },
     });
     transaction.update((draft) => {
-      draft.id = "task-2";
+      draft.id = "";
     });
 
     const result = transaction.commit();
 
     expect(result.status).toBe("rejected");
     expect(result.previous).toEqual(createProjectOverviewState({ id: "task-1" }));
-    expect(result.next).toEqual(createProjectOverviewState({ id: "task-2" }));
+    expect(result.next).toEqual(createProjectOverviewState({ id: "" }));
     expect(result.version).toMatchObject({ previous: { number: 1 }, draft: { number: 2 } });
     expect(result.lifecycle).toEqual({ archived: false, deleted: false });
     expect(result.validation.valid).toBe(false);
     if (result.validation.valid) {
-      throw new Error("Expected set-once transition validation to reject the commit.");
+      throw new Error("Expected required ID validation to reject the commit.");
     }
     expect(result.validation.violations[0].fieldPath?.fieldName).toEqual(["id"]);
     expect(transaction.status).toBe("active");
@@ -765,7 +764,7 @@ describe("entity transactions", () => {
   it("rolls back by releasing the transaction with previous and draft evidence", () => {
     const previous = createProjectOverviewState();
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous,
       version: {
         previous: create(VersionSchema, { number: 3 }),
@@ -789,7 +788,7 @@ describe("entity transactions", () => {
 
   it("rejects rollback after an accepted commit", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -804,7 +803,7 @@ describe("entity transactions", () => {
 
   it("rejects rollback after rollback", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -819,7 +818,7 @@ describe("entity transactions", () => {
 
   it("allows rollback after a rejected commit", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState({ id: "task-1" }),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -827,20 +826,20 @@ describe("entity transactions", () => {
       },
     });
     transaction.update((draft) => {
-      draft.id = "task-2";
+      draft.id = "";
     });
 
     const rejected = transaction.commit();
     const rolledBack = transaction.rollback();
 
     expect(rejected.status).toBe("rejected");
-    expect(rolledBack.draft).toEqual(createProjectOverviewState({ id: "task-2" }));
+    expect(rolledBack.draft).toEqual(createProjectOverviewState({ id: "" }));
     expect(transaction.status).toBe("rolled-back");
   });
 
   it("keeps status and current draft unchanged when update throws", () => {
     const transaction = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -860,7 +859,7 @@ describe("entity transactions", () => {
 
   it("rejects updates and commits after commit or rollback", () => {
     const committed = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),
@@ -873,7 +872,7 @@ describe("entity transactions", () => {
     expect(() => committed.commit()).toThrow(/committed/);
 
     const rolledBack = createEntityTransaction({
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       previous: createProjectOverviewState(),
       version: {
         previous: create(VersionSchema, { number: 1 }),

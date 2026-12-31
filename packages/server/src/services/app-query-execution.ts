@@ -15,7 +15,8 @@
 import { clone, create, fromBinary, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, Validate } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {
   snapshotTrustedReader,

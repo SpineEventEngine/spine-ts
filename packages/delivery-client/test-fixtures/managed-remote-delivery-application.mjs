@@ -22,7 +22,7 @@ import {
   ServerEnvironment,
   UniformAcrossAllShards,
 } from "@spine-event-engine/server";
-import { ProjectOverviewStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
+import { ProjectOverviewSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import { managedServerApplicationAccess } from "@spine-event-engine/server-test-fixtures/internal";
 import { createManagedProjectContext } from "./managed-project-context.mjs";
 import process from "node:process";
@@ -58,7 +58,7 @@ class HandlerGateStorageFactory extends InMemoryStorageFactory {
     const delegate = super.createEntityCommitStorage(input);
     return {
       commit: async (commit) => {
-        if (commit.entity.stateSchema.typeName === ProjectOverviewStateSchema.typeName) {
+        if (commit.entity.stateSchema.typeName === ProjectOverviewSchema.typeName) {
           await writeFile(join(this.directory, "owner"), String(process.pid));
           await this.waitIfArmed();
         }

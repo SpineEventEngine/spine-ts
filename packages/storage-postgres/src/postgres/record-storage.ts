@@ -20,7 +20,7 @@ import {
   type InboxMessage,
   type ShardIndex,
 } from "@spine-event-engine/proto/delivery";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import {
   ColumnMappings,
   RecordQuery,
@@ -863,7 +863,9 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @returns A promise that resolves after PostgreSQL applies the upsert.
    */
   protected writeRecord(record: Materialized<I, R>): Promise<void> {
-    return this.using((client) => this.writeOn(client, record.record)).catch((error: unknown) => {
+    return this.using((client) =>
+      client.query(this.upsertSql(), this.materializedValues(record)).then(() => undefined),
+    ).catch((error: unknown) => {
       throw operationError(error);
     });
   }
@@ -900,14 +902,14 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
     if (row === undefined) {
       const inserted = await client.query(
         `${this.insertSql()} ON CONFLICT ("ID") DO NOTHING`,
-        this.values(next.record, id),
+        this.materializedValues(next, id),
       );
       return inserted.rowCount === 1 ? true : undefined;
     }
     const changed = await client.query(this.casUpdateSql(), [
       this.id(id),
       raw,
-      ...this.values(next.record, id).slice(1),
+      ...this.materializedValues(next, id).slice(1),
       ...this.casInboxValues(row),
     ]);
     return changed.rowCount === 1 ? true : undefined;
@@ -1128,8 +1130,10 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @returns A promise that resolves after the upsert.
    */
   private async writeOn(client: PoolClient, record: R): Promise<void> {
-    const id = this.recordSpec.idValueIn(record);
-    await client.query(this.upsertSql(), this.values(record, id));
+    await client.query(
+      this.upsertSql(),
+      this.materializedValues(this.recordSpec.materialize(record)),
+    );
   }
 
   /**
@@ -1151,7 +1155,9 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
    * @returns A promise that resolves after insertion or identity confirmation.
    */
   private async appendImmutableOn(client: PoolClient, record: R): Promise<void> {
-    const id = this.recordSpec.idValueIn(record);
+    const prepared = this.recordSpec.materialize(record);
+    const id = prepared.id;
+    const values = this.materializedValues(prepared);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const inserted = await client.query(
         this.immutableInsertSql([
@@ -1159,7 +1165,7 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
           "bytes",
           ...this.recordSpec.columns.map(({ name }) => name),
         ]),
-        this.values(record),
+        values,
       );
       if (inserted.rowCount === 1) return;
       const existing = await this.readOn(client, id);
@@ -1226,27 +1232,17 @@ export class PostgresRecordStorage<I, R extends Message> extends RecordStorage<I
   }
 
   /**
-   * Encodes one record as ordered table-column values.
-   *
-   * @param record Supplies the record to encode.
-   * @param id Identifies the record.
-   * @returns Values ordered for the generated insert statement.
-   */
-  private values(record: R, id = this.recordSpec.idValueIn(record)): PostgresParameter[] {
-    const materialized = this.recordSpec.materialize(record);
-    return this.materializedValues({ ...materialized, id });
-  }
-
-  /**
    * Encodes a detached record through the common immutable column order.
    * @param materialized Detached record ID, Proto, and selector values.
+   * @param id Explicit storage slot for a conditional write.
    * @returns Native parameters in record-specification order.
    */
   private materializedValues(
     materialized: ReturnType<RecordSpec<I, R>["materialize"]>,
+    id = materialized.id,
   ): PostgresParameter[] {
     return [
-      this.id(materialized.id),
+      this.id(id),
       toBinary(this.recordSpec.recordType, materialized.record),
       ...this.recordSpec.columns.map((column) =>
         ColumnMappings.value(this.#columns, column.type, materialized.columns.get(column.name)),

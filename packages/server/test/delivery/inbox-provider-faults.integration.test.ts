@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { InboxMessageSchema, ShardSessionRecordSchema } from "@spine-event-engine/proto/delivery";
 import { type StorageFactory } from "@spine-event-engine/storage";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";

@@ -13,7 +13,7 @@
  */
 
 import { clone, create } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, EventContextSchema, EventSchema } from "@spine-event-engine/proto";
 import { describe, expect, it } from "vitest";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";

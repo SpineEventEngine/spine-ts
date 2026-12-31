@@ -13,7 +13,7 @@
  */
 
 import type { DescField, DescMessage } from "@bufbuild/protobuf";
-import { StringifierRegistry, type Stringifier } from "@spine-event-engine/core";
+import { StringifierRegistry, type Stringifier } from "@spine-event-engine/base";
 import type { DescriptorMessageSchema } from "../entity/entity-metadata.js";
 import type { WhereOptions } from "./handler-metadata.js";
 

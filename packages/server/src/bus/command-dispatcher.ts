@@ -13,7 +13,7 @@
  */
 
 import type { Command } from "@spine-event-engine/proto";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 
 /**
  * Small unicast command-dispatch seam for bus and repository adapters.

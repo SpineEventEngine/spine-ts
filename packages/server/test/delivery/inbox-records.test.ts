@@ -16,7 +16,8 @@ import { describe, expect, it } from "vitest";
 import { create } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Int32ValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 
 import { InboxRecords } from "../../src/delivery/inbox-records.js";

@@ -15,7 +15,7 @@
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { AiOperationStartedSchema } from "@spine-event-engine/proto/agent";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { EventSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   CommandDispatchedToHandlerSchema,

@@ -30,7 +30,9 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/connect-web";
-import { SignalEnvelopes, AnyPacker, Time, KnownTypes } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import type { AppQueryResponseFor } from "@spine-event-engine/core";
 import {

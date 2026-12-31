@@ -11,12 +11,35 @@
   "include": ["src/**/*.ts", "src/**/*.json"],
   "exclude": ["src/**/*.test.ts"],
   "references": [
-    { "path": "../ai" },
-    { "path": "../auth" },
-    { "path": "../core" },
-    { "path": "../deployment" },
-    { "path": "../proto" },
-    { "path": "../storage" },
-    { "path": "../transport" }
+    {
+      "path": "../ai"
+    },
+    {
+      "path": "../auth"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../deployment"
+    },
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../storage"
+    },
+    {
+      "path": "../transport"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
+    },
+    {
+      "path": "../validation"
+    }
   ]
 }

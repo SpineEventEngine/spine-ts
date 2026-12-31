@@ -26,7 +26,7 @@ import {
 } from "@spine-event-engine/proto/client";
 import { EmptySchema, timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   InMemoryStorageFactory,
   type RecordSpec as StorageRecordSpec,
@@ -99,7 +99,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -154,7 +154,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -219,7 +219,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: { case: "includeAll", value: true },
         },
       ],
@@ -277,7 +277,7 @@ describe("DurableSubscriptionBindings", () => {
       context,
       target: [
         {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: { case: "includeAll", value: true },
         },
       ],

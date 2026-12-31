@@ -43,7 +43,7 @@ class DiscoveredProjection {
   }
 }
 
-const { ProjectOverviewStateSchema } =
+const { ProjectOverviewSchema } =
   await import("../../test-fixtures/generated/entity-metadata/project_states_pb.js");
 
 describe("generated registry discovery", () => {
@@ -234,7 +234,7 @@ describe("generated registry discovery", () => {
         {
           receiverKind: "entity",
           receiverType: DiscoveredProjection,
-          stateSchema: ProjectOverviewStateSchema,
+          stateSchema: ProjectOverviewSchema,
           handlers: [
             {
               kind: "command-assignment",

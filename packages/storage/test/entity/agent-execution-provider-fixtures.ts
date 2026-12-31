@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { RecordSpec } from "@spine-event-engine/storage";
 import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
 import {
@@ -23,9 +23,9 @@ import {
 
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
-  type SupportReplyAgentState,
+  type SupportReplyDraft,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const idTypeName = SupportReplyAgentIdSchema.typeName;
@@ -33,10 +33,7 @@ const idTypeName = SupportReplyAgentIdSchema.typeName;
 /**
  * Builds the typed support Agent layout using published provider classes.
  */
-export function providerEntityInput(): EntityStorageInput<
-  SupportReplyAgentId,
-  SupportReplyAgentState
-> {
+export function providerEntityInput(): EntityStorageInput<SupportReplyAgentId, SupportReplyDraft> {
   return {
     context: { name: "Support", multitenant: false },
     id: {
@@ -47,7 +44,7 @@ export function providerEntityInput(): EntityStorageInput<
     },
     columns: [],
     recordSpec: new RecordSpec<SupportReplyAgentId, EntityRecord>({
-      sourceType: SupportReplyAgentStateSchema,
+      sourceType: SupportReplyDraftSchema,
       recordType: EntityRecordSchema,
       idSchema: SupportReplyAgentIdSchema,
       extractId: (record) => {
@@ -56,7 +53,7 @@ export function providerEntityInput(): EntityStorageInput<
         return AnyPacker.unpack(record.entityId, SupportReplyAgentIdSchema);
       },
     }),
-    sourceType: SupportReplyAgentStateSchema,
-    stateSchema: SupportReplyAgentStateSchema,
+    sourceType: SupportReplyDraftSchema,
+    stateSchema: SupportReplyDraftSchema,
   };
 }

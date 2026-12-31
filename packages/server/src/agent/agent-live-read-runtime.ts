@@ -13,7 +13,7 @@
  */
 
 import { type MessageShape } from "@bufbuild/protobuf";
-import { type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
 import type { HistoryPage, HistoryRead } from "@spine-event-engine/ai";
 import type { Query } from "@spine-event-engine/proto/client";
 import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";

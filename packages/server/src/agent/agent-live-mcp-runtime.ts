@@ -14,7 +14,8 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import type { AiControl, AiJson, AiToolRef, McpServerDefinition } from "@spine-event-engine/ai";
 import {
   mcpDefinition,

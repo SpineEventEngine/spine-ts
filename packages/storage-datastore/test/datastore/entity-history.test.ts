@@ -12,17 +12,12 @@
  * the License.
  */
 
-import { clone, create, fromBinary, ScalarType, toBinary } from "@bufbuild/protobuf";
-import { AnySchema, EmptySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import {
-  AgentHistoryEntrySchema,
-  AgentIdSchema,
-  AiModelKind,
-  GenerationResponseSchema,
-  ModelPreferenceSchema,
-} from "@spine-event-engine/proto/agent";
+import { clone, create, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AgentHistoryEntrySchema, GenerationResponseSchema } from "@spine-event-engine/proto/agent";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   LifecycleFlagsSchema,
@@ -30,7 +25,6 @@ import {
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";
 import {
-  AgentAttributes,
   AgentHistoryRecords,
   AgentHistoryStorageFactories,
   EntityCommitStorageFactories,
@@ -43,27 +37,17 @@ import {
   type TaskId,
 } from "../../../../examples/todo/generated/spine/examples/todo/task_id_pb.js";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
+// prettier-ignore
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
-  type SupportReplyAgentId,
-  type SupportReplyAgentState,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
+import { entityInput as supportAgentInput } from "../../../storage/test/entity/agent-live-fixtures.js";
 import {
-  agentAttributes,
-  entityInput as supportAgentInput,
-} from "../../../storage/test/entity/agent-live-fixtures.js";
-import {
-  conversation,
   event as agentEvent,
   occurredAt,
   response as agentResponse,
   scope as agentScope,
 } from "../../../storage/test/entity/agent-history-fixtures.js";
-// prettier-ignore
-import {
-  SupportReplyDraftedSchema,
-} from "../../../server/test-fixtures/generated/entity-metadata/support_agent_events_pb.js";
 import {
   TaskSchema,
   type Task,
@@ -151,20 +135,6 @@ function event(id: string, version: number) {
       producerId: packId("task"),
       timestamp: create(TimestampSchema, { seconds: BigInt(version) }),
       version: { number: version },
-    },
-  });
-}
-function draftedEvent(id: string, agent: SupportReplyAgentId, reply: string, version: number) {
-  return create(EventSchema, {
-    id: create(EventIdSchema, { value: id }),
-    message: AnyPacker.pack(
-      SupportReplyDraftedSchema,
-      create(SupportReplyDraftedSchema, { agent, reply }),
-    ),
-    context: {
-      producerId: AnyPacker.pack(SupportReplyAgentIdSchema, agent),
-      version: { number: version },
-      timestamp: create(TimestampSchema, { seconds: BigInt(version) }),
     },
   });
 }
@@ -262,7 +232,7 @@ describe("Datastore generated Entity records", () => {
       expect(reads).toHaveLength(1);
       expect(reads[0]).toHaveLength(2);
       expect(reads[0]?.map((key) => (key as { path: readonly string[] }).path.at(-2))).toEqual([
-        "spine.server.testing.SupportReplyAgentState",
+        "spine.server.testing.SupportReplyDraft",
         "spine_agent_attributes",
       ]);
     } finally {
@@ -368,357 +338,6 @@ describe("Datastore generated Entity records", () => {
       await store.close();
     }
   });
-  it("keeps all optional Agent rows unchanged when a late delivery Event conflicts", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const client = backend.client();
-    const inspectedKinds: string[] = [];
-    const transaction = client.transaction.bind(client);
-    vi.spyOn(client, "transaction").mockImplementation(() => {
-      const tx = transaction();
-      const get = tx.get.bind(tx);
-      vi.spyOn(tx, "get").mockImplementation((key) => {
-        if (!Array.isArray(key))
-          inspectedKinds.push((key as { path: readonly string[] }).path.at(-2) ?? "");
-        return get(key);
-      });
-      return tx;
-    });
-    const stringifiers = new StringifierRegistry();
-    const provider = DatastoreStorageFactory.newBuilder()
-      .setClient(client as never)
-      .setStringifierRegistry(stringifiers)
-      .build();
-    const layout = {
-      ...supportAgentInput(),
-      stateHistory: true,
-      eventHistory: true,
-    } as unknown as EntityStorageInput<SupportReplyAgentId, SupportReplyAgentState>;
-    const commits = EntityCommitStorageFactories.create(provider, layout);
-    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-optional" });
-    const first = create(EntityRecordSchema, {
-      entityId: layout.id.pack(id),
-      state: AnyPacker.pack(
-        SupportReplyAgentStateSchema,
-        create(SupportReplyAgentStateSchema, { id }),
-      ),
-      version: { number: 1 },
-    });
-    const next = create(EntityRecordSchema, {
-      entityId: layout.id.pack(id),
-      state: AnyPacker.pack(
-        SupportReplyAgentStateSchema,
-        create(SupportReplyAgentStateSchema, { id, proposedReply: "new" }),
-      ),
-      version: { number: 2 },
-    });
-    const originalEvent = draftedEvent("drafted", id, "original", 1);
-    const initial = {
-      entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: agentAttributes(id, []),
-      entityCommit: {
-        context: layout.context,
-        entity: layout,
-        entityId: id,
-        next: first,
-        events: [originalEvent],
-      },
-      historyEntries: [
-        conversation("initial", "support", create(TimestampSchema, { seconds: 1n })),
-      ],
-    };
-    try {
-      await commits.commitAgent(initial);
-      const before = [...backend.entities];
-      const rollbacks = backend.rollbacks;
-      inspectedKinds.length = 0;
-      const attempted = {
-        ...initial,
-        expectedVersion: 1,
-        expectedAttributes: agentAttributes(id, []),
-        entityCommit: {
-          ...initial.entityCommit,
-          next,
-          states: [next],
-          diagnostics: [draftedEvent("diagnostic", id, "diagnostic", 2)],
-          events: [draftedEvent("drafted", id, "changed", 2)],
-        },
-        historyEntries: [
-          conversation("later", "support", create(TimestampSchema, { seconds: 2n })),
-        ],
-      };
-      await expect(commits.commitAgent(attempted)).rejects.toThrow("divergent");
-      expect(inspectedKinds).toContain(`${layout.stateSchema.typeName}_EntityRecord`);
-      expect(inspectedKinds).toContain(`${layout.stateSchema.typeName}_Event`);
-      expect(backend.rollbacks).toBe(rollbacks + 1);
-      expect([...backend.entities]).toEqual(before);
-      await commits.commitAgent({
-        ...attempted,
-        entityCommit: {
-          ...attempted.entityCommit,
-          events: [draftedEvent("drafted-next", id, "changed", 2)],
-        },
-      });
-      const rows = [...backend.entities].map(([key, row]) => ({
-        kind: (JSON.parse(key) as [unknown, [string, string]])[1][0],
-        bytes: row.data.bytes,
-      }));
-      const current = rows.find((row) => row.kind === layout.stateSchema.typeName);
-      const stateHistory = rows.find(
-        (row) => row.kind === `${layout.stateSchema.typeName}_EntityRecord`,
-      );
-      const diagnostic = rows.find(
-        (row) =>
-          row.kind === `${layout.stateSchema.typeName}_Event` &&
-          row.bytes instanceof Uint8Array &&
-          fromBinary(EventSchema, row.bytes).id?.value === "diagnostic",
-      );
-      expect(current?.bytes).toBeInstanceOf(Uint8Array);
-      expect(stateHistory?.bytes).toBeInstanceOf(Uint8Array);
-      expect(diagnostic?.bytes).toBeInstanceOf(Uint8Array);
-      if (
-        !(current?.bytes instanceof Uint8Array) ||
-        !(stateHistory?.bytes instanceof Uint8Array) ||
-        !(diagnostic?.bytes instanceof Uint8Array)
-      )
-        throw new Error("The Agent optional rows were not stored.");
-      expect(
-        Buffer.from(current.bytes).equals(Buffer.from(toBinary(EntityRecordSchema, next))),
-      ).toBe(true);
-      expect(
-        Buffer.from(stateHistory.bytes).equals(Buffer.from(toBinary(EntityRecordSchema, next))),
-      ).toBe(true);
-      const expectedDiagnostic = attempted.entityCommit.diagnostics[0];
-      if (expectedDiagnostic === undefined) throw new Error("The diagnostic Event is missing.");
-      expect(
-        Buffer.from(diagnostic.bytes).equals(
-          Buffer.from(toBinary(EventSchema, expectedDiagnostic)),
-        ),
-      ).toBe(true);
-    } finally {
-      await commits.close();
-      await provider.close();
-    }
-  });
-  it("rolls back a failed final Agent transaction and rejects stale images without partial writes", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const stringifiers = new StringifierRegistry();
-    const provider = DatastoreStorageFactory.newBuilder()
-      .setClient(backend.client() as never)
-      .setStringifierRegistry(stringifiers)
-      .build();
-    const layout = supportAgentInput();
-    const commits = EntityCommitStorageFactories.create(provider, layout);
-    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-atomic" });
-    const preference = create(ModelPreferenceSchema, {
-      kind: AiModelKind.GENERATION,
-      selection: { case: "inheritRepositoryDefault", value: create(EmptySchema) },
-    });
-    const historyEntry = conversation(
-      "atomic-audit",
-      "support",
-      create(TimestampSchema, { seconds: 1n }),
-    );
-    const next = create(EntityRecordSchema, {
-      entityId: layout.id.pack(id),
-      state: AnyPacker.pack(
-        SupportReplyAgentStateSchema,
-        create(SupportReplyAgentStateSchema, { id }),
-      ),
-      version: { number: 1 },
-    });
-    const input = {
-      entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: agentAttributes(id, [preference]),
-      entityCommit: { context: layout.context, entity: layout, entityId: id, next },
-      historyEntries: [historyEntry],
-    };
-    try {
-      backend.failTransactionCommit = new Error("final transaction failed");
-      await expect(commits.commitAgent(input)).rejects.toThrow("final transaction failed");
-      expect(backend.entities.size).toBe(0);
-      backend.failTransactionCommit = undefined;
-      await expect(
-        commits.readAgentCurrent(id).then((data) => data.attributes?.modelPreferences),
-      ).resolves.toBeUndefined();
-      await commits.commitAgent(input);
-      await expect(
-        commits.readAgentCurrent(id).then((data) => data.attributes?.modelPreferences),
-      ).resolves.toEqual([preference]);
-      const current = provider.createRecordStorage(layout.context, layout.recordSpec);
-      const history = AgentHistoryStorageFactories.create(provider, {
-        context: layout.context,
-        stateTypeName: layout.stateSchema.typeName,
-        idText: layout.id.key,
-        agent: (value: typeof id) => AgentAttributes.id(layout, value),
-      });
-      try {
-        await expect(current.read(id)).resolves.toEqual(next);
-        const page = await history.read({ entityId: id, view: { kind: "full" }, count: 10 });
-        const expectedAgent = create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
-          entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-        });
-        expect(page.entries.map((entry) => entry.agent)).toEqual([expectedAgent]);
-        expect(page.entries.map((entry) => toBinary(AgentHistoryEntrySchema, entry))).toEqual([
-          toBinary(
-            AgentHistoryEntrySchema,
-            create(AgentHistoryEntrySchema, { ...historyEntry, agent: expectedAgent }),
-          ),
-        ]);
-        expect(historyEntry.agent).toBeUndefined();
-        const nextHistory = conversation(
-          "atomic-audit-next",
-          "support",
-          create(TimestampSchema, { seconds: 2n }),
-        );
-        const nextState = create(EntityRecordSchema, {
-          entityId: layout.id.pack(id),
-          state: AnyPacker.pack(
-            SupportReplyAgentStateSchema,
-            create(SupportReplyAgentStateSchema, { id, proposedReply: "updated" }),
-          ),
-          version: { number: 2 },
-        });
-        await expect(
-          commits.commitAgent({
-            entityId: id,
-            expectedVersion: 0,
-            expectedAttributes: agentAttributes(id, [preference]),
-            attributes: agentAttributes(id, [preference]),
-            historyEntries: [nextHistory],
-          }),
-        ).rejects.toThrow("Version");
-        await expect(
-          commits.commitAgent({
-            ...input,
-            expectedVersion: 1,
-            expectedAttributes: agentAttributes(id, []),
-            entityCommit: {
-              context: layout.context,
-              entity: layout,
-              entityId: id,
-              next: nextState,
-            },
-            historyEntries: [nextHistory],
-          }),
-        ).rejects.toThrow("attributes changed");
-        expect(backend.entities.size).toBe(3);
-        await expect(current.read(id)).resolves.toEqual(next);
-        await commits.commitAgent({
-          ...input,
-          expectedVersion: 1,
-          expectedAttributes: agentAttributes(id, [preference]),
-          entityCommit: { context: layout.context, entity: layout, entityId: id, next: nextState },
-          historyEntries: [nextHistory],
-        });
-        await expect(current.read(id)).resolves.toEqual(nextState);
-        const updated = await history.read({ entityId: id, view: { kind: "full" }, count: 10 });
-        expect(updated.entries.map((entry) => entry.agent)).toEqual([expectedAgent, expectedAgent]);
-        expect(updated.entries.map((entry) => toBinary(AgentHistoryEntrySchema, entry))).toEqual(
-          [nextHistory, historyEntry].map((entry) =>
-            toBinary(
-              AgentHistoryEntrySchema,
-              create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent }),
-            ),
-          ),
-        );
-        expect(nextHistory.agent).toBeUndefined();
-      } finally {
-        current.close();
-        history.close();
-      }
-    } finally {
-      await commits.close();
-      await provider.close();
-    }
-  });
-  it("commits Agent preferences and immutable audit without Entity mutation", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const stringifiers = new StringifierRegistry();
-    const provider = DatastoreStorageFactory.newBuilder()
-      .setClient(backend.client() as never)
-      .setStringifierRegistry(stringifiers)
-      .build();
-    const layout = supportAgentInput();
-    const commits = EntityCommitStorageFactories.create(provider, layout);
-    const current = provider.createRecordStorage(layout.context, layout.recordSpec);
-    const history = AgentHistoryStorageFactories.create(provider, {
-      context: layout.context,
-      stateTypeName: layout.stateSchema.typeName,
-      idText: layout.id.key,
-      agent: (value: SupportReplyAgentId) => AgentAttributes.id(layout, value),
-    });
-    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-no-state" });
-    const preference = create(ModelPreferenceSchema, {
-      kind: AiModelKind.GENERATION,
-      selection: { case: "inheritRepositoryDefault", value: create(EmptySchema) },
-    });
-    const changedPreference = create(ModelPreferenceSchema, {
-      kind: AiModelKind.DECISION,
-      selection: { case: "inheritRepositoryDefault", value: create(EmptySchema) },
-    });
-    const time = create(TimestampSchema, { seconds: 7n });
-    const entry = conversation("audit-no-state", "support", time);
-    const conflicting = conversation("audit-no-state", "other-conversation", time);
-    const bytes = (value: typeof entry) => toBinary(AgentHistoryEntrySchema, value);
-    const expectedAgent = create(AgentIdSchema, {
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
-      entityId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-    });
-    const expectedEntry = create(AgentHistoryEntrySchema, { ...entry, agent: expectedAgent });
-    const first = {
-      entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: agentAttributes(id, [preference]),
-      historyEntries: [entry],
-    };
-    const readHistory = () => history.read({ entityId: id, view: { kind: "full" }, count: 10 });
-    try {
-      await commits.commitAgent(first);
-      await expect(current.read(id)).resolves.toBeUndefined();
-      await expect(
-        commits.readAgentCurrent(id).then((data) => data.attributes?.modelPreferences),
-      ).resolves.toEqual([preference]);
-      const firstHistory = await readHistory();
-      expect(firstHistory.entries.map((value) => value.agent)).toEqual([expectedAgent]);
-      expect(firstHistory.entries.map(bytes)).toEqual([bytes(expectedEntry)]);
-      expect(entry.agent).toBeUndefined();
-
-      await commits.commitAgent({
-        ...first,
-        expectedAttributes: agentAttributes(id, [preference]),
-      });
-      expect((await readHistory()).entries.map(bytes)).toEqual([bytes(expectedEntry)]);
-      expect(backend.entities.size).toBe(2);
-
-      const rollbacks = backend.rollbacks;
-      await expect(
-        commits.commitAgent({
-          ...first,
-          expectedAttributes: agentAttributes(id, [preference]),
-          attributes: agentAttributes(id, [changedPreference]),
-          historyEntries: [conflicting],
-        }),
-      ).rejects.toThrow("divergent");
-      expect(backend.rollbacks).toBe(rollbacks + 1);
-      await expect(
-        commits.readAgentCurrent(id).then((data) => data.attributes?.modelPreferences),
-      ).resolves.toEqual([preference]);
-      expect((await readHistory()).entries.map(bytes)).toEqual([bytes(expectedEntry)]);
-      await expect(current.read(id)).resolves.toBeUndefined();
-      expect(backend.entities.size).toBe(2);
-    } finally {
-      current.close();
-      history.close();
-      await commits.close();
-      await provider.close();
-    }
-  });
   it("retries an immutable history insert when a colliding row disappears before inspection", async () => {
     const compareAndSet = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const read = vi.fn().mockResolvedValue(undefined);
@@ -800,7 +419,6 @@ describe("Datastore generated Entity records", () => {
       next: record("current-only", 1),
       states: [],
       diagnostics: [],
-      events: [],
     });
 
     const stored = await store.createEntityStorage(entity).current.read(taskId("task"));
@@ -1329,7 +947,7 @@ describe("Datastore generated Entity records", () => {
     expect(client.queryLimits.every((limit) => limit <= 128)).toBe(true);
   }, 30_000);
 
-  it("writes generated families independently and converges an identical retry", async () => {
+  it("writes current state and both histories independently", async () => {
     const backend = new HistoryDatastoreBackend();
     const store = factory(backend);
     const entity = input();
@@ -1341,14 +959,13 @@ describe("Datastore generated Entity records", () => {
       next: record("one", 1),
       states: [record("one", 1)],
       diagnostics: [event("diagnostic", 1)],
-      events: [event("delivery", 1)],
     };
     await expect(commit.commit(mutation)).resolves.toBeUndefined();
     await expect(commit.commit(mutation)).resolves.toBeUndefined();
-    expect(backend.entities).toHaveLength(4);
+    expect(backend.entities).toHaveLength(3);
   });
 
-  it("retains completed Task state history when the next record write fails", async () => {
+  it("retains current state and Task state history when a later write fails", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const original = client.transaction.bind(client);
@@ -1375,12 +992,12 @@ describe("Datastore generated Entity records", () => {
         diagnostics: [event("diagnostic", 1)],
       }),
     ).rejects.toThrow();
-    expect(backend.entities).toHaveLength(1);
+    expect(backend.entities).toHaveLength(2);
     const records = store.createEntityStorage(entity);
-    await expect(records.current.read(taskId("task"))).resolves.toBeUndefined();
+    await expect(records.current.read(taskId("task"))).resolves.toEqual(record("next", 1));
   });
 
-  it("reuses captured Task bytes when a completed current write reports an abort", async () => {
+  it("reports an ambiguous current write without replaying the complete commit", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
     const originalSave = client.save.bind(client);
@@ -1408,7 +1025,7 @@ describe("Datastore generated Entity records", () => {
       next,
     });
     next.state = packState("mutated");
-    await expect(pending).resolves.toBeUndefined();
+    await expect(pending).rejects.toThrow("Datastore provider operation failed");
     const stored = await store.createEntityStorage(entity).current.read(taskId("task"));
     if (stored?.state === undefined) throw new Error("Expected a stored Task state.");
     expect(AnyPacker.unpack(stored.state, TaskSchema).title).toBe("captured");
@@ -1461,35 +1078,6 @@ describe("Datastore generated Entity records", () => {
     await expect(storage.events.backward(taskId("task"), 1)).resolves.toEqual([]);
   });
 
-  it("rejects empty and duplicate delivery IDs before a transaction", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const client = backend.client();
-    const store = DatastoreStorageFactory.newBuilder()
-      .setClient(client as never)
-      .build();
-    const entity = input();
-    const commit = EntityCommitStorageFactories.create(store, entity);
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: taskId("task"),
-        next: record("one", 1),
-        events: [event("", 1)],
-      }),
-    ).rejects.toThrow("non-blank");
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: taskId("task"),
-        next: record("one", 1),
-        events: [event("same", 1), event("same", 1)],
-      }),
-    ).rejects.toThrow("unique");
-    expect(client.transactionCalls).toBe(0);
-  });
-
   it("closes Entity and commit handles idempotently", async () => {
     const entity = input();
     const store = factory(new HistoryDatastoreBackend());
@@ -1515,41 +1103,6 @@ describe("Datastore generated Entity records", () => {
     ).rejects.toThrow("closed");
   });
 
-  it("keeps a bundle's read handle open until an admitted commit settles", async () => {
-    const backend = new HistoryDatastoreBackend();
-    const client = backend.client();
-    const store = DatastoreStorageFactory.newBuilder()
-      .setClient(client as never)
-      .build();
-    const entity = input(false);
-    const closeRead = vi.spyOn(DatastoreEntityStorage.prototype, "close");
-    const handle = store.createEntityStorage(entity);
-    const entered = deferred<undefined>();
-    const release = deferred<undefined>();
-    const read = client.get.bind(client);
-    vi.spyOn(client, "get").mockImplementation(async (key) => {
-      entered.resolve(undefined);
-      await release.promise;
-      return read(key);
-    });
-    const commit = handle.commits.commit({
-      context: entity.context,
-      entity,
-      entityId: taskId("task"),
-      next: record("committed", 1),
-    });
-    await entered.promise;
-    const closing = handle.close();
-    expect(handle.isOpen()).toBe(false);
-    expect(closeRead).not.toHaveBeenCalled();
-    release.resolve(undefined);
-    await commit;
-    await closing;
-    expect(handle.isOpen()).toBe(false);
-    expect(closeRead).toHaveBeenCalledOnce();
-    closeRead.mockRestore();
-  });
-
   it("closes the complete custom Entity bundle through provider commit access", async () => {
     const client = new HistoryDatastoreBackend().client();
     const close = vi.fn().mockResolvedValue(undefined);
@@ -1558,7 +1111,8 @@ describe("Datastore generated Entity records", () => {
     const commits = {
       commit: vi.fn().mockResolvedValue(undefined),
       readAgentCurrent: vi.fn().mockResolvedValue({ current: undefined, attributes: undefined }),
-      commitAgent: vi.fn().mockResolvedValue(undefined),
+      writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
+      appendAgentHistory: vi.fn().mockResolvedValue(undefined),
       close: commitClose,
       closeIdle: vi.fn(),
     };
@@ -1610,7 +1164,8 @@ describe("Datastore generated Entity records", () => {
               readAgentCurrent: vi
                 .fn()
                 .mockResolvedValue({ current: undefined, attributes: undefined }),
-              commitAgent: vi.fn().mockResolvedValue(undefined),
+              writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
+              appendAgentHistory: vi.fn().mockResolvedValue(undefined),
               close: vi.fn(),
               closeIdle: vi.fn(),
             },
@@ -1650,7 +1205,8 @@ describe("Datastore generated Entity records", () => {
           readAgentCurrent: vi
             .fn()
             .mockResolvedValue({ current: undefined, attributes: undefined }),
-          commitAgent: vi.fn().mockResolvedValue(undefined),
+          writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
+          appendAgentHistory: vi.fn().mockResolvedValue(undefined),
           close: vi.fn(),
           closeIdle: vi.fn(),
         },
@@ -1698,7 +1254,8 @@ describe("Datastore generated Entity records", () => {
           readAgentCurrent: vi
             .fn()
             .mockResolvedValue({ current: undefined, attributes: undefined }),
-          commitAgent: vi.fn().mockResolvedValue(undefined),
+          writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
+          appendAgentHistory: vi.fn().mockResolvedValue(undefined),
           close: vi.fn(),
           closeIdle: vi.fn(),
         },
@@ -1763,39 +1320,6 @@ describe("Datastore generated Entity records", () => {
     await expect(closing).resolves.toBeUndefined();
   });
 
-  it("rejects idle bundle cleanup during an admitted commit without closing read records", async () => {
-    const client = new HistoryDatastoreBackend().client();
-    const store = DatastoreStorageFactory.newBuilder()
-      .setClient(client as never)
-      .build();
-    const handle = store.createEntityStorage(input(false));
-    const entered = deferred<undefined>();
-    const release = deferred<undefined>();
-    const read = client.get.bind(client);
-    vi.spyOn(client, "get").mockImplementation(async (key) => {
-      entered.resolve(undefined);
-      await release.promise;
-      return read(key);
-    });
-    const closeRead = vi.spyOn(DatastoreEntityStorage.prototype, "close");
-    const entity = input(false);
-    const work = handle.commits.commit({
-      context: entity.context,
-      entity,
-      entityId: taskId("task"),
-      next: record("one", 1),
-    });
-    await entered.promise;
-    expect(() => {
-      handle.closeIdle();
-    }).toThrow(/active/);
-    expect(closeRead).not.toHaveBeenCalled();
-    release.resolve(undefined);
-    await work;
-    await handle.close();
-    closeRead.mockRestore();
-  });
-
   it("attempts every built-in read-family close despite multiple failures", () => {
     const closed = vi.fn();
     const storage = new DatastoreEntityStorage(
@@ -1838,7 +1362,8 @@ describe("Datastore generated Entity records", () => {
             readAgentCurrent: vi
               .fn()
               .mockResolvedValue({ current: undefined, attributes: undefined }),
-            commitAgent: vi.fn().mockResolvedValue(undefined),
+            writeAgentAttributes: vi.fn().mockResolvedValue(undefined),
+            appendAgentHistory: vi.fn().mockResolvedValue(undefined),
             close: vi.fn(),
             closeIdle: vi.fn(),
           },

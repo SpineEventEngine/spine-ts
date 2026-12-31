@@ -13,7 +13,7 @@
  */
 
 import { AiModel, ModelRef, type AiFailure, type AiModelDefinition } from "@spine-event-engine/ai";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import { backendDefinition } from "@spine-event-engine/ai/spi/adapter";
 import type {
   AiBackendExecution,

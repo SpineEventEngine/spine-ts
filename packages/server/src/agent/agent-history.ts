@@ -14,7 +14,8 @@
 
 import { clone, create, toBinary } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Validate } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import type { ConversationHistoryRead, HistoryPage, HistoryRead } from "@spine-event-engine/ai";
 import {
   CommandSchema,

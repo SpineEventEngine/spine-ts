@@ -39,14 +39,14 @@ import {
 import {
   OrganizationIdSchema,
   PlanningIdSchema,
-  PlanningStateSchema,
+  PlanningSchema,
   PortfolioIdSchema,
-  PortfolioStateSchema,
+  PortfolioSchema,
   ProjectIdSchema,
-  ProjectProjectionStateSchema,
-  ProjectStateSchema,
+  ProjectViewSchema,
+  ProjectSchema,
   StaffingIdSchema,
-  StaffingStateSchema,
+  StaffingSchema,
   type PlanningId,
   type PortfolioId,
   type ProjectId,
@@ -191,7 +191,7 @@ export function projectWorkflow(
   /**
    * Handles Project Commands.
    */
-  class Project extends Aggregate<ProjectId, typeof ProjectStateSchema> {
+  class Project extends Aggregate<ProjectId, typeof ProjectSchema> {
     /**
      * Handles the domain CreateProject Command and produces its original Event.
      */
@@ -219,7 +219,7 @@ export function projectWorkflow(
   /**
    * Tracks planning work derived from ProjectCreated.
    */
-  class ProjectPlanning extends ProcessManager<PlanningId, typeof PlanningStateSchema> {
+  class ProjectPlanning extends ProcessManager<PlanningId, typeof PlanningSchema> {
     /**
      * Records a planning handler entry and its resulting state.
      */
@@ -239,7 +239,7 @@ export function projectWorkflow(
   /**
    * Tracks staffing work derived from ProjectCreated.
    */
-  class ProjectStaffing extends ProcessManager<StaffingId, typeof StaffingStateSchema> {
+  class ProjectStaffing extends ProcessManager<StaffingId, typeof StaffingSchema> {
     /**
      * Records a staffing handler entry and its resulting state.
      */
@@ -259,7 +259,7 @@ export function projectWorkflow(
   /**
    * Projects ProjectCreated into a portfolio view.
    */
-  class Portfolio extends Projection<PortfolioId, typeof PortfolioStateSchema> {
+  class Portfolio extends Projection<PortfolioId, typeof PortfolioSchema> {
     /**
      * Records a portfolio projection entry and its resulting state.
      */
@@ -279,7 +279,7 @@ export function projectWorkflow(
   /**
    * Projects ProjectCreated into a Project view.
    */
-  class ProjectProjection extends Projection<ProjectId, typeof ProjectProjectionStateSchema> {
+  class ProjectProjection extends Projection<ProjectId, typeof ProjectViewSchema> {
     /**
      * Records a Project projection entry and its resulting state.
      */
@@ -301,7 +301,7 @@ export function projectWorkflow(
       {
         receiverKind: "entity",
         receiverType: Project,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -315,7 +315,7 @@ export function projectWorkflow(
       {
         receiverKind: "entity",
         receiverType: ProjectPlanning,
-        stateSchema: PlanningStateSchema,
+        stateSchema: PlanningSchema,
         handlers: [
           {
             kind: "event-reaction",
@@ -329,7 +329,7 @@ export function projectWorkflow(
       {
         receiverKind: "entity",
         receiverType: ProjectStaffing,
-        stateSchema: StaffingStateSchema,
+        stateSchema: StaffingSchema,
         handlers: [
           {
             kind: "event-reaction",
@@ -343,7 +343,7 @@ export function projectWorkflow(
       {
         receiverKind: "entity",
         receiverType: Portfolio,
-        stateSchema: PortfolioStateSchema,
+        stateSchema: PortfolioSchema,
         handlers: [
           {
             kind: "event-subscription",
@@ -357,7 +357,7 @@ export function projectWorkflow(
       {
         receiverKind: "entity",
         receiverType: ProjectProjection,
-        stateSchema: ProjectProjectionStateSchema,
+        stateSchema: ProjectViewSchema,
         handlers: [
           {
             kind: "event-subscription",
@@ -377,23 +377,19 @@ export function projectWorkflow(
     .add(
       new Repository({
         entityType: Project,
-        schema: ProjectStateSchema,
-        handlers: handlersFor<Project, typeof ProjectStateSchema>(
-          generated,
-          Project,
-          ProjectStateSchema,
-        ),
+        schema: ProjectSchema,
+        handlers: handlersFor<Project, typeof ProjectSchema>(generated, Project, ProjectSchema),
         events: [ProjectCreatedSchema],
       }),
     )
     .add(
       new Repository({
         entityType: ProjectPlanning,
-        schema: PlanningStateSchema,
-        handlers: handlersFor<ProjectPlanning, typeof PlanningStateSchema>(
+        schema: PlanningSchema,
+        handlers: handlersFor<ProjectPlanning, typeof PlanningSchema>(
           generated,
           ProjectPlanning,
-          PlanningStateSchema,
+          PlanningSchema,
         ),
         eventRouting: EventRouting.create<PlanningId>().route(ProjectCreatedSchema, (event) => [
           recipientIds(event).planning,
@@ -403,11 +399,11 @@ export function projectWorkflow(
     .add(
       new Repository({
         entityType: ProjectStaffing,
-        schema: StaffingStateSchema,
-        handlers: handlersFor<ProjectStaffing, typeof StaffingStateSchema>(
+        schema: StaffingSchema,
+        handlers: handlersFor<ProjectStaffing, typeof StaffingSchema>(
           generated,
           ProjectStaffing,
-          StaffingStateSchema,
+          StaffingSchema,
         ),
         eventRouting: EventRouting.create<StaffingId>().route(ProjectCreatedSchema, (event) => [
           recipientIds(event).staffing,
@@ -417,11 +413,11 @@ export function projectWorkflow(
     .add(
       new Repository({
         entityType: Portfolio,
-        schema: PortfolioStateSchema,
-        handlers: handlersFor<Portfolio, typeof PortfolioStateSchema>(
+        schema: PortfolioSchema,
+        handlers: handlersFor<Portfolio, typeof PortfolioSchema>(
           generated,
           Portfolio,
-          PortfolioStateSchema,
+          PortfolioSchema,
         ),
         eventRouting: EventRouting.create<PortfolioId>().route(ProjectCreatedSchema, (event) => [
           recipientIds(event).portfolio,
@@ -431,11 +427,11 @@ export function projectWorkflow(
     .add(
       new Repository({
         entityType: ProjectProjection,
-        schema: ProjectProjectionStateSchema,
-        handlers: handlersFor<ProjectProjection, typeof ProjectProjectionStateSchema>(
+        schema: ProjectViewSchema,
+        handlers: handlersFor<ProjectProjection, typeof ProjectViewSchema>(
           generated,
           ProjectProjection,
-          ProjectProjectionStateSchema,
+          ProjectViewSchema,
         ),
       }),
     );

@@ -19,12 +19,12 @@ import {
   EmailAddressSchema,
   EventContextSchema,
   EventIdSchema,
+  EventStreamQuerySchema,
   EventSchema,
   InternetDomainSchema,
   OriginSchema,
   TenantIdSchema,
   type Event,
-  type EventId,
   type TenantId,
 } from "@spine-event-engine/proto";
 import { describe, expect, it, vi } from "vitest";
@@ -46,7 +46,6 @@ import {
   type RecordSpec,
   type StorageContext,
 } from "../../src/index.js";
-import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
 import { eventStoreAccess, EventStoreGroups } from "../../src/provider.js";
 
 describe("EventStore", () => {
@@ -67,8 +66,8 @@ describe("EventStore", () => {
 
     await orders.append(event);
     await billing.append(imported);
-    expect(await orders.read()).toEqual([event]);
-    expect(await billing.read()).toEqual([imported]);
+    expect(await readEvents(orders)).toEqual([event]);
+    expect(await readEvents(billing)).toEqual([imported]);
     expect(EventStoreGroups.forContext("Orders").name).not.toBe(
       EventStoreGroups.forContext("Billing").name,
     );
@@ -82,15 +81,14 @@ describe("EventStore", () => {
     expect("closeIdle" in store).toBe(false);
   });
 
-  it("reuses one record storage for admission, append, and repeated reads", async () => {
+  it("reuses one record storage for append and repeated reads", async () => {
     const factory = new TrackedEventStorageFactory();
     const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
     const event = createEvent("retained-event", "created", 1n);
 
-    await store.accept(event);
     await store.append(event);
-    expect(await store.read()).toEqual([event]);
-    expect(await store.read()).toEqual([event]);
+    expect(await readEvents(store)).toEqual([event]);
+    expect(await readEvents(store)).toEqual([event]);
     expect(factory.creations).toHaveLength(1);
     expect(factory.closes).toEqual([]);
 
@@ -109,7 +107,7 @@ describe("EventStore", () => {
 
     await store.append(local);
     await store.append(other);
-    expect(await store.read()).toEqual([local]);
+    expect(await readEvents(store)).toEqual([local]);
     expect(
       factory.creations.map((context) => context.multitenant && context.tenantId.kind),
     ).toEqual([tenant("tenant-a").kind, tenant("tenant-b").kind]);
@@ -128,7 +126,7 @@ describe("EventStore", () => {
     );
     expect(factory.creations).toHaveLength(0);
     await store.append(createEvent("second-attempt", "created", 2n));
-    expect(await store.read()).toHaveLength(1);
+    expect(await readEvents(store)).toHaveLength(1);
     expect(factory.creations).toHaveLength(1);
     await store.close();
   });
@@ -150,7 +148,7 @@ describe("EventStore", () => {
       store.append(createEvent("after-close", "created", 2n, "tenant-a")),
     ).rejects.toThrow("EventStore is closed");
     await expect(
-      store.accept(createEvent("after-close", "created", 2n, "tenant-a")),
+      store.append(createEvent("after-close", "created", 2n, "tenant-a")),
     ).rejects.toThrow("EventStore is closed");
     await expect(store.appendAll([])).rejects.toThrow("EventStore is closed");
     expect(factory.creations).toHaveLength(2);
@@ -194,7 +192,7 @@ describe("EventStore", () => {
     expect(factory.creations).toHaveLength(1);
     expect(factory.closes).toEqual([0]);
     const reader = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    expect(await reader.read()).toEqual(records);
+    expect(await readEvents(reader)).toEqual(records);
     await reader.close();
   });
 
@@ -203,7 +201,7 @@ describe("EventStore", () => {
     const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
     const event = createEvent("queried-event", "created", 1n);
     await store.append(event);
-    const reading = store.read();
+    const reading = readEvents(store);
     await factory.entered;
 
     const closing = store.close();
@@ -232,20 +230,6 @@ describe("EventStore", () => {
     await expect(admitted).resolves.toBeUndefined();
     await expect(closing).rejects.toThrow("record close failed");
     expect(factory.closes).toEqual([0, 1]);
-  });
-
-  it("allows close inside the acceptance callback after its admission check", async () => {
-    const factory = new TrackedEventStorageFactory();
-    const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    const event = createEvent("callback-close", "created", 1n);
-
-    await expect(
-      store.acceptThenAppend(event, async () => {
-        await store.close();
-      }),
-    ).rejects.toThrow("EventStore is closed");
-    expect(factory.closes).toEqual([0]);
-    expect(factory.isOpen()).toBe(true);
   });
 
   it("rejects idle cleanup while storage work is active without closing handles", async () => {
@@ -284,7 +268,7 @@ describe("EventStore", () => {
     expect(store.isOpen()).toBe(false);
   });
 
-  it("keeps a grouped Event family separate across reads and strict admission", async () => {
+  it("keeps a grouped Event family separate across reads and writes", async () => {
     const factory = new InMemoryStorageFactory();
     const context = { name: "Tasks", multitenant: false } as const;
     const domain = new EventStore(context, factory);
@@ -293,17 +277,13 @@ describe("EventStore", () => {
 
     await domain.append(event);
     await system.append(event);
-    expect(await domain.read()).toEqual([event]);
-    expect(await system.read()).toEqual([event]);
-    await expect(domain.accept(event)).rejects.toThrow();
-    await expect(system.accept(event)).rejects.toThrow();
+    expect(await readEvents(domain)).toEqual([event]);
+    expect(await readEvents(system)).toEqual([event]);
 
     const groupedOnly = createEvent("grouped-only", "renamed", 2n);
     await system.append(groupedOnly);
-    const groupedId = groupedOnly.id;
-    if (groupedId === undefined) throw new Error("Expected a generated Event ID.");
-    expect(await domain.read({ ids: [groupedId] })).toEqual([]);
-    expect(await system.read({ ids: [groupedId] })).toEqual([groupedOnly]);
+    expect(await readEvents(domain)).toEqual([event]);
+    expect(await readEvents(system)).toEqual([event, groupedOnly]);
   });
 
   it("separates equal domain and System names across factories sharing memory", async () => {
@@ -324,8 +304,8 @@ describe("EventStore", () => {
 
     await domain.append(first);
     await system.append(second);
-    expect(await domain.read()).toEqual([first]);
-    expect(await system.read()).toEqual([second]);
+    expect(await readEvents(domain)).toEqual([first]);
+    expect(await readEvents(system)).toEqual([second]);
   });
 
   it("persists generated Spine events through record storage", async () => {
@@ -337,24 +317,11 @@ describe("EventStore", () => {
 
     await store.appendAll([later, earlier]);
 
-    await expect(
-      store.read(
-        store
-          .queryBuilder()
-          .byId(...[])
-          .build(),
-      ),
-    ).resolves.toEqual([]);
-    await expect(store.read()).resolves.toHaveLength(2);
-    const { columns } = store;
-    const read = await store.read(store.queryBuilder().orderBy(columns.created).build());
-    const byName = store.queryBuilder().where(columns.type).isEqualTo(TaskCreatedSchema.typeName);
-    await expect(store.read(byName.build())).resolves.toEqual([earlier]);
-    expect(read[0]?.message?.typeUrl).toBe(`type.spine.io/${TaskCreatedSchema.typeName}`);
-
-    expect(read.map((event) => event.id?.value)).toEqual(["event-1", "event-2"]);
-    expect(read[0]).not.toBe(earlier);
-    expect(read[1]).not.toBe(later);
+    expect(await readEvents(store)).toEqual([earlier, later]);
+    const query = create(EventStreamQuerySchema, {
+      filter: [{ eventType: TaskCreatedSchema.typeName }],
+    });
+    expect(await readEvents(store, query)).toEqual([earlier]);
   });
 
   it("reads only from the explicitly selected tenant slice", async () => {
@@ -372,12 +339,11 @@ describe("EventStore", () => {
     ]);
   });
 
-  it("uses event envelope tenant for single-event append and accept", async () => {
+  it("uses event envelope tenant for single-event append", async () => {
     const factory = new InMemoryStorageFactory();
     const store = new EventStore({ name: "Tasks", multitenant: true }, factory);
     const event = createEvent("event-a", "created", 1n, "tenant-a");
 
-    await expect(store.accept(event)).resolves.toBeUndefined();
     await expect(store.append(event)).resolves.toBeUndefined();
 
     await expect(readTenantEvents(factory, tenant("tenant-a"))).resolves.toMatchObject([
@@ -410,7 +376,7 @@ describe("EventStore", () => {
     ).resolves.toMatchObject([{ id: { value: "event-email" } }]);
   });
 
-  it("uses a past-message actor tenant and rejects accepting an existing ID", async () => {
+  it("uses a past-message actor tenant", async () => {
     const factory = new InMemoryStorageFactory();
     const store = new EventStore({ name: "Tasks", multitenant: true }, factory);
     const event = createEvent("event-past", "created", 1n);
@@ -423,7 +389,7 @@ describe("EventStore", () => {
     };
 
     await store.append(event);
-    await expect(store.accept(event)).rejects.toThrow(/unique event IDs/);
+
     await expect(readTenantEvents(factory, tenant("tenant-past"))).resolves.toMatchObject([
       { id: { value: "event-past" } },
     ]);
@@ -435,7 +401,7 @@ describe("EventStore", () => {
       new InMemoryStorageFactory(),
     );
 
-    await expect(store.read()).rejects.toThrow(/reads require a complete tenant ID/);
+    await expect(readEvents(store)).rejects.toThrow(/reads require a complete tenant ID/);
   });
 
   it("requires an event tenant when no multitenant default is selected", async () => {
@@ -473,7 +439,7 @@ describe("EventStore", () => {
     await store.close();
 
     expect(store.isOpen()).toBe(false);
-    await expect(store.read()).rejects.toThrow(/closed/);
+    await expect(readEvents(store)).rejects.toThrow(/closed/);
   });
 
   it("rejects events without IDs and persists none from the batch", async () => {
@@ -490,7 +456,7 @@ describe("EventStore", () => {
         }),
       ]),
     ).rejects.toThrow(/event\.id/);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
   it("rejects events with blank IDs", async () => {
@@ -505,7 +471,7 @@ describe("EventStore", () => {
         }),
       ),
     ).rejects.toThrow(/non-empty event\.id\.value/);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
   it("rejects events with whitespace IDs", async () => {
@@ -515,258 +481,94 @@ describe("EventStore", () => {
     await expect(store.append(createEvent("   ", "created", 1n))).rejects.toThrow(
       /non-empty event\.id\.value/,
     );
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
-  it("rejects duplicate event IDs across stores sharing one factory and context", async () => {
-    const factory = new InMemoryStorageFactory();
-    const context = { name: "Tasks", multitenant: false };
-    const first = new EventStore(context, factory);
-    const second = new EventStore(context, factory);
-
-    await first.append(createEvent("event-1", "created", 1n));
-
-    await expect(second.append(createEvent("event-1", "renamed", 2n))).rejects.toThrow(
-      /unique event IDs/,
-    );
-    await expect(first.read()).resolves.toHaveLength(1);
+  it("replaces an Event by ID across handles without requiring conditional writes", async () => {
+    const factory = new NonAtomicEventStorageFactory();
+    const context = { name: "Tasks", multitenant: false } as const;
+    const store = new EventStore(context, factory);
+    const reader = new EventStore(context, factory);
+    const first = createEvent("same", "created", 1n);
+    const replacement = createEvent("same", "renamed", 2n);
+    await store.append(first);
+    await reader.append(replacement);
+    await reader.append(replacement);
+    expect(await readEvents(store)).toEqual([replacement]);
   });
 
-  it("accepts an identical immutable append from another store without rewriting it", async () => {
-    const factory = new InMemoryStorageFactory();
-    const first = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    const second = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    const event = createEvent("same-event", "created", 1n);
-
-    await first.append(event);
-    await expect(second.append(event)).resolves.toBeUndefined();
-    await expect(first.read()).resolves.toEqual([event]);
-  });
-
-  it("accepts concurrent identical immutable appends as one stored Event", async () => {
-    const backend = new InMemoryStorageBackend();
-    const first = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(backend),
-    );
-    const second = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(backend),
-    );
-    const event = createEvent("same-concurrent", "created", 1n);
-
-    await expect(Promise.all([first.append(event), second.append(event)])).resolves.toEqual([
-      undefined,
-      undefined,
-    ]);
-    await expect(first.read()).resolves.toEqual([event]);
-  });
-
-  it("retries an ordered batch after a failure before its later insert", async () => {
+  it("applies exclusive time bounds and the requested record limit in chronological order", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
     );
-    const records = [createEvent("first", "created", 1n), createEvent("second", "renamed", 2n)];
-    const original = Object.getOwnPropertyDescriptor(RecordStorage.prototype, "compareAndSet")
-      ?.value as InMemoryRecordStorage<EventId, Event>["compareAndSet"];
-    let failed = false;
-    const write = vi
-      .spyOn(InMemoryRecordStorage.prototype, "compareAndSet")
-      .mockImplementation(function (
-        this: InMemoryRecordStorage<EventId, Event>,
-        id,
-        expected,
-        next,
-      ) {
-        if ((id as EventId).value === "second" && !failed) {
-          failed = true;
-          return Promise.reject(new Error("failure before later insert"));
-        }
-        return original.call(this, id, expected, next);
-      });
-    try {
-      await expect(store.appendAll(records)).rejects.toThrow("failure before later insert");
-      await expect(store.read()).resolves.toEqual([records[0]]);
-      await expect(store.appendAll(records)).resolves.toBeUndefined();
-      await expect(store.read()).resolves.toEqual(records);
-    } finally {
-      write.mockRestore();
-    }
-  });
-
-  it("retries the same batch after an ambiguous later insert without changing Event IDs", async () => {
-    const store = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(),
-    );
-    const records = [createEvent("first", "created", 1n), createEvent("second", "renamed", 2n)];
-    const original = Object.getOwnPropertyDescriptor(RecordStorage.prototype, "compareAndSet")
-      ?.value as InMemoryRecordStorage<EventId, Event>["compareAndSet"];
-    let failed = false;
-    const write = vi
-      .spyOn(InMemoryRecordStorage.prototype, "compareAndSet")
-      .mockImplementation(async function (
-        this: InMemoryRecordStorage<EventId, Event>,
-        id,
-        expected,
-        next,
-      ) {
-        const inserted = await original.call(this, id, expected, next);
-        if ((id as EventId).value === "second" && !failed) {
-          failed = true;
-          throw new Error("response lost after insert");
-        }
-        return inserted;
-      });
-    try {
-      await expect(store.appendAll(records)).rejects.toThrow("response lost after insert");
-      await expect(store.appendAll(records)).resolves.toBeUndefined();
-      await expect(store.read()).resolves.toEqual(records);
-    } finally {
-      write.mockRestore();
-    }
-  });
-
-  it("allows only one strict admission after competing callbacks pass the absence precheck", async () => {
-    const factory = new InMemoryStorageFactory();
-    const first = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    const second = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    const event = createEvent("contended", "created", 1n);
-    let admitted = 0;
-    let release: (() => void) | undefined;
-    let bothEntered: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+    const events = [1n, 2n, 3n, 4n].map((n) => createEvent(String(n), "created", n));
+    await store.appendAll([...events].reverse());
+    const query = create(EventStreamQuerySchema, {
+      after: { seconds: 1n },
+      before: { seconds: 4n },
     });
-    const entered = new Promise<void>((resolve) => {
-      bothEntered = resolve;
-    });
-    const callback = async () => {
-      admitted += 1;
-      if (admitted === 2) bothEntered?.();
-      await gate;
-    };
-    const results = [
-      first.acceptThenAppend(event, callback),
-      second.acceptThenAppend(event, callback),
-    ];
-    await entered;
-    release?.();
-
-    const settled = await Promise.allSettled(results);
-    expect(admitted).toBe(2);
-    expect(settled.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
-    expect(settled.filter(({ status }) => status === "rejected")).toHaveLength(1);
-    await expect(first.read()).resolves.toEqual([event]);
-    await expect(first.acceptThenAppend(event, vi.fn())).rejects.toThrow(/unique event IDs/);
+    expect(await readEvents(store, query)).toEqual(events.slice(1, 3));
+    query.limit = create(EventStreamQuerySchema, { limit: { value: 1 } }).limit;
+    expect(await readEvents(store, query)).toEqual(events.slice(1, 2));
   });
 
-  it("retries a vanished ID collision once and fails when no immutable row can be confirmed", async () => {
+  it("matches the producer ID, payload and context and accepts alternative filters", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
     );
-    const original = Object.getOwnPropertyDescriptor(RecordStorage.prototype, "compareAndSet")
-      ?.value as InMemoryRecordStorage<EventId, Event>["compareAndSet"];
-    let attempts = 0;
-    const write = vi
-      .spyOn(InMemoryRecordStorage.prototype, "compareAndSet")
-      .mockImplementation(function (
-        this: InMemoryRecordStorage<EventId, Event>,
-        id,
-        expected,
-        next,
-      ) {
-        attempts += 1;
-        return attempts === 1 ? Promise.resolve(false) : original.call(this, id, expected, next);
-      });
-    try {
-      await expect(store.append(createEvent("vanished", "created", 1n))).resolves.toBeUndefined();
-      expect(attempts).toBe(2);
-    } finally {
-      write.mockRestore();
-    }
-
-    const lost = vi
-      .spyOn(InMemoryRecordStorage.prototype, "compareAndSet")
-      .mockResolvedValue(false);
-    try {
-      await expect(store.append(createEvent("never-present", "created", 1n))).rejects.toThrow(
-        /could not confirm its ID/,
-      );
-    } finally {
-      lost.mockRestore();
-    }
+    const first = createEvent("first", "created", 1n);
+    const later = createEvent("second", "renamed", 2n);
+    const id = create(AnySchema, {
+      typeUrl: "p/" + TaskIdSchema.typeName,
+      value: toBinary(TaskIdSchema, create(TaskIdSchema, { value: "task-1" })),
+    });
+    if (!first.context?.timestamp) throw new Error("Missing test Event timestamp.");
+    first.context.producerId = { ...id, typeUrl: "other/" + TaskIdSchema.typeName };
+    await store.appendAll([first, later]);
+    const query = create(EventStreamQuerySchema, {
+      filter: [
+        {
+          eventType: TaskCreatedSchema.typeName,
+          aggregateId: [id],
+          eventFieldFilter: [{ fieldPath: "id", value: [id] }],
+          contextFieldFilter: [
+            {
+              fieldPath: "timestamp",
+              value: [
+                {
+                  typeUrl: "p/google.protobuf.Timestamp",
+                  value: toBinary(TimestampSchema, first.context.timestamp),
+                },
+              ],
+            },
+          ],
+        },
+        { eventType: TaskRenamedSchema.typeName },
+      ],
+    });
+    expect(await readEvents(store, query)).toEqual([first, later]);
+    id.value = new Uint8Array();
+    expect(await readEvents(store, query)).toEqual([later]);
   });
 
-  it("atomically rejects concurrent duplicate IDs across factories for one logical context", async () => {
-    const backend = new InMemoryStorageBackend();
-    const first = new EventStore(
-      { name: "First", multitenant: false },
-      new InMemoryStorageFactory(backend),
-    );
-    const second = new EventStore(
-      { name: "First", multitenant: false },
-      new InMemoryStorageFactory(backend),
-    );
-
-    const results = await Promise.allSettled([
-      first.append(createEvent("shared-event", "created", 1n)),
-      second.append(createEvent("shared-event", "renamed", 2n)),
-    ]);
-
-    expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
-    expect(results.filter(({ status }) => status === "rejected")).toHaveLength(1);
-    await expect(first.read()).resolves.toHaveLength(1);
-  });
-
-  it("rejects duplicate event IDs within one append batch", async () => {
-    const factory = new InMemoryStorageFactory();
-    const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
-
-    await expect(
-      store.appendAll([
-        createEvent("event-1", "created", 1n),
-        createEvent("event-1", "renamed", 2n),
-      ]),
-    ).rejects.toThrow(/unique event IDs/);
-    await expect(store.read()).resolves.toEqual([]);
-  });
-
-  it("retains an inserted batch prefix when a later ID already exists", async () => {
-    const factory = new InMemoryStorageFactory();
-    const store = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    await store.append(createEvent("event-existing", "created", 1n));
-
-    await expect(
-      store.appendAll([
-        createEvent("event-prefix", "renamed", 2n),
-        createEvent("event-existing", "renamed", 3n),
-      ]),
-    ).rejects.toThrow(/unique event IDs/);
-
-    await expect(store.read()).resolves.toMatchObject([
-      {
-        id: { value: "event-existing" },
-        message: { typeUrl: "type.spine.io/spine.examples.todo.TaskCreated" },
-      },
-      {
-        id: { value: "event-prefix" },
-        message: { typeUrl: "type.spine.io/spine.examples.todo.TaskRenamed" },
-      },
-    ]);
-  });
-
-  it("fails closed when a provider does not promise atomic compare-and-set", async () => {
+  it("propagates a failed observer without reporting completion", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
-      new NonAtomicEventStorageFactory(),
+      new InMemoryStorageFactory(),
     );
-
-    await expect(store.append(createEvent("event-a", "created", 1n))).rejects.toThrow(
-      /requires atomic record compare-and-set/,
-    );
+    await store.append(createEvent("first", "created", 1n));
+    const onCompleted = vi.fn();
+    await expect(
+      store.read(create(EventStreamQuerySchema), {
+        onNext() {
+          throw new Error("observer stopped");
+        },
+        onCompleted,
+      }),
+    ).rejects.toThrow("observer stopped");
+    expect(onCompleted).not.toHaveBeenCalled();
   });
 
   it("snapshots events before queued append work runs", async () => {
@@ -779,9 +581,22 @@ describe("EventStore", () => {
 
     await append;
 
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-before-mutation" } }]);
+    await expect(readEvents(store)).resolves.toMatchObject([
+      { id: { value: "event-before-mutation" } },
+    ]);
   });
 });
+
+async function readEvents(
+  store: EventStore,
+  query = create(EventStreamQuerySchema),
+): Promise<Event[]> {
+  const events: Event[] = [];
+  const onCompleted = vi.fn();
+  await store.read(query, { onNext: (event) => events.push(event), onCompleted });
+  expect(onCompleted).toHaveBeenCalledOnce();
+  return events;
+}
 
 type TenantInput =
   | string
@@ -852,7 +667,7 @@ function tenant(value: TenantInput): TenantId {
 async function readTenantEvents(factory: InMemoryStorageFactory, tenantId: TenantId) {
   const reader = new EventStore({ name: "Tasks", multitenant: true, tenantId }, factory);
   try {
-    return await reader.read();
+    return await readEvents(reader);
   } finally {
     await reader.close();
   }
@@ -925,15 +740,17 @@ class GatedEventStorageFactory extends TrackedEventStorageFactory {
   ): RecordStorage<I, R> {
     const storage = super.onCreateRecordStorage(context, recordSpec, group);
     if (this.creations.length > 1) return storage;
-    const compare = storage.compareAndSet.bind(storage);
-    let writes = 0;
-    vi.spyOn(storage, "compareAndSet").mockImplementation(async (id, expected, next) => {
-      const inserted = await compare(id, expected, next);
-      if (++writes === 1) {
-        this.#onEntered?.();
-        await this.#continue;
-      }
-      return inserted;
+    const single = storage.write.bind(storage);
+    vi.spyOn(storage, "write").mockImplementation(async (record) => {
+      await single(record);
+      this.#onEntered?.();
+      await this.#continue;
+    });
+    const write = storage.writeAll.bind(storage);
+    vi.spyOn(storage, "writeAll").mockImplementation(async (records) => {
+      await write(records);
+      this.#onEntered?.();
+      await this.#continue;
     });
     return storage;
   }

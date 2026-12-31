@@ -29,7 +29,7 @@ import type {
 } from "@spine-event-engine/storage/provider";
 import { maximumNativeQueryInteger, type DatastoreInboxMutations } from "./inbox-mutations.js";
 import { and, Datastore, or, PropertyFilter } from "@google-cloud/datastore";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   ColumnMappings,

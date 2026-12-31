@@ -47,8 +47,9 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import type { MessageSchema } from "@spine-event-engine/core";
-import { AnyPacker, Validate, KnownTypes } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
+import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
+import { Validate } from "@spine-event-engine/validation";
 import {
   CommandIdSchema,
   CommandValidationError as CommandValidationErrorCode,
@@ -882,19 +883,18 @@ export class SpineServices {
     signal?: AbortSignal,
   ): Promise<QueryResponse> {
     ReadRequestStatus.check("query", () => Validate.check(QuerySchema, query));
-    const normalized = clone(QuerySchema, query);
-    if (normalized.target !== undefined)
-      normalized.target.type = AnyPacker.typeNameFrom(normalized.target.type);
-    const target = normalized.target;
+    // read() has already detached the query before admission.
+    if (query.target !== undefined) query.target.type = AnyPacker.typeNameFrom(query.target.type);
+    const target = query.target;
     const route = this.#readRoute(target);
     if (target === undefined || route === undefined || route.internal) {
       throw ReadRequestStatus.invalid("query", true, "Unsupported Entity query target.");
     }
-    const queryError = ServiceValues.validateReadQuery(normalized, target, route);
+    const queryError = ServiceValues.validateReadQuery(query, target, route);
     if (queryError !== undefined) {
       throw ReadRequestStatus.invalid("query", false, queryError.message);
     }
-    return this.#readValidated(normalized, target, route, reader, signal);
+    return this.#readValidated(query, target, route, reader, signal);
   }
 
   /**

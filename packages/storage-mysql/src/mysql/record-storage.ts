@@ -22,7 +22,7 @@ import {
 } from "@spine-event-engine/proto/delivery";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import type {
   ColumnMapping,
   NormalizedQueryPlan,
@@ -953,9 +953,9 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       return deleted.affectedRows === 1 ? true : undefined;
     }
     if (same(this.recordSpec.recordType, current, next.record)) return true;
-    if (row === undefined) return this.casInsert(connection, id, next.record);
+    if (row === undefined) return this.casInsert(connection, id, next);
     const [result] = await connection.execute<ResultSetHeader>(this.casUpdateSql(), [
-      ...this.recordValues(next.record, id).slice(1),
+      ...this.recordValues(next, id).slice(1),
       this.idKey(id),
       raw,
       ...this.casInboxValues(row),
@@ -974,7 +974,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   private async casInsert(
     connection: import("mysql2/promise").PoolConnection,
     id: I,
-    record: R,
+    record: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<boolean | undefined> {
     try {
       await connection.execute(this.insertSql(), this.recordValues(record, id) as never);
@@ -1004,7 +1004,7 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * @returns Resolves after the record is written.
    */
   protected async writeRecord(record: ReturnType<RecordSpec<I, R>["materialize"]>): Promise<void> {
-    await this.using((connection) => this.writeOn(connection, record.record));
+    await this.using((connection) => this.writeOn(connection, record));
   }
 
   /**
@@ -1136,17 +1136,12 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    * @param id Identifies the actual storage slot.
    * @returns Bound ID, bytes, and materialized columns.
    */
-  private recordValues(record: R, id: I): unknown[] {
-    const materialized = this.recordSpec.materialize(record);
+  private recordValues(record: ReturnType<RecordSpec<I, R>["materialize"]>, id: I): unknown[] {
     return [
       this.idKey(id),
-      toBinary(this.recordSpec.recordType, record),
+      toBinary(this.recordSpec.recordType, record.record),
       ...this.recordSpec.columns.map((column) =>
-        ColumnMappings.value(
-          this.#columnMapping,
-          column.type,
-          materialized.columns.get(column.name),
-        ),
+        ColumnMappings.value(this.#columnMapping, column.type, record.columns.get(column.name)),
       ),
     ];
   }
@@ -1219,22 +1214,11 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    */
   private async writeOn(
     connection: import("mysql2/promise").PoolConnection,
-    record: R,
+    record: ReturnType<RecordSpec<I, R>["materialize"]>,
   ): Promise<void> {
-    const materialized = this.recordSpec.materialize(record);
     const columns = this.recordSpec.columns;
     const names = ["ID", "bytes", ...columns.map((column) => column.name)];
-    const values = [
-      this.idKey(materialized.id),
-      toBinary(this.recordSpec.recordType, record),
-      ...columns.map((column) =>
-        ColumnMappings.value(
-          this.#columnMapping,
-          column.type,
-          materialized.columns.get(column.name),
-        ),
-      ),
-    ];
+    const values = this.recordValues(record, record.id);
     const update = [
       "bytes=VALUES(bytes)",
       ...columns.map((column) => `\`${column.name}\`=VALUES(\`${column.name}\`)`),

@@ -14,7 +14,8 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, StringValueSchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,
@@ -40,8 +41,8 @@ import {
   EntityStateChangedSchema,
 } from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   ReviewStartedSchema,
@@ -80,7 +81,7 @@ describe("IntegrationBroker module", () => {
       transportFactory: factory,
       eventBus: sourceBus,
       systemEventBus: sourceSystemBus,
-      providedStateTypeNames: [ProjectStateSchema.typeName],
+      providedStateTypeNames: [ProjectSchema.typeName],
       externalEventSchemas: [],
       postImported: () => Promise.resolve(),
     });
@@ -89,7 +90,7 @@ describe("IntegrationBroker module", () => {
       transportFactory: factory,
       eventBus: eventBusAccess.createForgettingBus(),
       systemEventBus: eventBusAccess.createSystemBus(undefined),
-      stateUpdateSchemas: [ProjectStateSchema],
+      stateUpdateSchemas: [ProjectSchema],
       logger: {
         withMetadata: () => ({ error: (message: string) => errors.push(message) }),
       } as never,
@@ -100,15 +101,15 @@ describe("IntegrationBroker module", () => {
     brokers.push(producer, consumer);
     await producer.open();
     await consumer.open();
-    expect(factory.openPublisherTargets()).toContain(ProjectStateSchema.typeName);
+    expect(factory.openPublisherTargets()).toContain(ProjectSchema.typeName);
     expect(
       factory.created.filter(
         ({ kind, channel }) =>
           kind === "subscriber" &&
-          (channel as { targetType?: string }).targetType === ProjectStateSchema.typeName,
+          (channel as { targetType?: string }).targetType === ProjectSchema.typeName,
       ),
     ).toHaveLength(1);
-    const state = create(ProjectStateSchema, { id: "project-1" });
+    const state = create(ProjectSchema, { id: "project-1" });
     await sourceSystemBus.post(
       create(EventSchema, {
         id: create(EventIdSchema, { value: "update-1" }),
@@ -118,9 +119,9 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-1"),
-              typeName: ProjectStateSchema.typeName,
+              typeName: ProjectSchema.typeName,
             },
-            newState: AnyPacker.pack(ProjectStateSchema, state),
+            newState: AnyPacker.pack(ProjectSchema, state),
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-1" })),
@@ -133,8 +134,7 @@ describe("IntegrationBroker module", () => {
     );
     expect(
       factory.published.filter(
-        ({ channel }) =>
-          (channel as { targetType?: string }).targetType === ProjectStateSchema.typeName,
+        ({ channel }) => (channel as { targetType?: string }).targetType === ProjectSchema.typeName,
       ),
     ).toHaveLength(1);
     expect(errors).toEqual([]);
@@ -149,9 +149,9 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-1"),
-              typeName: ProjectOverviewStateSchema.typeName,
+              typeName: ProjectOverviewSchema.typeName,
             },
-            newState: AnyPacker.pack(ProjectStateSchema, state),
+            newState: AnyPacker.pack(ProjectSchema, state),
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
@@ -164,8 +164,7 @@ describe("IntegrationBroker module", () => {
     );
     expect(
       factory.published.filter(
-        ({ channel }) =>
-          (channel as { targetType?: string }).targetType === ProjectStateSchema.typeName,
+        ({ channel }) => (channel as { targetType?: string }).targetType === ProjectSchema.typeName,
       ),
     ).toHaveLength(1);
   });
@@ -179,7 +178,7 @@ describe("IntegrationBroker module", () => {
       transportFactory: factory,
       eventBus: eventBusAccess.createForgettingBus(),
       systemEventBus: sourceSystemBus,
-      providedStateTypeNames: [ProjectStateSchema.typeName],
+      providedStateTypeNames: [ProjectSchema.typeName],
       externalEventSchemas: [],
       postImported: () => Promise.resolve(),
     });
@@ -189,7 +188,7 @@ describe("IntegrationBroker module", () => {
       eventBus: eventBusAccess.createForgettingBus(),
       systemEventBus: eventBusAccess.createSystemBus(undefined),
       externalEventSchemas: [EntityStateChangedSchema],
-      stateUpdateSchemas: [ProjectStateSchema],
+      stateUpdateSchemas: [ProjectSchema],
       postImported: () => Promise.resolve(),
       postImportedState: (update) => Promise.resolve(received.push(update)).then(() => undefined),
     });
@@ -206,12 +205,9 @@ describe("IntegrationBroker module", () => {
           create(EntityStateChangedSchema, {
             entity: {
               id: Identifiers.pack("string", "project-2"),
-              typeName: ProjectStateSchema.typeName,
+              typeName: ProjectSchema.typeName,
             },
-            newState: AnyPacker.pack(
-              ProjectStateSchema,
-              create(ProjectStateSchema, { id: "project-2" }),
-            ),
+            newState: AnyPacker.pack(ProjectSchema, create(ProjectSchema, { id: "project-2" })),
             signalId: [
               {
                 id: AnyPacker.pack(EventIdSchema, create(EventIdSchema, { value: "source-2" })),
@@ -231,8 +227,7 @@ describe("IntegrationBroker module", () => {
     expect(received.map((update) => update.id?.value)).toEqual(["broad-update"]);
     expect(
       factory.published.filter(
-        ({ channel }) =>
-          (channel as { targetType?: string }).targetType === ProjectStateSchema.typeName,
+        ({ channel }) => (channel as { targetType?: string }).targetType === ProjectSchema.typeName,
       ),
     ).toHaveLength(0);
     expect(
@@ -1087,7 +1082,7 @@ describe("IntegrationBroker module", () => {
       eventBus: eventBusAccess.createForgettingBus(),
       systemEventBus: eventBusAccess.createSystemBus(undefined),
       externalEventSchemas: [],
-      stateUpdateSchemas: [ProjectStateSchema],
+      stateUpdateSchemas: [ProjectSchema],
       postImported: () => Promise.resolve(),
       postImportedState: (value) => {
         delivered.push(value.id?.value ?? "missing");
@@ -1096,14 +1091,14 @@ describe("IntegrationBroker module", () => {
     });
     brokers.push(broker);
     await broker.open();
-    const channelType = ProjectStateSchema.typeName;
+    const channelType = ProjectSchema.typeName;
     const publisher = await factory.createPublisher(
       create(ChannelIdSchema, { targetType: channelType }),
     );
     const publish = async (
       id: string,
       entityType: string,
-      stateType: typeof ProjectStateSchema | typeof ProjectOverviewStateSchema,
+      stateType: typeof ProjectSchema | typeof ProjectOverviewSchema,
     ) => {
       const state = create(stateType, { id: "project-1" });
       const update = create(EventSchema, {
@@ -1123,9 +1118,9 @@ describe("IntegrationBroker module", () => {
       );
       await publisher.publish(required(frame.id, "typed state frame identity"), frame);
     };
-    await publish("wrong-entity", ProjectOverviewStateSchema.typeName, ProjectStateSchema);
-    await publish("wrong-state", channelType, ProjectOverviewStateSchema);
-    await publish("valid-state", channelType, ProjectStateSchema);
+    await publish("wrong-entity", ProjectOverviewSchema.typeName, ProjectSchema);
+    await publish("wrong-state", channelType, ProjectOverviewSchema);
+    await publish("valid-state", channelType, ProjectSchema);
     await publisher.close();
     await broker.close();
     expect(delivered).toEqual(["valid-state"]);

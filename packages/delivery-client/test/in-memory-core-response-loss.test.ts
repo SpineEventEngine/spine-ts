@@ -22,7 +22,7 @@ import {
   WriteMessageSchema,
 } from "@spine-event-engine/proto/delivery-server";
 import { InboxMessageStatus } from "@spine-event-engine/proto/delivery";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { InMemoryDelivery } from "@spine-event-engine/delivery-server";
 import {
   ShardIndex,

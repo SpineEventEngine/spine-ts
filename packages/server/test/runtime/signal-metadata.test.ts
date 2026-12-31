@@ -20,7 +20,8 @@ import {
   StringValueSchema,
   TimestampSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   CommandContextSchema,

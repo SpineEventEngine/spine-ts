@@ -187,12 +187,11 @@ Timestamp truncation reads the history family to identify expired records
 and deletes them individually. If a deletion fails, earlier deletions can
 remain in effect. Current state and history use separate writes.
 
-The internal Entity commit port writes state history, diagnostic Events,
-framework delivery Events, then current state as independent records. A failure
-can leave a completed prefix on every engine. One classified deadlock retry
-replays captured input with unchanged versions and Event IDs. Standalone
-history operations remain separate; a delivery Event alone does not prove the
-current-state write completed.
+The internal Entity commit port writes current state, state history, then
+diagnostic Entity Events as independent records. A failure can leave a completed
+prefix on every engine. One classified deadlock retry replays captured input
+with unchanged versions and Event IDs. Standalone history operations remain
+separate; EventBus writes delivery Events through the separate Event Store path.
 
 ### Recent Events emitted by an Aggregate
 
@@ -258,13 +257,12 @@ A page continuation compares those original fields.
 
 ## Agent live persistence
 
-The live Agent path is exercised on MySQL and MariaDB. Agent repositories
-require transactional InnoDB tables for atomic Agent commits. The handle
-rejects a nontransactional engine before accepting Agent work; other Entity
-families retain their configured engine behavior. `appendAll()` commits an
-immutable Agent history group in one transaction. `commitAgent()` compares
-the exact Entity image and Agent attributes, then writes accepted state,
-attributes, and history changes atomically. An attributes-only turn
-can leave the Entity Version unchanged. Saved pending calls do not replay
-execution after restart. Connection binding is scoped to an
+The live Agent path is exercised on MySQL and MariaDB. Agent history requires
+an InnoDB table so `appendAll()` can commit one immutable audit group in a
+transaction. The handle rejects a nontransactional history table; other Entity
+families retain their configured engine behavior. An Agent turn writes changed
+Entity state, replaces active attributes, then appends history. Each operation
+settles before the next, so a failure can leave a completed prefix. An
+attributes-only turn can leave the Entity Version unchanged. Saved pending calls
+do not replay execution after restart. Connection binding is scoped to an
 asynchronous operation; no transaction stays open during a model request.

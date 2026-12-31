@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { BoundedContextOnlineSchema, ExternalEventsWantedSchema } from "@spine-event-engine/proto";
 import {
   Application,

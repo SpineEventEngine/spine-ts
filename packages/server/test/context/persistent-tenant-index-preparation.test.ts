@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";

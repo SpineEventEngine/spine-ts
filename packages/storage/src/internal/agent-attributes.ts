@@ -13,11 +13,10 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { Validate } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/validation";
 import {
   AgentIdSchema,
   AiModelKind,
-  ModelPreferenceSchema,
   type AgentId,
   type ModelCall,
   type ModelPreference,
@@ -157,7 +156,6 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
     if (agent === undefined) throw new TypeError("Agent attributes require identity.");
     const seenKinds = new Set<AiModelKind>();
     for (const preference of record.modelPreferences) {
-      Validate.check(ModelPreferenceSchema, preference);
       if (
         (preference.kind !== AiModelKind.GENERATION && preference.kind !== AiModelKind.DECISION) ||
         seenKinds.has(preference.kind)

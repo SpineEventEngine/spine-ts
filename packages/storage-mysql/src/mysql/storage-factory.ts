@@ -13,10 +13,10 @@
  */
 
 import { createPool, type Pool, type PoolConnection } from "mysql2/promise";
-import { toBinary, type Message } from "@bufbuild/protobuf";
+import type { Message } from "@bufbuild/protobuf";
 import { type AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import {
   StorageFactory,
   type RecordStorage,
@@ -42,9 +42,7 @@ import {
   AgentHistoryRecords,
   AgentAttributes,
   type ActiveAgentRecord,
-  type AgentCommitInput,
   type AgentCurrentData,
-  type EntityCommitInput,
 } from "@spine-event-engine/storage/provider";
 import {
   EntityCommitStorageFactories,
@@ -53,12 +51,8 @@ import {
 } from "@spine-event-engine/storage/provider";
 import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provider";
 import type { EntityStorageInput } from "@spine-event-engine/storage/provider";
-import { eventStoreRecordSpec, EventStoreGroups } from "@spine-event-engine/storage/provider";
+import { EventStoreGroups } from "@spine-event-engine/storage/provider";
 import type { Event, TenantId } from "@spine-event-engine/proto";
-import {
-  EntityRecordSchema,
-  type EntityRecord,
-} from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 
 import {
   MysqlRecordStorage,
@@ -864,12 +858,6 @@ export class MysqlStorageFactory extends StorageFactory {
         const history = eventHistorySpec(input.stateSchema);
         await this.prepareRecordAdmitted(input.context, history.spec, history.group, mode);
       }
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-      );
     });
   }
 
@@ -944,10 +932,10 @@ export class MysqlStorageFactory extends StorageFactory {
   }
 
   /**
-   * Prepares live Agent current, history, audit, and attributes as InnoDB tables.
+   * Prepares Agent current, histories, audit, and attributes separately.
    * @param input Declarative Agent Entity layout.
    * @param mode Creation or read-only compatibility check.
-   * @returns Completion after every transactional family is compatible.
+   * @returns Completion after every declared family is compatible.
    * @typeParam I Typed Agent identifier.
    * @typeParam S Generated Agent state.
    */
@@ -961,17 +949,7 @@ export class MysqlStorageFactory extends StorageFactory {
       const specs = this.agentSpecs(input);
       for (const [spec, group] of specs)
         await this.prepareRecordAdmitted(input.context, spec, group, mode);
-      const boundary = this.database(input.context);
-      const stateTypeName = input.stateSchema.typeName;
-      await this.prepareNativeAgentHistory(input.context, stateTypeName, mode);
-      const audit = AgentHistoryRecords.sqlSpec(
-        AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
-      );
-      const auditTable = this.tableSpec(audit, AgentHistoryRecords.groupFor(stateTypeName));
-      await new MysqlAgentTransaction(this.connections(boundary)).check([
-        ...specs.map(([spec, group]) => this.tableSpec(spec, group).tableName),
-        auditTable.tableName,
-      ]);
+      await this.prepareNativeAgentHistory(input.context, input.stateSchema.typeName, mode);
     });
   }
 
@@ -1000,7 +978,6 @@ export class MysqlStorageFactory extends StorageFactory {
       AgentAttributes.spec((value) => AgentHistoryHash.value(value)),
       AgentAttributes.group,
     ]);
-    specs.push([eventStoreRecordSpec as never, EventStoreGroups.forContext(input.context.name)]);
     return specs;
   }
 
@@ -1068,7 +1045,6 @@ export class MysqlStorageFactory extends StorageFactory {
     const handle = new MysqlEntityCommitStorage(
       input,
       () => this.createEntityStorage(input, false, true),
-      () => this.createCommitEvents(input.context, boundary),
       () => this.createCommitHistory(input, boundary),
       () =>
         this.createMysqlRecordStorage(
@@ -1107,23 +1083,6 @@ export class MysqlStorageFactory extends StorageFactory {
       false,
       false,
       (table) => this.nativeAgentHistoryTable(table),
-    );
-  }
-
-  /**
-   * Acquires the private delivery Event family after commit admission.
-   *
-   * @param context Captured Entity storage context.
-   * @param boundary Captured tenant database selection.
-   * @returns The private Event record family.
-   */
-  private createCommitEvents(context: StorageContext, boundary: TenantBoundary) {
-    return this.createMysqlRecordStorage(
-      context,
-      eventStoreRecordSpec,
-      EventStoreGroups.forContext(context.name),
-      boundary,
-      false,
     );
   }
 
@@ -1881,17 +1840,6 @@ const MysqlConfigurations = Object.freeze({
 });
 
 /**
- * Writes one MySQL Entity mutation in independent record order.
- *
- * @typeParam I Captured Entity identifier type.
- * @typeParam S Captured Entity state type.
- */
-type MysqlDeliveryStorage = MysqlRecordStorage<
-  import("@spine-event-engine/proto").EventId,
-  import("@spine-event-engine/proto").Event
->;
-
-/**
  * Commits one MySQL Entity scope through retained record families.
  *
  * @typeParam I Entity identifier type.
@@ -1904,8 +1852,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    * Retained Entity record families.
    */
   #storage: MysqlEntityStorage<I, S> | undefined;
-
-  #events: MysqlDeliveryStorage | undefined;
 
   #history: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
 
@@ -1928,20 +1874,15 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    *
    * @param entity Defines the captured Entity scope.
    * @param openStorage Opens the current and history families.
-   * @param openEvents Opens delivery Event storage.
    * @param openHistory Opens the retained Agent audit family.
    * @param openAttributes Opens the inert Agent attributes family.
    * @param prepareHistory Uses factory readiness for the per-type Agent table.
-   * @param coordinator Coordinates one native InnoDB transaction.
+   * @param coordinator Coordinates only a single Agent history-table transaction.
    * @param onClose Removes the handle from factory tracking.
    */
   constructor(
     private readonly entity: EntityStorageInput<I, S>,
     private readonly openStorage: () => MysqlEntityStorage<I, S>,
-    private readonly openEvents: () => MysqlRecordStorage<
-      import("@spine-event-engine/proto").EventId,
-      import("@spine-event-engine/proto").Event
-    >,
     private readonly openHistory: () => MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
     private readonly openAttributes: () => MysqlRecordStorage<string, ActiveAgentRecord>,
     private readonly prepareHistory: () => Promise<void>,
@@ -2006,7 +1947,10 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       return Promise.reject(new MysqlStorageOperationError("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.entity, entityId as I);
-      const [storage, , attributes] = this.agentRecords();
+      const storage = this.#storage ?? this.openStorage();
+      this.#storage ??= storage;
+      const attributes = this.#attributes ?? this.openAttributes();
+      this.#attributes ??= attributes;
       const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(key))}`;
       const found = await storage.readCurrentWith(entityId as I, attributes, slot);
       if (found.second !== undefined) AgentAttributes.requireIdentity(found.second, key);
@@ -2018,359 +1962,53 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   }
 
   /**
-   * Commits Agent state, final audit, and attributes in one InnoDB transaction.
-   * @param input Captured live Agent transition.
-   * @returns Completion after the conditional group commits.
-   * @typeParam Id Typed Agent identifier.
-   * @typeParam State Generated Agent state.
+   * Replaces the complete active Agent record independently.
+   * @param entityId Typed Agent identifier.
+   * @param attributes Complete active Agent record.
+   * @returns Completion after the active record is written.
    */
-  commitAgent<Id, State extends Message>(input: AgentCommitInput<Id, State>): Promise<void> {
+  writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void> {
     if (!this.#open)
       return Promise.reject(new MysqlStorageOperationError("Entity commit storage is closed."));
     return this.track(async () => {
-      const id = this.entity.id.clone(input.entityId as unknown as I);
-      const key = AgentAttributes.id(this.entity, id);
-      const expected = input.expectedAttributes && AgentAttributes.copy(input.expectedAttributes);
-      const next = AgentAttributes.copy(input.attributes);
+      const key = AgentAttributes.id(this.entity, entityId as I);
+      const next = AgentAttributes.copy(attributes);
       AgentAttributes.requireIdentity(next, key);
-      const mutation = input.entityCommit && EntityCommitSnapshots.capture(input.entityCommit);
-      const history = this.captureAgentHistory(key, input.historyEntries);
-      this.validateAgent(id, input.expectedVersion, mutation);
-      const [storage, audit, attributes, events] = this.agentRecords(mutation as never);
-      await this.settleAgentPreparations([
-        storage.prepare(),
-        this.prepareHistory(),
-        attributes.prepare(),
-        events?.prepare(),
-      ]);
-      await this.commitAgentPrepared(
-        storage,
-        audit,
-        attributes,
-        events,
-        id,
-        input.expectedVersion,
-        expected,
-        next,
-        mutation,
-        history,
-      );
+      const storage = this.#attributes ?? this.openAttributes();
+      this.#attributes ??= storage;
+      await storage.prepare();
+      await storage.write(next);
     });
   }
 
   /**
-   * Waits for every started Agent family preparation before reporting failures.
-   * @param pending Started current, audit, preference, and optional Event preparations.
-   * @returns Completion after all preparations settle.
+   * Writes an Agent history group in its one InnoDB table transaction.
+   * @param entityId Typed Agent identifier.
+   * @param entries Audit entries to append.
+   * @returns Completion after the group commits.
    */
-  private async settleAgentPreparations(
-    pending: readonly (Promise<void> | undefined)[],
-  ): Promise<void> {
-    const started = pending.filter((work): work is Promise<void> => work !== undefined);
-    const settled = await Promise.allSettled(started);
-    const errors: unknown[] = [];
-    for (const result of settled)
-      if (result.status === "rejected") errors.push(result.reason as unknown);
-    if (errors.length === 1) throw errors[0];
-    if (errors.length > 1)
-      throw new AggregateError(errors, "MySQL Agent family preparation failed.");
-  }
-
-  /**
-   * Captures final Agent audit entries before provider callbacks.
-   * @param agent Complete typed Agent identity.
-   * @param entries Final Agent audit entries.
-   * @returns Detached final audit entries.
-   */
-  private captureAgentHistory(
-    agent: NonNullable<ActiveAgentRecord["agent"]>,
-    entries: readonly AgentHistoryEntry[] | undefined,
-  ): AgentHistoryEntry[] {
-    return entries?.map((entry) => AgentHistoryRecords.capture(agent, entry)) ?? [];
-  }
-
-  /**
-   * Acquires retained Entity, audit, preference, and optional delivery families.
-   *
-   * @param mutation Optional changed Entity rows.
-   * @returns The retained family group.
-   */
-  private agentRecords(
-    mutation?: EntityCommitInput<unknown, Message>,
-  ): [
-    MysqlEntityStorage<I, S>,
-    MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    MysqlRecordStorage<string, ActiveAgentRecord>,
-    MysqlDeliveryStorage | undefined,
-  ] {
-    const storage = this.#storage ?? this.openStorage();
-    let audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry> | undefined;
-    let attributes: MysqlRecordStorage<string, ActiveAgentRecord> | undefined;
-    let events: MysqlDeliveryStorage | undefined;
-    try {
-      storage.ensure(Boolean(mutation?.states?.length), Boolean(mutation?.diagnostics?.length));
-      audit = this.#history ?? this.openHistory();
-      attributes = this.#attributes ?? this.openAttributes();
-      if (mutation?.events?.length && this.#events === undefined) events = this.openEvents();
-      this.#storage ??= storage;
+  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
+    if (!this.#open)
+      return Promise.reject(new MysqlStorageOperationError("Entity commit storage is closed."));
+    return this.track(async () => {
+      if (entries.length === 0) return;
+      const key = AgentAttributes.id(this.entity, entityId as I);
+      const audit = this.#history ?? this.openHistory();
       this.#history ??= audit;
-      this.#attributes ??= attributes;
-      this.#events ??= events;
-      return [storage, audit, attributes, this.#events];
-    } catch (error) {
-      this.rollbackAgentRecords(error, [
-        this.#history === undefined ? audit : undefined,
-        this.#attributes === undefined ? attributes : undefined,
-        events,
-        this.#storage === undefined ? storage : undefined,
-      ]);
-    }
-  }
-
-  /**
-   * Clears newly acquired Agent families and retains all failure causes.
-   * @param error Original acquisition failure.
-   * @param ports Newly acquired record families.
-   * @returns Never returns; throws the original or aggregated cleanup failure.
-   */
-  private rollbackAgentRecords(
-    error: unknown,
-    ports: readonly (Pick<MysqlRecordStorage<unknown, Message>, "close"> | undefined)[],
-  ): never {
-    const errors = [error];
-    for (const port of ports)
-      try {
-        port?.close();
-      } catch (cleanup) {
-        errors.push(cleanup);
-      }
-    if (errors.length > 1)
-      throw new AggregateError(errors, "MySQL Agent family acquisition failed.");
-    throw error;
-  }
-
-  /**
-   * Validates the captured Entity identity and exactly one next version.
-   * @param id Captured Agent identifier.
-   * @param version Initial Entity version.
-   * @param mutation Optional prepared Entity mutation.
-   * @typeParam Id Typed Agent identifier.
-   * @typeParam State Generated Agent state.
-   */
-  private validateAgent<Id, State extends Message>(
-    id: I,
-    version: number,
-    mutation?: EntityCommitInput<Id, State>,
-  ): void {
-    if (!Number.isSafeInteger(version) || version < 0)
-      throw new TypeError("Agent commit requires a valid initial Entity Version.");
-    if (mutation === undefined) return;
-    this.validate(mutation);
-    if (
-      this.entity.id.key(id) !== this.entity.id.key(mutation.entityId as unknown as I) ||
-      mutation.next.version?.number !== version + 1
-    )
-      throw new Error("Agent commit requires the same Entity ID and one new Version.");
-  }
-
-  /**
-   * Executes all conditional writes on the same verified InnoDB connection.
-   * @param storage Retained current and optional Entity histories.
-   * @param audit Retained final Agent history.
-   * @param attributes Retained Agent attributes.
-   * @param events Optional delivery rows.
-   * @param id Captured Agent identifier.
-   * @param version Initial Entity version.
-   * @param expected Initial preference image.
-   * @param next Complete replacement preference record.
-   * @param mutation Optional Entity mutation.
-   * @param history Final audit entries.
-   * @typeParam Id Typed Agent identifier.
-   * @typeParam State Generated Agent state.
-   * @returns Completion after the conditional Agent transaction commits.
-   */
-  private async commitAgentPrepared<Id, State extends Message>(
-    storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
-    events: MysqlDeliveryStorage | undefined,
-    id: I,
-    version: number,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-    mutation: EntityCommitInput<Id, State> | undefined,
-    history: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    if (next.agent === undefined) throw new Error("Agent attributes identity is missing.");
-    const slot = `v1:${AgentHistoryHash.value(AgentAttributes.text(next.agent))}`;
-    const tables = this.agentTableNames(storage, audit, attributes, events);
-    const rows = history.map((e) => audit.prepareImmutableRow(audit.recordSpec.materialize(e)));
-    const work = () =>
-      this.applyAgentLocked(
-        storage,
-        audit,
-        attributes,
-        id,
-        slot,
-        version,
-        expected,
-        next,
-        mutation,
-        rows,
-        events,
-      );
-    await this.coordinator.commit(tables, (connection) =>
-      this.withAgentConnection(connection, storage, audit, attributes, events, work),
-    );
-  }
-
-  /**
-   * Lists all tables required by the admitted Agent transaction.
-   * @param audit Retained Agent audit family.
-   * @param events Optional delivery Event family.
-   * @param attributes Retained Agent attributes family.
-   * @param storage Retained provider record family.
-   * @returns The complete list of tables in the Agent transaction.
-   */
-  private agentTableNames(
-    storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
-    events: MysqlDeliveryStorage | undefined,
-  ): string[] {
-    return [
-      attributes.tableName,
-      audit.tableName,
-      ...storage.tableNames(),
-      ...(events === undefined ? [] : [events.tableName]),
-    ];
-  }
-
-  /**
-   * Binds all retained Agent families to one admitted transaction connection.
-   * @param audit Retained Agent audit family.
-   * @param connection Admitted InnoDB transaction connection.
-   * @param events Optional delivery Event family.
-   * @param attributes Retained Agent attributes family.
-   * @param storage Retained provider record family.
-   * @param work Conditional Agent write on that connection.
-   * @returns Completion after the bound Agent write settles.
-   */
-  private withAgentConnection(
-    connection: PoolConnection,
-    storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
-    events: MysqlDeliveryStorage | undefined,
-    work: () => Promise<void>,
-  ): Promise<void> {
-    return attributes.withConnection(connection, () =>
-      audit.withConnection(connection, () =>
-        storage.withConnection(connection, () =>
-          events === undefined ? work() : events.withConnection(connection, work),
+      const rows = entries.map((entry) =>
+        audit.prepareImmutableRow(
+          audit.recordSpec.materialize(AgentHistoryRecords.capture(key, entry)),
         ),
-      ),
-    );
+      );
+      await this.prepareHistory();
+      await this.coordinator.commit([audit.tableName], async (connection) => {
+        for (const row of rows) await audit.appendPreparedImmutableRow(connection, row);
+      });
+    });
   }
 
   /**
-   * Checks both initial images before writing the final group.
-   * @param storage Current Entity family.
-   * @param audit Final Agent audit family.
-   * @param attributes Current Agent attributes.
-   * @param id Captured Agent identifier.
-   * @param slot Bounded preference slot.
-   * @param version Initial Entity version.
-   * @param expected Initial preference image.
-   * @param next Complete replacement attributes.
-   * @param mutation Optional Entity mutation.
-   * @param history Final audit rows prepared before retry.
-   * @param events Optional delivery Event family.
-   * @typeParam Id Typed Agent identifier.
-   * @typeParam State Generated Agent state.
-   * @returns Completion after the conditional Agent rows are written.
-   */
-  private async applyAgentLocked<Id, State extends Message>(
-    storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    attributes: MysqlRecordStorage<string, ActiveAgentRecord>,
-    id: I,
-    slot: string,
-    version: number,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-    mutation: EntityCommitInput<Id, State> | undefined,
-    history: readonly ReturnType<
-      MysqlRecordStorage<Uint8Array, AgentHistoryEntry>["prepareImmutableRow"]
-    >[],
-    events?: MysqlDeliveryStorage,
-  ): Promise<void> {
-    await this.guardAttributes(attributes, slot, expected, next);
-    const current = await storage.readCurrentLocked(id);
-    if ((current?.version?.number ?? 0) !== version)
-      throw new Error("Agent initial Entity Version is no longer current.");
-    await this.writeAgentRows(storage, audit, events, mutation, history);
-    await attributes.write(next);
-  }
-
-  /**
-   * Serializes absent-row admission and checks the complete initial image.
-   * @param storage Retained preference family.
-   * @param slot Bounded physical slot.
-   * @param expected Initial preference image.
-   * @param next Complete replacement record.
-   * @returns Completion after the complete preference image is checked.
-   */
-  private async guardAttributes(
-    storage: MysqlRecordStorage<string, ActiveAgentRecord>,
-    slot: string,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-  ): Promise<void> {
-    if (next.agent === undefined) throw new Error("Agent attributes identity is missing.");
-    const prior = await storage.readLocked(slot);
-    if (prior !== undefined) AgentAttributes.requireIdentity(prior, next.agent);
-    if (!AgentAttributes.same(prior, expected))
-      throw new Error("Agent attributes changed during the live turn.");
-    if (
-      prior === undefined &&
-      !(await storage.compareAndSet(slot, undefined, AgentAttributes.record(next.agent, [], [])))
-    )
-      throw new Error("Agent attributes admission conflicted.");
-  }
-
-  /**
-   * Writes one validated Agent transition on the already bound connection.
-   * @param storage Entity families.
-   * @param audit Final Agent history family.
-   * @param events Optional delivery family.
-   * @param mutation Optional Entity mutation.
-   * @param history Final audit rows prepared before retry.
-   * @typeParam Id Typed Agent identifier.
-   * @typeParam State Generated Agent state.
-   * @returns Completion after the Entity and final audit writes.
-   */
-  private async writeAgentRows<Id, State extends Message>(
-    storage: MysqlEntityStorage<I, S>,
-    audit: MysqlRecordStorage<Uint8Array, AgentHistoryEntry>,
-    events: MysqlDeliveryStorage | undefined,
-    mutation: EntityCommitInput<Id, State> | undefined,
-    history: readonly ReturnType<
-      MysqlRecordStorage<Uint8Array, AgentHistoryEntry>["prepareImmutableRow"]
-    >[],
-  ): Promise<void> {
-    for (const row of mutation?.states ?? [])
-      await storage.commitCapability().appendStateImmutable(row);
-    for (const row of mutation?.diagnostics ?? [])
-      await storage.commitCapability().appendDiagnosticImmutable(row);
-    for (const row of mutation?.events ?? []) await events?.writeImmutable(row);
-    if (mutation !== undefined) await storage.writeCurrentAdmitted(mutation.next);
-    for (const row of history)
-      await audit.historyUsing((connection) => audit.appendPreparedImmutableRow(connection, row));
-  }
-
-  /**
-   * Persists an admitted captured mutation and one safe retry.
+   * Persists an admitted captured mutation without replaying a completed prefix.
    *
    * @param prepared The immutable prepared mutation.
    * @returns Completion after the captured mutation is persisted.
@@ -2381,17 +2019,10 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
     prepared: import("@spine-event-engine/storage/provider").EntityCommitInput<Id, State>,
   ): Promise<void> {
     let storage: MysqlEntityStorage<I, S>;
-    let events: MysqlDeliveryStorage | undefined;
     try {
-      [storage, events] = this.openCommit(prepared);
+      storage = this.openCommit(prepared);
       await storage.prepare();
-      await events?.prepare();
-      try {
-        await this.apply(prepared, storage, events);
-      } catch (error) {
-        if (!this.retryable(error)) throw error;
-        await this.apply(prepared, storage, events);
-      }
+      await this.apply(prepared, storage);
     } catch (error) {
       throw mysqlError(MysqlStorageOperationError, "MySQL Entity commit failed.", error);
     }
@@ -2407,22 +2038,14 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private openCommit<Id, State extends Message>(
     input: import("@spine-event-engine/storage/provider").EntityCommitInput<Id, State>,
-  ): [MysqlEntityStorage<I, S>, MysqlDeliveryStorage | undefined] {
+  ): MysqlEntityStorage<I, S> {
     const storage = this.#storage ?? this.openStorage();
-    let freshEvents: MysqlDeliveryStorage | undefined;
     try {
-      if (input.events?.length && this.#events === undefined) freshEvents = this.openEvents();
       storage.ensure(Boolean(input.states?.length), Boolean(input.diagnostics?.length));
       this.#storage ??= storage;
-      this.#events ??= freshEvents;
-      return [storage, input.events?.length ? this.#events : undefined];
+      return storage;
     } catch (error) {
       const failures: unknown[] = [];
-      try {
-        freshEvents?.close();
-      } catch (cleanup) {
-        failures.push(cleanup);
-      }
       if (this.#storage === undefined)
         try {
           storage.close();
@@ -2436,47 +2059,21 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   }
 
   /**
-   * Determines whether a MySQL deadlock occurred through safe provider error wrappers.
-   *
-   * @param error Supplies the operation failure.
-   * @returns Whether one captured-input retry is safe.
-   */
-  private retryable(error: unknown): boolean {
-    let current = error;
-    for (let depth = 0; depth < 4; depth += 1) {
-      if (typeof current !== "object" || current === null) return false;
-      const failure = current as { code?: unknown; errno?: unknown; cause?: unknown };
-      if (failure.code === "ER_LOCK_DEADLOCK" || failure.errno === 1213) return true;
-      current = failure.cause;
-    }
-    return false;
-  }
-
-  /**
-   * Applies immutable rows before current state, retaining a completed prefix.
+   * Writes current state before retained histories, retaining a completed prefix.
    *
    * @typeParam Id Committed Entity identifier type.
    * @typeParam State Committed Entity state type.
    * @param input Supplies the affected records.
    * @param storage Provides current Entity storage.
-   * @param events Provides delivery Event storage.
    * @returns Completion after associated records and current state are written.
    */
   private async apply<Id, State extends Message>(
     input: import("@spine-event-engine/storage/provider").EntityCommitInput<Id, State>,
     storage: MysqlEntityStorage<I, S>,
-    events:
-      | MysqlRecordStorage<
-          import("@spine-event-engine/proto").EventId,
-          import("@spine-event-engine/proto").Event
-        >
-      | undefined,
   ): Promise<void> {
+    await storage.current.write(input.next);
     for (const state of input.states ?? []) await storage.states.append(state);
     for (const diagnostic of input.diagnostics ?? []) await storage.events.append(diagnostic);
-    for (const event of input.events ?? []) await events?.writeImmutable(event);
-    const current = await storage.current.read(input.entityId as unknown as I);
-    if (!sameEntity(current, input.next)) await storage.current.write(input.next);
   }
 
   /**
@@ -2499,7 +2096,6 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       throw new MysqlStorageOperationError("Entity event history is disabled.");
     this.validateRows(input);
     this.validateEventIds(input.diagnostics, "diagnostic");
-    this.validateEventIds(input.events, "delivery");
   }
 
   /**
@@ -2528,7 +2124,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
   /**
    * Rejects missing, blank, or repeated IDs in one Event family before I/O.
    *
-   * @param events Supplies diagnostic or delivery Events.
+   * @param events Supplies diagnostic Entity Events.
    * @param family Identifies the Event family in a safe failure message.
    */
   private validateEventIds(events: readonly Event[] | undefined, family: string): void {
@@ -2588,14 +2184,13 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
    */
   private closeRetained(): Error | undefined {
     const errors: unknown[] = [];
-    for (const port of [this.#events, this.#history, this.#attributes, this.#storage]) {
+    for (const port of [this.#history, this.#attributes, this.#storage]) {
       try {
         port?.close();
       } catch (error) {
         errors.push(error);
       }
     }
-    this.#events = undefined;
     this.#history = undefined;
     this.#attributes = undefined;
     this.#storage = undefined;
@@ -2626,9 +2221,4 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       TenantBoundary.of(input.entity.context).key === TenantBoundary.of(this.entity.context).key
     );
   }
-}
-function sameEntity(left: EntityRecord | undefined, right: EntityRecord | undefined): boolean {
-  return left === undefined || right === undefined
-    ? left === right
-    : Buffer.compare(toBinary(EntityRecordSchema, left), toBinary(EntityRecordSchema, right)) === 0;
 }

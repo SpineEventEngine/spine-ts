@@ -13,7 +13,7 @@
  */
 
 import { DeliveryTimers } from "../client/delivery-timers.js";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { randomUUID } from "node:crypto";
 import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { create } from "@bufbuild/protobuf";

@@ -15,7 +15,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { describe, expect, it, vi } from "vitest";
-import { AnyPacker, TypeRegistry } from "@spine-event-engine/core";
+import { AnyPacker, TypeRegistry } from "@spine-event-engine/base";
 import { Code } from "@connectrpc/connect";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
@@ -28,8 +28,8 @@ import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/pro
 import { GetProjectOverview_QuerySchema } from "../../test-fixtures/generated/repository-routing/project_queries_pb.js";
 import { ProjectIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import {
-  RegisteredProjectStateSchema,
-  type RegisteredProjectState,
+  RegisteredProjectSchema,
+  type RegisteredProject,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 import {
   ProjectIssueViewSchema,
@@ -466,7 +466,7 @@ describe("ReadSideFilter", () => {
         timestamp: create(TimestampSchema, { seconds: 1n }),
       }),
       target: create(TargetSchema, {
-        type: RegisteredProjectStateSchema.typeName,
+        type: RegisteredProjectSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -478,11 +478,11 @@ describe("ReadSideFilter", () => {
     const selected = query.target?.criterion;
     if (selected?.case !== "filters") throw new Error("Expected ID-filtered entity Query.");
     const expected = selected.value.idFilter?.id[0]?.value[0];
-    class CorruptQuery extends ReadSideFilter<typeof RegisteredProjectStateSchema> {
+    class CorruptQuery extends ReadSideFilter<typeof RegisteredProjectSchema> {
       constructor() {
-        super(RegisteredProjectStateSchema);
+        super(RegisteredProjectSchema);
       }
-      filter(state: RegisteredProjectState, current: ReadSideContext): RegisteredProjectState {
+      filter(state: RegisteredProject, current: ReadSideContext): RegisteredProject {
         if (current.operation.kind === "query") {
           const target = current.operation.query.target;
           const criterion = target?.criterion;
@@ -494,11 +494,11 @@ describe("ReadSideFilter", () => {
         return state;
       }
     }
-    class InspectQuery extends ReadSideFilter<typeof RegisteredProjectStateSchema> {
+    class InspectQuery extends ReadSideFilter<typeof RegisteredProjectSchema> {
       constructor() {
-        super(RegisteredProjectStateSchema);
+        super(RegisteredProjectSchema);
       }
-      filter(state: RegisteredProjectState, current: ReadSideContext): RegisteredProjectState {
+      filter(state: RegisteredProject, current: ReadSideContext): RegisteredProject {
         expect(current.operation.kind).toBe("query");
         if (current.operation.kind === "query") {
           const criterion = current.operation.query.target?.criterion;
@@ -510,8 +510,8 @@ describe("ReadSideFilter", () => {
       }
     }
     await new ReadSideFilterEngine([new CorruptQuery(), new InspectQuery()], registry).apply(
-      RegisteredProjectStateSchema,
-      create(RegisteredProjectStateSchema, { id, name: "Project One" }),
+      RegisteredProjectSchema,
+      create(RegisteredProjectSchema, { id, name: "Project One" }),
       { operation: { kind: "query", query } },
     );
     expect(selected.value.idFilter?.id[0]?.value[0]).toBe(expected);

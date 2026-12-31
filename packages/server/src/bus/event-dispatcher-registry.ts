@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
 
 import type { EventDispatcher } from "./event-dispatcher.js";
 import { SchemaCompatibility } from "../shared/schema-compatibility.js";

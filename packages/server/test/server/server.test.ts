@@ -14,6 +14,7 @@
 
 /* eslint-disable @typescript-eslint/no-empty-function, @typescript-eslint/require-await */
 
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 import * as http2 from "node:http2";
 import * as http from "node:http";
 import * as net from "node:net";
@@ -32,7 +33,7 @@ import {
   SubscriptionGateway,
 } from "@spine-event-engine/auth";
 import type { RequestCredential, SessionResolver } from "@spine-event-engine/auth";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { AuthenticationService, ResolveContextRequestSchema } from "@spine-event-engine/proto/auth";
@@ -82,8 +83,8 @@ import {
 } from "../../src/index.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
 import {
-  ProjectOverviewStateSchema,
-  type ProjectOverviewState,
+  ProjectOverviewSchema,
+  type ProjectOverview,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   BrowserServer as BrowserHost,
@@ -1186,34 +1187,38 @@ describe("Server", () => {
   it("passes a Gateway reader to a real Server read filter without a proof", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
     const seen: ReadSideContext[] = [];
-    class NetworkProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
-    class NetworkFilter extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class NetworkProjection extends Projection<string, typeof ProjectOverviewSchema> {}
+    class NetworkFilter extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, facts: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, facts: ReadSideContext): ProjectOverview {
         seen.push(facts);
         return state;
       }
     }
+    const storageFactory = new InMemoryStorageFactory();
+    const environment = ServerEnvironment.newBuilder()
+      .under(EnvironmentType.Local, (setting) => {
+        setting.use({ storageFactory });
+      })
+      .build();
     const application = await Application.newBuilder()
-      .setServerEnvironment(ServerEnvironment.newBuilder().build())
+      .setServerEnvironment(environment)
       .add(
         BoundedContext.singleTenant("GatewayNetworkReader")
-          .add(
-            new Repository({ entityType: NetworkProjection, schema: ProjectOverviewStateSchema }),
-          )
+          .add(new Repository({ entityType: NetworkProjection, schema: ProjectOverviewSchema }))
           .addReadSideFilter(new NetworkFilter()),
       )
       .build();
     const context = application.contexts()[0];
     if (context === undefined) throw new Error("Expected network reader Bounded Context.");
-    await context
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "Visible" }),
-      );
+    await seedRepositoryCurrent(
+      storageFactory,
+      ProjectOverviewSchema,
+      context.name.value,
+      create(ProjectOverviewSchema, { id: "project-1", name: "Visible" }),
+    );
     const app = await startTestServer(
       new Server({
         services: {
@@ -1252,7 +1257,7 @@ describe("Server", () => {
     const query = create(QuerySchema, {
       id: create(QueryIdSchema, { value: "read-1" }),
       target: create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -1402,7 +1407,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: ProjectOverviewStateSchema.typeName,
+                type: ProjectOverviewSchema.typeName,
                 criterion: { case: "includeAll", value: true },
               },
             ],
@@ -1551,7 +1556,7 @@ describe("Server", () => {
             context: { actor },
             target: [
               {
-                type: ProjectOverviewStateSchema.typeName,
+                type: ProjectOverviewSchema.typeName,
                 criterion: { case: "includeAll", value: true },
               },
             ],

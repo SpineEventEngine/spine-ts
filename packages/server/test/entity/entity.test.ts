@@ -12,6 +12,8 @@
  * the License.
  */
 
+import { ValidatorRegistry, FieldViolation } from "@spine-event-engine/validation";
+import { TemplateStringSchema, FieldPathSchema } from "@spine-event-engine/proto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { VersionSchema, type Version } from "@spine-event-engine/proto";
@@ -58,14 +60,15 @@ function verifyHistoryDeclarationAbsence(projection: TestProjection): void {
 }
 
 import {
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
+  type ProjectOverview,
+  type Project,
+  ProjectSchema,
+  ProjectWorkflowSchema,
+  ProjectOverviewSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
-function createProjectOverviewState(
-  overrides: Partial<ProjectOverviewState> = {},
-): ProjectOverviewState {
-  return create(ProjectOverviewStateSchema, {
+function createProjectOverviewState(overrides: Partial<ProjectOverview> = {}): ProjectOverview {
+  return create(ProjectOverviewSchema, {
     id: "task-1",
     name: "Draft",
     priority: 1,
@@ -73,8 +76,8 @@ function createProjectOverviewState(
   });
 }
 
-class TestEntity extends Entity<string, typeof ProjectOverviewStateSchema> {
-  applyState(state: ProjectOverviewState): void {
+class TestEntity extends Entity<string, typeof ProjectOverviewSchema> {
+  applyState(state: ProjectOverview): void {
     this.replaceState(state);
   }
 
@@ -83,15 +86,12 @@ class TestEntity extends Entity<string, typeof ProjectOverviewStateSchema> {
   }
 }
 
-class TestTransactionalEntity extends TransactionalEntity<
-  string,
-  typeof ProjectOverviewStateSchema
-> {
+class TestTransactionalEntity extends TransactionalEntity<string, typeof ProjectOverviewSchema> {
   start(): void {
     this.startTransaction();
   }
 
-  draft(): ProjectOverviewState {
+  draft(): ProjectOverview {
     return this.currentDraft();
   }
 
@@ -99,14 +99,14 @@ class TestTransactionalEntity extends TransactionalEntity<
     return this.draftLifecycleFlags();
   }
 
-  renameDraft(name: string, priority = this.currentDraft().priority): ProjectOverviewState {
+  renameDraft(name: string, priority = this.currentDraft().priority): ProjectOverview {
     return this.update((draft) => {
       draft.name = name;
       draft.priority = priority;
     });
   }
 
-  changeDraftId(id: string): ProjectOverviewState {
+  changeDraftId(id: string): ProjectOverview {
     return this.update((draft) => {
       draft.id = id;
     });
@@ -156,18 +156,32 @@ class TestTransactionalEntity extends TransactionalEntity<
 class GetterCountingTransactionalEntity extends TestTransactionalEntity {
   stateReads = 0;
 
-  override get state(): ProjectOverviewState {
+  override get state(): ProjectOverview {
     this.stateReads += 1;
     return super.state;
   }
 }
 
-class TestAggregate extends Aggregate<string, typeof ProjectOverviewStateSchema> {
+// @ts-expect-error The generated Project schema declares a string ID.
+type WrongNumberId = Aggregate<number, ProjectSchema>;
+
+// @ts-expect-error A broader ID cannot substitute for the declared string.
+type WiderId = Aggregate<string | bigint, ProjectSchema>;
+
+// @ts-expect-error ProjectOverview is a Projection, even with a matching ID.
+type WrongEntityKind = Aggregate<string, ProjectOverviewSchema>;
+
+it("retains the declared ID in the public Aggregate type", () => {
+  expectTypeOf<Aggregate<string, ProjectSchema>["id"]>().toEqualTypeOf<string>();
+  expectTypeOf<WrongNumberId | WiderId | WrongEntityKind>().not.toBeAny();
+});
+
+class TestAggregate extends Aggregate<string, ProjectSchema> {
   start(): void {
     this.startTransaction();
   }
 
-  renameDraft(name: string): ProjectOverviewState {
+  renameDraft(name: string): Project {
     return this.update((draft) => {
       draft.name = name;
     });
@@ -205,9 +219,9 @@ class TestAggregate extends Aggregate<string, typeof ProjectOverviewStateSchema>
   }
 }
 
-class TestProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
+class TestProjection extends Projection<string, typeof ProjectOverviewSchema> {}
 
-class TestProcessManager extends ProcessManager<string, typeof ProjectOverviewStateSchema> {
+class TestProcessManager extends ProcessManager<bigint, ProjectWorkflowSchema> {
   historyEventsForTest(depth: number) {
     return this.eventHistoryBackward(depth);
   }
@@ -222,12 +236,12 @@ describe("entities", () => {
     const initialVersion = create(VersionSchema, { number: 7 });
     const fresh = new TestEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
     });
     const restored = new TestEntity({
       id: "task-2",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState({ id: "task-2" }),
       version: initialVersion,
     });
@@ -262,7 +276,7 @@ describe("entities", () => {
     const initialState = createProjectOverviewState();
     const entity = new TestEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: initialState,
       version: create(VersionSchema, { number: 7 }),
     });
@@ -270,8 +284,8 @@ describe("entities", () => {
     initialState.name = "Caller-side mutation";
 
     expect(entity.id).toBe("task-1");
-    expect(entity.schema).toBe(ProjectOverviewStateSchema);
-    expect(entity.metadata).toEqual(describeEntityMetadata(ProjectOverviewStateSchema));
+    expect(entity.schema).toBe(ProjectOverviewSchema);
+    expect(entity.metadata).toEqual(describeEntityMetadata(ProjectOverviewSchema));
     expect(entity.state).toEqual(createProjectOverviewState());
     expect(entity.state).not.toBe(initialState);
     expect(entity.version).toMatchObject({ number: 7 });
@@ -281,14 +295,14 @@ describe("entities", () => {
     expect(entity.isDeleted).toBe(false);
     expect(entity.lifecycleFlagsChanged).toBe(false);
     expectTypeOf(entity.id).toEqualTypeOf<string>();
-    expectTypeOf(entity.state).toEqualTypeOf<ProjectOverviewState>();
+    expectTypeOf(entity.state).toEqualTypeOf<ProjectOverview>();
     expectTypeOf(entity.version).toEqualTypeOf<Version>();
   });
 
   it("returns cloned Protobuf-ES state snapshots so callers cannot mutate stored state", () => {
     const entity = new TestEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -308,7 +322,7 @@ describe("entities", () => {
   it("tracks lifecycle flags and keeps lifecycle-change tracking sticky after protected changes", () => {
     const entity = new TestEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
       lifecycle: { archived: true },
@@ -342,7 +356,7 @@ describe("entities", () => {
   it("keeps lifecycle-change tracking false for no-op protected lifecycle replacements", () => {
     const entity = new TestEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
       lifecycle: { deleted: true },
@@ -359,7 +373,7 @@ describe("entities", () => {
   it("requires one active transactional entity scope for draft helpers", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -382,7 +396,7 @@ describe("entities", () => {
   it("starts transactions from the public state snapshot boundary", () => {
     const entity = new GetterCountingTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -393,10 +407,10 @@ describe("entities", () => {
     expect(entity.draft()).toEqual(createProjectOverviewState());
   });
 
-  it("exposes protected tryUpdate with atomic validation failures", () => {
+  it("keeps the routed ID during trial updates", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -410,14 +424,14 @@ describe("entities", () => {
     const violations = entity.tryChangeDraftId("task-2");
 
     expect(Object.isFrozen(violations)).toBe(true);
-    expect(violations).not.toEqual([]);
+    expect(violations).toEqual([]);
     expect(entity.draft()).toEqual(createProjectOverviewState({ name: "Validated" }));
   });
 
   it("commits accepted draft state, version metadata, and lifecycle flags back to the entity", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -443,16 +457,46 @@ describe("entities", () => {
     expect(entity.changed).toBe(true);
   });
 
-  it("keeps rejected commits active and does not apply state, version, or lifecycle", () => {
+  it("ignores an edit to the ID alone without advancing the version", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
+      state: createProjectOverviewState(),
+      version: create(VersionSchema, { number: 1 }),
+    });
+    entity.start();
+    entity.changeDraftId("task-2");
+    expect(entity.draft().id).toBe("task-1");
+    entity.commitForTest();
+    expect(entity.id).toBe("task-1");
+    expect(entity.state.id).toBe("task-1");
+    expect(entity.version.number).toBe(1);
+    expect(entity.changed).toBe(false);
+  });
+
+  it("keeps rejected commits active and does not apply state, version, or lifecycle", () => {
+    ValidatorRegistry.add(ProjectOverviewSchema, {
+      validate(project) {
+        return project.name.trim() === ""
+          ? [
+              new FieldViolation(
+                create(TemplateStringSchema, { withPlaceholders: "A project must have a name." }),
+                create(FieldPathSchema, { fieldName: ["name"] }),
+                project.name,
+              ),
+            ]
+          : [];
+      },
+    });
+    const entity = new TestTransactionalEntity({
+      id: "task-1",
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
 
     entity.start();
-    entity.changeDraftId("task-2");
+    entity.renameDraft("  ");
     entity.markDraftDeletedForTest();
 
     const rejected = entity.commitForTest();
@@ -465,7 +509,6 @@ describe("entities", () => {
     expect(entity.changed).toBe(false);
 
     entity.restoreDraftForTest();
-    entity.changeDraftId("task-1");
     entity.renameDraft("Recovered", 3);
 
     const accepted = entity.commitForTest();
@@ -481,7 +524,7 @@ describe("entities", () => {
   it("rolls back active transactional entity drafts without applying them", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -504,7 +547,7 @@ describe("entities", () => {
   it("keeps public snapshots isolated while a transaction draft is active", () => {
     const entity = new TestTransactionalEntity({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
@@ -523,20 +566,20 @@ describe("entities", () => {
   it("marks aggregate, projection, and process manager families with stable identity", () => {
     const aggregate = new TestAggregate({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-1", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
     const projection = new TestProjection({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
     const processManager = new TestProcessManager({
-      id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      id: 42n,
+      schema: ProjectWorkflowSchema,
+      state: create(ProjectWorkflowSchema, { id: 42n }),
       version: create(VersionSchema, { number: 1 }),
     });
 
@@ -549,14 +592,12 @@ describe("entities", () => {
     expectTypeOf(aggregate.entityFamily).toEqualTypeOf<"aggregate">();
     expectTypeOf(projection.entityFamily).toEqualTypeOf<"projection">();
     expectTypeOf(processManager.entityFamily).toEqualTypeOf<"process-manager">();
-    expectTypeOf<TestAggregate>().toExtend<
-      TransactionalEntity<string, typeof ProjectOverviewStateSchema>
-    >();
+    expectTypeOf<TestAggregate>().toExtend<TransactionalEntity<string, ProjectSchema>>();
     expectTypeOf<TestProjection>().toExtend<
-      TransactionalEntity<string, typeof ProjectOverviewStateSchema>
+      TransactionalEntity<string, typeof ProjectOverviewSchema>
     >();
     expectTypeOf<TestProcessManager>().toExtend<
-      TransactionalEntity<string, typeof ProjectOverviewStateSchema>
+      TransactionalEntity<bigint, ProjectWorkflowSchema>
     >();
     expectTypeOf<TestAggregate["entityFamily"]>().toExtend<EntityFamily>();
   });
@@ -564,20 +605,20 @@ describe("entities", () => {
   it("keeps family marker accessors stable under runtime reassignment attempts", () => {
     const aggregate = new TestAggregate({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-1", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
     const projection = new TestProjection({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       state: createProjectOverviewState(),
       version: create(VersionSchema, { number: 1 }),
     });
     const processManager = new TestProcessManager({
-      id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      id: 42n,
+      schema: ProjectWorkflowSchema,
+      state: create(ProjectWorkflowSchema, { id: 42n }),
       version: create(VersionSchema, { number: 1 }),
     });
 
@@ -601,8 +642,8 @@ describe("entities", () => {
   it("installs locked own family markers that ignore prototype descriptor tampering", () => {
     const aggregate = new TestAggregate({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-1", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
     const originalAggregatePrototypeDescriptor = Object.getOwnPropertyDescriptor(
@@ -625,8 +666,8 @@ describe("entities", () => {
 
       const laterAggregate = new TestAggregate({
         id: "task-2",
-        schema: ProjectOverviewStateSchema,
-        state: createProjectOverviewState(),
+        schema: ProjectSchema,
+        state: create(ProjectSchema, { id: "task-2", name: "Draft" }),
         version: create(VersionSchema, { number: 1 }),
       });
 
@@ -648,8 +689,8 @@ describe("entities", () => {
   it("preserves transactional entity behavior through family marker classes", () => {
     const aggregate = new TestAggregate({
       id: "task-1",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-1", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
 
@@ -657,14 +698,14 @@ describe("entities", () => {
     const returnedDraft = aggregate.renameDraft("Ready");
     returnedDraft.name = "Caller-side draft mutation";
 
-    expect(aggregate.state).toEqual(createProjectOverviewState());
+    expect(aggregate.state).toEqual(create(ProjectSchema, { id: "task-1", name: "Draft" }));
     expect(aggregate.version).toMatchObject({ number: 1 });
     expect(aggregate.changed).toBe(false);
 
     const result = aggregate.commitForTest();
 
     expect(result.status).toBe("accepted");
-    expect(aggregate.state).toEqual(createProjectOverviewState({ name: "Ready" }));
+    expect(aggregate.state).toEqual(create(ProjectSchema, { id: "task-1", name: "Ready" }));
     expect(aggregate.version).toMatchObject({ number: 2 });
     expect(aggregate.changed).toBe(true);
   });
@@ -690,10 +731,10 @@ describe("entities", () => {
 
   it("keeps the per-family history declarations protected and readonly", () => {
     expectTypeOf<ReturnType<TestAggregate["stateAtForTest"]>>().toEqualTypeOf<
-      Promise<Readonly<ProjectOverviewState> | undefined>
+      Promise<Readonly<Project> | undefined>
     >();
     expectTypeOf<ReturnType<TestAggregate["historyStatesForTest"]>>().toEqualTypeOf<
-      Promise<readonly Readonly<ProjectOverviewState>[]>
+      Promise<readonly Readonly<Project>[]>
     >();
     expectTypeOf<ReturnType<TestAggregate["historyEventsForTest"]>>().toEqualTypeOf<
       Promise<readonly Readonly<import("@spine-event-engine/proto").Event>[]>
@@ -731,14 +772,14 @@ describe("entities", () => {
   it("rejects protected history reads outside repository execution", () => {
     const aggregate = new TestAggregate({
       id: "task-history-unbound",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-history-unbound", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
     const processManager = new TestProcessManager({
-      id: "pm-history-unbound",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      id: 42n,
+      schema: ProjectWorkflowSchema,
+      state: create(ProjectWorkflowSchema, { id: 42n }),
       version: create(VersionSchema, { number: 1 }),
     });
 
@@ -759,8 +800,8 @@ describe("entities", () => {
   it("rejects invalid protected history depths before repository access", () => {
     const aggregate = new TestAggregate({
       id: "task-history-depth",
-      schema: ProjectOverviewStateSchema,
-      state: createProjectOverviewState(),
+      schema: ProjectSchema,
+      state: create(ProjectSchema, { id: "task-history-depth", name: "Draft" }),
       version: create(VersionSchema, { number: 1 }),
     });
     entityHistoryAccess.bind(aggregate, {

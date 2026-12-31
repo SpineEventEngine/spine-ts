@@ -19,11 +19,9 @@ import type { Entity } from "./entity.js";
 import {
   column,
   entity,
-  type EntityOption,
   EntityOption_Kind,
   internal_all,
   internal_type,
-  set_once,
 } from "@spine-event-engine/proto";
 
 /**
@@ -83,11 +81,6 @@ export function entitySchemaOf(entityType: EntityConstructor): DescriptorMessage
     ? (Reflect.get(entityType, entitySchema) as DescriptorMessageSchema)
     : undefined;
 }
-
-/**
- * Normalized Spine entity kind derived from `(entity).kind`.
- */
-export type EntityKind = "aggregate" | "projection" | "process-manager" | "entity";
 
 /**
  * Machine-readable codes for descriptor metadata extraction failures.
@@ -185,11 +178,6 @@ export interface EntityMetadata<Schema extends DescriptorMessageSchema = Descrip
   readonly fileName: string;
 
   /**
-   * Normalized entity kind.
-   */
-  readonly kind: EntityKind;
-
-  /**
    * Whether this state is accessible only inside the serving Bounded Context.
    */
   readonly internal: boolean;
@@ -205,16 +193,9 @@ export interface EntityMetadata<Schema extends DescriptorMessageSchema = Descrip
   readonly firstFieldRoutingHint: FirstFieldRoutingHint;
 
   /**
-   * Fields marked `(column) = true`, in descriptor declaration order, for
-   * Aggregate, Projection, and Process Manager states. Generic Entity column
-   * declarations are ignored.
+   * Fields marked `(column) = true`, in descriptor declaration order.
    */
   readonly columns: readonly DescriptorFieldMetadata[];
-
-  /**
-   * Fields marked `(set_once) = true`, in descriptor declaration order.
-   */
-  readonly setOnceFields: readonly DescriptorFieldMetadata[];
 }
 
 /**
@@ -299,7 +280,18 @@ export function describeEntityMetadata<Schema extends DescriptorMessageSchema>(
     );
   }
 
-  const kind = EntityDescriptors.kind(schema, getOption(schema, entity).kind);
+  const kind = getOption(schema, entity).kind;
+  if (
+    kind !== EntityOption_Kind.AGGREGATE &&
+    kind !== EntityOption_Kind.PROJECTION &&
+    kind !== EntityOption_Kind.PROCESS_MANAGER &&
+    kind !== EntityOption_Kind.AGENT
+  ) {
+    throw new DescriptorMetadataError(
+      "UNSUPPORTED_ENTITY_KIND",
+      `Schema "${schema.typeName}" requires a concrete Entity kind, got ${EntityOption_Kind[kind]}.`,
+    );
+  }
   const idField = EntityDescriptors.id(schema);
   return Object.freeze({
     schema,
@@ -307,16 +299,10 @@ export function describeEntityMetadata<Schema extends DescriptorMessageSchema>(
     fullTypeName: schema.typeName,
     fileDescriptor: schema.file,
     fileName: `${schema.file.name}.proto`,
-    kind,
     internal: MessageAccess.isInternal(schema),
     idField,
     firstFieldRoutingHint: Object.freeze({ strategy: "first-field" as const, field: idField }),
-    columns: EntityDescriptors.columns(schema, kind),
-    setOnceFields: Object.freeze(
-      schema.fields
-        .filter((field) => hasOption(field, set_once) && getOption(field, set_once))
-        .map(EntityDescriptors.field),
-    ),
+    columns: EntityDescriptors.columns(schema),
   });
 }
 
@@ -358,41 +344,12 @@ const EntityDescriptors = Object.freeze({
   },
 
   /**
-   * Resolves the declared entity kind to a supported repository family.
-   *
-   * @param schema Entity schema used to identify an unsupported declaration.
-   * @param value Entity kind declared in its Protobuf option.
-   * @returns Supported entity kind, or throws for an unknown value.
-   */
-  kind(schema: DescriptorMessageSchema, value: EntityOption["kind"]): EntityKind {
-    switch (value) {
-      case EntityOption_Kind.AGGREGATE:
-        return "aggregate";
-      case EntityOption_Kind.PROJECTION:
-        return "projection";
-      case EntityOption_Kind.PROCESS_MANAGER:
-        return "process-manager";
-      case EntityOption_Kind.ENTITY:
-        return "entity";
-      default:
-        throw new DescriptorMetadataError(
-          "UNSUPPORTED_ENTITY_KIND",
-          `Schema "${schema.typeName}" declares unsupported entity kind ` +
-            `"${EntityOption_Kind[value] || String(value)}".`,
-        );
-    }
-  },
-
-  /**
-   * Lists singular indexed columns for an Aggregate, Projection, or Process Manager.
+   * Lists singular indexed columns for an Entity.
    *
    * @param schema Entity schema containing the column declarations.
-   * @param kind Entity family that determines column support.
    * @returns Frozen metadata for supported column fields.
    */
-  columns(schema: DescriptorMessageSchema, kind: EntityKind): readonly DescriptorFieldMetadata[] {
-    if (kind !== "aggregate" && kind !== "projection" && kind !== "process-manager")
-      return Object.freeze([]);
+  columns(schema: DescriptorMessageSchema): readonly DescriptorFieldMetadata[] {
     return Object.freeze(
       schema.fields
         .filter((field) => hasOption(field, column) && getOption(field, column))

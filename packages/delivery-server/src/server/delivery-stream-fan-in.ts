@@ -13,7 +13,7 @@
  */
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 
 import { DeliveryChildPool, type DeliveryChildEndpoint } from "./delivery-child-pool.js";
 

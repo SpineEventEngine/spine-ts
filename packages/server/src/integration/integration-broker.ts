@@ -16,7 +16,7 @@ import { InternalEntityEvents, type FindRegisteredState } from "./internal-entit
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import {
   BoundedContextOnlineSchema,
   ChannelIdSchema,

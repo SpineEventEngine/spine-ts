@@ -13,7 +13,7 @@
  */
 
 import { getOption, hasOption } from "@bufbuild/protobuf";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import { SPI_type, entity } from "@spine-event-engine/proto";
 import * as AgentInteraction from "@spine-event-engine/proto/agent";
 

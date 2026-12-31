@@ -17,7 +17,8 @@ import { AnySchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
 import { backendDefinition, selectDeployment } from "@spine-event-engine/ai/spi/runtime";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -33,13 +34,13 @@ import { ModelRefSchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it, vi } from "vitest";
 import { AgentModelSelection } from "../../src/agent/agent-model-selection.js";
 import { SignalMetadata } from "../../src/runtime/signal-metadata.js";
-import { ProjectStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ProjectIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import { AssignReviewTaskSchema } from "../../test-fixtures/generated/handler-registry/commands_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import {
@@ -98,10 +99,10 @@ function supportScope() {
   return AgentModelSelection.scopeLive(
     {
       recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-      stateType: SupportReplyAgentStateSchema.typeName,
+      stateType: SupportReplyDraftSchema.typeName,
       source: { case: "command", value: command },
     },
-    SupportReplyAgentStateSchema,
+    SupportReplyDraftSchema,
     new SignalMetadata(),
   );
 }
@@ -330,9 +331,9 @@ describe("Agent model authorization scope", () => {
       {
         source: { case: "command", value: command },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       new SignalMetadata(),
     );
     const { registry, preferred } = selectionRegistry(() => true);
@@ -352,9 +353,7 @@ describe("Agent model authorization scope", () => {
       command.message,
     );
     expect(AnyPacker.typeNameFrom(scope.source.typeName)).toBe(DraftSupportReplySchema.typeName);
-    expect(AnyPacker.typeNameFrom(scope.agent.typeName)).toBe(
-      SupportReplyAgentStateSchema.typeName,
-    );
+    expect(AnyPacker.typeNameFrom(scope.agent.typeName)).toBe(SupportReplyDraftSchema.typeName);
     expect(selected.model).toEqual(preferred);
     expect(selected.connection).toBeUndefined();
     const connection = await connectSelected(
@@ -896,14 +895,14 @@ describe("Agent model authorization scope", () => {
     });
     const accepted = (signal: "command" | "event") => ({
       recipientId: clone(AnySchema, recipientId),
-      stateType: ProjectStateSchema.typeName,
+      stateType: ProjectSchema.typeName,
       source:
         signal === "command"
           ? { case: "command" as const, value: clone(CommandSchema, command) }
           : { case: "event" as const, value: clone(EventSchema, event) },
     });
     const scope = (signal: Parameters<typeof AgentModelSelection.scopeLive>[0]) =>
-      AgentModelSelection.scopeLive(signal, ProjectStateSchema, new SignalMetadata());
+      AgentModelSelection.scopeLive(signal, ProjectSchema, new SignalMetadata());
     expect(AnyPacker.typeNameFrom(scope(accepted("command")).source.typeName)).toBe(
       AssignReviewTaskSchema.typeName,
     );

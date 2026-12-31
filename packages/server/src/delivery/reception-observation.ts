@@ -29,7 +29,7 @@ export interface ReceptionObservation {
   entered: boolean;
 
   /**
-   * Exact handler and post-handler validation failures during this attempt.
+   * Exact handler, repository load, validation, and mandatory-write failures during this attempt.
    */
   readonly handlerFailures: unknown[];
 }
@@ -37,7 +37,7 @@ export interface ReceptionObservation {
 const attempts = new AsyncLocalStorage<ReceptionObservation>();
 
 /**
- * Distinguishes managed handler and output failures from delivery infrastructure failures.
+ * Distinguishes managed repository reception failures from delivery infrastructure failures.
  */
 export const receptionObservation = {
   /**
@@ -79,10 +79,10 @@ export const receptionObservation = {
   },
 
   /**
-   * Records a post-handler validation failure without changing its identity.
+   * Records an admitted repository failure without changing its identity.
    *
    * @typeParam T The failure value.
-   * @param error The validation failure.
+   * @param error The repository failure.
    * @returns The same failure for propagation.
    */
   recordPostHandlerFailure<T>(error: T): T {

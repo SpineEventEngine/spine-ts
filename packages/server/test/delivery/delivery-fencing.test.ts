@@ -320,6 +320,33 @@ describe("Delivery fencing", () => {
     await delivery.close();
   });
 
+  it("waits for the successor when a second message arrives during shard release", async () => {
+    const first = createMessage("first", "first-signal", 1n);
+    const second = createMessage("second", "second-signal", 2n);
+    const messages = [first];
+    const delivered: string[] = [];
+    let releases = 0;
+    const delivery = agentDelivery(
+      messages,
+      (message) => delivered.push(message.id.value),
+      () => {
+        if (++releases === 1) {
+          messages.push(second);
+          delivery.wake(second.shard);
+        }
+      },
+    );
+    delivery.setDispatcher(() => undefined);
+    try {
+      delivery.wake(first.shard);
+      await delivery.whenIdle();
+      expect(delivered).toEqual([first.id.value, second.id.value]);
+      expect(releases).toBe(2);
+    } finally {
+      await delivery.close();
+    }
+  });
+
   it("rechecks a direct deferred route without an onReady observer", async () => {
     const message = createMessage("direct-retry", "signal", 1n);
     const acknowledged = new Set<string>();

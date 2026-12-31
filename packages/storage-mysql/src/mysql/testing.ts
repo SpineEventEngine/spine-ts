@@ -16,7 +16,7 @@ import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { fromBinary, type Message } from "@bufbuild/protobuf";
 import { type Any } from "@bufbuild/protobuf/wkt";
 import { EventSchema } from "@spine-event-engine/proto";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import {
   EventStoreGroups,

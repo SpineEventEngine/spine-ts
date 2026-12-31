@@ -19,7 +19,7 @@ import {
   defaultStringifierRegistry,
   KnownTypes,
   StringifierRegistry,
-} from "@spine-event-engine/core";
+} from "@spine-event-engine/base";
 import { EntityStateKeySchema } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { ColumnTypes } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
@@ -93,13 +93,28 @@ describe("MysqlIdColumn", () => {
   it.each([
     ["string", "record-42", "VARCHAR(512)"],
     ["int32", 42, "INT"],
+    ["uint32", 0xffff_ffff, "INT UNSIGNED"],
     ["int64", 42n, "BIGINT"],
+    ["uint64", (1n << 64n) - 1n, "DECIMAL(20,0)"],
+    ["enum", 2, "INT"],
   ] as const)("keeps a native %s ID", (kind, id, mysqlType) => {
     const column = new MysqlIdColumn(kind);
 
     expect(column.mysqlType).toBe(mysqlType);
-    expect(column.value(id)).toBe(id);
-    expect(column.read(kind === "int64" ? "42" : id)).toBe(id);
+    expect(column.value(id)).toBe(kind === "uint64" ? id.toString() : id);
+    expect(column.read(kind === "int64" || kind === "uint64" ? id.toString() : id)).toBe(id);
+  });
+
+  it("rejects an imprecise numeric read of a uint64 ID", () => {
+    expect(() => new MysqlIdColumn<bigint>("uint64").read(Number((1n << 64n) - 1n))).toThrow(
+      /imprecise/,
+    );
+  });
+
+  it("rejects an imprecise numeric read of an int64 ID", () => {
+    expect(() => new MysqlIdColumn<bigint>("int64").read(Number((1n << 53n) + 1n))).toThrow(
+      /imprecise/,
+    );
   });
 
   it("rejects an invented primitive ID kind", () => {

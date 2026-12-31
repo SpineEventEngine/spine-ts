@@ -113,7 +113,7 @@ message TicketList {
 
 // Current state of the Agent that drafts support replies.
 message ReplyAssistant {
-  option (entity).kind = ENTITY;
+  option (entity).kind = AGENT;
 
   // Identifies this Agent instance.
   ReplyAssistantId id = 1;

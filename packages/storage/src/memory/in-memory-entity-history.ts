@@ -13,7 +13,8 @@
  */
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker, Ordering } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { eventHistoryColumns, stateHistoryColumns } from "../entity/entity-history-record-spec.js";

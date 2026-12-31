@@ -57,19 +57,11 @@ export {
   type StandOptions,
   type StandReadOptions,
   type StandReadResult,
-  type StandRegisterOptions,
-  type StandSubscribeOptions,
-  type StandSubscription,
-  type StandObserver,
-  StandSubscriptionCapacityError,
   StandStateTypeError,
-  type StandUpdate,
-  type StandUpdateOptions,
 } from "./stand/stand.js";
 export {
   InMemorySubscriptionRegistry,
   StorageSubscriptionRegistry,
-  StandConflictError,
   type StandActivateResult,
   type StandCleanupResult,
   type StandCreateResult,
@@ -192,7 +184,6 @@ export {
   type DescriptorMetadataErrorCode,
   type DescriptorMessageSchema,
   describeEntityMetadata,
-  type EntityKind,
   type EntityMetadata,
   type FirstFieldRoutingHint,
   isEntitySchema,
@@ -218,12 +209,6 @@ export {
   type EntityTransactionMutator,
   type EntityTransactionVersionMetadata,
 } from "./entity/entity-transaction.js";
-
-export {
-  type StateTransitionRequest,
-  type StateTransitionResult,
-  validateEntityStateTransition,
-} from "./entity/entity-transition-validation.js";
 
 export {
   type ActorContextInput,

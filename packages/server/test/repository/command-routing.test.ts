@@ -14,7 +14,7 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { MessageInterfaces } from "@spine-event-engine/core";
+import { MessageInterfaces } from "@spine-event-engine/base";
 import { CommandContextSchema, CommandSchema } from "@spine-event-engine/proto";
 import { describe, expect, expectTypeOf, it } from "vitest";
 

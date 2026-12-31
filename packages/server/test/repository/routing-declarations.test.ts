@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { MessageInterfaces } from "@spine-event-engine/core";
+import { MessageInterfaces } from "@spine-event-engine/base";
 import { CommandSchema, EventSchema } from "@spine-event-engine/proto";
 import { describe, expect, it } from "vitest";
 

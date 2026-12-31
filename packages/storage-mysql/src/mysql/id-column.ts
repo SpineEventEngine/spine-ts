@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 
 /**
  * Declared SQL identifier schema or primitive kind.
@@ -70,7 +70,9 @@ export class MysqlIdColumn<I> {
       ? Buffer.from(id as Uint8Array)
       : this.type === "string"
         ? MysqlIdTypes.text(id as string)
-        : id;
+        : this.type === "uint64"
+          ? (id as bigint).toString()
+          : id;
   }
 
   /**
@@ -92,14 +94,19 @@ export class MysqlIdColumn<I> {
           throw new Error("MySQL binary32 ID is invalid.");
         return Uint8Array.from(value) as I;
       case "int32": {
-        const number = typeof value === "number" ? value : Number(value);
-        MysqlIdTypes.validate("int32", number);
-        return number as I;
+        return MysqlIdTypes.readNumber("int32", value) as I;
+      }
+      case "uint32": {
+        return MysqlIdTypes.readNumber("uint32", value) as I;
+      }
+      case "enum": {
+        return MysqlIdTypes.readNumber("enum", value) as I;
       }
       case "int64": {
-        const integer = typeof value === "bigint" ? value : BigInt(value as string | number);
-        MysqlIdTypes.validate("int64", integer);
-        return integer as I;
+        return MysqlIdTypes.readInteger("int64", value) as I;
+      }
+      case "uint64": {
+        return MysqlIdTypes.readInteger("uint64", value) as I;
       }
       default:
         throw new Error(`MySQL storage does not support primitive ID kind "${this.type}".`);
@@ -108,6 +115,34 @@ export class MysqlIdColumn<I> {
 }
 
 const MysqlIdTypes = Object.freeze({
+  /**
+   * Restores a validated 32-bit value selected from MySQL.
+   *
+   * @param type Declared numeric ID kind.
+   * @param value Selected SQL value.
+   * @returns Exact numeric ID.
+   */
+  readNumber(type: "int32" | "uint32" | "enum", value: unknown): number {
+    const number = typeof value === "number" ? value : Number(value);
+    MysqlIdTypes.validate(type, number);
+    return number;
+  },
+
+  /**
+   * Restores a validated 64-bit value without accepting a rounded number.
+   *
+   * @param type Declared 64-bit ID kind.
+   * @param value Selected SQL value.
+   * @returns Exact bigint ID.
+   */
+  readInteger(type: "int64" | "uint64", value: unknown): bigint {
+    if (typeof value === "number" && !Number.isSafeInteger(value))
+      throw new RangeError(`MySQL ${type} ID cannot be read from an imprecise number.`);
+    const integer = typeof value === "bigint" ? value : BigInt(value as string | number);
+    MysqlIdTypes.validate(type, integer);
+    return integer;
+  },
+
   /**
    * Checks the SQL text-ID length.
    *
@@ -135,8 +170,14 @@ const MysqlIdTypes = Object.freeze({
         return "BINARY(32)";
       case "int32":
         return "INT";
+      case "uint32":
+        return "INT UNSIGNED";
+      case "enum":
+        return "INT";
       case "int64":
         return "BIGINT";
+      case "uint64":
+        return "DECIMAL(20,0)";
       default:
         throw new Error(`MySQL storage does not support primitive ID kind "${type}".`);
     }
@@ -152,15 +193,24 @@ const MysqlIdTypes = Object.freeze({
     if (type === "string" && typeof value === "string") return;
     if (type === "binary32" && value instanceof Uint8Array && value.length === 32) return;
     if (
-      type === "int32" &&
+      (type === "int32" || type === "enum") &&
       typeof value === "number" &&
       Number.isInteger(value) &&
       value >= -(2 ** 31) &&
       value < 2 ** 31
     )
       return;
+    if (
+      type === "uint32" &&
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value < 2 ** 32
+    )
+      return;
     if (type === "int64" && typeof value === "bigint" && value >= -(1n << 63n) && value < 1n << 63n)
       return;
+    if (type === "uint64" && typeof value === "bigint" && value >= 0n && value < 1n << 64n) return;
     throw new Error(`MySQL ${type} ID is invalid.`);
   },
 });

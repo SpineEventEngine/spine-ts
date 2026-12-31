@@ -20,7 +20,7 @@ import { createGrpcTransport } from "@connectrpc/connect-node";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -59,14 +59,15 @@ import { StoragePreparations } from "@spine-event-engine/storage/provider";
 import { NodeCoordinator } from "../../src/server/node-coordinator.js";
 import { Projection } from "../../src/entity/entity.js";
 import { Repository } from "../../src/repository/repository.js";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { GetProjectOverview_QuerySchema } from "../../test-fixtures/generated/repository-routing/project_queries_pb.js";
 import { ProjectIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import { boundedContextAccess } from "../../src/context/bounded-context.js";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 
-class ReviewProjectProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
+class ReviewProjectProjection extends Projection<string, typeof ProjectOverviewSchema> {}
 
 void serverTestFixturesProtoModule;
 
@@ -243,14 +244,21 @@ it("closes one endpoint while another serves the same Application", async () => 
 
 it("keeps sibling Command, state Query, and active subscription routes after endpoint close", async () => {
   const seen: string[] = [];
+  const storage = new InMemoryStorageFactory();
   const application = await Application.newBuilder()
-    .setServerEnvironment(ServerEnvironment.newBuilder().build())
+    .setServerEnvironment(
+      ServerEnvironment.newBuilder()
+        .under(EnvironmentType.Local, (configuration) => {
+          configuration.use({ storageFactory: storage });
+        })
+        .build(),
+    )
     .add(
       BoundedContext.singleTenant("ReviewProjects")
         .add(
           new Repository({
             entityType: ReviewProjectProjection,
-            schema: ProjectOverviewStateSchema,
+            schema: ProjectOverviewSchema,
           }),
         )
         .addCommandDispatcher({
@@ -278,7 +286,7 @@ it("keeps sibling Command, state Query, and active subscription routes after end
     actor: create(UserIdSchema, { value: "reader" }),
     timestamp: create(TimestampSchema, { seconds: 1n }),
   });
-  const state = create(ProjectOverviewStateSchema, {
+  const state = create(ProjectOverviewSchema, {
     id: "project-1",
     name: "Review",
     priority: 1,
@@ -289,7 +297,7 @@ it("keeps sibling Command, state Query, and active subscription routes after end
         id: create(TopicIdSchema, { value: "reviews" }),
         target: [
           create(TargetSchema, {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -312,12 +320,12 @@ it("keeps sibling Command, state Query, and active subscription routes after end
     );
     expect(ack.status?.status.case).toBe("ok");
     expect(seen).toEqual(["review-1"]);
-    await context.stand().update(ProjectOverviewStateSchema, state);
+    await seedRepositoryCurrent(storage, ProjectOverviewSchema, "ReviewProjects", state);
     const response = await queries.read(
       create(QuerySchema, {
         id: create(QueryIdSchema, { value: "review-state" }),
         target: create(TargetSchema, {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -354,8 +362,8 @@ it("keeps sibling Command, state Query, and active subscription routes after end
         message: AnyPacker.pack(
           EntityLog.EntityStateChangedSchema,
           create(EntityLog.EntityStateChangedSchema, {
-            entity: { id: packedId, typeName: ProjectOverviewStateSchema.typeName },
-            newState: AnyPacker.pack(ProjectOverviewStateSchema, state),
+            entity: { id: packedId, typeName: ProjectOverviewSchema.typeName },
+            newState: AnyPacker.pack(ProjectOverviewSchema, state),
             signalId: [{ id: packedId, typeName: StringValueSchema.typeName }],
           }),
         ),
@@ -373,7 +381,7 @@ it("keeps sibling Command, state Query, and active subscription routes after end
     const kind = result.update.value.update[0]?.kind;
     expect(kind?.case).toBe("state");
     if (kind?.case === "state")
-      expect(AnyPacker.tryUnpack(kind.value, ProjectOverviewStateSchema)).toEqual(state);
+      expect(AnyPacker.tryUnpack(kind.value, ProjectOverviewSchema)).toEqual(state);
     await subscriptions.cancel(subscription);
     await iterator.return?.();
   } finally {

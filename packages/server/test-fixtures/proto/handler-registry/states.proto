@@ -17,7 +17,7 @@ package spine.server.testing.handlerregistry;
 
 import "spine/options.proto";
 
-message ReviewState {
+message Review {
   option (entity).kind = PROCESS_MANAGER;
   string id = 1;
 }

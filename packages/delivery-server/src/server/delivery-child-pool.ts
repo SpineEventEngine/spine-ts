@@ -18,7 +18,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { Code, ConnectError } from "@connectrpc/connect";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 
 import type { DeliveryConfiguration } from "./config.js";
 import type { PrivateDeliveryChildOptions } from "./private-delivery-child.js";

@@ -23,7 +23,7 @@ import {
   type Timestamp,
 } from "@bufbuild/protobuf/wkt";
 import { CommandSchema, EventSchema } from "@spine-event-engine/proto";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   InboxIdSchema,
   InboxLabel,

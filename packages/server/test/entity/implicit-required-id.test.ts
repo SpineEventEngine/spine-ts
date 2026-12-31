@@ -26,13 +26,13 @@ import { file_spine_options } from "@spine-event-engine/proto";
 import { required } from "@spine-event-engine/proto/generated/spine/options_pb.js";
 import { describe, expect, it } from "vitest";
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { CommandContextSchema, CommandIdSchema, CommandSchema } from "@spine-event-engine/proto";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { CommandBus, type CommandDispatcher } from "../../src/index.js";
 import { CommandValidationError } from "../../src/bus/command-errors.js";
-import { ImplicitRequiredIds } from "../../src/entity/implicit-required-id.js";
+import { Validate } from "@spine-event-engine/validation";
 
 type StringCommand = Message<"example.implicit.StringCommand"> & { id: string; later: string };
 type BytesCommand = Message<"example.implicit.BytesCommand"> & {
@@ -111,19 +111,14 @@ const shaped = shapeSchemas();
 
 describe("implicit declaration-first ID validation", () => {
   it("rejects an empty declaration-first Command string with one field violation", () => {
-    const result = ImplicitRequiredIds.validateCommand(implicitString, create(implicitString));
+    const result = Validate.message(implicitString, create(implicitString));
 
     expect(result.valid).toBe(false);
     if (result.valid) throw new Error("Expected an implicit ID violation.");
     expect(result.violations).toHaveLength(1);
     expect(result.violations[0].fieldPath?.fieldName).toEqual(["id"]);
     expect(result.violations[0].typeName).toBe(implicitString.typeName);
-    expect(result.violations[0].message?.placeholderValue).toEqual({
-      "field.path": "[redacted]",
-      "field.type": "[redacted]",
-      "message.type": "[redacted]",
-      "parent.type": "[redacted]",
-    });
+    expect(result.violations[0].message?.placeholderValue).toEqual({});
   });
 
   it("uses declaration order instead of field number order", () => {
@@ -133,58 +128,41 @@ describe("implicit declaration-first ID validation", () => {
       type: FieldDescriptorProto_Type.STRING,
     });
 
-    expect(ImplicitRequiredIds.validateCommand(schema, create(schema)).valid).toBe(false);
+    expect(Validate.message(schema, create(schema)).valid).toBe(false);
   });
 
   it("honors explicit false and excludes numeric and ordinary first fields", () => {
-    expect(ImplicitRequiredIds.validateCommand(explicitFalse, create(explicitFalse)).valid).toBe(
-      true,
-    );
-    expect(ImplicitRequiredIds.validateCommand(numeric, create(numeric)).valid).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(boolean, create(boolean)).valid).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(ordinary, create(ordinary)).valid).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(misleading, create(misleading)).valid).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(eventMessage, create(eventMessage)).valid).toBe(
-      true,
-    );
-    expect(
-      ImplicitRequiredIds.validateCommand(rejectionMessage, create(rejectionMessage)).valid,
-    ).toBe(true);
+    expect(Validate.message(explicitFalse, create(explicitFalse)).valid).toBe(true);
+    expect(Validate.message(numeric, create(numeric)).valid).toBe(true);
+    expect(Validate.message(boolean, create(boolean)).valid).toBe(true);
+    expect(Validate.message(ordinary, create(ordinary)).valid).toBe(true);
+    expect(Validate.message(misleading, create(misleading)).valid).toBe(true);
+    expect(Validate.message(eventMessage, create(eventMessage)).valid).toBe(true);
+    expect(Validate.message(rejectionMessage, create(rejectionMessage)).valid).toBe(true);
   });
 
   it("recognizes the exact conventional commands.proto basename", () => {
-    expect(ImplicitRequiredIds.validateCommand(conventional, create(conventional)).valid).toBe(
-      false,
-    );
+    expect(Validate.message(conventional, create(conventional)).valid).toBe(false);
   });
 
   it("supports bytes, enum, message, repeated, and map presence", () => {
-    expect(ImplicitRequiredIds.validateCommand(bytes, create(bytes)).valid).toBe(false);
+    expect(Validate.message(bytes, create(bytes)).valid).toBe(false);
+    expect(Validate.message(bytes, create(bytes, { id: new Uint8Array([1]) })).valid).toBe(true);
+    expect(Validate.message(repeated, create(repeated)).valid).toBe(false);
+    expect(Validate.message(repeated, create(repeated, { id: ["one"] })).valid).toBe(true);
+    expect(Validate.message(shaped.enum, create(shaped.enum)).valid).toBe(false);
+    expect(Validate.message(shaped.enum, create(shaped.enum, { id: 1 })).valid).toBe(true);
+    expect(Validate.message(shaped.message, create(shaped.message)).valid).toBe(false);
     expect(
-      ImplicitRequiredIds.validateCommand(bytes, create(bytes, { id: new Uint8Array([1]) })).valid,
-    ).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(repeated, create(repeated)).valid).toBe(false);
-    expect(
-      ImplicitRequiredIds.validateCommand(repeated, create(repeated, { id: ["one"] })).valid,
-    ).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(shaped.enum, create(shaped.enum)).valid).toBe(false);
-    expect(
-      ImplicitRequiredIds.validateCommand(shaped.enum, create(shaped.enum, { id: 1 })).valid,
-    ).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(shaped.message, create(shaped.message)).valid).toBe(
-      false,
-    );
-    expect(
-      ImplicitRequiredIds.validateCommand(
+      Validate.message(
         shaped.message,
         create(shaped.message, { id: create(shaped.id, { value: "one" }) }),
       ).valid,
     ).toBe(true);
-    expect(ImplicitRequiredIds.validateCommand(shaped.map, create(shaped.map)).valid).toBe(false);
-    expect(
-      ImplicitRequiredIds.validateCommand(shaped.map, create(shaped.map, { id: { one: "one" } }))
-        .valid,
-    ).toBe(true);
+    expect(Validate.message(shaped.map, create(shaped.map)).valid).toBe(false);
+    expect(Validate.message(shaped.map, create(shaped.map, { id: { one: "one" } })).valid).toBe(
+      true,
+    );
   });
 
   it("rejects an empty implicit Command ID before dispatcher side effects", async () => {
@@ -208,9 +186,7 @@ describe("implicit declaration-first ID validation", () => {
   });
 
   it("leaves explicit true to ordinary validation without adding a second violation", async () => {
-    expect(ImplicitRequiredIds.validateCommand(explicitTrue, create(explicitTrue)).valid).toBe(
-      true,
-    );
+    expect(Validate.message(explicitTrue, create(explicitTrue)).violations).toHaveLength(1);
     const bus = new CommandBus([
       {
         messageSchemas: () => [explicitTrue],

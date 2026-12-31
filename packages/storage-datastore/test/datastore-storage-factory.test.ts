@@ -32,15 +32,15 @@ import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { ProjectStateSchema } from "../../core/test-fixtures/generated/project_states_pb.js";
+import { ProjectSchema } from "../../core/test-fixtures/generated/project_states_pb.js";
 import { ProjectIdSchema } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
-import { AnyPacker, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { entityInput } from "../../storage/test/entity/agent-live-fixtures.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
-  type SupportReplyAgentState,
+  type SupportReplyDraft,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 import { DatastoreStorageFactory } from "../src/index.js";
@@ -503,9 +503,9 @@ describe("DatastoreStorageFactory", () => {
 
     await preparation.prepareEntity(input, "check");
     await preparation.prepareAgentHistory(scope, "create");
-    expect(client.queries).toHaveLength(5);
+    expect(client.queries).toHaveLength(4);
     await preparation.prepareEntity(input, "create");
-    expect(client.queries).toHaveLength(5);
+    expect(client.queries).toHaveLength(4);
     expect(client.writes).toBe(0);
   });
 
@@ -521,13 +521,13 @@ describe("DatastoreStorageFactory", () => {
       ...entityInput(),
       stateHistory: true,
       eventHistory: true,
-    } as unknown as EntityStoragePreparationInput<SupportReplyAgentId, SupportReplyAgentState>;
+    } as unknown as EntityStoragePreparationInput<SupportReplyAgentId, SupportReplyDraft>;
     const failure = new Error("Agent preference metadata unavailable");
-    client.failQueryNumber = 6;
+    client.failQueryNumber = 5;
     client.queryFailure = failure;
     try {
       await expect(preparation.prepareAgentCommit(input, "check")).rejects.toBe(failure);
-      expect(client.queries).toHaveLength(6);
+      expect(client.queries).toHaveLength(5);
       for (const query of client.queries)
         expect(query).toMatchObject({
           namespace: "",
@@ -535,7 +535,7 @@ describe("DatastoreStorageFactory", () => {
           projection: "__key__",
         });
       expect(client.keys).toEqual(
-        Array.from({ length: 6 }, () => ({ namespace: "", path: ["__namespace__", 1] })),
+        Array.from({ length: 5 }, () => ({ namespace: "", path: ["__namespace__", 1] })),
       );
       expect(client.filters).toEqual(
         client.keys.map((key) => ({
@@ -550,9 +550,9 @@ describe("DatastoreStorageFactory", () => {
 
       client.failQueryNumber = undefined;
       await preparation.prepareAgentCommit(input, "check");
-      expect(client.queries).toHaveLength(12);
+      expect(client.queries).toHaveLength(10);
       await preparation.prepareAgentCommit(input, "create");
-      expect(client.queries).toHaveLength(12);
+      expect(client.queries).toHaveLength(10);
       expect(client.writes).toBe(0);
     } finally {
       await factory.close();
@@ -569,20 +569,20 @@ describe("DatastoreStorageFactory", () => {
       .build();
     const input = entityInput() as unknown as EntityStoragePreparationInput<
       SupportReplyAgentId,
-      SupportReplyAgentState
+      SupportReplyDraft
     >;
     const preparation = StoragePreparations.for(factory);
     const failure = new Error("Agent metadata temporarily unavailable");
     try {
       await preparation.prepareAgentCommit(input, "check");
-      expect(client.queries).toHaveLength(4);
-      client.failQueryNumber = 5;
+      expect(client.queries).toHaveLength(3);
+      client.failQueryNumber = 4;
       client.queryFailure = failure;
       await expect(preparation.prepareAgentCommit(input, "check")).rejects.toBe(failure);
-      expect(client.queries).toHaveLength(5);
+      expect(client.queries).toHaveLength(4);
       client.failQueryNumber = undefined;
       await expect(preparation.prepareAgentCommit(input, "check")).resolves.toBeUndefined();
-      expect(client.queries).toHaveLength(9);
+      expect(client.queries).toHaveLength(7);
       expect(client.writes).toBe(0);
     } finally {
       await factory.close();
@@ -590,26 +590,24 @@ describe("DatastoreStorageFactory", () => {
     expect(client.closed).toBe(false);
   });
 
-  it("rejects custom Agent Entity storage before native transaction preparation", async () => {
+  it("rejects custom Agent Entity storage before preparing native records", async () => {
     const client = new MetadataClient();
     let created = false;
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
-      .useEntityStorage(SupportReplyAgentStateSchema, () => {
+      .useEntityStorage(SupportReplyDraftSchema, () => {
         created = true;
         return {} as never;
       })
       .build();
     const input = entityInput() as unknown as EntityStoragePreparationInput<
       SupportReplyAgentId,
-      SupportReplyAgentState
+      SupportReplyDraft
     >;
     try {
       await expect(
         StoragePreparations.for(factory).prepareAgentCommit(input, "check"),
-      ).rejects.toThrow(
-        "Custom Datastore Entity storage does not support native Agent transactions.",
-      );
+      ).rejects.toThrow("Custom Datastore Entity storage does not support Agent records.");
       expect(created).toBe(false);
       expect(client.queries).toEqual([]);
     } finally {
@@ -626,7 +624,7 @@ describe("DatastoreStorageFactory", () => {
     const input = {
       ...base,
       columns: [new RecordColumn("priority", ColumnTypes.scalar(ScalarType.INT32), () => 1)],
-    } as unknown as EntityStoragePreparationInput<SupportReplyAgentId, SupportReplyAgentState>;
+    } as unknown as EntityStoragePreparationInput<SupportReplyAgentId, SupportReplyDraft>;
     try {
       await expect(
         StoragePreparations.for(factory).prepareAgentCommit(input, "check"),
@@ -665,7 +663,7 @@ describe("DatastoreStorageFactory", () => {
           return Promise.resolve();
         },
       )
-      .useEntityStorage(ProjectStateSchema, () => {
+      .useEntityStorage(ProjectSchema, () => {
         calls.push("Entity creator");
         return {} as never;
       });
@@ -698,13 +696,13 @@ describe("DatastoreStorageFactory", () => {
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
       .useEntityStorage(
-        ProjectStateSchema,
+        ProjectSchema,
         () => {
           calls.push("creator");
           return {} as never;
         },
         (input, received, mode) => {
-          expect(input.stateSchema).toBe(ProjectStateSchema);
+          expect(input.stateSchema).toBe(ProjectSchema);
           expect(received).toBe(client);
           calls.push(mode);
           return Promise.resolve();
@@ -726,7 +724,7 @@ describe("DatastoreStorageFactory", () => {
     const factory = DatastoreStorageFactory.newBuilder()
       .setClient(new MetadataClient() as never)
       .useEntityStorage(
-        ProjectStateSchema,
+        ProjectSchema,
         () => {
           calls.push("creator");
           return {} as never;
@@ -986,7 +984,7 @@ function projectPreparationInput() {
     },
     columns: [],
     recordSpec: new RecordSpec<string, EntityRecord>({
-      sourceType: ProjectStateSchema,
+      sourceType: ProjectSchema,
       recordType: EntityRecordSchema,
       idKind: "string",
       extractId: (record) => {
@@ -994,8 +992,8 @@ function projectPreparationInput() {
         return AnyPacker.unpack(record.entityId, ProjectIdSchema).value;
       },
     }),
-    sourceType: ProjectStateSchema,
-    stateSchema: ProjectStateSchema,
+    sourceType: ProjectSchema,
+    stateSchema: ProjectSchema,
     stateHistory: true,
     eventHistory: true,
   };

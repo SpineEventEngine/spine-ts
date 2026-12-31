@@ -12,10 +12,10 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { createHash } from "node:crypto";
 import { ReaderIdentities, type ReaderIdentity } from "@spine-event-engine/core/spi/trusted-reader";
-import { clone, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { clone, ScalarType } from "@bufbuild/protobuf";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import {
@@ -153,7 +153,7 @@ export type StandActiveSubscriptionEntry = Readonly<
 export type StandSubscriptionEntry = StandPendingSubscriptionEntry | StandActiveSubscriptionEntry;
 
 /**
- * Reports whether create stored a definition or found its identical predecessor.
+ * Reports the outcome of registering a subscription.
  */
 export type StandCreateResult = Readonly<{
   // prettier-ignore
@@ -161,10 +161,10 @@ export type StandCreateResult = Readonly<{
   /**
    * Identifies the creation outcome.
    */
-  kind: "created" | "existing";
+  kind: "created";
 
   /**
-   * Provides the created or existing lifecycle entry.
+   * Provides the newly created lifecycle entry.
    */
   entry: StandSubscriptionEntry;
 }>;
@@ -230,23 +230,6 @@ export interface StandCleanupResult {
 }
 
 /**
- * Reports an ID reused with distinct subscription content.
- */
-export class StandConflictError extends Error {
-  // prettier-ignore
-
-  /**
-   * Creates an error for the conflicting subscription ID.
-   *
-   * @param id Identifies the conflicting subscription.
-   */
-  constructor(readonly id: string) {
-    super(`Stand subscription "${id}" already exists with different content.`);
-    this.name = "StandConflictError";
-  }
-}
-
-/**
  * Stores subscription definitions independently from listener delivery.
  */
 export interface StandSubscriptionRegistry {
@@ -258,7 +241,7 @@ export interface StandSubscriptionRegistry {
   readonly persistent: boolean;
 
   /**
-   * Creates a pending definition or returns its identical predecessor.
+   * Registers a new pending subscription.
    *
    * @param subscription Provides the definition to create.
    * @returns Resolves to the creation outcome.
@@ -330,25 +313,15 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
   #closed = false;
 
   /**
-   * Creates or finds one in-memory pending definition.
+   * Stores a pending definition under the newly assigned subscription ID.
    *
    * @param subscription Provides the definition to create.
    * @returns Resolves to the creation outcome.
    * @param reader The verified reader facts for this operation.
    */
   async create(subscription: Subscription, reader?: ReaderIdentity): Promise<StandCreateResult> {
-    await Promise.resolve();
     this.#open();
     const id = subscriptionId(subscription);
-    const existing = this.#entries.get(id);
-    if (existing !== undefined) {
-      if (
-        !sameSubscription(existing.subscription, subscription) ||
-        !ReaderIdentities.same(existing.reader, reader)
-      )
-        throw new StandConflictError(id);
-      return Promise.resolve({ kind: "existing", entry: copy(existing) });
-    }
     const createdAt = Time.currentTimeMillis();
     const entry = freeze({
       subscription: clone(SubscriptionSchema, subscription),
@@ -534,7 +507,7 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Creates a pending durable definition or finds its identical predecessor.
+   * Writes the pending subscription without looking up its new ID.
    *
    * @param subscription Provides the definition to create.
    * @returns Resolves to the creation outcome.
@@ -542,65 +515,18 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
    */
   async create(subscription: Subscription, reader?: ReaderIdentity): Promise<StandCreateResult> {
     this.#open();
-    const value = subscriptionId(subscription);
-    const recordId = subscription.id;
-    if (recordId === undefined) throw new TypeError("Stand subscription ID must be non-blank.");
-    for (;;) {
-      const current = await this.#storage.read(recordId);
-      if (current !== undefined) {
-        const entry = StandSubscriptionRecords.read(current, value);
-        if (
-          !sameSubscription(entry.subscription, subscription) ||
-          !ReaderIdentities.same(entry.reader, reader)
-        )
-          throw new StandConflictError(value);
-        return { kind: "existing", entry: copy(entry) };
-      }
-      const createdAt = Time.currentTimeMillis();
-      const entry = freeze({
-        subscription: clone(SubscriptionSchema, subscription),
-        phase: "pending" as const,
-        createdAt,
-        pendingUntil: createdAt + SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS,
-        ...(reader === undefined ? {} : { reader }),
-      });
-      const next = StandSubscriptionRecords.write(entry);
-      try {
-        if (await this.#storage.compareAndSet(recordId, undefined, next))
-          return { kind: "created", entry: copy(entry) };
-      } catch (error) {
-        return this.#recoverCreate(recordId, value, subscription, reader, error);
-      }
-    }
-  }
-
-  /**
-   * Distinguishes a committed ambiguous write from a failed record write.
-   *
-   * @param recordId The durable record identifier.
-   * @param value Serialized record bytes returned by storage.
-   * @param subscription The subscription definition being processed.
-   * @param reader The verified reader facts for this operation.
-   * @param error The failure being classified or propagated.
-   * @returns The recovered created definition.
-   */
-  async #recoverCreate(
-    recordId: SubscriptionId,
-    value: string,
-    subscription: Subscription,
-    reader: ReaderIdentity | undefined,
-    error: unknown,
-  ): Promise<StandCreateResult> {
-    const observed = await this.#storage.read(recordId);
-    if (observed !== undefined) {
-      const observedEntry = StandSubscriptionRecords.read(observed, value);
-      if (
-        sameSubscription(observedEntry.subscription, subscription) &&
-        ReaderIdentities.same(observedEntry.reader, reader)
-      )
-        return { kind: "created", entry: copy(observedEntry) };
-    }
-    throw error;
+    subscriptionId(subscription);
+    const createdAt = Time.currentTimeMillis();
+    const entry = freeze({
+      subscription,
+      phase: "pending" as const,
+      createdAt,
+      pendingUntil: createdAt + SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS,
+      ...(reader === undefined ? {} : { reader }),
+    });
+    const next = StandSubscriptionRecords.write(entry);
+    await this.#storage.write(next);
+    return { kind: "created", entry };
   }
 
   /**
@@ -778,21 +704,6 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
  * @returns The frozen entry.
  */ function freeze(entry: StandSubscriptionEntry): StandSubscriptionEntry {
   return Object.freeze(entry);
-}
-
-/**
- * Compares canonical bytes of two subscription definitions.
- *
- * @param left First value being compared.
- * @param right Second value being compared.
- * @returns Whether the definitions are equal.
- */ function sameSubscription(left: Subscription, right: Subscription): boolean {
-  const leftBytes = toBinary(SubscriptionSchema, left);
-  const rightBytes = toBinary(SubscriptionSchema, right);
-  return (
-    leftBytes.length === rightBytes.length &&
-    leftBytes.every((value, index) => value === rightBytes[index])
-  );
 }
 
 /**

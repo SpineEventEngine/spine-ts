@@ -24,14 +24,13 @@ message SupportReplyAgentId {
 }
 
 // Records the Agent's progress drafting a support ticket reply.
-message SupportReplyAgentState {
-  option (entity).kind = ENTITY;
+message SupportReplyDraft {
+  option (entity).kind = AGENT;
 
   // Identifies the Agent for this ticket.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the latest reply proposed for human review.
@@ -39,14 +38,13 @@ message SupportReplyAgentState {
 }
 
 // Records human review progress for the same support reply work item.
-message SupportReplyReviewAgentState {
-  option (entity).kind = ENTITY;
+message SupportReplyReview {
+  option (entity).kind = AGENT;
 
   // Identifies the support reply being reviewed.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Records the reviewer's decision on the proposed reply.
@@ -60,15 +58,14 @@ message SupportKnowledgeId {
 }
 
 // Exposes approved support knowledge through a query projection.
-message SupportKnowledgeState {
+message SupportKnowledge {
   option (entity).kind = PROJECTION;
   option (entity).visibility = QUERY;
 
   // Identifies the support article.
   SupportKnowledgeId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Contains the approved answer text.

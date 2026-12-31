@@ -14,7 +14,8 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { createHash, randomUUID } from "node:crypto";
-import { AnyPacker, Time, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import type { AiFailure, AiModel } from "@spine-event-engine/ai";
 import type {
   ModelProviderCallCompletion,

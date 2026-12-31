@@ -23,7 +23,7 @@ import {
   type Any,
 } from "@bufbuild/protobuf/wkt";
 import type { Transport } from "@connectrpc/connect";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ResponseSchema, StatusSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -37,8 +37,8 @@ import { expect, it } from "vitest";
 
 import { Client, eq, state } from "../src/index.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectOverviewWithMetricsStateSchema,
+  ProjectOverviewSchema,
+  ProjectOverviewWithMetricsSchema,
   ProjectStatus,
 } from "../../core/test-fixtures/generated/project_states_pb.js";
 
@@ -112,18 +112,18 @@ it("packs enum and scalar selections using the generated field types", async () 
   const topics: Topic[] = [];
   const client = Client.usingTransport({ transport: capturingTransport(topics) });
   const handle = await client.asGuest().createSubscription([
-    state(ProjectOverviewStateSchema)
-      .where(eq(ProjectOverviewStateSchema.field.status, ProjectStatus.CLOSED))
+    state(ProjectOverviewSchema)
+      .where(eq(ProjectOverviewSchema.field.status, ProjectStatus.CLOSED))
       .observe(() => undefined),
-    state(ProjectOverviewWithMetricsStateSchema)
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.doubleValue, 1.25))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.floatValue, 2.5))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.uint64Value, 9n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.fixed64Value, 10n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.uint32Value, 11))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.fixed32Value, 12))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.sfixed64Value, -13n))
-      .where(eq(ProjectOverviewWithMetricsStateSchema.field.sint64Value, -14n))
+    state(ProjectOverviewWithMetricsSchema)
+      .where(eq(ProjectOverviewWithMetricsSchema.field.doubleValue, 1.25))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.floatValue, 2.5))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.uint64Value, 9n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.fixed64Value, 10n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.uint32Value, 11))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.fixed32Value, 12))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.sfixed64Value, -13n))
+      .where(eq(ProjectOverviewWithMetricsSchema.field.sint64Value, -14n))
       .observe(() => undefined),
   ]);
   await handle.activate();
@@ -150,18 +150,18 @@ it("rejects incorrectly typed enum and scalar selections before Subscribe", asyn
   const topics: Topic[] = [];
   const client = Client.usingTransport({ transport: capturingTransport(topics) });
   for (const [field, value] of [
-    [ProjectOverviewStateSchema.field.status, "CLOSED"],
-    [ProjectOverviewStateSchema.field.status, 1.5],
-    [ProjectOverviewWithMetricsStateSchema.field.doubleValue, "1.25"],
-    [ProjectOverviewWithMetricsStateSchema.field.uint64Value, 9],
-    [ProjectOverviewWithMetricsStateSchema.field.uint32Value, 9.5],
+    [ProjectOverviewSchema.field.status, "CLOSED"],
+    [ProjectOverviewSchema.field.status, 1.5],
+    [ProjectOverviewWithMetricsSchema.field.doubleValue, "1.25"],
+    [ProjectOverviewWithMetricsSchema.field.uint64Value, 9],
+    [ProjectOverviewWithMetricsSchema.field.uint32Value, 9.5],
   ] as const) {
     await expect(
       client.asGuest().createSubscription([
         state(
-          field === ProjectOverviewStateSchema.field.status
-            ? ProjectOverviewStateSchema
-            : ProjectOverviewWithMetricsStateSchema,
+          field === ProjectOverviewSchema.field.status
+            ? ProjectOverviewSchema
+            : ProjectOverviewWithMetricsSchema,
         )
           .where(eq(field, value))
           .observe(() => undefined),

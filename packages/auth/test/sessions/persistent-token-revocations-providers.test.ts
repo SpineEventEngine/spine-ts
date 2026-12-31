@@ -17,7 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore } from "@google-cloud/datastore";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
 import { type TokenRevocation } from "@spine-event-engine/proto/auth";
 import { DatastoreStorageFactory } from "@spine-event-engine/storage-datastore";
 import { MysqlStorageFactory } from "@spine-event-engine/storage-mysql";

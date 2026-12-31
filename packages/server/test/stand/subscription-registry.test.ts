@@ -14,7 +14,7 @@
 
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, TenantIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   SubscriptionIdSchema,
@@ -40,7 +40,7 @@ import {
   StorageSubscriptionRegistry,
 } from "../../src/stand/subscription-registry.js";
 import { StandSubscriptionRecords } from "../../src/stand/subscription-records.js";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 function id(value: string) {
   return create(SubscriptionIdSchema, { value });
@@ -154,7 +154,7 @@ describe("SubscriptionRecord codec", () => {
         id: { value: "projects" },
         target: [
           {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
             criterion: { case: "filters", value: { idFilter: { id: ids } } },
           },
         ],
@@ -291,7 +291,7 @@ describe.each([
           id: { value: "topic-reader-race" },
           target: [
             {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
@@ -308,30 +308,12 @@ describe.each([
       await registry.close();
     },
   );
-  it("keeps same-content create idempotent and rejects distinct content", async () => {
+  it("writes the new pending definition under the supplied ID", async () => {
     const registry = make();
     await registry.create(subscription("one"));
-    await expect(registry.create(subscription("one"))).resolves.toMatchObject({ kind: "existing" });
-    await expect(
-      registry.create(
-        create(SubscriptionSchema, { id: id("one"), topic: { id: { value: "other" } } }),
-      ),
-    ).rejects.toThrow("different content");
-    await registry.close();
-  });
-  it("treats a bigint ActorContext timestamp as canonical duplicate subscription content", async () => {
-    const registry = make();
-    const definition = create(SubscriptionSchema, {
-      id: id("actor-context"),
-      topic: {
-        id: { value: "topic" },
-        context: { actor: { value: "tester" }, timestamp: { seconds: 1n, nanos: 7 } },
-      },
-    });
-    await expect(registry.create(definition)).resolves.toMatchObject({ kind: "created" });
-    await expect(registry.create(cloneSubscription(definition))).resolves.toMatchObject({
-      kind: "existing",
-    });
+    const next = create(SubscriptionSchema, { id: id("one"), topic: { id: { value: "changed" } } });
+    await registry.create(next);
+    expect((await registry.get(id("one")))?.subscription).toEqual(next);
     await registry.close();
   });
   it("rejects blank identifiers and incomplete definitions", async () => {
@@ -520,7 +502,7 @@ describe("storage registry compare-and-set retries", () => {
     await registry.close();
   });
 
-  it("retries an observed create, activation, deletion, and cleanup race", async () => {
+  it("retries an observed activation, deletion, and cleanup race", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     const factory = new InMemoryStorageFactory();
@@ -575,53 +557,19 @@ describe("storage registry compare-and-set retries", () => {
     ).toThrow("atomic compare-and-set");
   });
 
-  it("preserves the original create failure when its reread is absent or conflicting", async () => {
-    const absent = controllableRegistry((storage) => {
-      storage.compareAndSet = () => Promise.reject(new Error("create lost"));
-    });
-    await expect(absent.create(subscription("one"))).rejects.toThrow("create lost");
-    await absent.close();
-
-    const conflicting = controllableRegistry((storage) => {
-      const compareAndSet = storage.compareAndSet.bind(storage);
-      storage.compareAndSet = async (recordId, expected, next) => {
-        if (expected === undefined && next !== undefined) {
-          await compareAndSet(
-            recordId,
-            undefined,
-            StandSubscriptionRecords.write({
-              subscription: subscription("one"),
-              phase: "pending",
-              createdAt: 1_000,
-              pendingUntil: 31_000,
-            }),
-          );
-          throw new Error("create conflicted");
-        }
-        return compareAndSet(recordId, expected, next);
-      };
-    });
-    await expect(
-      conflicting.create(
-        create(SubscriptionSchema, { id: id("one"), topic: { id: { value: "other" } } }),
-      ),
-    ).rejects.toThrow("create conflicted");
-    await conflicting.close();
-  });
-
-  it("accepts a matching create reread after the storage mutation reports failure", async () => {
+  it("writes once and propagates the original failure without checking the generated ID", async () => {
+    const read = vi.fn();
+    const write = vi.fn(() => Promise.reject(new Error("create lost")));
+    const conditional = vi.fn();
     const registry = controllableRegistry((storage) => {
-      const compareAndSet = storage.compareAndSet.bind(storage);
-      storage.compareAndSet = async (recordId, expected, next) => {
-        if (expected === undefined && next !== undefined) {
-          await compareAndSet(recordId, expected, next);
-          throw new Error("response lost");
-        }
-        return compareAndSet(recordId, expected, next);
-      };
+      storage.read = read;
+      storage.write = write;
+      storage.compareAndSet = conditional;
     });
-
-    await expect(registry.create(subscription("one"))).resolves.toMatchObject({ kind: "created" });
+    await expect(registry.create(subscription("new"))).rejects.toThrow("create lost");
+    expect(write).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(conditional).not.toHaveBeenCalled();
     await registry.close();
   });
 
@@ -694,11 +642,4 @@ function controllableRegistry(
     factory,
     new StorageGroup("subscriptions_controlled"),
   );
-}
-
-function cloneSubscription(value: ReturnType<typeof subscription>) {
-  return create(SubscriptionSchema, {
-    id: value.id,
-    topic: value.topic,
-  });
 }

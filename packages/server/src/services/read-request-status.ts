@@ -15,7 +15,8 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AnyPacker, ValidationException } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { ValidationException } from "@spine-event-engine/validation";
 import { ErrorSchema, ValidationErrorSchema } from "@spine-event-engine/proto";
 import {
   QueryValidationError,

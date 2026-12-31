@@ -14,7 +14,7 @@
 
 import { clone, equals } from "@bufbuild/protobuf";
 import { type Timestamp } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import {
   OpaqueSessionRecordSchema,
   type OpaqueSessionRecord,

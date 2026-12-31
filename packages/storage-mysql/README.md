@@ -135,14 +135,15 @@ pnpm typecheck:build
 
 The adapter performs record CRUD, payload-based compare-and-set, named-column
 queries, sort order, and explicit limits. Batches and
-Entity commits use independent ordered records on InnoDB, MyISAM, and Aria.
+Entity commits write current state, state history, then diagnostic Entity Events
+as independent ordered records on InnoDB, MyISAM, and Aria.
 A failed operation can leave its completed prefix; an identical Entity retry
 reuses prepared versions and Event IDs. It supports primitive and structured
 storage IDs. Declared columns support strings, booleans, integral Protobuf
 numbers, enums, bytes, messages, `Timestamp`, and `Version`. The provider-only
-live Agent commit is a separate InnoDB transaction: it conditionally checks
-the initial Entity version and complete model preferences before committing
-any changed state, final audit, and preferences together. Spine JVM JDBC does
+live Agent path writes changed state, complete active attributes, then an audit
+group as separate operations. A later failure can leave earlier writes in place.
+The audit group uses one InnoDB transaction. Spine JVM JDBC does
 not support `float` or `double` record columns, so this adapter rejects
 them too.
 

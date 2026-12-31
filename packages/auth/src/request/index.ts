@@ -21,7 +21,7 @@ import {
   TargetSchema,
   TopicSchema,
 } from "@spine-event-engine/proto/client";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { IncomingRequest, IncomingRequestInput, RequestDecoder } from "../index.js";
 
 /**

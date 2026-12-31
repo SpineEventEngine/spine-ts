@@ -26,7 +26,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import {
   EventContextSchema,
   EventSchema,
@@ -49,12 +49,12 @@ import { eventBusAccess, EventBus } from "../../src/bus/event-bus.js";
 import { SubscriptionObservers } from "../../src/stand/subscription-observer.js";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
-  ProjectDraftStateSchema,
-  ProjectEnvelopeStateSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
+  ProjectDraftSchema,
+  ProjectEnvelopeSchema,
   ProjectOverviewIdSchema,
-  ProjectPortfolioStateSchema,
+  ProjectPortfolioSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import { ReviewTaskAssignedSchema } from "../../test-fixtures/generated/handler-registry/events_pb.js";
 let eventSequence = 0;
@@ -65,7 +65,7 @@ describe("SubscriptionObservers", () => {
     const received: SubscriptionUpdate[] = [];
     const selected = create(ProjectOverviewIdSchema, { value: "selected" });
     const subscription = filteredSubscription(
-      ProjectPortfolioStateSchema,
+      ProjectPortfolioSchema,
       AnyPacker.pack(ProjectOverviewIdSchema, selected),
     );
     const criterion = subscription.topic?.target[0]?.criterion;
@@ -83,8 +83,8 @@ describe("SubscriptionObservers", () => {
       subscription,
       bus,
       (typeName) =>
-        typeName === ProjectPortfolioStateSchema.typeName
-          ? { schema: ProjectPortfolioStateSchema, idField: "id" }
+        typeName === ProjectPortfolioSchema.typeName
+          ? { schema: ProjectPortfolioSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
     );
@@ -92,8 +92,8 @@ describe("SubscriptionObservers", () => {
       const id = create(ProjectOverviewIdSchema, { value });
       await postObservedStateChange(
         bus,
-        ProjectPortfolioStateSchema,
-        create(ProjectPortfolioStateSchema, { id, name: value }),
+        ProjectPortfolioSchema,
+        create(ProjectPortfolioSchema, { id, name: value }),
         AnyPacker.pack(ProjectOverviewIdSchema, id),
       );
     }
@@ -156,7 +156,7 @@ describe("SubscriptionObservers", () => {
   it("keeps independent state criteria and removals for two targets", async () => {
     const bus = createSystemBus();
     const updates: SubscriptionUpdate[] = [];
-    const type = ProjectOverviewStateSchema.typeName;
+    const type = ProjectOverviewSchema.typeName;
     const subscription = create(SubscriptionSchema, {
       topic: {
         target: [
@@ -187,7 +187,7 @@ describe("SubscriptionObservers", () => {
         ],
       },
     });
-    const state = { schema: ProjectOverviewStateSchema, idField: "id" };
+    const state = { schema: ProjectOverviewSchema, idField: "id" };
     const first = SubscriptionObservers.observeState(
       subscription,
       state,
@@ -228,7 +228,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: ProjectDraftStateSchema.typeName,
+            type: ProjectDraftSchema.typeName,
             criterion: {
               case: "filters",
               value: {
@@ -255,7 +255,7 @@ describe("SubscriptionObservers", () => {
     });
     const observer = SubscriptionObservers.observeState(
       subscription,
-      { schema: ProjectDraftStateSchema, idField: "explicitId" },
+      { schema: ProjectDraftSchema, idField: "explicitId" },
       bus,
       (update) => received.push(update),
     );
@@ -270,11 +270,11 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             EntityLog.EntityStateChangedSchema,
             create(EntityLog.EntityStateChangedSchema, {
-              entity: { id: packString(id), typeName: ProjectDraftStateSchema.typeName },
+              entity: { id: packString(id), typeName: ProjectDraftSchema.typeName },
               signalId: [{ id: packString(`signal-${id}`), typeName: StringValueSchema.typeName }],
               newState: AnyPacker.pack(
-                ProjectDraftStateSchema,
-                create(ProjectDraftStateSchema, { identifier }),
+                ProjectDraftSchema,
+                create(ProjectDraftSchema, { identifier }),
               ),
             }),
           ),
@@ -297,7 +297,7 @@ describe("SubscriptionObservers", () => {
   });
 
   it("does not attach incomplete, state, or event targets without a local EventBus", () => {
-    const state = { schema: ProjectOverviewStateSchema, idField: "id" };
+    const state = { schema: ProjectOverviewSchema, idField: "id" };
     const missingTarget = observeSubscription(
       create(SubscriptionSchema),
       undefined,
@@ -311,13 +311,13 @@ describe("SubscriptionObservers", () => {
       () => undefined,
     );
     const stateTarget = observeSubscription(
-      subscriptionFor(ProjectOverviewStateSchema),
+      subscriptionFor(ProjectOverviewSchema),
       undefined,
       () => state,
       () => undefined,
     );
     const eventTarget = observeSubscription(
-      subscriptionFor(ProjectOverviewStateSchema),
+      subscriptionFor(ProjectOverviewSchema),
       undefined,
       () => undefined,
       () => undefined,
@@ -338,7 +338,7 @@ describe("SubscriptionObservers", () => {
       topic: {
         target: [
           {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
             criterion: {
               case: "filters",
               value: {
@@ -370,8 +370,8 @@ describe("SubscriptionObservers", () => {
       subscription,
       bus,
       (typeName) =>
-        typeName === ProjectOverviewStateSchema.typeName
-          ? { schema: ProjectOverviewStateSchema, idField: "id" }
+        typeName === ProjectOverviewSchema.typeName
+          ? { schema: ProjectOverviewSchema, idField: "id" }
           : undefined,
       (update) => received.push(update),
     );
@@ -389,7 +389,7 @@ describe("SubscriptionObservers", () => {
       received[0]?.update.case === "entityUpdates" ? received[0].update.value.update[0] : undefined;
     expect(first?.kind.case).toBe("state");
     if (first?.kind.case === "state") {
-      expect(AnyPacker.tryUnpack(first.kind.value, ProjectOverviewStateSchema)).toEqual(
+      expect(AnyPacker.tryUnpack(first.kind.value, ProjectOverviewSchema)).toEqual(
         createState("task-1", "Open", 1),
       );
     }
@@ -408,7 +408,7 @@ describe("SubscriptionObservers", () => {
         topic: {
           target: [
             {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: {
                 case: "filters",
                 value: {
@@ -441,7 +441,7 @@ describe("SubscriptionObservers", () => {
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
 
@@ -453,7 +453,7 @@ describe("SubscriptionObservers", () => {
     const update =
       received[0]?.update.case === "entityUpdates" ? received[0].update.value.update[0] : undefined;
     if (update?.kind.case !== "state") throw new Error("Expected an entity state update.");
-    expect(AnyPacker.tryUnpack(update.kind.value, ProjectOverviewStateSchema)).toEqual(
+    expect(AnyPacker.tryUnpack(update.kind.value, ProjectOverviewSchema)).toEqual(
       createState("task-either", "Priority match", 5),
     );
     observer?.unsubscribe();
@@ -485,7 +485,7 @@ describe("SubscriptionObservers", () => {
           topic: {
             target: [
               {
-                type: ProjectOverviewStateSchema.typeName,
+                type: ProjectOverviewSchema.typeName,
                 criterion: {
                   case: "filters",
                   value: {
@@ -502,7 +502,7 @@ describe("SubscriptionObservers", () => {
           },
         }),
         bus,
-        () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+        () => ({ schema: ProjectOverviewSchema, idField: "id" }),
         (update) => received.push(update),
       ),
     );
@@ -570,8 +570,8 @@ describe("SubscriptionObservers", () => {
       create(BytesValueSchema, { value: new Uint8Array([4, 6]) }),
     );
     const observers = [
-      { schema: ProjectEnvelopeStateSchema, id: anyId },
-      { schema: ProjectEnvelopeStateSchema, id: otherAnyId },
+      { schema: ProjectEnvelopeSchema, id: anyId },
+      { schema: ProjectEnvelopeSchema, id: otherAnyId },
       { schema: BytesValueSchema, id: bytesId },
       { schema: BytesValueSchema, id: otherBytesId },
     ].map(({ schema, id }) =>
@@ -585,8 +585,8 @@ describe("SubscriptionObservers", () => {
 
     await postObservedStateChange(
       bus,
-      ProjectEnvelopeStateSchema,
-      create(ProjectEnvelopeStateSchema, { id: anyId, name: "Any ID" }),
+      ProjectEnvelopeSchema,
+      create(ProjectEnvelopeSchema, { id: anyId, name: "Any ID" }),
       anyId,
     );
     await postObservedStateChange(
@@ -612,14 +612,14 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
 
@@ -660,9 +660,9 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const observer = observeSubscription(
-      subscriptionFor(ProjectOverviewStateSchema),
+      subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
 
@@ -675,12 +675,12 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("task-archived"),
-              typeName: ProjectOverviewStateSchema.typeName,
+              typeName: ProjectOverviewSchema.typeName,
             },
             signalId: [{ id: packString("archive-signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             lastState: AnyPacker.pack(
-              ProjectOverviewStateSchema,
+              ProjectOverviewSchema,
               createState("task-archived", "Archived", 1),
             ),
           }),
@@ -696,13 +696,13 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityDeletedSchema, {
             entity: {
               id: packString("task-deleted"),
-              typeName: ProjectOverviewStateSchema.typeName,
+              typeName: ProjectOverviewSchema.typeName,
             },
             signalId: [{ id: packString("delete-signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             deletion: { case: "markedAsDeleted", value: true },
             lastState: AnyPacker.pack(
-              ProjectOverviewStateSchema,
+              ProjectOverviewSchema,
               createState("task-deleted", "Deleted", 1),
             ),
           }),
@@ -711,9 +711,7 @@ describe("SubscriptionObservers", () => {
     );
 
     expect(received).toHaveLength(2);
-    expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(
-      ProjectOverviewStateSchema.typeName,
-    );
+    expect(received[0]?.subscription?.topic?.target[0]?.type).toBe(ProjectOverviewSchema.typeName);
     expect(
       received.map(
         (update) =>
@@ -728,14 +726,14 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const observer = observeSubscription(
-      subscriptionFor(ProjectOverviewStateSchema),
+      subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     const entity = {
       id: packString("task-without-state"),
-      typeName: ProjectOverviewStateSchema.typeName,
+      typeName: ProjectOverviewSchema.typeName,
     };
     const signalId = [{ id: packString("lifecycle-signal"), typeName: StringValueSchema.typeName }];
     await bus.post(
@@ -771,7 +769,7 @@ describe("SubscriptionObservers", () => {
         context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
         target: [
           {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
             criterion: { case: "includeAll", value: true },
           },
         ],
@@ -780,7 +778,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscription,
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     for (const tenantId of ["tenant-b", "tenant-a"]) {
@@ -793,13 +791,13 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityRestoredSchema, {
               entity: {
                 id: packString("task-restored"),
-                typeName: ProjectOverviewStateSchema.typeName,
+                typeName: ProjectOverviewSchema.typeName,
               },
               signalId: [
                 { id: packString("restore-signal"), typeName: StringValueSchema.typeName },
               ],
               state: AnyPacker.pack(
-                ProjectOverviewStateSchema,
+                ProjectOverviewSchema,
                 createState("task-restored", "Restored", 1),
               ),
             }),
@@ -817,9 +815,9 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const observer = observeSubscription(
-      subscriptionFor(ProjectOverviewStateSchema),
+      subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     for (const [schema, id] of [
@@ -833,10 +831,10 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeName: ProjectOverviewStateSchema.typeName },
+              entity: { id: packString(id), typeName: ProjectOverviewSchema.typeName },
               signalId: [{ id: packString(`${id}-signal`), typeName: StringValueSchema.typeName }],
               version: { number: 2 },
-              state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
+              state: AnyPacker.pack(ProjectOverviewSchema, createState(id, id, 1)),
             }),
           ),
         }),
@@ -862,14 +860,14 @@ describe("SubscriptionObservers", () => {
           context: { tenantId: { kind: { case: "value", value: "tenant-a" } } },
           target: [
             {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: { case: "includeAll", value: true },
             },
           ],
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     for (const tenant of ["tenant-b", "tenant-a"]) {
@@ -882,11 +880,11 @@ describe("SubscriptionObservers", () => {
             create(EntityLog.EntityArchivedSchema, {
               entity: {
                 id: packString(tenant),
-                typeName: ProjectOverviewStateSchema.typeName,
+                typeName: ProjectOverviewSchema.typeName,
               },
               signalId: [{ id: packString(tenant), typeName: StringValueSchema.typeName }],
               version: { number: 1 },
-              lastState: AnyPacker.pack(ProjectOverviewStateSchema, createState(tenant, tenant, 1)),
+              lastState: AnyPacker.pack(ProjectOverviewSchema, createState(tenant, tenant, 1)),
             }),
           ),
         }),
@@ -904,9 +902,9 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const observer = observeSubscription(
-      filteredSubscription(ProjectOverviewStateSchema, packString("other-id")),
+      filteredSubscription(ProjectOverviewSchema, packString("other-id")),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     await bus.post(
@@ -918,12 +916,12 @@ describe("SubscriptionObservers", () => {
           create(EntityLog.EntityArchivedSchema, {
             entity: {
               id: packString("archived-id"),
-              typeName: ProjectOverviewStateSchema.typeName,
+              typeName: ProjectOverviewSchema.typeName,
             },
             signalId: [{ id: packString("signal"), typeName: StringValueSchema.typeName }],
             version: { number: 1 },
             lastState: AnyPacker.pack(
-              ProjectOverviewStateSchema,
+              ProjectOverviewSchema,
               createState("archived-id", "Archived", 1),
             ),
           }),
@@ -939,9 +937,9 @@ describe("SubscriptionObservers", () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const observer = observeSubscription(
-      filteredSubscription(ProjectOverviewStateSchema, packString("match")),
+      filteredSubscription(ProjectOverviewSchema, packString("match")),
       bus,
-      () => ({ schema: ProjectOverviewStateSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
       (update) => received.push(update),
     );
     for (const [schema, id] of [
@@ -957,10 +955,10 @@ describe("SubscriptionObservers", () => {
           message: AnyPacker.pack(
             schema,
             create(schema, {
-              entity: { id: packString(id), typeName: ProjectOverviewStateSchema.typeName },
+              entity: { id: packString(id), typeName: ProjectOverviewSchema.typeName },
               signalId: [{ id: packString(id), typeName: StringValueSchema.typeName }],
               version: { number: 1 },
-              state: AnyPacker.pack(ProjectOverviewStateSchema, createState(id, id, 1)),
+              state: AnyPacker.pack(ProjectOverviewSchema, createState(id, id, 1)),
             }),
           ),
         }),
@@ -1123,7 +1121,7 @@ function createBus(schemas: readonly MessageSchema[] = []): EventBus {
   const storage = new InMemoryStorageFactory();
   const bus = new EventBus(new EventStore({ name: "Observer", multitenant: false }, storage));
   eventBusAccess.registerSchemas(bus, [
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     ReviewTaskAssignedSchema,
     ...schemas,
   ]);
@@ -1159,8 +1157,8 @@ function filteredSubscription(schema: MessageSchema, id: ReturnType<typeof AnyPa
   });
 }
 
-function createState(id: string, name: string, priority: number): ProjectOverviewState {
-  return create(ProjectOverviewStateSchema, { id, name, priority });
+function createState(id: string, name: string, priority: number): ProjectOverview {
+  return create(ProjectOverviewSchema, { id, name, priority });
 }
 
 function packString(value: string) {
@@ -1237,8 +1235,8 @@ async function postObservedStateChange(
 
 async function postStateChange(
   bus: EventBus,
-  state: ProjectOverviewState,
-  previousState?: ProjectOverviewState,
+  state: ProjectOverview,
+  previousState?: ProjectOverview,
   tenantId?: string,
 ): Promise<void> {
   await bus.post(
@@ -1249,9 +1247,9 @@ async function postStateChange(
         create(EntityLog.EntityStateChangedSchema, {
           entity: {
             id: packString(state.id),
-            typeName: ProjectOverviewStateSchema.typeName,
+            typeName: ProjectOverviewSchema.typeName,
           },
-          newState: AnyPacker.pack(ProjectOverviewStateSchema, state),
+          newState: AnyPacker.pack(ProjectOverviewSchema, state),
           signalId: [
             {
               id: packString(`signal-${String(eventSequence)}`),
@@ -1261,7 +1259,7 @@ async function postStateChange(
           ...(previousState === undefined
             ? {}
             : {
-                oldState: AnyPacker.pack(ProjectOverviewStateSchema, previousState),
+                oldState: AnyPacker.pack(ProjectOverviewSchema, previousState),
               }),
         }),
       ),

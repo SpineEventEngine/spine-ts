@@ -33,8 +33,8 @@ import {
   CreateProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_commands_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 class TaskProjection {
@@ -80,11 +80,9 @@ describe("command registration readiness", () => {
   });
 
   it("lists registered command message full type names in deterministic order", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assignCreate"),
+    ]);
     const readiness = CommandRegistrationReadiness.fromRegistry(
       new HandlerMetadataRegistry([handlers]),
     );
@@ -111,11 +109,9 @@ describe("command registration readiness", () => {
   });
 
   it("finds the unique command assignee metadata for a command type", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assignCreate"),
+    ]);
     const readiness = CommandRegistrationReadiness.fromEntityHandlers([handlers]);
 
     const assignee = readiness.findCommandAssignee(CreateProjectSchema.typeName);
@@ -127,7 +123,7 @@ describe("command registration readiness", () => {
       commandFullTypeName: CreateProjectSchema.typeName,
       entityType: TaskProjection,
       entity: {
-        fullTypeName: ProjectOverviewStateSchema.typeName,
+        fullTypeName: ProjectOverviewSchema.typeName,
       },
       handler: {
         kind: "command-assignment",
@@ -140,10 +136,10 @@ describe("command registration readiness", () => {
   });
 
   it("keeps duplicate command assignment failure owned by HandlerMetadataRegistry", () => {
-    const first = EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+    const first = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
-    const second = EntityHandlers.define(TaskAggregate, ProjectStateSchema, (builder) => [
+    const second = EntityHandlers.define(TaskAggregate, ProjectSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
 
@@ -156,10 +152,10 @@ describe("command registration readiness", () => {
   });
 
   it("rejects duplicate command assignments exposed by a custom registry lookup", () => {
-    const first = EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+    const first = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
-    const second = EntityHandlers.define(TaskAggregate, ProjectStateSchema, (builder) => [
+    const second = EntityHandlers.define(TaskAggregate, ProjectSchema, (builder) => [
       builder.assign(CreateProjectSchema, "assignCreate"),
     ]);
     const firstAssignment = createRegisteredCommandAssignment(first);
@@ -178,11 +174,9 @@ describe("command registration readiness", () => {
   });
 
   it("returns frozen copy-safe command lists and assignee values", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assignCreate"),
+    ]);
     const readiness = CommandRegistrationReadiness.fromEntityHandlers([handlers]);
 
     const firstList = readiness.commandTypeNames();
@@ -365,11 +359,9 @@ describe("command registration readiness", () => {
   });
 
   it("preserves entity field metadata identity in returned assignee metadata", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assignCreate")],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assignCreate"),
+    ]);
     const readiness = CommandRegistrationReadiness.fromEntityHandlers([handlers]);
 
     const assignee = readiness.findCommandAssignee(CreateProjectSchema.typeName);
@@ -474,7 +466,7 @@ function createRegisteredCommandAssignment(
 }
 
 function createProjectionEntityMetadata(): EntityHandlersMetadata["entity"] {
-  return EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, () => []).entity;
+  return EntityHandlers.define(TaskProjection, ProjectOverviewSchema, () => []).entity;
 }
 
 function metadataWithTags(semanticTags: unknown): EntityHandlersMetadata["entity"] {

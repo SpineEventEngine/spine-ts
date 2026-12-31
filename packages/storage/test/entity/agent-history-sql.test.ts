@@ -13,7 +13,8 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, Ordering } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import { AgentIdSchema, ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
   SupportReplyAgentIdSchema,

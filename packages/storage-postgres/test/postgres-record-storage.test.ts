@@ -13,7 +13,8 @@
  */
 
 import { create, ScalarType, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -95,7 +96,7 @@ const driver = vi.hoisted(() => {
 vi.mock("pg", () => ({ Pool: driver.Pool }));
 
 import { PostgresStorageFactory } from "../src/index.js";
-import { EventStoreGroups, StoragePreparations } from "@spine-event-engine/storage/provider";
+import { StoragePreparations } from "@spine-event-engine/storage/provider";
 import { PostgresClientDisposal, PostgresTransactionErrors } from "../src/postgres/errors.js";
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
 import { PostgresTableSpecs } from "../src/postgres/table-spec.js";
@@ -426,7 +427,7 @@ describe("Postgres record storage", () => {
   });
 
   it.each(["state", "event"] as const)(
-    "prepares current, %s history, and context EventStore without opening Entity handles",
+    "prepares only current state and %s history without opening Entity handles",
     async (enabled) => {
       const tables = new Map<string, PostgresTableSpec<unknown, Message>>();
       const requested: { source: string; record: string; group?: string }[] = [];
@@ -474,8 +475,8 @@ describe("Postgres record storage", () => {
           taskEntityInput(context, enabled === "state", enabled === "event"),
           "create",
         );
-        expect(requested).toHaveLength(3);
-        expect(requested.slice(0, 2)).toEqual([
+        expect(requested).toHaveLength(2);
+        expect(requested).toEqual([
           { source: TaskSchema.typeName, record: EntityRecordSchema.typeName },
           {
             source: enabled === "state" ? TaskSchema.typeName : EventSchema.typeName,
@@ -483,12 +484,7 @@ describe("Postgres record storage", () => {
             group: TaskSchema.typeName,
           },
         ]);
-        expect(requested[2]).toMatchObject({
-          source: EventSchema.typeName,
-          record: EventSchema.typeName,
-        });
-        expect(requested[2]?.group).toBe(EventStoreGroups.forContext(context.name).name);
-        expect(probed).toHaveLength(3);
+        expect(probed).toHaveLength(2);
         expect(new Set(probed)).toEqual(new Set(tables.keys()));
         expect(opened).not.toHaveBeenCalled();
       } finally {

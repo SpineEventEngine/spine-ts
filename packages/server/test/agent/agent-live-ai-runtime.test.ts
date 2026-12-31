@@ -21,7 +21,9 @@ import {
   type AiBackendExecution,
   type AiMcpProtocolControl,
 } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, SignalEnvelopes, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
@@ -60,7 +62,7 @@ import { SignalMetadata } from "../../src/runtime/signal-metadata.js";
 import { AgentModelSelection } from "../../src/agent/agent-model-selection.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import {
@@ -93,7 +95,7 @@ function liveFixture(
     tenant: { kind: "single-tenant" as const },
     agent: create(MessageIdSchema, {
       id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      typeName: SupportReplyAgentStateSchema.typeName,
+      typeName: SupportReplyDraftSchema.typeName,
     }),
     source: create(MessageIdSchema, {
       id: AnyPacker.pack(
@@ -122,9 +124,9 @@ function liveFixture(
     {
       source: { case: "command", value: source },
       recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-      stateType: SupportReplyAgentStateSchema.typeName,
+      stateType: SupportReplyDraftSchema.typeName,
     },
-    SupportReplyAgentStateSchema,
+    SupportReplyDraftSchema,
     agentId,
     history,
     metadata,
@@ -272,9 +274,7 @@ describe("live Agent AI execution", () => {
       ).toBe(false);
       gate.release();
       if (phase === "failed write") {
-        await expect(invocation).rejects.toMatchObject({
-          errors: [expect.any(Error), storageError],
-        });
+        await expect(invocation).rejects.toBe(storageError);
         return;
       }
       await expect(invocation).rejects.toThrow();
@@ -1012,7 +1012,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -1082,9 +1082,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,
@@ -1127,9 +1127,7 @@ describe("live Agent AI execution", () => {
     expect(physicalRequests).toHaveBeenCalledTimes(3);
 
     rejectFinish = true;
-    await expect(make().invoke(model, request)).rejects.toMatchObject({
-      errors: [auditFailure, finishFailure],
-    });
+    await expect(make().invoke(model, request)).rejects.toBe(auditFailure);
     expect(physicalRequests).toHaveBeenCalledTimes(3);
   });
 
@@ -1272,7 +1270,7 @@ describe("live Agent AI execution", () => {
           SupportReplyAgentIdSchema,
           create(SupportReplyAgentIdSchema, { ticketNumber: "T-live" }),
         ),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-live" })),
@@ -1305,9 +1303,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,
@@ -1867,7 +1865,7 @@ describe("live Agent AI execution", () => {
       tenant: { kind: "single-tenant" as const },
       agent: create(MessageIdSchema, {
         id: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        typeName: SupportReplyAgentStateSchema.typeName,
+        typeName: SupportReplyDraftSchema.typeName,
       }),
       source: create(MessageIdSchema, {
         id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "source-tools" })),
@@ -1902,9 +1900,9 @@ describe("live Agent AI execution", () => {
       {
         source: { case: "command", value: source },
         recipientId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
-        stateType: SupportReplyAgentStateSchema.typeName,
+        stateType: SupportReplyDraftSchema.typeName,
       },
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       agentId,
       history,
       metadata,

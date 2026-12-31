@@ -23,7 +23,8 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { connectNodeAdapter, createGrpcTransport } from "@connectrpc/connect-node";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import {
   InboxService,
   ShardService,
@@ -41,7 +42,7 @@ import {
   TopicSchema,
 } from "@spine-event-engine/proto/client";
 import { CreateProjectSchema } from "@spine-event-engine/server-test-fixtures/entity/project_commands_pb.js";
-import { ProjectOverviewStateSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
+import { ProjectOverviewSchema } from "@spine-event-engine/server-test-fixtures/entity/project_states_pb.js";
 import { DeliveryAssembly } from "@spine-event-engine/delivery-server/testing";
 import { afterEach, expect, it } from "vitest";
 
@@ -163,8 +164,8 @@ function projectStateId(update: SubscriptionUpdate): string | undefined {
   if (update.update.case !== "entityUpdates") return undefined;
   const state = update.update.value.update[0]?.kind;
   if (state?.case !== "state") return undefined;
-  if (AnyPacker.typeName(state.value) !== ProjectOverviewStateSchema.typeName) return undefined;
-  return AnyPacker.unpack(state.value, ProjectOverviewStateSchema).id;
+  if (AnyPacker.typeName(state.value) !== ProjectOverviewSchema.typeName) return undefined;
+  return AnyPacker.unpack(state.value, ProjectOverviewSchema).id;
 }
 
 it("RED-28 admits a replacement while its remote work stream is silent", async () => {
@@ -379,7 +380,7 @@ function projectOverviewTopic() {
     id: create(TopicIdSchema, { value: "t0209" }),
     target: [
       create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: { case: "includeAll", value: true },
       }),
     ],

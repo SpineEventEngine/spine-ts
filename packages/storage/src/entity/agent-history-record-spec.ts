@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { clone, ScalarType, toBinary } from "@bufbuild/protobuf";
 import {
   AgentHistoryEntrySchema,

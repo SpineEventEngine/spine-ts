@@ -16,6 +16,8 @@ import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity
 import { Code, ConnectError, createClient, type HandlerContext } from "@connectrpc/connect";
 import { compressionGzip, createGrpcTransport } from "@connectrpc/connect-node";
 import { clone, create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
+import type { DescriptorMessageSchema } from "../../src/entity/entity-metadata.js";
 import {
   BoolValueSchema,
   BytesValueSchema,
@@ -32,7 +34,8 @@ import {
   UInt64ValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
-import { ValidationException, type MessageSchema, AnyPacker } from "@spine-event-engine/core";
+import { type MessageSchema, AnyPacker } from "@spine-event-engine/base";
+import { ValidationException } from "@spine-event-engine/validation";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import {
   ActorContextSchema,
@@ -47,6 +50,7 @@ import {
   EventContextSchema,
   EventIdSchema,
   EventSchema,
+  EventStreamQuerySchema,
   ErrorSchema,
   FieldPathSchema,
   InternetDomainSchema,
@@ -149,22 +153,22 @@ import {
 import { TaskSchema } from "../../../../examples/todo/generated/spine/examples/todo/tasks_pb.js";
 import {
   ProjectLeadSchema,
-  ProjectOverviewStateSchema as CoreProjectOverviewStateSchema,
-  ProjectOverviewWithMetricsStateSchema,
+  ProjectOverviewSchema as CoreProjectOverviewStateSchema,
+  ProjectOverviewWithMetricsSchema,
   ProjectStatus,
 } from "../../../../packages/core/test-fixtures/generated/project_states_pb.js";
 import {
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
-  ProjectEnvelopeStateSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
+  ProjectEnvelopeSchema,
   ProjectOverviewIdSchema,
   type ProjectOverviewId,
-  ProjectPortfolioStateSchema,
-  ProjectStateSchema,
+  ProjectPortfolioSchema,
+  ProjectSchema,
 } from "../../test-fixtures/dist/generated/entity-metadata/project_states_pb.js";
-import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
-import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
-import { ProjectWorkflowStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
+import { ProjectOverviewQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
+import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
+import { ProjectWorkflowSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 // prettier-ignore
 import {
   type ProjectSubmissionCreated,
@@ -175,7 +179,7 @@ import {
   CreateReviewProjectSchema,
 } from "../../test-fixtures/generated/validation-refusal/project_commands_pb.js";
 import { CreateNumberedProjectSchema } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
-import { ReviewProjectStateSchema } from "../../test-fixtures/generated/validation-refusal/project_states_pb.js";
+import { ReviewProjectSchema } from "../../test-fixtures/generated/validation-refusal/project_states_pb.js";
 
 const testApplications = new Set<Application>();
 const testEndpoints = new Set<RunningServer>();
@@ -198,6 +202,29 @@ interface TestContextSetup {
   readonly subscriptionQueueCapacity?: number;
 }
 
+const contextStorage = new WeakMap<BoundedContext, InMemoryStorageFactory>();
+
+async function seedContextState(
+  context: BoundedContext,
+  schema: DescriptorMessageSchema,
+  state: Message,
+  options: {
+    readonly tenantId?: TenantId;
+    readonly version?: import("@spine-event-engine/proto").Version;
+  } = {},
+): Promise<void> {
+  const storage = contextStorage.get(context);
+  if (storage === undefined) throw new Error("Expected configured repository storage.");
+  await seedRepositoryCurrent(
+    storage,
+    schema,
+    context.name.value,
+    state,
+    options.version ?? 1n,
+    options,
+  );
+}
+
 async function buildTestContext(
   builder: BoundedContextBuilder,
   options?: ApplicationBuildOptions,
@@ -218,10 +245,11 @@ async function buildTestContexts(
   index = new TestTenantIndex(),
   setup: TestContextSetup = {},
 ): Promise<readonly BoundedContext[]> {
+  const storageFactory = setup.storageFactory ?? new InMemoryStorageFactory();
   const environment = ServerEnvironment.newBuilder()
     .under(EnvironmentType.Local, (setting) => {
       setting.use({
-        ...(setup.storageFactory === undefined ? {} : { storageFactory: setup.storageFactory }),
+        storageFactory,
         ...(setup.subscriptionQueueCapacity === undefined
           ? {}
           : { subscriptionQueueCapacity: setup.subscriptionQueueCapacity }),
@@ -235,7 +263,10 @@ async function buildTestContexts(
   const application = await applicationBuilder.build(options);
   testApplications.add(application);
   const contexts = application.contexts();
-  for (const context of contexts) contextApplications.set(context, application);
+  for (const context of contexts) {
+    contextApplications.set(context, application);
+    contextStorage.set(context, storageFactory);
+  }
   return contexts;
 }
 
@@ -300,13 +331,13 @@ type TaskId = Message<"spine.examples.todo.TaskId"> & {
 
 type TenantInput = string | TenantId;
 
-class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class TaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeTask(event: TaskCreated): void {
     const id = event.id?.value ?? "";
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id,
           name: `${event.title} (projected)`,
           priority: 2,
@@ -316,25 +347,19 @@ class TaskProjection extends Projection<string, typeof ProjectOverviewStateSchem
   }
 }
 
-class RoutedProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
+class RoutedProjectAggregate extends Aggregate<string, typeof ProjectSchema> {}
 
-class RoutedProjectProcessManager extends ProcessManager<
-  string,
-  typeof ProcessManagerStateSchema
-> {}
+class RoutedProjectProcessManager extends ProcessManager<string, typeof QueueAssignmentSchema> {}
 
-class HiddenWorkflowProcessManager extends ProcessManager<
-  bigint,
-  typeof ProjectWorkflowStateSchema
-> {}
+class HiddenWorkflowProcessManager extends ProcessManager<bigint, typeof ProjectWorkflowSchema> {}
 
-class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeStateSchema> {}
+class EnvelopeProjection extends Projection<Any, typeof ProjectEnvelopeSchema> {}
 
-class MetricsProjection extends Projection<string, typeof ProjectOverviewWithMetricsStateSchema> {}
+class MetricsProjection extends Projection<string, typeof ProjectOverviewWithMetricsSchema> {}
 
 class ColumnTypeProjection extends Projection<string, typeof CoreProjectOverviewStateSchema> {}
 
-class RejectingTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class RejectingTaskAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignTask(): never {
     throw TaskAlreadyDone.create({
       id: create(GeneratedTaskIdSchema, { value: this.id }),
@@ -342,12 +367,12 @@ class RejectingTaskAggregate extends Aggregate<string, typeof ProjectStateSchema
   }
 }
 
-class ValidatingTaskAggregate extends Aggregate<string, typeof ReviewProjectStateSchema> {
+class ValidatingTaskAggregate extends Aggregate<string, typeof ReviewProjectSchema> {
   assignTask(command: CreateReviewProject) {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ReviewProjectStateSchema, {
+        create(ReviewProjectSchema, {
           id: command.id,
           name: command.name,
         }),
@@ -357,12 +382,12 @@ class ValidatingTaskAggregate extends Aggregate<string, typeof ReviewProjectStat
   }
 }
 
-class TransitionViolatingTaskAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class TransitionViolatingTaskAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignTask(command: CreateReviewProject) {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: `${command.id}-changed`,
           name: command.name,
         }),
@@ -377,7 +402,7 @@ class RollingBackTransitionTaskAggregate extends TransitionViolatingTaskAggregat
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: `${command.id}-changed`,
           name: command.name,
         }),
@@ -389,10 +414,7 @@ class RollingBackTransitionTaskAggregate extends TransitionViolatingTaskAggregat
 
 class MessageIdTaskAggregate extends Aggregate<TaskId, typeof TaskSchema> {}
 
-class MessageIdProjection extends Projection<
-  ProjectOverviewId,
-  typeof ProjectPortfolioStateSchema
-> {}
+class MessageIdProjection extends Projection<ProjectOverviewId, typeof ProjectPortfolioSchema> {}
 
 describe("SpineServices", () => {
   it("keeps one subscription active across matching application Bounded Contexts", async () => {
@@ -440,7 +462,7 @@ describe("SpineServices", () => {
   it("delivers wide EITHER Event and Entity subscription filters", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("MixedSubscriptionTargets")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema))
         .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
     );
@@ -486,11 +508,7 @@ describe("SpineServices", () => {
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     await iterator.next();
     const updates = [iterator.next(), iterator.next()];
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("task-mixed", "Open"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-mixed", "Open"));
     await context.eventBus().post(createAggregateEvent("mixed-event", "task-mixed", "Created"));
 
     const delivered = (await Promise.all(updates)).map(
@@ -532,7 +550,7 @@ describe("SpineServices", () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("DeniedStateTarget")
         .withSubscriptionRegistry(firstRegistry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       BoundedContext.singleTenant("DeniedEventTarget")
         .withSubscriptionRegistry(secondRegistry)
         .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
@@ -572,7 +590,7 @@ describe("SpineServices", () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("ChangedStateTarget")
         .withSubscriptionRegistry(firstRegistry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       BoundedContext.singleTenant("ChangedEventTarget")
         .withSubscriptionRegistry(secondRegistry)
         .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
@@ -614,7 +632,7 @@ describe("SpineServices", () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("RollbackStateTarget")
         .withSubscriptionRegistry(failing)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       BoundedContext.singleTenant("RollbackEventTarget")
         .withSubscriptionRegistry(missing)
         .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
@@ -646,7 +664,7 @@ describe("SpineServices", () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("CreateFirstTarget")
         .withSubscriptionRegistry(failingCleanup)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       BoundedContext.singleTenant("CreateSecondTarget")
         .withSubscriptionRegistry(failingCreate)
         .addEventDispatcher(createDomainEventDispatcher(TaskCreatedSchema)),
@@ -692,7 +710,7 @@ describe("SpineServices", () => {
     class InternalQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
     const context = await buildTestContext(
       BoundedContext.singleTenant("MixedVisibility")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .add(new Repository({ entityType: InternalQueue, schema: InternalProjectQueueSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context);
@@ -726,35 +744,33 @@ describe("SpineServices", () => {
   it("allows subscriptions to unmarked Aggregates and Process Managers", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("DefaultPublicStates")
-        .add(
-          new Repository({ entityType: ValidatingTaskAggregate, schema: ReviewProjectStateSchema }),
-        )
+        .add(new Repository({ entityType: ValidatingTaskAggregate, schema: ReviewProjectSchema }))
         .add(
           new Repository({
             entityType: HiddenWorkflowProcessManager,
-            schema: ProjectWorkflowStateSchema,
+            schema: ProjectWorkflowSchema,
           }),
         )
         .add(
           new Repository({
             entityType: RoutedProjectProcessManager,
-            schema: ProcessManagerStateSchema,
+            schema: QueueAssignmentSchema,
           }),
         ),
     );
     const handlers = registeredSubscriptionHandlers(context);
-    for (const schema of [ReviewProjectStateSchema, ProjectWorkflowStateSchema]) {
+    for (const schema of [ReviewProjectSchema, ProjectWorkflowSchema]) {
       const subscription = await handlers.subscribe(createIncludeAllTopic(schema));
       await handlers.cancel(subscription);
     }
-    const allowed = await handlers.subscribe(createIncludeAllTopic(ProcessManagerStateSchema));
+    const allowed = await handlers.subscribe(createIncludeAllTopic(QueueAssignmentSchema));
     await handlers.cancel(allowed);
   });
 
   it("rejects activation after a mixed Topic is cancelled", async () => {
     const contexts = await buildTestContexts([
       BoundedContext.singleTenant("RequiredStateHolder").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       BoundedContext.singleTenant("EventOnlyHolder").addEventDispatcher(
         createDomainEventDispatcher(TaskCreatedSchema),
@@ -846,7 +862,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("RecoveredTenantMismatch")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const subscription = create(SubscriptionSchema, {
       id: create(SubscriptionIdSchema, { value: "persisted-wrong-tenant" }),
@@ -874,7 +890,7 @@ describe("SpineServices", () => {
     async (reader) => {
       const contexts = await buildTestContexts([
         BoundedContext.singleTenant("CancelPartialState").add(
-          new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+          new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
         ),
         BoundedContext.singleTenant("CancelPartialEvent").addEventDispatcher(
           createDomainEventDispatcher(TaskCreatedSchema),
@@ -1000,7 +1016,7 @@ describe("SpineServices", () => {
   it("rejects forged reader headers before a query reaches Stand", async () => {
     let reads = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       queryVersioned: () => {
         reads += 1;
         return Promise.resolve([]);
@@ -1035,7 +1051,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("ReaderBoundSubscription")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const seen: string[] = [];
     const handlers = registeredSubscriptionHandlers(context, {
@@ -1074,7 +1090,7 @@ describe("SpineServices", () => {
   it("keeps a trusted-network reader across Subscribe, Activate, and Cancel", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("NetworkReaderSubscription").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
     );
     const handlers = registeredSubscriptionHandlers(context, {
@@ -1135,7 +1151,7 @@ describe("SpineServices", () => {
   it("retains signed forwarding admission with an object policy", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("SignedReaderAdmission").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
     );
     const handlers = registeredSubscriptionHandlers(context, {
@@ -1293,16 +1309,18 @@ describe("SpineServices", () => {
   it("rejects a response message above the configured network bound", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("Tasks")
         .add(repository)
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
-    await context
-      .stand()
-      .update(ProjectOverviewStateSchema, createState("task-1", "x".repeat(2_000)));
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      createState("task-1", "x".repeat(2_000)),
+    );
     const server = await new Server({ writeMaxBytes: 512 })
       .setApplication(applicationFor(context))
       .start();
@@ -1411,11 +1429,9 @@ describe("SpineServices", () => {
     expect(violations?.constraintViolation[0]?.fieldPath?.fieldName).toEqual([
       "topic",
       "target",
-      "0",
       "filters",
       "id_filter",
       "id",
-      "0",
     ]);
   });
 
@@ -1453,7 +1469,7 @@ describe("SpineServices", () => {
   it("rejects false include-all lifecycle requests without changing a known definition", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("LifecycleCriteria").add(repository),
@@ -1507,7 +1523,7 @@ describe("SpineServices", () => {
   it("reads a state larger than 4 MiB through QueryService over real gRPC", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("Tasks")
@@ -1515,7 +1531,7 @@ describe("SpineServices", () => {
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
     const state = createState("task-1", "x".repeat(4_194_304));
-    await context.stand().update(ProjectOverviewStateSchema, state, {
+    await seedContextState(context, ProjectOverviewSchema, state, {
       version: create(VersionSchema, { number: 7 }),
     });
     const server = await startServices(context);
@@ -1534,10 +1550,7 @@ describe("SpineServices", () => {
       expect(response.response?.status?.status.case).toBe("ok");
       expect(response.message).toHaveLength(1);
       expect(
-        AnyPacker.tryUnpack(
-          response.message[0]?.state ?? packMissing(),
-          ProjectOverviewStateSchema,
-        ),
+        AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewSchema),
       ).toEqual(state);
       expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 7 }));
     } finally {
@@ -1548,18 +1561,18 @@ describe("SpineServices", () => {
   it("executes the complete Entity query contract over real gRPC", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("NetworkQuery").add(repository),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Beta", 2), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Beta", 2), {
       version: create(VersionSchema, { number: 1 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Alpha", 2), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Alpha", 2), {
       version: create(VersionSchema, { number: 2 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-3", "Gamma", 1), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-3", "Gamma", 1), {
       version: create(VersionSchema, { number: 3 }),
     });
     const server = await startServices(context);
@@ -1569,7 +1582,7 @@ describe("SpineServices", () => {
       const query = create(QuerySchema, {
         id: create(QueryIdSchema, { value: "q-network-complete" }),
         target: create(TargetSchema, {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -1636,7 +1649,7 @@ describe("SpineServices", () => {
   it("selects typed numeric columns with both strict and inclusive upper bounds", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("UpperBoundQueries").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
     );
     for (const [id, priority] of [
@@ -1644,7 +1657,7 @@ describe("SpineServices", () => {
       ["middle", 2],
       ["high", 3],
     ] as const)
-      await context.stand().update(ProjectOverviewStateSchema, createState(id, id, priority));
+      await seedContextState(context, ProjectOverviewSchema, createState(id, id, priority));
     const server = await startServices(context);
     try {
       const client = createClient(QueryService, createGrpcTransport({ baseUrl: server.baseUrl }));
@@ -1677,11 +1690,11 @@ describe("SpineServices", () => {
       BoundedContext.singleTenant("NumericMetricQueries").add(
         new Repository({
           entityType: MetricsProjection,
-          schema: ProjectOverviewWithMetricsStateSchema,
+          schema: ProjectOverviewWithMetricsSchema,
         }),
       ),
     );
-    const selected = create(ProjectOverviewWithMetricsStateSchema, {
+    const selected = create(ProjectOverviewWithMetricsSchema, {
       id: "metrics-1",
       doubleValue: 1.5,
       floatValue: 1.25,
@@ -1692,13 +1705,12 @@ describe("SpineServices", () => {
       sfixed64Value: -19n,
       sint64Value: -23n,
     });
-    await context.stand().update(ProjectOverviewWithMetricsStateSchema, selected);
-    await context
-      .stand()
-      .update(
-        ProjectOverviewWithMetricsStateSchema,
-        create(ProjectOverviewWithMetricsStateSchema, { id: "metrics-other" }),
-      );
+    await seedContextState(context, ProjectOverviewWithMetricsSchema, selected);
+    await seedContextState(
+      context,
+      ProjectOverviewWithMetricsSchema,
+      create(ProjectOverviewWithMetricsSchema, { id: "metrics-other" }),
+    );
     const server = await startServices(context);
     try {
       const client = createClient(QueryService, createGrpcTransport({ baseUrl: server.baseUrl }));
@@ -1739,14 +1751,13 @@ describe("SpineServices", () => {
       for (const [column, packed] of checks) {
         const query = createColumnFilterQuery(column, packed);
         if (query.target === undefined) throw new Error("Expected metrics target.");
-        query.target.type = ProjectOverviewWithMetricsStateSchema.typeName;
+        query.target.type = ProjectOverviewWithMetricsSchema.typeName;
         const response = await client.read(query);
         expect(response.response?.status?.status.case).toBe("ok");
         expect(
           response.message.map(
             (item) =>
-              AnyPacker.unpack(item.state ?? packMissing(), ProjectOverviewWithMetricsStateSchema)
-                .id,
+              AnyPacker.unpack(item.state ?? packMissing(), ProjectOverviewWithMetricsSchema).id,
           ),
         ).toEqual(["metrics-1"]);
       }
@@ -1764,33 +1775,36 @@ describe("SpineServices", () => {
         }),
       ),
     );
-    await context.stand().update(
+    await seedContextState(
+      context,
       CoreProjectOverviewStateSchema,
       create(CoreProjectOverviewStateSchema, {
         id: "typed-1",
         title: "Open review",
         status: ProjectStatus.OPEN,
-        dueAt: create(TimestampSchema, { seconds: 100n }),
+        whenDue: create(TimestampSchema, { seconds: 100n }),
         owner: create(ProjectLeadSchema, { value: "reviewer-a" }),
         fingerprint: new Uint8Array([1, 2]),
         active: true,
         sequence: 7n,
       }),
     );
-    await context.stand().update(
+    await seedContextState(
+      context,
       CoreProjectOverviewStateSchema,
       create(CoreProjectOverviewStateSchema, {
         id: "typed-2",
         title: "Closed review",
         status: ProjectStatus.CLOSED,
-        dueAt: create(TimestampSchema, { seconds: 98n }),
+        whenDue: create(TimestampSchema, { seconds: 98n }),
         owner: create(ProjectLeadSchema, { value: "reviewer-b" }),
         fingerprint: new Uint8Array([1, 3]),
         active: false,
         sequence: 8n,
       }),
     );
-    await context.stand().update(
+    await seedContextState(
+      context,
       CoreProjectOverviewStateSchema,
       create(CoreProjectOverviewStateSchema, {
         id: "typed-other",
@@ -1806,7 +1820,7 @@ describe("SpineServices", () => {
           "status",
           AnyPacker.pack(Int32ValueSchema, create(Int32ValueSchema, { value: ProjectStatus.OPEN })),
         ],
-        ["due_at", AnyPacker.pack(TimestampSchema, create(TimestampSchema, { seconds: 100n }))],
+        ["when_due", AnyPacker.pack(TimestampSchema, create(TimestampSchema, { seconds: 100n }))],
         [
           "owner",
           AnyPacker.pack(ProjectLeadSchema, create(ProjectLeadSchema, { value: "reviewer-a" })),
@@ -1835,7 +1849,7 @@ describe("SpineServices", () => {
         ).toEqual(["typed-1"]);
       }
       const dateRange = createColumnFilterQuery(
-        "due_at",
+        "when_due",
         AnyPacker.pack(TimestampSchema, create(TimestampSchema, { seconds: 99n })),
         { operator: Filter_Operator.GREATER_THAN },
       );
@@ -1915,10 +1929,10 @@ describe("SpineServices", () => {
   it("keeps ID-filter QueryService reads working through direct handlers", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "First"), {
       version: create(VersionSchema, { number: 7 }),
     });
     const handlers = registeredQueryHandlers(context);
@@ -1928,7 +1942,7 @@ describe("SpineServices", () => {
     expect(response.response?.status?.status.case).toBe("ok");
     expect(response.message).toHaveLength(1);
     expect(
-      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewStateSchema),
+      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewSchema),
     ).toEqual(createState("task-1", "First"));
     expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 7 }));
   });
@@ -1949,7 +1963,7 @@ describe("SpineServices", () => {
       title: "Message ID",
       taskListId: create(TodoTaskListIdSchema, { value: "message-id-list" }),
     });
-    await context.stand().update(TaskSchema, task);
+    await seedContextState(context, TaskSchema, task);
     const handlers = registeredQueryHandlers(context);
 
     const response = await handlers.read(createMessageIdQuery(taskId));
@@ -1972,14 +1986,14 @@ describe("SpineServices", () => {
   it("keeps QueryService reads isolated by tenant", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.multiTenant("Tasks").add(repository));
     await admitTenants(context, "tenant-a", "tenant-b");
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Tenant A"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Tenant A"), {
       tenantId: tenantValue("tenant-a"),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Tenant B"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Tenant B"), {
       tenantId: tenantValue("tenant-b"),
     });
     const server = await startServices(context);
@@ -1992,10 +2006,7 @@ describe("SpineServices", () => {
       expect(response.response?.status?.status.case).toBe("ok");
       expect(response.message).toHaveLength(1);
       expect(
-        AnyPacker.tryUnpack(
-          response.message[0]?.state ?? packMissing(),
-          ProjectOverviewStateSchema,
-        ),
+        AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewSchema),
       ).toEqual(createState("task-1", "Tenant B"));
     } finally {
       await server.close();
@@ -2005,13 +2016,13 @@ describe("SpineServices", () => {
   it("reads all projection states through QueryService include-all queries", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Second"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Second"), {
       version: create(VersionSchema, { number: 2 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "First"), {
       version: create(VersionSchema, { number: 1 }),
     });
     const handlers = registeredQueryHandlers(context);
@@ -2021,7 +2032,7 @@ describe("SpineServices", () => {
     expect(response.response?.status?.status.case).toBe("ok");
     expect(response.message).toHaveLength(2);
     const states = response.message.map(({ state, version }) => ({
-      state: AnyPacker.tryUnpack(state ?? packMissing(), ProjectOverviewStateSchema),
+      state: AnyPacker.tryUnpack(state ?? packMissing(), ProjectOverviewSchema),
       version,
     }));
     expect(states).toContainEqual({
@@ -2037,24 +2048,27 @@ describe("SpineServices", () => {
   it("keeps QueryService include-all reads isolated by tenant", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.multiTenant("Tasks").add(repository));
     await admitTenants(context, "tenant-a", "tenant-b");
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Tenant A"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Tenant A"), {
       tenantId: tenantValue("tenant-a"),
       version: create(VersionSchema, { number: 1 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Tenant B"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Tenant B"), {
       tenantId: tenantValue("tenant-b"),
       version: create(VersionSchema, { number: 2 }),
     });
-    await context
-      .stand()
-      .update(ProjectOverviewStateSchema, createState("task-3", "Tenant B Again"), {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      createState("task-3", "Tenant B Again"),
+      {
         tenantId: tenantValue("tenant-b"),
         version: create(VersionSchema, { number: 3 }),
-      });
+      },
+    );
     const handlers = registeredQueryHandlers(context);
 
     const response = await handlers.read(createIncludeAllQuery("tenant-b"));
@@ -2062,11 +2076,11 @@ describe("SpineServices", () => {
     expect(response.response?.status?.status.case).toBe("ok");
     expect(response.message).toHaveLength(2);
     expect(
-      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewStateSchema),
+      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectOverviewSchema),
     ).toEqual(createState("task-2", "Tenant B"));
     expect(response.message[0]?.version).toEqual(create(VersionSchema, { number: 2 }));
     expect(
-      AnyPacker.tryUnpack(response.message[1]?.state ?? packMissing(), ProjectOverviewStateSchema),
+      AnyPacker.tryUnpack(response.message[1]?.state ?? packMissing(), ProjectOverviewSchema),
     ).toEqual(createState("task-3", "Tenant B Again"));
     expect(response.message[1]?.version).toEqual(create(VersionSchema, { number: 3 }));
   });
@@ -2074,19 +2088,19 @@ describe("SpineServices", () => {
   it("reads all aggregate states through QueryService include-all queries", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("AggregateQuery").add(
-        new Repository({ entityType: RoutedProjectAggregate, schema: ProjectStateSchema }),
+        new Repository({ entityType: RoutedProjectAggregate, schema: ProjectSchema }),
       ),
     );
-    const state = create(ProjectStateSchema, { id: "task-aggregate", name: "Aggregate" });
-    await context.stand().update(ProjectStateSchema, state);
+    const state = create(ProjectSchema, { id: "task-aggregate", name: "Aggregate" });
+    await seedContextState(context, ProjectSchema, state);
     const handlers = registeredQueryHandlers(context);
 
-    const response = await handlers.read(createIncludeAllQuery(undefined, ProjectStateSchema));
+    const response = await handlers.read(createIncludeAllQuery(undefined, ProjectSchema));
 
     expect(response.response?.status?.status.case).toBe("ok");
-    expect(
-      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectStateSchema),
-    ).toEqual(state);
+    expect(AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProjectSchema)).toEqual(
+      state,
+    );
   });
 
   it("reads all process-manager states through QueryService include-all queries", async () => {
@@ -2094,21 +2108,19 @@ describe("SpineServices", () => {
       BoundedContext.singleTenant("ProcessManagerQuery").add(
         new Repository({
           entityType: RoutedProjectProcessManager,
-          schema: ProcessManagerStateSchema,
+          schema: QueueAssignmentSchema,
         }),
       ),
     );
-    const state = create(ProcessManagerStateSchema, { id: "task-pm", queue: "Process manager" });
-    await context.stand().update(ProcessManagerStateSchema, state);
+    const state = create(QueueAssignmentSchema, { id: "task-pm", queue: "Process manager" });
+    await seedContextState(context, QueueAssignmentSchema, state);
     const handlers = registeredQueryHandlers(context);
 
-    const response = await handlers.read(
-      createIncludeAllQuery(undefined, ProcessManagerStateSchema),
-    );
+    const response = await handlers.read(createIncludeAllQuery(undefined, QueueAssignmentSchema));
 
     expect(response.response?.status?.status.case).toBe("ok");
     expect(
-      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), ProcessManagerStateSchema),
+      AnyPacker.tryUnpack(response.message[0]?.state ?? packMissing(), QueueAssignmentSchema),
     ).toEqual(state);
   });
 
@@ -2120,7 +2132,7 @@ describe("SpineServices", () => {
     const contexts = await Promise.all([
       buildTestContext(
         BoundedContext.singleTenant("AggregateColumnQuery").add(
-          new Repository({ entityType: RoutedProjectAggregate, schema: ProjectStateSchema }),
+          new Repository({ entityType: RoutedProjectAggregate, schema: ProjectSchema }),
         ),
         undefined,
         undefined,
@@ -2130,7 +2142,7 @@ describe("SpineServices", () => {
         BoundedContext.singleTenant("ProcessManagerColumnQuery").add(
           new Repository({
             entityType: RoutedProjectProcessManager,
-            schema: ProcessManagerStateSchema,
+            schema: QueueAssignmentSchema,
           }),
         ),
         undefined,
@@ -2138,7 +2150,7 @@ describe("SpineServices", () => {
         setup,
       ),
     ]);
-    const schemas = [ProjectStateSchema, ProcessManagerStateSchema] as const;
+    const schemas = [ProjectSchema, QueueAssignmentSchema] as const;
     const responses = await Promise.all(
       contexts.flatMap((context, index) => {
         const schema = required(schemas[index]);
@@ -2181,7 +2193,7 @@ describe("SpineServices", () => {
     const dispatcher = createFailingCommandDispatcher();
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("Tasks").add(repository).addCommandDispatcher(dispatcher),
@@ -2317,7 +2329,7 @@ describe("SpineServices", () => {
   it("returns Spine statuses for unsupported Commands and malformed read criteria", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
     const server = await startServices(context);
@@ -2346,7 +2358,7 @@ describe("SpineServices", () => {
           create(QuerySchema, {
             id: create(QueryIdSchema, { value: "q-empty-filter" }),
             target: create(TargetSchema, {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: {
                 case: "filters",
                 value: create(TargetFiltersSchema),
@@ -2395,13 +2407,13 @@ describe("SpineServices", () => {
   it("returns complete states for masked ID-filter and include-all wire reads", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "First"), {
       version: create(VersionSchema, { number: 7 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Second"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Second"), {
       version: create(VersionSchema, { number: 8 }),
     });
     const handlers = registeredQueryHandlers(context);
@@ -2425,10 +2437,10 @@ describe("SpineServices", () => {
 
     const idState = AnyPacker.tryUnpack(
       idResponse.message[0]?.state ?? packMissing(),
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
     );
     const allStates = allResponse.message.map((message) =>
-      AnyPacker.tryUnpack(message.state ?? packMissing(), ProjectOverviewStateSchema),
+      AnyPacker.tryUnpack(message.state ?? packMissing(), ProjectOverviewSchema),
     );
     if (idState === undefined) {
       throw new Error("Expected ID-filter state.");
@@ -2448,12 +2460,12 @@ describe("SpineServices", () => {
   it("applies ordering and limit to include-all projection reads", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Beta", 2));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Alpha", 2));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-3", "Gamma", 1));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Beta", 2));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Alpha", 2));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-3", "Gamma", 1));
     const handlers = registeredQueryHandlers(context);
     const response = await handlers.read(
       createFormattedIncludeAllQuery(
@@ -2483,19 +2495,18 @@ describe("SpineServices", () => {
   it("returns more than 10,000 matching states and honors an explicit smaller limit", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("LargeQueries").add(repository),
     );
     await Promise.all(
       Array.from({ length: 10_001 }, (_, index) =>
-        context
-          .stand()
-          .update(
-            ProjectOverviewStateSchema,
-            createState(`task-${String(index).padStart(5, "0")}`, "Open", index),
-          ),
+        seedContextState(
+          context,
+          ProjectOverviewSchema,
+          createState(`task-${String(index).padStart(5, "0")}`, "Open", index),
+        ),
       ),
     );
     const handlers = registeredQueryHandlers(context);
@@ -2538,15 +2549,15 @@ describe("SpineServices", () => {
   it("filters and orders by the Projection version system column", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("VersionQuery").add(repository),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "First"), {
       version: create(VersionSchema, { number: 1 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Second"), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Second"), {
       version: create(VersionSchema, { number: 3 }),
     });
     const query = createColumnFilterQuery(
@@ -2572,12 +2583,12 @@ describe("SpineServices", () => {
   it("applies top-level exact column filters over projection state", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Open", 1));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Closed", 2));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-3", "Open", 3));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Open", 1));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Closed", 2));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-3", "Open", 3));
     const handlers = registeredQueryHandlers(context);
 
     const response = await handlers.read(createColumnFilterQuery("name", packStringId("Open")));
@@ -2592,27 +2603,27 @@ describe("SpineServices", () => {
   it("filters an Any-valued Projection column by its complete opaque value", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("AnyColumnQuery").add(repository),
     );
     const selected = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "selected" }));
     const other = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "other" }));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-1",
         name: "Selected",
         attachment: selected,
       }),
     );
-    await context
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "task-2", name: "Other", attachment: other }),
-      );
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "task-2", name: "Other", attachment: other }),
+    );
 
     const response = await registeredQueryHandlers(context).read(
       createColumnFilterQuery("attachment", selected),
@@ -2627,18 +2638,18 @@ describe("SpineServices", () => {
   it("applies tenant-scoped filters and ordering while ignoring wire masks", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.multiTenant("Tasks").add(repository));
     await admitTenants(context, "tenant-a", "tenant-b");
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Tenant A", 1), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Tenant A", 1), {
       tenantId: tenantValue("tenant-a"),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Bravo", 2), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Bravo", 2), {
       tenantId: tenantValue("tenant-b"),
       version: create(VersionSchema, { number: 2 }),
     });
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-3", "Alpha", 2), {
+    await seedContextState(context, ProjectOverviewSchema, createState("task-3", "Alpha", 2), {
       tenantId: tenantValue("tenant-b"),
       version: create(VersionSchema, { number: 3 }),
     });
@@ -2746,14 +2757,14 @@ describe("SpineServices", () => {
       onQuery: (query) => observedQueries.push(query),
     });
     const handlers = registeredQueryHandlers(context);
-    const byId = ProjectOverviewStateQuery.create()
+    const byId = ProjectOverviewQuery.create()
       .byId("A", "B", "C")
       .deleted()
       .is(true)
       .build()
       .build();
     byId.context = createActorContext();
-    const comparisons = ProjectOverviewStateQuery.create()
+    const comparisons = ProjectOverviewQuery.create()
       .name()
       .is("Open")
       .priority()
@@ -2812,32 +2823,37 @@ describe("SpineServices", () => {
   it("applies tenant filtering to exhaustive queries", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.multiTenant("ImplicitQueryCap").add(repository),
     );
     await admitTenants(context, "tenant-a", "tenant-b");
     const tenantAUpdates = Array.from({ length: 1_001 }, (_, index) =>
-      context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          createState(`tenant-a-${String(index)}`, `Tenant A ${String(index)}`),
-          { tenantId: tenantValue("tenant-a") },
-        ),
+      seedContextState(
+        context,
+        ProjectOverviewSchema,
+        createState(`tenant-a-${String(index)}`, `Tenant A ${String(index)}`),
+        { tenantId: tenantValue("tenant-a") },
+      ),
     );
     await Promise.all(tenantAUpdates);
-    await context
-      .stand()
-      .update(ProjectOverviewStateSchema, createState("tenant-b-1", "Tenant B 1"), {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      createState("tenant-b-1", "Tenant B 1"),
+      {
         tenantId: tenantValue("tenant-b"),
-      });
-    await context
-      .stand()
-      .update(ProjectOverviewStateSchema, createState("tenant-b-2", "Tenant B 2"), {
+      },
+    );
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      createState("tenant-b-2", "Tenant B 2"),
+      {
         tenantId: tenantValue("tenant-b"),
-      });
+      },
+    );
     const handlers = registeredQueryHandlers(context);
 
     const tenantA = await handlers.read(createIncludeAllQuery("tenant-a"));
@@ -2928,7 +2944,7 @@ describe("SpineServices", () => {
   it("rejects malformed ID-filter entries before storage query execution", async () => {
     let observedQuery: { readonly ids?: readonly unknown[] } | undefined;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       queryVersioned: (_schema, query) => {
         observedQuery = query as { readonly ids?: readonly unknown[] };
         return Promise.resolve([]);
@@ -2952,12 +2968,12 @@ describe("SpineServices", () => {
   it("passes more than 1000 distinct query IDs through to storage", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("ManyQueryIds").add(repository),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1000", "Last", 1));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1000", "Last", 1));
     const ids = Array.from({ length: 1_001 }, (_, index) => packStringId(`task-${String(index)}`));
 
     const response = await registeredQueryHandlers(context).read(createQueryWithIds(ids));
@@ -2971,13 +2987,13 @@ describe("SpineServices", () => {
   it("executes EITHER, nested, and range column filters", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("NestedQuery").add(repository),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Open", 1));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Closed", 2));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Open", 1));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Closed", 2));
     const handlers = registeredQueryHandlers(context);
 
     const either = await handlers.read(
@@ -3004,13 +3020,13 @@ describe("SpineServices", () => {
   it("returns the last matching branch of a wide EITHER query with an explicit limit", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("WideEitherQuery").add(repository),
     );
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Open", 1));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-2", "Closed", 2));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Open", 1));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-2", "Closed", 2));
     const query = createColumnFilterQueryWithFilters(17);
     if (query.target?.criterion.case !== "filters") throw new Error("Expected filters.");
     const composite = required(query.target.criterion.value.filter[0]);
@@ -3293,10 +3309,10 @@ describe("SpineServices", () => {
   it("accepts an empty response format as a no-op", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
-    await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "First"));
+    await seedContextState(context, ProjectOverviewSchema, createState("task-1", "First"));
     const handlers = registeredQueryHandlers(context);
 
     const response = await handlers.read(createFormattedQuery(create(ResponseFormatSchema)));
@@ -3314,7 +3330,7 @@ describe("SpineServices", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "q-missing-criterion" }),
           target: create(TargetSchema, {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
           }),
           context: createActorContext(),
         }),
@@ -3325,7 +3341,7 @@ describe("SpineServices", () => {
         create(QuerySchema, {
           id: create(QueryIdSchema, { value: "q-false-include-all" }),
           target: create(TargetSchema, {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
             criterion: {
               case: "includeAll",
               value: false,
@@ -3344,7 +3360,7 @@ describe("SpineServices", () => {
 
   it("returns stable errors for invalid command envelopes and read failures", async () => {
     const readFailureContext = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       readVersioned: () => Promise.reject(new Error("storage details")),
     });
     const commandHandlers = registeredCommandHandlers(readFailureContext);
@@ -3361,7 +3377,7 @@ describe("SpineServices", () => {
 
   it("returns stable errors for include-all read failures", async () => {
     const readFailureContext = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       readAllVersioned: () => Promise.reject(new Error("storage details")),
     });
     const handlers = registeredQueryHandlers(readFailureContext);
@@ -3375,7 +3391,7 @@ describe("SpineServices", () => {
   it("sanitizes private Connect errors from Stand reads", async () => {
     const privateDetail = create(ErrorSchema, { type: "PRIVATE_STORAGE", message: "secret" });
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       readVersioned: () =>
         Promise.reject(
           new ConnectError(
@@ -3627,7 +3643,7 @@ describe("SpineServices", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["task-transition-invalid"] })
+        .queryVersioned(ProjectSchema, { ids: ["task-transition-invalid"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -3644,7 +3660,7 @@ describe("SpineServices", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["task-transition-rollback"] })
+        .queryVersioned(ProjectSchema, { ids: ["task-transition-rollback"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -3652,7 +3668,7 @@ describe("SpineServices", () => {
   it("returns structured transition details when the failure escapes service processing", async () => {
     const validation = create(ValidationErrorSchema, {
       constraintViolation: [
-        create(ConstraintViolationSchema, { typeName: ProjectStateSchema.typeName }),
+        create(ConstraintViolationSchema, { typeName: ProjectSchema.typeName }),
       ],
     });
     const dispatcher: CommandDispatcher = {
@@ -3730,7 +3746,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.multiTenant("Tasks")
 
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addCommandDispatcher(
           createCommandDispatcher((command) => dispatched.push(command.id?.uuid ?? "missing")),
         ),
@@ -3773,7 +3789,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.multiTenant("SubscriptionTenants")
 
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       undefined,
       index,
     );
@@ -3805,7 +3821,7 @@ describe("SpineServices", () => {
       BoundedContext.multiTenant("NativeSubscriptionTenants")
 
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       undefined,
       index,
     );
@@ -3834,7 +3850,7 @@ describe("SpineServices", () => {
     const prepareEntity = observeEntityPreparation(factory);
     const context = await buildTestContext(
       BoundedContext.singleTenant("LazySubscription").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       { createStorageStructures: false, startSubscriptionMonitoring: false },
       undefined,
@@ -3855,7 +3871,7 @@ describe("SpineServices", () => {
     const prepareEntity = observeEntityPreparation(factory);
     const context = await buildTestContext(
       BoundedContext.singleTenant("ClosingLazySubscription").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
       { createStorageStructures: false, startSubscriptionMonitoring: false },
       undefined,
@@ -3889,7 +3905,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.multiTenant("AdmittedSubscriptionTenant")
 
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       { createStorageStructures: false, startSubscriptionMonitoring: false },
       index,
       setup,
@@ -3932,7 +3948,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("HeldSubscriptionCreate")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       undefined,
       undefined,
       setup,
@@ -3961,7 +3977,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("HeldSubscriptionCancel")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       undefined,
       undefined,
       setup,
@@ -4003,7 +4019,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("AttachingSubscriptionCancel")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
     const handlers = registeredSubscriptionHandlers(context);
@@ -4059,11 +4075,7 @@ describe("SpineServices", () => {
       if (!first.done) {
         expect(first.value.response?.status?.status.case).toBe("ok");
       }
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("late", "Late"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("late", "Late"));
       await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined });
       expect(deletion).toHaveBeenCalledOnce();
     } finally {
@@ -4171,14 +4183,14 @@ describe("SpineServices", () => {
   it("rejects subscription tenant mismatches contractually", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const singleTenant = await buildTestContext(
       BoundedContext.singleTenant("SingleSubscription").add(repository),
     );
     const secondRepository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const singleServer = await startServices(singleTenant);
     try {
@@ -4233,7 +4245,7 @@ describe("SpineServices", () => {
     const multitenant = await buildTestContext(
       BoundedContext.multiTenant("MultiTenantVariants")
 
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       index,
@@ -4247,7 +4259,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(multitenant, subscription);
       await postEntityStateChanged(
         multitenant,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-tenant", "Tenant"),
         undefined,
         email,
@@ -4266,14 +4278,14 @@ describe("SpineServices", () => {
   it("returns QueryResponse errors for query tenant mismatches", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const singleTenant = await buildTestContext(
       BoundedContext.singleTenant("Single").add(repository),
     );
     const secondRepository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const singleServer = await startServices(singleTenant);
     try {
@@ -4309,7 +4321,7 @@ describe("SpineServices", () => {
   it("treats query tenant domain and email variants as present", async () => {
     const capturedTenantKeys: (TenantId | undefined)[] = [];
     const singleTenant = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       isMultitenant: false,
     });
     const { context: multitenant, stand } = await createRoutedFakeContext({
@@ -4346,7 +4358,7 @@ describe("SpineServices", () => {
   it("treats include-all query tenant domain and email variants as present", async () => {
     const capturedTenantKeys: (TenantId | undefined)[] = [];
     const singleTenant = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       isMultitenant: false,
     });
     const { context: multitenant, stand } = await createRoutedFakeContext({
@@ -4383,7 +4395,7 @@ describe("SpineServices", () => {
   it("activates and cancels explicit subscriptions over a real gRPC transport", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("Tasks")
@@ -4406,17 +4418,13 @@ describe("SpineServices", () => {
       );
 
       await delay(25);
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("task-1", "First"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-1", "First"));
 
       const delivered = await nextUpdate;
       const update = delivered.value as SubscriptionUpdate | undefined;
 
       expect(subscription.id?.value).toMatch(/^s-/u);
-      expect(subscription.topic?.target[0]?.type).toBe(ProjectOverviewStateSchema.typeName);
+      expect(subscription.topic?.target[0]?.type).toBe(ProjectOverviewSchema.typeName);
       expect(delivered.done).toBe(false);
       expect(update?.response?.status?.status.case).toBe("ok");
       expect(update?.subscription?.id).toEqual(subscription.id);
@@ -4427,12 +4435,12 @@ describe("SpineServices", () => {
       if (state?.case !== "state") {
         throw new Error("Expected entity state update.");
       }
-      expect(AnyPacker.tryUnpack(state.value, ProjectOverviewStateSchema)).toEqual(
+      expect(AnyPacker.tryUnpack(state.value, ProjectOverviewSchema)).toEqual(
         createState("task-1", "First"),
       );
 
       const cancel = await withTimeout(client.cancel(subscription), "subscription cancellation");
-      await context.stand().update(ProjectOverviewStateSchema, createState("task-1", "Second"));
+      await seedContextState(context, ProjectOverviewSchema, createState("task-1", "Second"));
 
       expect(cancel.status?.status.case).toBe("ok");
     } finally {
@@ -4447,7 +4455,7 @@ describe("SpineServices", () => {
       const context = await buildTestContext(
         BoundedContext.singleTenant("DeletedDuringAttachment")
           .withSubscriptionRegistry(registry)
-          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       );
       const handlers = registeredSubscriptionHandlers(context);
       const subscription = await handlers.subscribe(createTopic());
@@ -4501,7 +4509,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("ChangedActivationTopic")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context);
     const subscription = await handlers.subscribe(createTopic());
@@ -4541,11 +4549,11 @@ describe("SpineServices", () => {
   it("filters native Entity updates after Topic matching without changing stored state", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
     const seen: ReadSideContext[] = [];
-    class PublicState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class PublicState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, facts: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, facts: ReadSideContext): ProjectOverview {
         seen.push(facts);
         state.name = "Visible";
         return state;
@@ -4553,7 +4561,7 @@ describe("SpineServices", () => {
     }
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("FilteredNativeStates")
@@ -4566,17 +4574,13 @@ describe("SpineServices", () => {
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     const next = nextBusinessUpdate(iterator, subscription);
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("filtered-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("filtered-1", "Raw"));
     const delivered = await next;
     const visible = delivered.value as SubscriptionUpdate | undefined;
     if (visible?.update.case !== "entityUpdates") throw new Error("Expected Entity delivery.");
     const state = visible.update.value.update[0]?.kind;
     if (state?.case !== "state") throw new Error("Expected Entity state.");
-    expect(AnyPacker.unpack(state.value, ProjectOverviewStateSchema).name).toBe("Visible");
+    expect(AnyPacker.unpack(state.value, ProjectOverviewSchema).name).toBe("Visible");
     expect(seen[0]?.operation.kind).toBe("subscription");
     await iterator.return?.();
     await context.close();
@@ -4585,18 +4589,18 @@ describe("SpineServices", () => {
   it("passes admitted reader, actor, Topic, and producing context to subscription policy", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
     const seen: ReadSideContext[] = [];
-    class ReaderState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class ReaderState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, facts: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, facts: ReadSideContext): ProjectOverview {
         seen.push(facts);
         return state;
       }
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("TrustedFilterFacts")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new ReaderState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -4622,7 +4626,7 @@ describe("SpineServices", () => {
     await awaitSubscriptionAttachment(context, subscription);
     await postEntityStateChanged(
       context,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       createState("reader-1", "Visible"),
     );
     await withTimeout(next, "admitted reader update");
@@ -4645,7 +4649,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("InvalidatedNativeReader")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const invalidation = new AbortController();
     const handlers = registeredSubscriptionHandlers(context, {
@@ -4686,7 +4690,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("InvalidatedNativeSubscribe")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context, {
       readerAdmission: {
@@ -4723,7 +4727,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("InvalidatedNativeCleanup")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context, {
       readerAdmission: {
@@ -4765,7 +4769,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("NativeSubscribeCompletion")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context, {
       readerAdmission: {
@@ -4803,7 +4807,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("NativeIteratorReturn")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     let activation: AbortSignal | undefined;
     const handlers = registeredSubscriptionHandlers(context, {
@@ -4831,7 +4835,7 @@ describe("SpineServices", () => {
   it("ends a successful unary native lifetime while its peer stays connected", async () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("NativeUnaryLifetime").add(
-        new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }),
+        new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }),
       ),
     );
     let operation: AbortSignal | undefined;
@@ -4860,14 +4864,14 @@ describe("SpineServices", () => {
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
     });
-    class ReaderPolicy extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class ReaderPolicy extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
       filter(
-        state: ProjectOverviewState,
+        state: ProjectOverview,
         facts: ReadSideContext,
-      ): ProjectOverviewState | Promise<ProjectOverviewState> {
+      ): ProjectOverview | Promise<ProjectOverview> {
         if (facts.principal?.id !== "reader/alice") return state;
         enter();
         return new Promise(() => undefined);
@@ -4875,7 +4879,7 @@ describe("SpineServices", () => {
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("IndependentPolicyReaders")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new ReaderPolicy())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -4906,11 +4910,7 @@ describe("SpineServices", () => {
       awaitSubscriptionAttachment(context, aliceSubscription),
       awaitSubscriptionAttachment(context, bobSubscription),
     ]);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("peer-1", "First"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("peer-1", "First"));
     await withTimeout(entered, "blocked reader policy");
     expect(
       unpackEntityState(
@@ -4922,11 +4922,7 @@ describe("SpineServices", () => {
       done: true,
     });
     const bobLater = bobIterator.next();
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("peer-2", "Second"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("peer-2", "Second"));
     expect(
       unpackEntityState(
         (await withTimeout(bobLater, "later peer update")).value as SubscriptionUpdate | undefined,
@@ -4939,11 +4935,11 @@ describe("SpineServices", () => {
   it("applies BC then Server policy once to a native Entity subscription", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
     const order: string[] = [];
-    class VisibleState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class VisibleState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor(private readonly stage: string) {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, facts: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, facts: ReadSideContext): ProjectOverview {
         expect(facts.operation.kind).toBe("subscription");
         order.push(this.stage);
         state.name += ` ${this.stage}`;
@@ -4952,7 +4948,7 @@ describe("SpineServices", () => {
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("NativeFilterOrder")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new VisibleState("BC"))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -4971,17 +4967,13 @@ describe("SpineServices", () => {
       await expectActivationAcknowledgement(iterator, subscription);
       const next = iterator.next();
       await awaitSubscriptionAttachment(context, subscription);
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("ordered-1", "Raw"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("ordered-1", "Raw"));
       const delivered = await next;
       const visible = delivered.value as SubscriptionUpdate | undefined;
       if (visible?.update.case !== "entityUpdates") throw new Error("Expected Entity update.");
       const state = visible.update.value.update[0]?.kind;
       if (state?.case !== "state") throw new Error("Expected visible state.");
-      expect(AnyPacker.unpack(state.value, ProjectOverviewStateSchema).name).toBe("Raw BC Server");
+      expect(AnyPacker.unpack(state.value, ProjectOverviewSchema).name).toBe("Raw BC Server");
       expect(order).toEqual(["BC", "Server"]);
       await iterator.return?.();
     } finally {
@@ -4991,9 +4983,9 @@ describe("SpineServices", () => {
 
   it("reports the original Entity ID when policy removes the first matched state", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
-    class RemoveState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class RemoveState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
       filter(): null {
         return null;
@@ -5001,7 +4993,7 @@ describe("SpineServices", () => {
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("RemovedNativeState")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new RemoveState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5013,7 +5005,7 @@ describe("SpineServices", () => {
     await awaitSubscriptionAttachment(context, subscription);
     await postEntityStateChanged(
       context,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       createState("removed-1", "Private"),
     );
     const delivered = await withTimeout(next, "removed Entity update");
@@ -5076,11 +5068,11 @@ describe("SpineServices", () => {
   });
 
   it("retires a filtered subscription after policy failure without exposing private error details", async () => {
-    class BrokenState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BrokenState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(): ProjectOverviewState {
+      filter(): ProjectOverview {
         throw new Error("private filter detail");
       }
     }
@@ -5088,7 +5080,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("FilteredFault")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BrokenState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5098,11 +5090,7 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, subscription);
     const next = iterator.next();
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("fault-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("fault-1", "Raw"));
     await expect(next).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof ConnectError &&
@@ -5118,11 +5106,11 @@ describe("SpineServices", () => {
   it("does not yield a settled update when transport cancels before generator continuation", async () => {
     await import("../../test-fixtures/generated/proto-module.js");
     const transport = new AbortController();
-    class CancelAfterSettle extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class CancelAfterSettle extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, facts: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, facts: ReadSideContext): ProjectOverview {
         const signal = facts.signal;
         if (signal === undefined) throw new Error("Expected active policy signal.");
         const remove = signal.removeEventListener.bind(signal) as (
@@ -5146,7 +5134,7 @@ describe("SpineServices", () => {
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("CancelSettledUpdate")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new CancelAfterSettle())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5164,7 +5152,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, subscription);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("cancel-after-settle", "Raw"),
       );
       await expect(next).resolves.toMatchObject({ done: true });
@@ -5182,14 +5170,14 @@ describe("SpineServices", () => {
       enter = resolve;
     });
     let fail!: (reason: Error) => void;
-    const pending = new Promise<ProjectOverviewState>((_, reject) => {
+    const pending = new Promise<ProjectOverview>((_, reject) => {
       fail = reject;
     });
-    class BlockedState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BlockedState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(): Promise<ProjectOverviewState> {
+      filter(): Promise<ProjectOverview> {
         enter();
         return pending;
       }
@@ -5198,7 +5186,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("CancelledPolicy")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BlockedState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5208,11 +5196,7 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, subscription);
     const next = iterator.next();
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("blocked-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("blocked-1", "Raw"));
     await withTimeout(entered, "policy entry");
     await handlers.cancel(subscription);
     await expect(withTimeout(next, "cancelled filtered stream")).resolves.toMatchObject({
@@ -5232,16 +5216,13 @@ describe("SpineServices", () => {
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
     });
-    const pending = Promise.withResolvers<ProjectOverviewState | null>();
+    const pending = Promise.withResolvers<ProjectOverview | null>();
     let filterSignal: AbortSignal | undefined;
-    class BlockedState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BlockedState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(
-        _state: ProjectOverviewState,
-        facts: ReadSideContext,
-      ): Promise<ProjectOverviewState | null> {
+      filter(_state: ProjectOverview, facts: ReadSideContext): Promise<ProjectOverview | null> {
         filterSignal = facts.signal;
         enter();
         return pending.promise;
@@ -5251,7 +5232,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("BoundedFilteredQueue")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BlockedState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
@@ -5264,22 +5245,10 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, subscription);
     const next = iterator.next();
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("queue-1", "First"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("queue-1", "First"));
     await withTimeout(entered, "blocked queue policy");
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("queue-2", "Second"),
-    );
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("queue-3", "Third"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("queue-2", "Second"));
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("queue-3", "Third"));
     await expect(withTimeout(next, "overflowed filtered stream")).resolves.toMatchObject({
       done: true,
     });
@@ -5299,11 +5268,11 @@ describe("SpineServices", () => {
       enter = resolve;
     });
     let policySignal: AbortSignal | undefined;
-    class BlockedState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BlockedState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(_state: ProjectOverviewState, facts: ReadSideContext): Promise<ProjectOverviewState> {
+      filter(_state: ProjectOverview, facts: ReadSideContext): Promise<ProjectOverview> {
         policySignal = facts.signal;
         enter();
         return new Promise(() => undefined);
@@ -5311,7 +5280,7 @@ describe("SpineServices", () => {
     }
     const context = await buildTestContext(
       BoundedContext.singleTenant("RuntimeClosePolicy")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BlockedState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5321,11 +5290,7 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, subscription);
     const next = iterator.next();
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("closing-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("closing-1", "Raw"));
     await withTimeout(entered, "policy before context close");
     await context.close();
     await expect(withTimeout(next, "runtime-closed delivery")).resolves.toMatchObject({
@@ -5340,11 +5305,11 @@ describe("SpineServices", () => {
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
     });
-    class BlockedState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BlockedState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(): Promise<ProjectOverviewState> {
+      filter(): Promise<ProjectOverview> {
         enter();
         return new Promise(() => undefined);
       }
@@ -5353,7 +5318,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("ReplacedPolicy")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BlockedState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5363,11 +5328,7 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, original);
     const oldNext = iterator.next();
     await awaitSubscriptionAttachment(context, original);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("replaced-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("replaced-1", "Raw"));
     await withTimeout(entered, "old policy before replacement");
     if (original.id === undefined) throw new Error("Expected subscription ID.");
     const replacement = clone(SubscriptionSchema, original);
@@ -5398,11 +5359,11 @@ describe("SpineServices", () => {
     const entered = new Promise<void>((resolve) => {
       enter = resolve;
     });
-    class BlockedState extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class BlockedState extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(): Promise<ProjectOverviewState> {
+      filter(): Promise<ProjectOverview> {
         enter();
         return new Promise(() => undefined);
       }
@@ -5411,7 +5372,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("PendingPolicy")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addReadSideFilter(new BlockedState())
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
@@ -5421,11 +5382,7 @@ describe("SpineServices", () => {
     await expectActivationAcknowledgement(iterator, subscription);
     const next = iterator.next();
     await awaitSubscriptionAttachment(context, subscription);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("pending-1", "Raw"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("pending-1", "Raw"));
     await withTimeout(entered, "policy before pending reconciliation");
     if (subscription.id === undefined) throw new Error("Expected subscription ID.");
     await registry.delete(subscription.id);
@@ -5447,7 +5404,7 @@ describe("SpineServices", () => {
     const registry = new InMemorySubscriptionRegistry();
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("RegistrySubscriptions")
@@ -5481,7 +5438,7 @@ describe("SpineServices", () => {
     const setup = { storageFactory: storageFactory };
     const firstContext = await buildTestContext(
       BoundedContext.singleTenant("SharedSubscriptions")
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       undefined,
@@ -5497,7 +5454,7 @@ describe("SpineServices", () => {
       await delay(25);
       await postEntityStateChanged(
         firstContext,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-shared", "Shared"),
       );
 
@@ -6060,7 +6017,7 @@ describe("SpineServices", () => {
     if (state?.case !== "state") {
       throw new Error("Expected entity state update.");
     }
-    expect(AnyPacker.tryUnpack(state.value, ProjectOverviewStateSchema)).toEqual(
+    expect(AnyPacker.tryUnpack(state.value, ProjectOverviewSchema)).toEqual(
       createState("task-projected", "Task (projected)", 2),
     );
     await iterator.return?.();
@@ -6076,21 +6033,9 @@ describe("SpineServices", () => {
       const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
       const first = nextBusinessUpdate(iterator, subscription);
       await awaitSubscriptionAttachment(context, subscription);
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("task-1", "Closed"),
-      );
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("task-2", "Open"),
-      );
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("task-1", "Open"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-1", "Closed"));
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-2", "Open"));
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-1", "Open"));
       const delivered = await withTimeout(first, "filtered subscription update");
       expect(delivered.done).toBe(false);
       expect(unpackEntityState(delivered.value as SubscriptionUpdate | undefined)).toEqual(
@@ -6112,7 +6057,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, subscription);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-1", "Closed"),
         createState("task-1", "Open"),
       );
@@ -6133,7 +6078,7 @@ describe("SpineServices", () => {
   it("rejects unsupported subscription filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6161,7 +6106,7 @@ describe("SpineServices", () => {
 
   it("rejects malformed subscription topics before activation attaches Stand delivery", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewSchema.typeName] }),
     );
     const cases = [
       {
@@ -6182,7 +6127,7 @@ describe("SpineServices", () => {
       {
         topic: create(TopicSchema, {
           id: create(TopicIdSchema, { value: "t-missing-criterion" }),
-          target: [create(TargetSchema, { type: ProjectOverviewStateSchema.typeName })],
+          target: [create(TargetSchema, { type: ProjectOverviewSchema.typeName })],
           context: createActorContext(),
         }),
         message: "topic validation failed.",
@@ -6192,7 +6137,7 @@ describe("SpineServices", () => {
           id: create(TopicIdSchema, { value: "t-include-none" }),
           target: [
             create(TargetSchema, {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
               criterion: { case: "includeAll", value: false },
             }),
           ],
@@ -6210,7 +6155,7 @@ describe("SpineServices", () => {
   it("rejects empty subscription target filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6224,7 +6169,7 @@ describe("SpineServices", () => {
       id: create(TopicIdSchema, { value: "t-empty-filters" }),
       target: [
         create(TargetSchema, {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema),
@@ -6295,7 +6240,7 @@ describe("SpineServices", () => {
 
   it("rejects invalid subscription field filters before activation attaches Stand delivery", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewSchema.typeName] }),
     );
     const longName = "n".repeat(129);
     const longPath = Array.from({ length: 17 }, () => "name");
@@ -6358,7 +6303,7 @@ describe("SpineServices", () => {
   it("rejects wrong-type Any values for message-typed subscription field filters", async () => {
     const repository = new Repository({
       entityType: MessageIdProjection,
-      schema: ProjectPortfolioStateSchema,
+      schema: ProjectPortfolioSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("MessageIdTasks")
@@ -6391,7 +6336,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.multiTenant("ClonedSubscriptionTenant")
 
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       index,
@@ -6407,7 +6352,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, original);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-cloned", "Delivered"),
         undefined,
         "tenant-a",
@@ -6432,7 +6377,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, subscription);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("first-delivered", "First"),
       );
       const firstUpdate = (await withTimeout(first, "first subscription update"))
@@ -6445,7 +6390,7 @@ describe("SpineServices", () => {
       const second = iterator.next();
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("second-delivered", "Second"),
       );
       const secondUpdate = (await withTimeout(second, "second subscription update"))
@@ -6460,7 +6405,7 @@ describe("SpineServices", () => {
 
   it("rejects missing subscription IDs before lifecycle lookup", async () => {
     const handlers = registeredSubscriptionHandlers(
-      await createFakeContext({ stateTypes: [ProjectOverviewStateSchema.typeName] }),
+      await createFakeContext({ stateTypes: [ProjectOverviewSchema.typeName] }),
     );
     const iterator = handlers.activate(create(SubscriptionSchema))[Symbol.asyncIterator]();
 
@@ -6511,7 +6456,7 @@ describe("SpineServices", () => {
       const context = await buildTestContext(
         BoundedContext.singleTenant(`Subscription-${outcome}`)
           .withSubscriptionRegistry(new InertActivationRegistry(outcome))
-          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+          .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
       );
       const handlers = registeredSubscriptionHandlers(context);
 
@@ -6539,7 +6484,7 @@ describe("SpineServices", () => {
   it("rejects empty subscription ID filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6553,7 +6498,7 @@ describe("SpineServices", () => {
       id: create(TopicIdSchema, { value: "t-empty-id-filter" }),
       target: [
         create(TargetSchema, {
-          type: ProjectOverviewStateSchema.typeName,
+          type: ProjectOverviewSchema.typeName,
           criterion: {
             case: "filters",
             value: create(TargetFiltersSchema, {
@@ -6599,7 +6544,7 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, subscription);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-1", "Open", 7),
       );
       const delivered = (await withTimeout(next, "either subscription")).value as
@@ -6637,13 +6582,13 @@ describe("SpineServices", () => {
       await awaitSubscriptionAttachment(context, subscription);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "task-1", attachment: other }),
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "task-1", attachment: other }),
       );
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "task-2", attachment: selected }),
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "task-2", attachment: selected }),
       );
       expect(
         unpackEntityState(
@@ -6660,7 +6605,7 @@ describe("SpineServices", () => {
   it("matches declared Any Entity IDs in system-event subscription filters", async () => {
     const repository = new Repository({
       entityType: EnvelopeProjection,
-      schema: ProjectEnvelopeStateSchema,
+      schema: ProjectEnvelopeSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("EnvelopeProjects")
@@ -6681,7 +6626,7 @@ describe("SpineServices", () => {
         id: create(TopicIdSchema, { value: "t-envelope-id" }),
         target: [
           create(TargetSchema, {
-            type: ProjectEnvelopeStateSchema.typeName,
+            type: ProjectEnvelopeSchema.typeName,
             criterion: {
               case: "filters",
               value: create(TargetFiltersSchema, {
@@ -6698,20 +6643,20 @@ describe("SpineServices", () => {
       const next = iterator.next();
       await postEntityStateChanged(
         context,
-        ProjectEnvelopeStateSchema,
-        create(ProjectEnvelopeStateSchema, { id: other, name: "Other" }),
+        ProjectEnvelopeSchema,
+        create(ProjectEnvelopeSchema, { id: other, name: "Other" }),
       );
       await postEntityStateChanged(
         context,
-        ProjectEnvelopeStateSchema,
-        create(ProjectEnvelopeStateSchema, { id: selected, name: "Selected" }),
+        ProjectEnvelopeSchema,
+        create(ProjectEnvelopeSchema, { id: selected, name: "Selected" }),
       );
       const delivered = (await withTimeout(next, "Any ID subscription"))
         .value as SubscriptionUpdate;
       const kind = entityUpdateKind(delivered);
       expect(kind?.case).toBe("state");
       if (kind?.case !== "state") throw new Error("Expected a state update.");
-      expect(AnyPacker.unpack(kind.value, ProjectEnvelopeStateSchema).name).toBe("Selected");
+      expect(AnyPacker.unpack(kind.value, ProjectEnvelopeSchema).name).toBe("Selected");
       await iterator.return?.();
     } finally {
       await context.close();
@@ -6721,7 +6666,7 @@ describe("SpineServices", () => {
   it("matches message-typed subscription ID filters and packs delivered message IDs", async () => {
     const repository = new Repository({
       entityType: MessageIdProjection,
-      schema: ProjectPortfolioStateSchema,
+      schema: ProjectPortfolioSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("MessageIdTasks")
@@ -6737,16 +6682,16 @@ describe("SpineServices", () => {
 
     await postEntityStateChanged(
       context,
-      ProjectPortfolioStateSchema,
-      create(ProjectPortfolioStateSchema, {
+      ProjectPortfolioSchema,
+      create(ProjectPortfolioSchema, {
         id: create(ProjectOverviewIdSchema, { value: "ignored" }),
         name: "Ignored",
       }),
     );
     await postEntityStateChanged(
       context,
-      ProjectPortfolioStateSchema,
-      create(ProjectPortfolioStateSchema, {
+      ProjectPortfolioSchema,
+      create(ProjectPortfolioSchema, {
         id: portfolioId,
         name: "Matched",
       }),
@@ -6759,9 +6704,9 @@ describe("SpineServices", () => {
       AnyPacker.tryUnpack(entityUpdateId(delivered) ?? packMissing(), ProjectOverviewIdSchema),
     ).toEqual(portfolioId);
     expect(
-      AnyPacker.tryUnpack(entityUpdateKind(delivered)?.value as Any, ProjectPortfolioStateSchema),
+      AnyPacker.tryUnpack(entityUpdateKind(delivered)?.value as Any, ProjectPortfolioSchema),
     ).toEqual(
-      create(ProjectPortfolioStateSchema, {
+      create(ProjectPortfolioSchema, {
         id: portfolioId,
         name: "Matched",
       }),
@@ -6773,7 +6718,7 @@ describe("SpineServices", () => {
   it("matches message-valued subscription fields by their encoded value", async () => {
     const repository = new Repository({
       entityType: MessageIdProjection,
-      schema: ProjectPortfolioStateSchema,
+      schema: ProjectPortfolioSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("MessageFieldTasks")
@@ -6804,16 +6749,16 @@ describe("SpineServices", () => {
 
     await postEntityStateChanged(
       context,
-      ProjectPortfolioStateSchema,
-      create(ProjectPortfolioStateSchema, {
+      ProjectPortfolioSchema,
+      create(ProjectPortfolioSchema, {
         id: create(ProjectOverviewIdSchema, { value: "other-message-field" }),
         name: "Ignored",
       }),
     );
     await postEntityStateChanged(
       context,
-      ProjectPortfolioStateSchema,
-      create(ProjectPortfolioStateSchema, {
+      ProjectPortfolioSchema,
+      create(ProjectPortfolioSchema, {
         id: clone(ProjectOverviewIdSchema, portfolioId),
         name: "Matched",
       }),
@@ -6826,8 +6771,8 @@ describe("SpineServices", () => {
       AnyPacker.tryUnpack(entityUpdateId(delivered) ?? packMissing(), ProjectOverviewIdSchema),
     ).toEqual(portfolioId);
     expect(
-      AnyPacker.tryUnpack(entityUpdateKind(delivered)?.value as Any, ProjectPortfolioStateSchema),
-    ).toEqual(create(ProjectPortfolioStateSchema, { id: portfolioId, name: "Matched" }));
+      AnyPacker.tryUnpack(entityUpdateKind(delivered)?.value as Any, ProjectPortfolioSchema),
+    ).toEqual(create(ProjectPortfolioSchema, { id: portfolioId, name: "Matched" }));
     attachment.unsubscribe();
     await iterator.return?.();
   });
@@ -6835,7 +6780,7 @@ describe("SpineServices", () => {
   it("rejects malformed subscription ID filters before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6865,7 +6810,7 @@ describe("SpineServices", () => {
 
   it("accepts a subscription ID filter with more than 100 IDs", async () => {
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         return {
           closed: false,
@@ -6892,7 +6837,7 @@ describe("SpineServices", () => {
   it("accepts deep subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6915,7 +6860,7 @@ describe("SpineServices", () => {
   it("accepts wide nested subscription composites", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -6953,7 +6898,7 @@ describe("SpineServices", () => {
 
   it("validates fields in wide top-level subscription composites", async () => {
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         throw new Error("over-broad filters must not attach delivery.");
       },
@@ -6980,7 +6925,7 @@ describe("SpineServices", () => {
   it("rejects empty undefined-operator subscription composites before activation attaches Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -7006,7 +6951,7 @@ describe("SpineServices", () => {
   it("does not deliver pre-activation updates and tolerates unknown subscription cancellation", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(
       BoundedContext.singleTenant("Tasks")
@@ -7021,9 +6966,7 @@ describe("SpineServices", () => {
         createGrpcTransport({ baseUrl: server.baseUrl }),
       );
       const subscription = await client.subscribe(createTopic());
-      await context
-        .stand()
-        .update(ProjectOverviewStateSchema, createState("task-queued", "Queued"));
+      await seedContextState(context, ProjectOverviewSchema, createState("task-queued", "Queued"));
 
       const iterator = client.activate(subscription)[Symbol.asyncIterator]();
       const nextUpdate = withTimeout(
@@ -7033,7 +6976,7 @@ describe("SpineServices", () => {
       await delay(25);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-live", "Live"),
       );
       const delivered = await nextUpdate;
@@ -7064,7 +7007,7 @@ describe("SpineServices", () => {
       if (state?.case !== "state") {
         throw new Error("Expected entity state update.");
       }
-      expect(AnyPacker.tryUnpack(state.value, ProjectOverviewStateSchema)).toEqual(
+      expect(AnyPacker.tryUnpack(state.value, ProjectOverviewSchema)).toEqual(
         createState("task-live", "Live"),
       );
       expect(unknownFailure).toMatchObject({ code: Code.NotFound });
@@ -7095,7 +7038,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("ActivationRace")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     );
     const handlers = registeredSubscriptionHandlers(context);
@@ -7109,11 +7052,7 @@ describe("SpineServices", () => {
     registry.releaseActivation();
 
     const duplicate = await withTimeout(secondNext, "simultaneous duplicate activation close");
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("race", "Delivered"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("race", "Delivered"));
     const primary = await withTimeout(firstNext, "simultaneous primary activation update");
 
     expect(duplicate.done).toBe(true);
@@ -7128,7 +7067,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("SubscriptionCleanup")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema })),
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
     );
     const handlers = registeredSubscriptionHandlers(context);
     const subscription = await handlers.subscribe(createTopic());
@@ -7156,7 +7095,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("CleanupWarning")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       undefined,
@@ -7183,22 +7122,10 @@ describe("SpineServices", () => {
     const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
     const first = iterator.next();
     await delay(25);
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("cleanup", "First"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("cleanup", "First"));
     await first;
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("cleanup", "Second"),
-    );
-    await postEntityStateChanged(
-      context,
-      ProjectOverviewStateSchema,
-      createState("cleanup", "Third"),
-    );
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("cleanup", "Second"));
+    await postEntityStateChanged(context, ProjectOverviewSchema, createState("cleanup", "Third"));
     await delay(25);
 
     expect(warn).toHaveBeenCalledTimes(1);
@@ -7219,7 +7146,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("ActivationAckCapacity")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       undefined,
@@ -7232,13 +7159,13 @@ describe("SpineServices", () => {
       await expectActivationAcknowledgement(iterator, subscription);
       await awaitSubscriptionAttachment(context, subscription);
       for (const name of ["active", "waiting"]) {
-        await postEntityStateChanged(context, ProjectOverviewStateSchema, createState(name, name));
+        await postEntityStateChanged(context, ProjectOverviewSchema, createState(name, name));
       }
       if (subscription.id === undefined) throw new Error("Expected subscription ID.");
       expect(await registry.get(subscription.id)).toBeDefined();
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("overflow", "Overflow"),
       );
       expect(await withTimeout(iterator.next(), "closed activation queue")).toMatchObject({
@@ -7260,15 +7187,11 @@ describe("SpineServices", () => {
       await expectActivationAcknowledgement(iterator, subscription);
       const first = iterator.next();
       await awaitSubscriptionAttachment(context, subscription);
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("active", "Active"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("active", "Active"));
       expect((await withTimeout(first, "first active update")).done).toBe(false);
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("overflow", "Overflow"),
       );
       expect(await withTimeout(iterator.next(), "closed yielded queue")).toMatchObject({
@@ -7285,7 +7208,7 @@ describe("SpineServices", () => {
     const context = await buildTestContext(
       BoundedContext.singleTenant("SlowSubscriptionQueue")
         .withSubscriptionRegistry(registry)
-        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+        .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
         .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
       undefined,
       undefined,
@@ -7299,20 +7222,12 @@ describe("SpineServices", () => {
       const iterator = handlers.activate(subscription)[Symbol.asyncIterator]();
       const first = nextBusinessUpdate(iterator, subscription);
       await awaitSubscriptionAttachment(context, subscription);
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
-        createState("task-one", "One"),
-      );
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-one", "One"));
       await withTimeout(first, "first slow subscription update");
+      await postEntityStateChanged(context, ProjectOverviewSchema, createState("task-two", "Two"));
       await postEntityStateChanged(
         context,
-        ProjectOverviewStateSchema,
-        createState("task-two", "Two"),
-      );
-      await postEntityStateChanged(
-        context,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         createState("task-three", "Three"),
       );
       expect(await withTimeout(iterator.next(), "closed slow subscription")).toMatchObject({
@@ -7347,7 +7262,7 @@ describe("SpineServices", () => {
   it("rejects unknown subscription targets before attaching Stand delivery", async () => {
     let subscribeCalls = 0;
     const context = await createFakeContext({
-      stateTypes: [ProjectOverviewStateSchema.typeName],
+      stateTypes: [ProjectOverviewSchema.typeName],
       subscribe: () => {
         subscribeCalls += 1;
         return {
@@ -7378,7 +7293,7 @@ describe("SpineServices", () => {
   it("fails known subscription topics with missing required fields", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
     const server = await startServices(context);
@@ -7391,7 +7306,7 @@ describe("SpineServices", () => {
       const malformed = create(TopicSchema, {
         target: [
           create(TargetSchema, {
-            type: ProjectOverviewStateSchema.typeName,
+            type: ProjectOverviewSchema.typeName,
           }),
         ],
       });
@@ -7407,12 +7322,12 @@ describe("SpineServices", () => {
   it("fails known subscription topics with missing context or criterion directly", async () => {
     const repository = new Repository({
       entityType: TaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
     });
     const context = await buildTestContext(BoundedContext.singleTenant("Tasks").add(repository));
     const handlers = registeredSubscriptionHandlers(context);
     const target = create(TargetSchema, {
-      type: ProjectOverviewStateSchema.typeName,
+      type: ProjectOverviewSchema.typeName,
       criterion: {
         case: "includeAll",
         value: true,
@@ -7433,7 +7348,7 @@ describe("SpineServices", () => {
           id: create(TopicIdSchema, { value: "t-missing-criterion" }),
           target: [
             create(TargetSchema, {
-              type: ProjectOverviewStateSchema.typeName,
+              type: ProjectOverviewSchema.typeName,
             }),
           ],
           context: createActorContext(),
@@ -7482,13 +7397,13 @@ function createFailingCommandDispatcher(): CommandDispatcher {
 }
 
 function createProjectionRepositoryWithHandlers(): Repository<typeof TaskProjection> {
-  const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, (builder) => [
+  const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
     builder.subscribe(TaskCreatedSchema, "subscribeTask"),
   ]);
 
   return new Repository({
     entityType: TaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -7499,7 +7414,7 @@ function createRejectingRepository(): Repository<typeof RejectingTaskAggregate> 
       {
         receiverKind: "entity",
         receiverType: RejectingTaskAggregate,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -7511,12 +7426,12 @@ function createRejectingRepository(): Repository<typeof RejectingTaskAggregate> 
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<RejectingTaskAggregate, typeof ProjectStateSchema> | undefined;
+  })[0] as EntityHandlersMetadata<RejectingTaskAggregate, typeof ProjectSchema> | undefined;
   if (handlers === undefined) throw new Error("Expected rejecting Aggregate handlers.");
 
   return new Repository({
     entityType: RejectingTaskAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -7524,13 +7439,13 @@ function createRejectingRepository(): Repository<typeof RejectingTaskAggregate> 
 function createValidatingRepository(): Repository<typeof ValidatingTaskAggregate> {
   const handlers = EntityHandlers.define(
     ValidatingTaskAggregate,
-    ReviewProjectStateSchema,
+    ReviewProjectSchema,
     (builder) => [builder.assign(CreateReviewProjectSchema, "assignTask")],
   );
 
   return new Repository({
     entityType: ValidatingTaskAggregate,
-    schema: ReviewProjectStateSchema,
+    schema: ReviewProjectSchema,
     handlers,
   });
 }
@@ -7540,7 +7455,7 @@ function createTransitionViolatingRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     TransitionViolatingTaskAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateReviewProjectSchema, "assignTask")],
     [
       {
@@ -7554,7 +7469,7 @@ function createTransitionViolatingRepository(): Repository<
 
   return new Repository({
     entityType: TransitionViolatingTaskAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectSubmissionCreatedSchema],
   });
@@ -7565,7 +7480,7 @@ function createRollingBackTransitionRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     RollingBackTransitionTaskAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateReviewProjectSchema, "assignTask")],
     [
       {
@@ -7579,7 +7494,7 @@ function createRollingBackTransitionRepository(): Repository<
 
   return new Repository({
     entityType: RollingBackTransitionTaskAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectSubmissionCreatedSchema],
   });
@@ -7825,7 +7740,7 @@ function createQueryWithIds(ids: ReturnType<typeof AnyPacker.pack>[], tenantId?:
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-1" }),
     target: create(TargetSchema, {
-      type: ProjectOverviewStateSchema.typeName,
+      type: ProjectOverviewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -7861,7 +7776,7 @@ function createColumnFilterQuery(
     readonly compositeOperator?: CompositeFilter_CompositeOperator;
     readonly nested?: boolean;
   } = {},
-  schema: MessageSchema = ProjectOverviewStateSchema,
+  schema: MessageSchema = ProjectOverviewSchema,
 ) {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-column-filter" }),
@@ -7967,7 +7882,7 @@ function createFormattedQuery(format: Query["format"]) {
 
 function createIncludeAllQuery(
   tenantId?: TenantInput,
-  schema: MessageSchema = ProjectOverviewStateSchema,
+  schema: MessageSchema = ProjectOverviewSchema,
 ) {
   return create(QuerySchema, {
     id: create(QueryIdSchema, { value: "q-empty" }),
@@ -8018,7 +7933,7 @@ function createEventTopic(tenantId?: TenantInput, schema: MessageSchema = TaskCr
 
 function createSubscriptionTarget() {
   return create(TargetSchema, {
-    type: ProjectOverviewStateSchema.typeName,
+    type: ProjectOverviewSchema.typeName,
     criterion: {
       case: "includeAll",
       value: true,
@@ -8026,7 +7941,7 @@ function createSubscriptionTarget() {
   });
 }
 
-function createEventSubscriptionTarget(schema: MessageSchema = ProjectStateSchema) {
+function createEventSubscriptionTarget(schema: MessageSchema = ProjectSchema) {
   return create(TargetSchema, {
     type: schema.typeName,
     criterion: {
@@ -8068,7 +7983,7 @@ function createFilteredTopic(options: {
     id: create(TopicIdSchema, { value: "t-filtered" }),
     target: [
       create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, {
@@ -8100,7 +8015,7 @@ function createFilteredTopicWithCriteria(
     id: create(TopicIdSchema, { value: "t-filtered" }),
     target: [
       create(TargetSchema, {
-        type: ProjectOverviewStateSchema.typeName,
+        type: ProjectOverviewSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, filters),
@@ -8121,7 +8036,7 @@ function createFilteredTopicForPortfolio(
     id: create(TopicIdSchema, { value: "t-task-filtered" }),
     target: [
       create(TargetSchema, {
-        type: ProjectPortfolioStateSchema.typeName,
+        type: ProjectPortfolioSchema.typeName,
         criterion: {
           case: "filters",
           value: create(TargetFiltersSchema, filters),
@@ -8200,8 +8115,8 @@ function tenantEmail(value: string): TenantId {
   });
 }
 
-function createState(id: string, name: string, priority = 1): ProjectOverviewState {
-  return create(ProjectOverviewStateSchema, {
+function createState(id: string, name: string, priority = 1): ProjectOverview {
+  return create(ProjectOverviewSchema, {
     id,
     name,
     priority,
@@ -8214,7 +8129,7 @@ async function buildStateSubscriptionContext(
 ): Promise<BoundedContext> {
   return buildTestContext(
     BoundedContext.singleTenant(name)
-      .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }))
+      .add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }))
       .addEventDispatcher(createDomainEventDispatcher(EntityLog.EntityStateChangedSchema)),
     undefined,
     undefined,
@@ -8274,7 +8189,7 @@ function packInt32(value: number) {
 }
 
 function unpackProjectOverviewState(state: Any | undefined) {
-  return AnyPacker.tryUnpack(state ?? packMissing(), ProjectOverviewStateSchema);
+  return AnyPacker.tryUnpack(state ?? packMissing(), ProjectOverviewSchema);
 }
 
 function unpackEntityState(update: SubscriptionUpdate | undefined) {
@@ -8397,7 +8312,7 @@ async function queryFailure(request: Promise<QueryResponse>): Promise<ConnectErr
 
 async function createRejectingReadContext(): Promise<BoundedContext> {
   return await createFakeContext({
-    stateTypes: [ProjectOverviewStateSchema.typeName],
+    stateTypes: [ProjectOverviewSchema.typeName],
     queryVersioned: () => {
       throw new Error("unsupported query must not query storage.");
     },
@@ -8488,26 +8403,26 @@ async function createFakeContext(options: {
   readonly stateTypes?: readonly string[];
   readonly post?: (command: ReturnType<typeof createProjectionCommand>) => Promise<void>;
   readonly readVersioned?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     id: unknown,
     options: { readonly tenantId?: TenantId },
-  ) => Promise<{ readonly state: ProjectOverviewState; readonly version?: unknown } | undefined>;
+  ) => Promise<{ readonly state: ProjectOverview; readonly version?: unknown } | undefined>;
   readonly readAllVersioned?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     options: { readonly tenantId?: TenantId },
-  ) => Promise<readonly { readonly state: ProjectOverviewState; readonly version?: unknown }[]>;
+  ) => Promise<readonly { readonly state: ProjectOverview; readonly version?: unknown }[]>;
   readonly queryVersioned?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     query: unknown,
     options: { readonly tenantId?: TenantId },
-  ) => Promise<readonly { readonly state: ProjectOverviewState; readonly version?: unknown }[]>;
+  ) => Promise<readonly { readonly state: ProjectOverview; readonly version?: unknown }[]>;
   readonly subscribe?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     callback: (update: {
       readonly typeName: string;
       readonly id: unknown;
-      readonly previousState?: ProjectOverviewState;
-      readonly state: ProjectOverviewState;
+      readonly previousState?: ProjectOverview;
+      readonly state: ProjectOverview;
     }) => void,
     options: { readonly tenantId?: TenantId },
   ) => { readonly closed: boolean; unsubscribe(): void };
@@ -8545,7 +8460,7 @@ async function createFakeContext(options: {
           metadata: {
             columns: [{ name: "name" }, { name: "priority" }],
           },
-          stateSchema: ProjectOverviewStateSchema,
+          stateSchema: ProjectOverviewSchema,
           typeName,
         }),
       ),
@@ -8563,8 +8478,8 @@ async function createFakeContext(options: {
   const builder = options.isMultitenant
     ? BoundedContext.multiTenant(`FakeContext${String(++fakeContextSequence)}`)
     : BoundedContext.singleTenant(`FakeContext${String(++fakeContextSequence)}`);
-  if (stateTypes.includes(ProjectOverviewStateSchema.typeName))
-    builder.add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewStateSchema }));
+  if (stateTypes.includes(ProjectOverviewSchema.typeName))
+    builder.add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema }));
   const context = await buildTestContext(builder, undefined, index);
   installFakePorts();
   fakeContexts.set(context, fake);
@@ -8575,7 +8490,7 @@ async function createRoutedFakeContext(options: {
   readonly isMultitenant?: boolean;
   readonly admittedTenants?: readonly TenantId[];
   readonly states?: readonly {
-    readonly state: ProjectOverviewState;
+    readonly state: ProjectOverview;
     readonly tenantId?: TenantId;
     readonly version?: number;
   }[];
@@ -8583,28 +8498,26 @@ async function createRoutedFakeContext(options: {
 }): Promise<{ readonly context: BoundedContext; readonly stand: Stand }> {
   const storage = new InMemoryStorageFactory();
   observeStorageQueries(storage, (plan, tenantId) => options.onQuery?.(plan, tenantId));
-  const stand = new Stand({
-    context: { name: "RoutedTestContext", multitenant: options.isMultitenant ?? false },
-    storageFactory: storage,
-  });
-  stand.register(ProjectOverviewStateSchema);
+  const index = new TestTenantIndex();
+  for (const admitted of options.admittedTenants ?? []) await index.keep(admitted);
+  const builder = options.isMultitenant
+    ? BoundedContext.multiTenant("RoutedTestContext")
+    : BoundedContext.singleTenant("RoutedTestContext");
+  const context = await buildTestContext(
+    builder.add(new Repository({ entityType: TaskProjection, schema: ProjectOverviewSchema })),
+    undefined,
+    index,
+    { storageFactory: storage },
+  );
   for (const entry of options.states ?? []) {
-    await stand.update(ProjectOverviewStateSchema, entry.state, {
+    await seedContextState(context, ProjectOverviewSchema, entry.state, {
       ...(entry.tenantId === undefined ? {} : { tenantId: entry.tenantId }),
       ...(entry.version === undefined
         ? {}
         : { version: create(VersionSchema, { number: entry.version }) }),
     });
   }
-  const fake = await createFakeContext({
-    ...(options.isMultitenant === undefined ? {} : { isMultitenant: options.isMultitenant }),
-    ...(options.admittedTenants === undefined ? {} : { admittedTenants: options.admittedTenants }),
-    stateTypes: [ProjectOverviewStateSchema.typeName],
-  });
-  const replacement = fakeContexts.get(fake);
-  if (replacement !== undefined)
-    fakeContexts.set(fake, Object.assign(replacement, { stand: () => stand }));
-  return { context: fake, stand };
+  return { context, stand: context.stand() };
 }
 
 function observeStorageQueries(
@@ -8640,19 +8553,19 @@ function observeStorageQueries(
 
 function createFakeQueryVersioned(options: {
   readonly readVersioned?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     id: unknown,
     options: { readonly tenantId?: TenantId },
-  ) => Promise<{ readonly state: ProjectOverviewState; readonly version?: unknown } | undefined>;
+  ) => Promise<{ readonly state: ProjectOverview; readonly version?: unknown } | undefined>;
   readonly readAllVersioned?: (
-    schema: typeof ProjectOverviewStateSchema,
+    schema: typeof ProjectOverviewSchema,
     options: { readonly tenantId?: TenantId },
-  ) => Promise<readonly { readonly state: ProjectOverviewState; readonly version?: unknown }[]>;
+  ) => Promise<readonly { readonly state: ProjectOverview; readonly version?: unknown }[]>;
 }) {
   if (options.readVersioned !== undefined) {
     const readVersioned = options.readVersioned;
     return async (
-      schema: typeof ProjectOverviewStateSchema,
+      schema: typeof ProjectOverviewSchema,
       query: { readonly ids?: readonly unknown[]; readonly predicate?: unknown },
       readOptions: { readonly tenantId?: TenantId },
     ) => {
@@ -8669,7 +8582,7 @@ function createFakeQueryVersioned(options: {
   return options.readAllVersioned === undefined
     ? undefined
     : (
-        schema: typeof ProjectOverviewStateSchema,
+        schema: typeof ProjectOverviewSchema,
         _query: unknown,
         readOptions: { readonly tenantId?: TenantId },
       ) => options.readAllVersioned?.(schema, readOptions);
@@ -8853,11 +8766,20 @@ function delay(milliseconds: number): Promise<void> {
 async function waitForStoredEvents(eventStore: EventStore, count: number) {
   const deadline = Date.now() + 500;
   while (Date.now() < deadline) {
-    const events = await eventStore.read();
+    const events = await readStoredEvents(eventStore);
     if (events.length >= count) {
       return events;
     }
     await delay(5);
   }
-  return await eventStore.read();
+  return await readStoredEvents(eventStore);
+}
+
+async function readStoredEvents(eventStore: EventStore): Promise<Event[]> {
+  const events: Event[] = [];
+  await eventStore.read(create(EventStreamQuerySchema), {
+    onNext: (event) => events.push(event),
+    onCompleted: () => undefined,
+  });
+  return events;
 }

@@ -21,14 +21,14 @@ import { expect, test } from "vitest";
 
 import {
   PortfolioIdSchema,
-  PortfolioStateSchema,
+  PortfolioSchema,
 } from "../dist/generated/spine/server/testing/project_workflow_pb.js";
 import { projectWorkflowIds } from "../dist/test-fixtures/project-workflow.js";
 import { classifyCrashReplay } from "../test-fixtures/project-process-fault-observations.mjs";
 
 const eventId = create(EventIdSchema, { value: randomUUID() });
 const messageId = create(InboxMessageIdSchema, { uuid: randomUUID() });
-const recipientTypeName = PortfolioStateSchema.typeName;
+const recipientTypeName = PortfolioSchema.typeName;
 const recipientId = projectWorkflowIds("fault-observation", 1).portfolio;
 const priorPids = [101, 102];
 const freshPids = [201, 202];

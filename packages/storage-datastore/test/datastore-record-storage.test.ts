@@ -14,7 +14,8 @@
 
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { StringValueSchema, type StringValue } from "@bufbuild/protobuf/wkt";
-import { Ordering, StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import { InboxMessageIdSchema, InboxMessageSchema } from "@spine-event-engine/proto/delivery";
 import { ColumnTypes, RecordColumn, RecordSpec } from "@spine-event-engine/storage";

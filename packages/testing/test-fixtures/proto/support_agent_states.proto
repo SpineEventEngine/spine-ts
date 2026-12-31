@@ -24,14 +24,13 @@ message SupportReplyAgentId {
 }
 
 // Stores a proposed support reply for review.
-message SupportReplyAgentState {
-  option (entity).kind = ENTITY;
+message SupportReplyDraft {
+  option (entity).kind = AGENT;
 
   // Identifies the ticket's reply Agent.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Latest proposed text admitted from the typed AI capability.
@@ -39,13 +38,12 @@ message SupportReplyAgentState {
 }
 
 // Tracks a support reply drafted after escalation to a second Agent.
-message EscalatedSupportReplyAgentState {
-  option (entity).kind = ENTITY;
+message EscalatedSupportReplyDraft {
+  option (entity).kind = AGENT;
 
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
   string proposed_reply = 2;
   int32 escalation_count = 3;

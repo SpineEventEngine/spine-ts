@@ -13,7 +13,7 @@
  */
 
 import * as oidc from "openid-client";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import type { AiBackendRegistration, AiControl, AiScope, ModelRef } from "@spine-event-engine/ai";
 
 /**

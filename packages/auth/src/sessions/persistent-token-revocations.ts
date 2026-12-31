@@ -15,7 +15,7 @@
 import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { TokenRevocationSchema, type TokenRevocation } from "@spine-event-engine/proto/auth";
 import {
   ColumnTypes,

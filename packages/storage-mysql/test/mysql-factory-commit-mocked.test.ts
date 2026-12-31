@@ -15,7 +15,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await */
 import { create } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import {
@@ -152,22 +153,9 @@ describe("MysqlStorageFactory mocked entity commits", () => {
             message: domainEvent,
           }),
         ],
-        events: [
-          create(EventSchema, {
-            id: create(EventIdSchema, { value: "event-1" }),
-            message: domainEvent,
-          }),
-        ],
       }),
     ).resolves.toBeUndefined();
-    expect(seam.calls).toEqual([
-      "families.prepare",
-      "events.prepare",
-      "state",
-      "diagnostic",
-      "event",
-      "write",
-    ]);
+    expect(seam.calls).toEqual(["families.prepare", "write", "state", "diagnostic"]);
     seam.calls = [];
     seam.failDiagnostic = 1;
     await expect(
@@ -183,24 +171,9 @@ describe("MysqlStorageFactory mocked entity commits", () => {
             message: domainEvent,
           }),
         ],
-        events: [
-          create(EventSchema, {
-            id: create(EventIdSchema, { value: "retry-delivery" }),
-            message: domainEvent,
-          }),
-        ],
       }),
-    ).resolves.toBeUndefined();
-    expect(seam.calls).toEqual([
-      "families.prepare",
-      "events.prepare",
-      "state",
-      "diagnostic",
-      "state",
-      "diagnostic",
-      "event",
-      "write",
-    ]);
+    ).rejects.toThrow("MySQL Entity commit failed");
+    expect(seam.calls).toEqual(["families.prepare", "write", "state", "diagnostic"]);
     const diagnostic = create(EventSchema, {
       id: create(EventIdSchema, { value: "failure-diagnostic" }),
       message: domainEvent,
@@ -222,7 +195,7 @@ describe("MysqlStorageFactory mocked entity commits", () => {
           diagnostics: [diagnostic],
         }),
       ).rejects.toThrow("MySQL Entity commit failed");
-      expect(seam.calls).toEqual(["families.prepare", "state", "diagnostic"]);
+      expect(seam.calls).toEqual(["families.prepare", "write", "state", "diagnostic"]);
     }
     seam.calls = [];
     seam.failDiagnostic = 1;
@@ -236,15 +209,8 @@ describe("MysqlStorageFactory mocked entity commits", () => {
         states: [next],
         diagnostics: [diagnostic],
       }),
-    ).resolves.toBeUndefined();
-    expect(seam.calls).toEqual([
-      "families.prepare",
-      "state",
-      "diagnostic",
-      "state",
-      "diagnostic",
-      "write",
-    ]);
+    ).rejects.toThrow("MySQL Entity commit failed");
+    expect(seam.calls).toEqual(["families.prepare", "write", "state", "diagnostic"]);
     seam.calls = [];
     await expect(
       commits.commit({ context, entity, entityId: taskId, next }),
@@ -258,9 +224,6 @@ describe("MysqlStorageFactory mocked entity commits", () => {
       state: next.state,
     });
     for (const invalid of [
-      { events: [eventWithId(" ")] },
-      { events: [eventWithId("duplicate"), eventWithId("duplicate")] },
-      { events: [create(EventSchema, { message: domainEvent })] },
       { diagnostics: [create(EventSchema, { message: domainEvent })] },
       { diagnostics: [eventWithId(" ")] },
       { diagnostics: [eventWithId("duplicate"), eventWithId("duplicate")] },
@@ -292,7 +255,7 @@ describe("MysqlStorageFactory mocked entity commits", () => {
     expect(seam.close).not.toHaveBeenCalled();
     await commits.close();
     await commits.close();
-    expect(seam.close).toHaveBeenCalledTimes(2);
+    expect(seam.close).toHaveBeenCalledTimes(1);
     await factory.close();
   });
 });
@@ -320,63 +283,9 @@ describe("MysqlStorageFactory commit cleanup failures", () => {
       },
     };
     const commit = EntityCommitStorageFactories.create(factory, entity);
-    await expect(commit.commit(cleanupMutation(entity, true))).resolves.toBeUndefined();
+    await expect(commit.commit(cleanupMutation(entity))).resolves.toBeUndefined();
     await expect(closing).resolves.toBeUndefined();
-    expect(seam.close).toHaveBeenCalledTimes(2);
-  });
-  it("retains acquisition and both rollback-close errors", async () => {
-    seam.close.mockReset();
-    seam.poolEnd.mockReset().mockResolvedValue(undefined);
-    const factory = await MysqlStorageFactory.newBuilder()
-      .setOptions({ url: "mysql://db.example/commit_cleanup" })
-      .build();
-    const entity = cleanupEntity();
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    const acquisition = new Error("family acquisition failed");
-    const eventClose = new Error("new delivery close failed");
-    const storageClose = new Error("new Entity close failed");
-    seam.acquisitionFailure = acquisition;
-    seam.close
-      .mockImplementationOnce(() => {
-        throw eventClose;
-      })
-      .mockImplementationOnce(() => {
-        throw storageClose;
-      });
-    try {
-      await expect(commit.commit(cleanupMutation(entity, true))).rejects.toMatchObject({
-        cause: { errors: [acquisition, eventClose, storageClose] },
-      });
-      expect(seam.close).toHaveBeenCalledTimes(2);
-      seam.acquisitionFailure = undefined;
-      await expect(commit.commit(cleanupMutation(entity, true))).resolves.toBeUndefined();
-    } finally {
-      seam.acquisitionFailure = undefined;
-      await factory.close();
-    }
-  });
-
-  it("attempts both retained commit closes and reports both failures", async () => {
-    seam.close.mockReset();
-    seam.poolEnd.mockReset().mockResolvedValue(undefined);
-    const factory = await MysqlStorageFactory.newBuilder()
-      .setOptions({ url: "mysql://db.example/commit_cleanup" })
-      .build();
-    const entity = cleanupEntity();
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    await commit.commit(cleanupMutation(entity, true));
-    const eventClose = new Error("delivery close failed");
-    const storageClose = new Error("Entity close failed");
-    seam.close
-      .mockImplementationOnce(() => {
-        throw eventClose;
-      })
-      .mockImplementationOnce(() => {
-        throw storageClose;
-      });
-    await expect(commit.close()).rejects.toMatchObject({ errors: [eventClose, storageClose] });
-    expect(seam.close).toHaveBeenCalledTimes(2);
-    await factory.close();
+    expect(seam.close).toHaveBeenCalledTimes(1);
   });
 
   it("reports commit and pool failure after both cleanup attempts", async () => {
@@ -387,7 +296,7 @@ describe("MysqlStorageFactory commit cleanup failures", () => {
       .build();
     const entity = cleanupEntity();
     const commit = EntityCommitStorageFactories.create(factory, entity);
-    await commit.commit(cleanupMutation(entity, false));
+    await commit.commit(cleanupMutation(entity));
     await (
       factory as unknown as {
         resolveDatabase(boundary: TenantBoundary): Promise<unknown>;
@@ -422,16 +331,8 @@ function cleanupEntity(): EntityStorageInput<TaskId, Task> {
   } as unknown as EntityStorageInput<TaskId, Task>;
 }
 
-function cleanupMutation(entity: EntityStorageInput<TaskId, Task>, withEvent: boolean) {
+function cleanupMutation(entity: EntityStorageInput<TaskId, Task>) {
   const id = create(TaskIdSchema, { value: "cleanup-task" });
-  const message = AnyPacker.pack(
-    TaskCreatedSchema,
-    create(TaskCreatedSchema, {
-      id,
-      title: "Created",
-      taskListId: create(TaskListIdSchema, { value: "list-1" }),
-    }),
-  );
   return {
     context: entity.context,
     entity,
@@ -440,10 +341,5 @@ function cleanupMutation(entity: EntityStorageInput<TaskId, Task>, withEvent: bo
       entityId: AnyPacker.pack(TaskIdSchema, id),
       state: AnyPacker.pack(TaskSchema, create(TaskSchema, { id, title: "Task" })),
     }),
-    ...(withEvent
-      ? {
-          events: [create(EventSchema, { id: create(EventIdSchema, { value: "event" }), message })],
-        }
-      : {}),
   };
 }

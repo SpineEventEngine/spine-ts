@@ -24,7 +24,7 @@ import {
   SupportReplyDraftedSchema,
   type SupportReplyDrafted,
 } from "../../generated/spine/server/testing/support_agent_events_pb.js";
-import { SupportRecoveryStateSchema } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
+import { SupportRecoverySchema } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyProposalSchema } from "../../generated/spine/server/testing/support_recovery_types_pb.js";
 import type { SupportReplyAgentId } from "../../generated/spine/server/testing/support_agent_states_pb.js";
 
@@ -74,7 +74,7 @@ export const chatgptPlanSupportModel = AiModel.define({
 /**
  * Converts an MCP-assisted typed proposal into a support domain Event.
  */
-export class McpSupportAgent extends Agent<SupportReplyAgentId, typeof SupportRecoveryStateSchema> {
+export class McpSupportAgent extends Agent<SupportReplyAgentId, typeof SupportRecoverySchema> {
   /**
    * Drafts one reply after the selected model completes its registered lookup.
    * @param command Accepted support ticket question.
@@ -102,7 +102,7 @@ export class McpSupportAgent extends Agent<SupportReplyAgentId, typeof SupportRe
  */
 export class ChatgptPlanSupportAgent extends Agent<
   SupportReplyAgentId,
-  typeof SupportRecoveryStateSchema
+  typeof SupportRecoverySchema
 > {
   /**
    * Drafts one reply after the selected model completes its registered lookup.

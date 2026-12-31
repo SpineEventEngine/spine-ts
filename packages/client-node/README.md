@@ -46,7 +46,7 @@ Create one client for the component that manages the connection. A client from
 ```ts
 import { create } from "@bufbuild/protobuf";
 import { Client } from "@spine-event-engine/client-node";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { PostMessageSchema } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/commands_pb.js";
 import {
   BoardIdSchema,

@@ -15,7 +15,7 @@
 import { create, ScalarType } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
 import { SubscriptionRecordSchema, SubscriptionStatus } from "@spine-event-engine/proto/client";
 import { ColumnMappings, ColumnTypes } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";

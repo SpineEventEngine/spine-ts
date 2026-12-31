@@ -14,7 +14,8 @@
 
 import { clone, create, type Message } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, KnownTypes, Time } from "@spine-event-engine/core";
+import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   BoundedContextNameSchema,

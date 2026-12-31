@@ -14,7 +14,7 @@
 
 import { create, ScalarType, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { StringValueSchema, TimestampSchema, type Any } from "@bufbuild/protobuf/wkt";
 import {
   EntityRecordSchema,

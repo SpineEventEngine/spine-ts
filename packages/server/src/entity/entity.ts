@@ -12,14 +12,13 @@
  * the License.
  */
 
-import {
-  clone,
-  create,
-  fromBinary,
-  toBinary,
-  type Message,
-  type MessageShape,
-} from "@bufbuild/protobuf";
+import { clone, create, equals, type Message, type MessageShape } from "@bufbuild/protobuf";
+import type {
+  AggregateState,
+  ProcessManagerState,
+  AgentState,
+  ProjectionState,
+} from "@spine-event-engine/core/codegen/entity-state.js";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
 import type { EntityQueryPlan } from "@spine-event-engine/core/spi/entity-query-plan";
@@ -68,7 +67,7 @@ import {
   type EntityTransactionRollbackResult,
   type EntityTransactionMutator,
 } from "./entity-transaction.js";
-import type { StateTransitionResult } from "./entity-transition-validation.js";
+import type { MessageValidationResult } from "@spine-event-engine/validation";
 
 /**
  * Captures the rejected Entity transaction state for deferred commit handling.
@@ -845,11 +844,12 @@ export abstract class TransactionalEntity<
 
     const previousVersion = this.version;
     this.#transaction = new EntityTransaction({
+      entityId: this.id,
       schema: this.schema,
       previous: this.state,
       version: {
         previous: previousVersion,
-        draft: clone(VersionSchema, previousVersion),
+        draft: previousVersion,
       },
       lifecycle: this.lifecycle,
     });
@@ -971,7 +971,7 @@ export abstract class TransactionalEntity<
       rejectedCommits.set(this, EntityCommits.clone(result) as RejectedCommitSnapshot);
     }
 
-    return EntityCommits.clone(result);
+    return result;
   }
 
   /**
@@ -1155,7 +1155,7 @@ const TransactionAccess = Object.freeze({
  */
 export abstract class Aggregate<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & AggregateState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1220,7 +1220,7 @@ export abstract class Aggregate<
  */
 export abstract class Projection<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & ProjectionState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1252,7 +1252,7 @@ export abstract class Projection<
  */
 export abstract class ProcessManager<
   Id,
-  Schema extends DescriptorMessageSchema,
+  Schema extends DescriptorMessageSchema & ProcessManagerState<Id>,
 > extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
@@ -1339,10 +1339,10 @@ export abstract class ProcessManager<
  * @typeParam Id Domain identifier type.
  * @typeParam Schema Generated schema describing the Agent state.
  */
-export abstract class Agent<Id, Schema extends DescriptorMessageSchema> extends TransactionalEntity<
+export abstract class Agent<
   Id,
-  Schema
-> {
+  Schema extends DescriptorMessageSchema & AgentState<Id>,
+> extends TransactionalEntity<Id, Schema> {
   // prettier-ignore
 
   /**
@@ -1504,29 +1504,24 @@ const EntitySnapshots = Object.freeze({
     schema: Schema,
     state: MessageShape<Schema>,
   ): MessageShape<Schema> {
-    return fromBinary(schema, toBinary(schema, state, { writeUnknownFields: false }));
+    return clone(schema, state);
   },
 
   /**
-   * Compares the encoded known fields of two state snapshots.
+   * Compares the known fields of two state snapshots.
    *
    * @typeParam Schema Generated schema shared by both snapshots.
    * @param schema Schema used to encode the states.
    * @param previous State before handling.
    * @param next State after handling.
-   * @returns True when their encoded known fields are identical.
+   * @returns True when their known fields are identical.
    */
   equal<Schema extends DescriptorMessageSchema>(
     schema: Schema,
     previous: MessageShape<Schema>,
     next: MessageShape<Schema>,
   ): boolean {
-    const previousBinary = toBinary(schema, previous, { writeUnknownFields: false });
-    const nextBinary = toBinary(schema, next, { writeUnknownFields: false });
-    return (
-      previousBinary.byteLength === nextBinary.byteLength &&
-      previousBinary.every((byte, index) => byte === nextBinary[index])
-    );
+    return equals(schema, previous, next);
   },
 });
 
@@ -1573,7 +1568,7 @@ const EntityCommits = Object.freeze({
    * @param validation State-transition validation result.
    * @returns An independent valid result or cloned validation error.
    */
-  validation(validation: StateTransitionResult): StateTransitionResult {
+  validation(validation: MessageValidationResult): MessageValidationResult {
     if (validation.valid) {
       return { valid: true, violations: [], error: undefined };
     }

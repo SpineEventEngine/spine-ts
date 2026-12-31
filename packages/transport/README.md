@@ -30,7 +30,7 @@ for this publication. The local transport delivers the frame in memory.
 ```ts
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   BoundedContextNameSchema,
   BoundedContextOnlineSchema,

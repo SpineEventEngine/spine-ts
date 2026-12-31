@@ -19,7 +19,7 @@ import {
   type AgentId,
   type ConversationId,
 } from "@spine-event-engine/proto/agent";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 
 import type { StorageContext } from "../storage/storage.js";
 

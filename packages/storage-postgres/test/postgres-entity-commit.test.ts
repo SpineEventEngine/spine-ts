@@ -12,23 +12,17 @@
  * the License.
  */
 
-import { create, fromBinary, toBinary, type Message } from "@bufbuild/protobuf";
-import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { create, toBinary, type Message } from "@bufbuild/protobuf";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { EventSchema, type Event } from "@spine-event-engine/proto";
-import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   EntityRecordSchema,
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 // prettier-ignore
-import {
-  ActiveAgentRecordSchema,
-} from "@spine-event-engine/proto/generated/spine/server/agent/active_agent_record_pb.js";
 import { RecordSpec } from "@spine-event-engine/storage";
 import {
-  AgentAttributes,
-  AgentHistoryRecords,
   EntityCommitStorageFactories,
   StoragePreparations,
   type EntityStorageInput,
@@ -49,9 +43,8 @@ import {
   SupportReplyAgentIdSchema,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { entityInput as supportAgentInput } from "../../storage/test/entity/agent-live-fixtures.js";
-import { conversation, scope } from "../../storage/test/entity/agent-history-fixtures.js";
+import { scope } from "../../storage/test/entity/agent-history-fixtures.js";
 import { PostgresRecordStorage } from "../src/postgres/record-storage.js";
-import { PostgresTableInitializer } from "../src/postgres/table-initializer.js";
 import { PostgresEntityCommitStorage } from "../src/postgres/entity-commit.js";
 import { PostgresAgentHistorySql } from "../src/postgres/agent-history.js";
 
@@ -313,106 +306,6 @@ describe("PostgreSQL Entity commit", () => {
       await factory.close();
     }
   });
-
-  it("rolls back a final Agent audit and preference group when transaction commit fails", async () => {
-    const stringifiers = new StringifierRegistry();
-    const factory = await PostgresStorageFactory.newBuilder()
-      .setOptions({ url: "postgresql://db.example/spine", schema: "spine" })
-      .setStringifierRegistry(stringifiers)
-      .build();
-    const layout = supportAgentInput();
-    const commits = EntityCommitStorageFactories.create(factory, layout);
-    const prepare = vi.spyOn(PostgresTableInitializer.prototype, "prepare").mockResolvedValue();
-    const historyPrepare = vi.spyOn(PostgresAgentHistorySql, "prepare").mockResolvedValue();
-    const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-rollback" });
-    const input = {
-      entityId: id,
-      expectedVersion: 0,
-      expectedAttributes: undefined,
-      attributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-      historyEntries: [
-        conversation("rollback-audit", "support", create(TimestampSchema, { seconds: 1n })),
-      ],
-    };
-    try {
-      await StoragePreparations.for(factory).prepareAgentCommit(layout, "check");
-      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
-      const failure = new Error("final transaction failed");
-      driver.failCommit(failure);
-      await expect(commits.commitAgent(input)).rejects.toBe(failure);
-      expect(historyPrepare.mock.calls.map(([, , , mode]) => mode)).toEqual(["check"]);
-      expect(driver.durableWrites()).toBe(0);
-      await commits.commitAgent(input);
-      expect(driver.durableWrites()).toBe(2);
-      expect(driver.query.mock.calls.map(([sql]) => sql)).toContain("ROLLBACK");
-      const writes = driver.query.mock.calls.filter(([sql]) => sql.startsWith("INSERT")).slice(-2);
-      const [auditBytes, preferenceBytes] = writes.map(([sql, values]) => {
-        const columns = sql.slice(sql.indexOf("(") + 1, sql.indexOf(")")).split(/,\s*/);
-        return values?.[columns.indexOf('"bytes"')];
-      });
-      if (!(auditBytes instanceof Uint8Array) || !(preferenceBytes instanceof Uint8Array))
-        throw new Error("Final Agent transaction must persist audit and preference rows.");
-      const audit = fromBinary(AgentHistoryEntrySchema, Uint8Array.from(auditBytes));
-      const preferences = fromBinary(ActiveAgentRecordSchema, preferenceBytes);
-      expect(audit.agent).toEqual(AgentAttributes.id(layout, id));
-      const historyEntry = input.historyEntries[0];
-      if (historyEntry === undefined) throw new Error("Expected the Agent history fixture.");
-      expect(audit).toEqual(
-        AgentHistoryRecords.capture(AgentAttributes.id(layout, id), historyEntry),
-      );
-      expect(preferences.agent?.stateTypeName).toBe(AgentAttributes.id(layout, id).stateTypeName);
-      expect(preferences.agent?.entityId).toEqual(AnyPacker.pack(SupportReplyAgentIdSchema, id));
-      const current = create(EntityRecordSchema, {
-        entityId: layout.id.pack(id),
-        version: { number: 1 },
-      });
-      const next = create(EntityRecordSchema, {
-        entityId: layout.id.pack(id),
-        version: { number: 2 },
-      });
-      driver.setCurrent(current);
-      const mutation = { context: layout.context, entity: layout, entityId: id, next };
-      await expect(
-        commits.commitAgent({ ...input, expectedVersion: 1, entityCommit: mutation }),
-      ).rejects.toThrow("attributes changed");
-      await expect(
-        commits.commitAgent({
-          ...input,
-          expectedVersion: 0,
-          expectedAttributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-          entityCommit: { ...mutation, next: current },
-        }),
-      ).rejects.toThrow("Version");
-      expect(driver.durableWrites()).toBe(2);
-      await expect(
-        commits.commitAgent({
-          ...input,
-          expectedVersion: 1,
-          expectedAttributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-          attributes: AgentAttributes.record(AgentAttributes.id(layout, id), [], []),
-          entityCommit: mutation,
-        }),
-      ).resolves.toBeUndefined();
-      expect(driver.durableWrites()).toBe(5);
-      const committedCurrent = driver.query.mock.calls
-        .filter(
-          ([sql]) =>
-            sql.startsWith("INSERT") &&
-            sql.includes("supportreplyagentstate") &&
-            !sql.includes("agent_history_"),
-        )
-        .at(-1)?.[1]?.[1];
-      expect(committedCurrent).toBeInstanceOf(Uint8Array);
-      if (!(committedCurrent instanceof Uint8Array))
-        throw new Error("Agent current row is missing.");
-      expect(fromBinary(EntityRecordSchema, committedCurrent)).toEqual(next);
-    } finally {
-      historyPrepare.mockRestore();
-      prepare.mockRestore();
-      await commits.close();
-      await factory.close();
-    }
-  });
   it("retains a current record handle across repeated commits", async () => {
     const factory = await postgresFactory();
     const entity = entityInput();
@@ -445,9 +338,8 @@ describe("PostgreSQL Entity commit", () => {
       next: record("task"),
       states: [record("task")],
       diagnostics: [event("diagnostic")],
-      events: [event("delivery")],
     });
-    const failures = Array.from({ length: 4 }, (_, index) => new Error(`record ${String(index)}`));
+    const failures = Array.from({ length: 3 }, (_, index) => new Error(`record ${String(index)}`));
     const original = Object.getOwnPropertyDescriptor(PostgresRecordStorage.prototype, "close")
       ?.value as PostgresRecordStorage<unknown, import("@bufbuild/protobuf").Message>["close"];
     let closed = 0;
@@ -459,7 +351,7 @@ describe("PostgreSQL Entity commit", () => {
     });
     try {
       await expect(commit.close()).rejects.toMatchObject({ errors: failures });
-      expect(closed).toBe(4);
+      expect(closed).toBe(3);
       await expect(commit.close()).rejects.toMatchObject({ errors: failures });
     } finally {
       close.mockRestore();
@@ -636,24 +528,6 @@ describe("PostgreSQL Entity commit", () => {
     expect(driver.query.mock.calls.some(([sql]) => sql.includes("FOR UPDATE"))).toBe(false);
   });
 
-  it("persists captured Entity bytes when the caller mutates input during I/O", async () => {
-    const factory = await postgresFactory();
-    const entity = entityInput();
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    const next = record("task", "prepared");
-    driver.block('SELECT "bytes"');
-
-    const pending = commit.commit({ context: entity.context, entity, entityId: "task", next });
-    await driver.waitUntilBlocked();
-    next.state = record("task", "mutated").state;
-    driver.unblock();
-    await expect(pending).resolves.toBeUndefined();
-
-    const insert = driver.query.mock.calls.findLast(([sql]) => sql.startsWith("INSERT"));
-    const stored = fromBinary(EntityRecordSchema, insert?.[1]?.[1] as Uint8Array);
-    expect(stored.state).toEqual(record("task", "prepared").state);
-  });
-
   it("closes idempotently and rejects a later commit before client acquisition", async () => {
     const factory = await postgresFactory();
     const entity = entityInput();
@@ -755,34 +629,7 @@ describe("PostgreSQL Entity commit", () => {
     expect(driver.connect).toHaveBeenCalledTimes(connections);
   });
 
-  it("validates diagnostic and delivery IDs independently before acquisition", async () => {
-    const factory = await postgresFactory();
-    const entity = entityInput(false, true);
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    const connections = driver.connect.mock.calls.length;
-
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: "task",
-        next: record("task"),
-        diagnostics: [event("same"), event("same")],
-      }),
-    ).rejects.toThrow("duplicate diagnostic");
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: "task",
-        next: record("task"),
-        events: [event(""), event("other")],
-      }),
-    ).rejects.toThrow("blank delivery");
-    expect(driver.connect).toHaveBeenCalledTimes(connections);
-  });
-
-  it("writes all families only after immutable preflight succeeds", async () => {
+  it("writes current state before its two retained histories", async () => {
     const factory = await postgresFactory();
     const entity = entityInput(true, true);
     const commit = EntityCommitStorageFactories.create(factory, entity);
@@ -795,12 +642,11 @@ describe("PostgreSQL Entity commit", () => {
         next: record("task"),
         states: [record("task")],
         diagnostics: [event("diagnostic")],
-        events: [event("delivery")],
       }),
     ).resolves.toBeUndefined();
 
-    expect(driver.durableWrites()).toBe(4);
-    expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO NOTHING"))).toHaveLength(3);
+    expect(driver.durableWrites()).toBe(3);
+    expect(driver.query.mock.calls.filter(([sql]) => sql.includes("DO NOTHING"))).toHaveLength(2);
     await factory.close();
   });
 
@@ -821,64 +667,8 @@ describe("PostgreSQL Entity commit", () => {
       }),
     ).rejects.toThrow();
 
-    expect(driver.durableWrites()).toBe(1);
+    expect(driver.durableWrites()).toBe(2);
     expect(driver.query.mock.calls.map(([sql]) => sql)).not.toContain("ROLLBACK");
-    await factory.close();
-  });
-
-  it("replays captured records once after a deadlock without changing Event IDs", async () => {
-    const factory = await postgresFactory();
-    const entity = entityInput();
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    const delivery = event("stable-delivery");
-    const deadlock = Object.assign(new Error("driver deadlock detail"), { code: "40P01" });
-    driver.fail("DO NOTHING", deadlock);
-
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: "task",
-        next: record("task"),
-        events: [delivery],
-      }),
-    ).resolves.toBeUndefined();
-
-    const attempts = driver.query.mock.calls.filter(([sql]) => sql.includes("DO NOTHING"));
-    expect(attempts).toHaveLength(2);
-    expect(attempts[0]?.[1]).toEqual(attempts[1]?.[1]);
-  });
-
-  it("accepts byte-identical immutable replay and rejects a divergent collision", async () => {
-    const factory = await postgresFactory();
-    const entity = entityInput();
-    const commit = EntityCommitStorageFactories.create(factory, entity);
-    const replay = event("delivery");
-    const collision = event("delivery", true);
-    expect(toBinary(EventSchema, replay)).not.toEqual(toBinary(EventSchema, collision));
-    driver.setImmutable(replay);
-
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: "task",
-        next: record("task"),
-        events: [replay],
-      }),
-    ).resolves.toBeUndefined();
-
-    const before = driver.durableWrites();
-    await expect(
-      commit.commit({
-        context: entity.context,
-        entity,
-        entityId: "task",
-        next: record("task", "changed"),
-        events: [collision],
-      }),
-    ).rejects.toThrow("collides");
-    expect(driver.durableWrites()).toBe(before);
     await factory.close();
   });
 

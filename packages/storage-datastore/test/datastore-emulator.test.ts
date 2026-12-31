@@ -16,8 +16,15 @@ import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Datastore, PropertyFilter } from "@google-cloud/datastore";
-import { EventIdSchema, EventSchema, TenantIdSchema, type Event } from "@spine-event-engine/proto";
-import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
+import {
+  EventIdSchema,
+  EventSchema,
+  EventStreamQuerySchema,
+  TenantIdSchema,
+  type Event,
+} from "@spine-event-engine/proto";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import {
   EntityRecordSchema,
   type EntityRecord,
@@ -40,7 +47,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
-import { ProjectStateSchema } from "../../core/test-fixtures/generated/project_states_pb.js";
+import { ProjectSchema } from "../../core/test-fixtures/generated/project_states_pb.js";
 import { ProjectIdSchema } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import { DatastoreStorageFactory } from "../src/index.js";
 import { DatastoreRecordStorage } from "../src/datastore/record-storage.js";
@@ -194,8 +201,8 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       const received = spec.column("received");
       const builder = spec.queryBuilder().orderBy(received);
       const ordered = await storage.query(builder.build());
-      expect(ordered.map((event) => event.id?.value)).toEqual(
-        events.map((event) => event.id?.value),
+      expect(ordered.map((event) => event.id?.value ?? "")).toEqual(
+        events.map((event) => event.id?.value ?? ""),
       );
       expect(ordered.map((event) => event.context?.timestamp)).toEqual([first, middle, last]);
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
@@ -204,7 +211,7 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       const continued = await storage.query(
         spec.queryBuilder().where(received).isGreaterThan(first).orderBy(received).build(),
       );
-      expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
+      expect(continued.map((event) => event.id?.value ?? "")).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
       storage.close();
@@ -485,7 +492,6 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
           next: first,
           states: [projectRecord("retained", 1)],
           diagnostics: [projectEvent("diagnostic", 1)],
-          events: [projectEvent("delivery", 1)],
         }),
       ).resolves.toBeUndefined();
       await expect(
@@ -515,12 +521,12 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       });
 
       const kinds = await Promise.all([
-        rows(client, ProjectStateSchema.typeName),
-        rows(client, `${ProjectStateSchema.typeName}_EntityRecord`),
-        rows(client, `${ProjectStateSchema.typeName}_Event`),
+        rows(client, ProjectSchema.typeName),
+        rows(client, `${ProjectSchema.typeName}_EntityRecord`),
+        rows(client, `${ProjectSchema.typeName}_Event`),
         rows(client, `${EventStoreGroups.forContext(context.name).name}-Event`),
       ]);
-      expect(kinds.map((value) => value.length)).toEqual([1, 1, 1, 1]);
+      expect(kinds.map((value) => value.length)).toEqual([1, 1, 1, 0]);
       expect(kinds.flat().every((row) => row.bytes instanceof Uint8Array)).toBe(true);
 
       for (let version = 2; version <= 129; version += 1)
@@ -540,9 +546,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     } finally {
       await handle.close();
       await Promise.all([
-        deleteKind(client, ProjectStateSchema.typeName),
-        deleteKind(client, `${ProjectStateSchema.typeName}_EntityRecord`),
-        deleteKind(client, `${ProjectStateSchema.typeName}_Event`),
+        deleteKind(client, ProjectSchema.typeName),
+        deleteKind(client, `${ProjectSchema.typeName}_EntityRecord`),
+        deleteKind(client, `${ProjectSchema.typeName}_Event`),
         deleteKind(client, `${EventStoreGroups.forContext(context.name).name}-Event`),
       ]);
     }
@@ -574,12 +580,11 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       next: projectRecord("Current project", 1),
       states: [projectRecord("Retained project", 1)],
       diagnostics: [projectEvent("project-diagnostic", 1)],
-      events: [projectEvent("project-delivery", 1)],
     };
     const kinds = [
-      ProjectStateSchema.typeName,
-      `${ProjectStateSchema.typeName}_EntityRecord`,
-      `${ProjectStateSchema.typeName}_Event`,
+      ProjectSchema.typeName,
+      `${ProjectSchema.typeName}_EntityRecord`,
+      `${ProjectSchema.typeName}_Event`,
       `${EventStoreGroups.forContext(contextA.name).name}-Event`,
     ];
 
@@ -607,17 +612,15 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
       expect(
         (await handleA.events.backward("project-1", 2)).map((row) => toBinary(EventSchema, row)),
       ).toEqual(first.diagnostics.map((row) => toBinary(EventSchema, row)));
-      expect((await deliveryA.read()).map((row) => toBinary(EventSchema, row))).toEqual(
-        first.events.map((row) => toBinary(EventSchema, row)),
-      );
+      expect((await readEvents(deliveryA)).map((row) => toBinary(EventSchema, row))).toEqual([]);
       await expect(handleB.current.read("project-1")).resolves.toBeUndefined();
       await expect(handleB.states.backward("project-1", 2)).resolves.toEqual([]);
       await expect(handleB.events.backward("project-1", 2)).resolves.toEqual([]);
-      await expect(deliveryB.read()).resolves.toEqual([]);
+      await expect(readEvents(deliveryB)).resolves.toEqual([]);
 
       const storedA = await Promise.all(kinds.map((kind) => rows(client, kind, "Va")));
       const storedB = await Promise.all(kinds.map((kind) => rows(client, kind, "Vb")));
-      expect(storedA.map((records) => records.length)).toEqual([1, 1, 1, 1]);
+      expect(storedA.map((records) => records.length)).toEqual([1, 1, 1, 0]);
       expect(storedA.flat().every((row) => row.bytes instanceof Uint8Array)).toBe(true);
       expect(storedB.map((records) => records.length)).toEqual([0, 0, 0, 0]);
     } finally {
@@ -645,9 +648,9 @@ describe.skipIf(emulatorHost === undefined)("Datastore emulator", () => {
     try {
       await first.append(projectEvent(id, 1));
       await second.append(projectEvent(id, 2));
-      expect((await first.read())[0]?.message).toEqual(projectEvent(id, 1).message);
-      expect((await second.read())[0]?.message).toEqual(projectEvent(id, 2).message);
-      await expect(first.append(projectEvent(id, 3))).rejects.toThrow(/unique event IDs/);
+      expect((await readEvents(first))[0]?.message).toEqual(projectEvent(id, 1).message);
+      expect((await readEvents(second))[0]?.message).toEqual(projectEvent(id, 2).message);
+      await expect(first.append(projectEvent(id, 3))).resolves.toBeUndefined();
     } finally {
       await Promise.all([first.close(), second.close(), factory.close()]);
       await Promise.all(
@@ -719,7 +722,7 @@ function projectEntityInput(
     },
     columns: [],
     recordSpec: new RecordSpec<string, EntityRecord>({
-      sourceType: ProjectStateSchema,
+      sourceType: ProjectSchema,
       recordType: EntityRecordSchema,
       idKind: "string",
       extractId: (record) => {
@@ -727,15 +730,15 @@ function projectEntityInput(
         return AnyPacker.unpack(record.entityId, ProjectIdSchema).value;
       },
     }),
-    sourceType: ProjectStateSchema,
-    stateSchema: ProjectStateSchema,
+    sourceType: ProjectSchema,
+    stateSchema: ProjectSchema,
     stateHistory: true,
     eventHistory: true,
   };
 }
 
 function projectState(title: string) {
-  return create(ProjectStateSchema, { id: "project-1", title });
+  return create(ProjectSchema, { id: "project-1", title });
 }
 
 function packProjectId(value: string) {
@@ -745,7 +748,7 @@ function packProjectId(value: string) {
 function projectRecord(title: string, version: number) {
   return create(EntityRecordSchema, {
     entityId: packProjectId("project-1"),
-    state: AnyPacker.pack(ProjectStateSchema, projectState(title)),
+    state: AnyPacker.pack(ProjectSchema, projectState(title)),
     version: { number: version, timestamp: create(TimestampSchema, { seconds: BigInt(version) }) },
   });
 }
@@ -800,4 +803,21 @@ function physicalRow(value: unknown, key: symbol): PhysicalRow {
   for (const [name, property] of Object.entries(source)) row[name] = property;
   row.key = source[key];
   return row;
+}
+
+/**
+ * Collects a successful Event Store read through its observer API.
+ * @param store Event Store selected for the test.
+ * @param ids Optional Event IDs selected after the stream completes.
+ * @returns Matching Events in stream order.
+ */
+async function readEvents(store: EventStore, ids?: readonly string[]): Promise<Event[]> {
+  const rows: Event[] = [];
+  await store.read(create(EventStreamQuerySchema), {
+    onNext(event) {
+      rows.push(event);
+    },
+    onCompleted: () => undefined,
+  });
+  return ids === undefined ? rows : rows.filter((event) => ids.includes(event.id?.value ?? ""));
 }

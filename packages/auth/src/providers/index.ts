@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { importJWK, jwtVerify } from "jose";
 import * as oauth from "oauth4webapi";
 import * as oidc from "openid-client";

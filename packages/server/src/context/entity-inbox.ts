@@ -13,7 +13,7 @@
  */
 
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 
 import type { TenantId } from "@spine-event-engine/proto";
 import { deliveryTenantKey } from "../delivery/delivery-tenant.js";

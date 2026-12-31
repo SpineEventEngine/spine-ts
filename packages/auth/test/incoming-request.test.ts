@@ -14,7 +14,7 @@
 
 import { create, toBinary } from "@bufbuild/protobuf";
 import { AnySchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, CommandContextSchema, CommandSchema } from "@spine-event-engine/proto";
 import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import {

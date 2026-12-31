@@ -16,7 +16,8 @@ import { create } from "@bufbuild/protobuf";
 import { createHash } from "node:crypto";
 import { AiRegistry, Mcp, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import type { AiBackendDefinition } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import { ActorContextSchema, CommandIdSchema, MessageIdSchema } from "@spine-event-engine/proto";
 import {
   McpServerIdSchema,
@@ -34,7 +35,7 @@ import type { AgentLiveAiAudit } from "../../src/agent/agent-live-ai-audit.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const protocolAgentId = create(SupportReplyAgentIdSchema, { ticketNumber: "T-mcp-controls" });
@@ -43,7 +44,7 @@ const protocolScope: AiScope = {
   tenant: { kind: "single-tenant" },
   agent: create(MessageIdSchema, {
     id: AnyPacker.pack(SupportReplyAgentIdSchema, protocolAgentId),
-    typeName: SupportReplyAgentStateSchema.typeName,
+    typeName: SupportReplyDraftSchema.typeName,
   }),
   source: create(MessageIdSchema, {
     id: AnyPacker.pack(CommandIdSchema, create(CommandIdSchema, { uuid: "mcp-source" })),

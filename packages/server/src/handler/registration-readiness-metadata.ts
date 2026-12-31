@@ -312,9 +312,6 @@ class ReadinessMetadataOwner {
         field: this.#cloneField(entity.firstFieldRoutingHint.field, clonedFields),
       }),
       columns: Object.freeze(entity.columns.map((field) => this.#cloneField(field, clonedFields))),
-      setOnceFields: Object.freeze(
-        entity.setOnceFields.map((field) => this.#cloneField(field, clonedFields)),
-      ),
     });
   }
 

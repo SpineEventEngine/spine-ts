@@ -15,7 +15,7 @@
 import { create, toJsonString } from "@bufbuild/protobuf";
 import { experimental_decide } from "ai";
 import type { Experimental_DecisionModelV4Question as ProviderQuestion } from "@ai-sdk/provider";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { AiAnswer, AiDecisionResult, AiFailure, AiQuestion } from "@spine-event-engine/ai";
 import type {
   AiBackendExecution,

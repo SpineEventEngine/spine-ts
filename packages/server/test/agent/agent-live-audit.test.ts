@@ -14,7 +14,8 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import { CommandIdSchema, MessageIdSchema, type Event } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
@@ -32,7 +33,7 @@ import { SignalMetadata } from "../../src/runtime/signal-metadata.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
 const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-audit" });
@@ -48,12 +49,12 @@ const source = SignalEnvelopes.command({
 const invocation = {
   source: { case: "command" as const, value: source },
   recipientId: recipient,
-  stateType: SupportReplyAgentStateSchema.typeName,
+  stateType: SupportReplyDraftSchema.typeName,
 };
 const payload = create(ModelSelectionChangedSchema, {
   agent: create(MessageIdSchema, {
     id: recipient,
-    typeName: SupportReplyAgentStateSchema.typeName,
+    typeName: SupportReplyDraftSchema.typeName,
   }),
   sourceSignal: create(MessageIdSchema, {
     id: AnyPacker.pack(CommandIdSchema, source.id ?? create(CommandIdSchema)),
@@ -77,7 +78,7 @@ describe("live Agent audit", () => {
     const published: Event[] = [];
     const audit = new AgentLiveAudit(
       invocation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       "T-audit",
       history,
       metadata,
@@ -104,7 +105,7 @@ describe("live Agent audit", () => {
       },
     });
     await audit.save(ModelSelectionChangedSchema, payload, [earlier]);
-    expect(order).toEqual(["register", "append", "publish"]);
+    expect(order).toEqual(["append", "register", "publish"]);
     expect(published).toHaveLength(1);
     const saved = appendAll.mock.calls[0]?.[1][1];
     expect(saved?.item.case === "systemEvent" ? saved.item.value : undefined).toBe(published[0]);
@@ -117,7 +118,7 @@ describe("live Agent audit", () => {
     const publish = vi.fn(() => Promise.resolve());
     const audit = new AgentLiveAudit(
       invocation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       "T-audit",
       history,
       metadata,
@@ -141,14 +142,14 @@ describe("live Agent audit", () => {
     const failed = new Error("System publication failed");
     const audit = new AgentLiveAudit(
       invocation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       "T-audit",
       history,
       metadata,
       () => undefined,
       () => Promise.reject(failed),
     );
-    await expect(audit.save(ModelSelectionChangedSchema, payload)).rejects.toBe(failed);
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).resolves.toBeUndefined();
     expect(retained).toHaveLength(1);
     expect(retained[0]?.item.case).toBe("systemEvent");
   });
@@ -162,7 +163,7 @@ describe("live Agent audit", () => {
     const denial = new Error("Selected model use denied");
     const audit = new AgentLiveAudit(
       invocation,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       "T-audit",
       history,
       metadata,
@@ -175,9 +176,13 @@ describe("live Agent audit", () => {
       reason: "MODEL_USE_DENIED",
       whenTerminated: payload.whenChanged,
     });
-    await expect(audit.saveDenial(fact, denial)).rejects.toMatchObject({
-      errors: [denial, failure],
-    });
+    if (phase === "append") {
+      await expect(audit.saveDenial(fact, denial)).rejects.toMatchObject({
+        errors: [denial, failure],
+      });
+    } else {
+      await expect(audit.saveDenial(fact, denial)).resolves.toBeUndefined();
+    }
     expect(appendAll).toHaveBeenCalledOnce();
   });
 });

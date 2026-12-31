@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { Int32ValueSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { describe, expect, it } from "vitest";
 
 import { MessageIds, PrimitiveIds } from "../../src/repository/primitive-id.js";

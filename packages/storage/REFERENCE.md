@@ -191,19 +191,15 @@ appends. A complete System audit group is saved before its original Event is
 published. Its failure remains observable and does not create a replacement
 application Event.
 
-`EntityCommitStorage.commitAgent()` atomically compares an exact Entity image
-and complete Agent attributes, then writes the accepted state, attributes,
-and history changes. An attributes-only turn can succeed without
-increasing the Entity Version. Failed comparisons write no prefix. The ordinary
-`commit()` contract below remains separate and can retain prefix writes after
-an error. Built-in providers implement the live Agent operation with their
-native transaction semantics; custom providers must explicitly support it.
-Saved pending calls do not replay execution after restart.
-
-Memory coordinates these changes within a shared in-process backend;
-PostgreSQL, transactional MySQL/MariaDB, and Datastore use their native atomic
-storage operations. Closing a factory drains admitted work before releasing
-retained private handles.
+An Agent turn writes a changed Entity through `EntityCommitStorage.commit()`,
+then replaces its complete active attributes through `writeAgentAttributes()`,
+then appends its audit entries through `appendAgentHistory()`. Each operation
+settles before the next begins. An attributes-only turn can leave the Entity
+Version unchanged. A failure can leave completed writes in place, so the
+stored attributes and audit entries may reflect different stages of the turn.
+`appendAgentHistory()` commits its immutable group atomically within one
+history family. Saved pending calls do not replay execution after restart.
+Closing a factory drains admitted work before releasing retained handles.
 
 ## Record storage
 
@@ -335,30 +331,38 @@ A backward history read for one Entity orders Events by
 descending producer version and then descending creation time. Equal version
 and time imply no application-visible Event ID ordering contract.
 
-Use `store.queryBuilder()` with `store.columns.type` and `store.columns.created`
-to build a query for `store.read(query)`. The Event Store materializes `created` from the complete Event timestamp
-and `type` from the packed message's full Protobuf name. For example, an Event
-packed as `p/spine.examples.todo.TaskCreated` matches the column value
-`spine.examples.todo.TaskCreated`. A received `Any` may use another prefix.
+`EventStore.read(query, observer)` uses an `EventStreamQuery` to select Events
+in chronological order. The observer receives each Event through `onNext()`
+and receives `onCompleted()` after a successful read. A failed query or
+observer callback rejects the read without completing the stream. For example,
+this read collects the Events in a stream:
 
-`EventStore.append()` and `appendAll()` store immutable complete Events. An
-identical Event ID and envelope is a successful retry without rewriting; a
-conflicting envelope is rejected. Batch append validates the supplied IDs and
-tenant before writing, then leaves any completed prefix when a later write
-fails. Retrying the same input continues with those IDs. `accept()` and
-`acceptThenAppend()` are strict new-admission operations: an existing ID is
-rejected even when its Event is identical. `acceptThenAppend()` checks absence,
-runs its callback, then inserts with an atomic absent-slot condition. Competing
-callbacks may both run and may each have effects, but at most one Event is stored.
-The framework EventBus dispatches only after strict insertion succeeds.
+```ts
+import { create } from "@bufbuild/protobuf";
+import { EventStreamQuerySchema, type Event } from "@spine-event-engine/proto";
+
+const events: Event[] = [];
+await store.read(create(EventStreamQuerySchema), {
+  onNext(event) {
+    events.push(event);
+  },
+  onCompleted() {},
+});
+```
+
+The Event Store derives its stored timestamp from the complete Event and its
+type from the packed message's full Protobuf name.
+
+`EventStore.append()` and `appendAll()` write complete Events through the
+selected record family. Appending replaces a previous record with the same
+Event ID. A batch can leave completed writes in place when a later write fails.
+Direct append does not dispatch the Event; EventBus decides when to dispatch.
 
 An `EventStore` retains its RecordStorage objects for reuse by the corresponding
 tenants. Always await `eventStore.close()` before closing its factory. Closing
 rejects new storage operations, waits for an already admitted query or insertion
 batch to settle, and then closes every retained store. It leaves the factory open;
 cleanup failures reject the close promise. Repeated calls return the same outcome.
-The callback in `acceptThenAppend()` runs between storage operations: closing from
-that callback completes, and the later insertion rejects because the store is closed.
 
 History ports are lazy. When a history is disabled, the in-memory provider does
 not open or allocate its grouped records. Current Entity loading always uses
@@ -366,24 +370,19 @@ the current record, never retained history. Event history is diagnostic data,
 not a source for rebuilding current state.
 
 The provider SPI's Entity commit accepts the next current record and associated
-enabled history and delivery events, without an expected previous record.
+enabled state and diagnostic Entity-event histories, without an expected previous record.
 `commit()` returns `Promise<void>`: success resolves without a value and storage
 errors reject. There is no Entity conflict result. This changes the published
 `storage/provider` types for custom adapters; application APIs and persisted
 record layouts are unchanged.
 
-The built-in providers capture prepared input before I/O and write state history,
-diagnostic Events, delivery Events, then current state as independent records.
-For ordinary Entity `commit()`, SQL and Datastore providers automatically retry
-one classified transient persistence failure using the captured input. In
-memory, a caller retry must reuse the same versions and Event IDs without
-rerunning the handler. A later failure leaves completed writes in place. The
-presence of a delivery Event alone does not prove the entire Entity save
-completed. Concurrent ordinary saves may interleave, including current-state
-writes. Automatic Entity versions, single-record atomic compare-and-set, and
-immutable-record checks remain.
-
-The provider-only `commitAgent()` instead checks the initial Entity version and
-complete model-preference image, then atomically commits any changed Entity
-record, final Agent audit, and replacement preferences. It also checks the
-initial Entity version when the turn has no state change.
+The built-in providers capture prepared input before I/O and write current
+state, state history, then diagnostic Entity Events as independent records.
+SQL and Datastore providers retry one classified transient persistence failure
+using the captured input. A caller retry must reuse the same versions and
+Event IDs without rerunning the handler. A later failure leaves completed
+writes in place. A diagnostic Event alone does not prove that the entire Entity
+save completed. Concurrent ordinary saves may interleave, including current
+state writes. Automatic Entity versions, single-record atomic compare-and-set,
+and immutable-record checks remain. EventBus writes delivery Events through
+the separate Event Store path.

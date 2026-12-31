@@ -27,7 +27,7 @@ import {
 import { reflect, type ReflectMessage } from "@bufbuild/protobuf/reflect";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import { EventIdSchema, OriginSchema, type Event, type Origin } from "@spine-event-engine/proto";
 import {
   CompositeFilter_CompositeOperator,

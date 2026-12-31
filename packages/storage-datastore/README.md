@@ -250,11 +250,11 @@ adapter reports the unsupported query. See the [native query restrictions](REFER
 
 Ordinary `write()` and `writeAll()` calls are independent provider writes. Use
 compare-and-set for an atomic conditional record update. An Entity commit
-writes history, diagnostic Events, delivery Events, and current state in order;
+writes current state, state history, and diagnostic Entity Events in order;
 a later failure can leave the completed prefix.
-The provider-only live Agent commit uses one native Datastore transaction to
-check the initial Entity version and complete model preferences, then commit
-any changed state, final audit, and preferences together.
+The provider-only live Agent path writes changed state, complete active
+attributes, then one atomic audit group as separate operations. A failure can
+leave completed writes in place.
 
 ## 🧪 Verify with a local emulator
 

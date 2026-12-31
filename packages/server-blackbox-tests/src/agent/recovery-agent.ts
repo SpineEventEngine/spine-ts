@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiModel, type AiModel as AiCapability } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import type { ModelCallSucceeded } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
@@ -28,7 +28,7 @@ import {
   SupportReplyDraftedSchema,
   type SupportReplyDrafted,
 } from "../../generated/spine/server/testing/support_agent_events_pb.js";
-import { SupportRecoveryStateSchema } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
+import { SupportRecoverySchema } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyProposalSchema } from "../../generated/spine/server/testing/support_recovery_types_pb.js";
 import type { SupportReplyAgentId } from "../../generated/spine/server/testing/support_agent_states_pb.js";
 
@@ -59,10 +59,7 @@ export const recoveryReplyModel: AiCapability<
 /**
  * Drafts one typed support proposal while retaining its original ticket identity.
  */
-export class SupportRecoveryAgent extends Agent<
-  SupportReplyAgentId,
-  typeof SupportRecoveryStateSchema
-> {
+export class SupportRecoveryAgent extends Agent<SupportReplyAgentId, typeof SupportRecoverySchema> {
   /**
    * Handler invocations within this process, used by crash-recovery assertions.
    */

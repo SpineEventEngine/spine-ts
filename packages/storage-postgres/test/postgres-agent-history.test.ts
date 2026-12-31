@@ -15,7 +15,7 @@
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -191,7 +191,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
     const input: AgentHistoryStorageInput<string> = {
@@ -207,7 +207,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await factory.close();
     const reopened = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       const history = AgentHistoryStorageFactories.create(reopened, input);
@@ -267,7 +267,7 @@ describe.runIf(url !== undefined)("PostgreSQL Agent history", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`);
     const factory = await PostgresStorageFactory.newBuilder()
       .setOptions({ url: required(url), schema })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     try {
       await StoragePreparations.for(factory).prepareAgentHistory(scope, "create");

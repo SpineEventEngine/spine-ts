@@ -34,8 +34,8 @@ import {
   ProjectCreatedSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_events_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectStateSchema,
+  ProjectOverviewSchema,
+  ProjectSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 
 type EventHandlerMetadata = EventReactionHandlerMetadata | EventSubscriptionHandlerMetadata;
@@ -87,14 +87,10 @@ describe("event registration readiness", () => {
   });
 
   it("lists registered event message full type names in deterministic order", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
-        builder.react(ProjectCreatedSchema, "reactToCreated"),
-      ],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
+      builder.react(ProjectCreatedSchema, "reactToCreated"),
+    ]);
     const readiness = EventRegistrationReadiness.fromRegistry(
       new HandlerMetadataRegistry([handlers]),
     );
@@ -123,13 +119,13 @@ describe("event registration readiness", () => {
   it("preserves subscriber and reactor fan-out for the same event type", () => {
     const projectionHandlers = EntityHandlers.define(
       TaskProjection,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       (builder) => [
         builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
         builder.react(ProjectCreatedSchema, "reactToCreated"),
       ],
     );
-    const auditHandlers = EntityHandlers.define(AuditProjection, ProjectStateSchema, (builder) => [
+    const auditHandlers = EntityHandlers.define(AuditProjection, ProjectSchema, (builder) => [
       builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
       builder.react(ProjectCreatedSchema, "reactToCreated"),
     ]);
@@ -146,24 +142,20 @@ describe("event registration readiness", () => {
     >().toEqualTypeOf<EventRegistrationSubscriberMetadata>();
     expectTypeOf<(typeof reactors)[number]>().toEqualTypeOf<EventRegistrationReactorMetadata>();
     expect(subscribers.map(({ entity }) => entity.fullTypeName)).toEqual([
-      ProjectOverviewStateSchema.typeName,
-      ProjectStateSchema.typeName,
+      ProjectOverviewSchema.typeName,
+      ProjectSchema.typeName,
     ]);
     expect(reactors.map(({ entity }) => entity.fullTypeName)).toEqual([
-      ProjectOverviewStateSchema.typeName,
-      ProjectStateSchema.typeName,
+      ProjectOverviewSchema.typeName,
+      ProjectSchema.typeName,
     ]);
   });
 
   it("returns frozen copy-safe event lists and receiver values", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [
-        builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
-        builder.react(ProjectCreatedSchema, "reactToCreated"),
-      ],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
+      builder.react(ProjectCreatedSchema, "reactToCreated"),
+    ]);
     const readiness = EventRegistrationReadiness.fromEntityHandlers([handlers]);
 
     const firstList = readiness.eventTypeNames();
@@ -348,11 +340,9 @@ describe("event registration readiness", () => {
   });
 
   it("preserves entity field metadata identity in returned event metadata", () => {
-    const handlers = EntityHandlers.define(
-      TaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeCreated")],
-    );
+    const handlers = EntityHandlers.define(TaskProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribeCreated"),
+    ]);
     const readiness = EventRegistrationReadiness.fromEntityHandlers([handlers]);
 
     const subscriber = readiness.findEventSubscribers(ProjectCreatedSchema.typeName)[0];
@@ -445,7 +435,7 @@ function createRegistryLookupForEventHandlers(
 }
 
 function createProjectionEntityMetadata(): EntityHandlersMetadata["entity"] {
-  return EntityHandlers.define(TaskProjection, ProjectOverviewStateSchema, () => []).entity;
+  return EntityHandlers.define(TaskProjection, ProjectOverviewSchema, () => []).entity;
 }
 
 function metadataWithTags(semanticTags: unknown): EntityHandlersMetadata["entity"] {

@@ -15,7 +15,7 @@
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { ChannelId, ExternalMessage } from "@spine-event-engine/proto";
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 
 /**
  * Checks the full Protobuf name of a channel without requiring its schema.

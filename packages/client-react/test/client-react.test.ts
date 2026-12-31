@@ -14,7 +14,7 @@
 
 // @vitest-environment jsdom
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import {
   createElement,

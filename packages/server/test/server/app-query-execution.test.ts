@@ -14,9 +14,12 @@
 
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
-import { create } from "@bufbuild/protobuf";
+import { create, type Message } from "@bufbuild/protobuf";
+import type { DescriptorMessageSchema } from "../../src/entity/entity-metadata.js";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
+import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-node";
@@ -60,13 +63,13 @@ import {
 } from "../../test-fixtures/generated/repository-routing/project_queries_pb.js";
 import { ProjectIdSchema } from "../../test-fixtures/generated/repository-routing/project_identifiers_pb.js";
 import {
-  ProjectOverviewStateSchema,
-  ProjectQueueStateSchema,
-  type ProjectOverviewState,
+  ProjectOverviewSchema,
+  ProjectQueueSchema,
+  type ProjectOverview,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 import {
-  ProjectOverviewStateQuery,
-  ProjectOverviewStateQueryColumns,
+  ProjectOverviewQuery,
+  ProjectOverviewQueryColumns,
 } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
@@ -112,7 +115,7 @@ class ReadOverviewHandler extends AppQueryHandler<
   ): Promise<GetProjectOverview_Response> {
     const states = await context
       .select(
-        ProjectOverviewStateQuery.create()
+        ProjectOverviewQuery.create()
           .byId(query.project?.value ?? "")
           .build(),
       )
@@ -121,9 +124,9 @@ class ReadOverviewHandler extends AppQueryHandler<
   }
 }
 
-class OverviewProjection extends Projection<string, typeof ProjectOverviewStateSchema> {}
+class OverviewProjection extends Projection<string, typeof ProjectOverviewSchema> {}
 
-class HiddenProjectQueue extends ProcessManager<string, typeof ProjectQueueStateSchema> {}
+class HiddenProjectQueue extends ProcessManager<string, typeof ProjectQueueSchema> {}
 
 class HiddenReadOverviewHandler extends AppQueryHandler<
   GetProjectOverview_Query,
@@ -185,7 +188,7 @@ function entityQuery(project: string) {
     id: create(QueryIdSchema, { value: "q-public" }),
     context: actorContext(),
     target: create(TargetSchema, {
-      type: ProjectOverviewStateSchema.typeName,
+      type: ProjectOverviewSchema.typeName,
       criterion: {
         case: "filters",
         value: create(TargetFiltersSchema, {
@@ -216,17 +219,24 @@ function executeEnvelope(baseUrl: string, input: AppQuery) {
 
 function rejectUnpairedRequestAtCompileTime(server: Server): void {
   // @ts-expect-error Entity state is not an application query with a paired R.
-  void server.query(create(ProjectOverviewStateSchema), { actorContext: actorContext() });
+  void server.query(create(ProjectOverviewSchema), { actorContext: actorContext() });
 }
 void rejectUnpairedRequestAtCompileTime;
 
 interface TestSetup {
   readonly applications: Application[];
   readonly index: TestTenantIndex;
+  readonly storageFactory: InMemoryStorageFactory;
 }
 
+const contextApplications = new WeakMap<BoundedContext, TestSetup>();
+
 function createTestSetup(): TestSetup {
-  const setup: TestSetup = { applications: [], index: new TestTenantIndex() };
+  const setup: TestSetup = {
+    applications: [],
+    index: new TestTenantIndex(),
+    storageFactory: new InMemoryStorageFactory(),
+  };
   onTestFinished(async () => {
     for (const application of setup.applications.reverse()) await application.close();
   });
@@ -238,7 +248,9 @@ async function buildContext(
   setup: TestSetup,
 ): Promise<BoundedContext> {
   const environment = ServerEnvironment.newBuilder()
-    .under(EnvironmentType.Local, () => undefined)
+    .under(EnvironmentType.Local, (settings) => {
+      settings.use({ storageFactory: setup.storageFactory });
+    })
     .build();
   const application = await Application.newBuilder()
     .setServerEnvironment(environment)
@@ -248,7 +260,26 @@ async function buildContext(
   setup.applications.push(application);
   const [context] = application.contexts();
   if (context === undefined) throw new Error("Expected a Bounded Context.");
+  contextApplications.set(context, setup);
   return context;
+}
+
+async function seedContextState(
+  context: BoundedContext,
+  schema: DescriptorMessageSchema,
+  state: Message,
+  options: { readonly tenantId?: import("@spine-event-engine/proto").TenantId } = {},
+): Promise<void> {
+  const application = contextApplications.get(context);
+  if (application === undefined) throw new Error("Expected a registered test Bounded Context.");
+  await seedRepositoryCurrent(
+    application.storageFactory,
+    schema,
+    context.name.value,
+    state,
+    1n,
+    options,
+  );
 }
 
 async function attachApplication(server: Server, setup: TestSetup): Promise<Server> {
@@ -268,21 +299,21 @@ afterEach(() => {
 describe("Server App Query execution", () => {
   it("keeps BC read policies separate for two registered state families", async () => {
     const setup = createTestSetup();
-    class Label extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Label extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor(private readonly label: string) {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState): ProjectOverviewState {
+      filter(state: ProjectOverview): ProjectOverview {
         state.name = this.label;
         return state;
       }
     }
-    class QueueLabel extends ReadSideFilter<typeof ProjectQueueStateSchema> {
+    class QueueLabel extends ReadSideFilter<typeof ProjectQueueSchema> {
       constructor() {
-        super(ProjectQueueStateSchema);
+        super(ProjectQueueSchema);
       }
       filter(
-        state: import("../../test-fixtures/generated/repository-routing/project_states_pb.js").ProjectQueueState,
+        state: import("../../test-fixtures/generated/repository-routing/project_states_pb.js").ProjectQueue,
       ) {
         state.queue = "SecondProjects";
         return state;
@@ -293,12 +324,8 @@ describe("Server App Query execution", () => {
         .add(
           new Repository({
             entityType: OverviewProjection,
-            schema: ProjectOverviewStateSchema,
-            handlers: EntityHandlers.define(
-              OverviewProjection,
-              ProjectOverviewStateSchema,
-              () => [],
-            ),
+            schema: ProjectOverviewSchema,
+            handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
           }),
         )
         .addReadSideFilter(new Label("FirstProjects")),
@@ -310,29 +337,27 @@ describe("Server App Query execution", () => {
           .add(
             new Repository({
               entityType: HiddenProjectQueue,
-              schema: ProjectQueueStateSchema,
-              handlers: EntityHandlers.define(
-                HiddenProjectQueue,
-                ProjectQueueStateSchema,
-                () => [],
-              ),
+              schema: ProjectQueueSchema,
+              handlers: EntityHandlers.define(HiddenProjectQueue, ProjectQueueSchema, () => []),
             }),
           )
           .addReadSideFilter(new QueueLabel()),
         setup,
       );
       try {
-        await first.stand().update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, {
+        await seedContextState(
+          first,
+          ProjectOverviewSchema,
+          create(ProjectOverviewSchema, {
             id: "project-1",
             name: "Stored",
             priority: 1,
           }),
         );
-        await second.stand().update(
-          ProjectQueueStateSchema,
-          create(ProjectQueueStateSchema, {
+        await seedContextState(
+          second,
+          ProjectQueueSchema,
+          create(ProjectQueueSchema, {
             id: "queue-1",
             queue: "Private",
           }),
@@ -341,7 +366,7 @@ describe("Server App Query execution", () => {
           (
             await first
               .stand()
-              .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+              .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] })
               .then((rows) => rows[0]?.state)
           )?.name,
         ).toBe("FirstProjects");
@@ -349,7 +374,7 @@ describe("Server App Query execution", () => {
           (
             await second
               .stand()
-              .queryVersioned(ProjectQueueStateSchema, { ids: ["queue-1"] })
+              .queryVersioned(ProjectQueueSchema, { ids: ["queue-1"] })
               .then((rows) => rows[0]?.state)
           )?.queue,
         ).toBe("SecondProjects");
@@ -412,11 +437,11 @@ describe("Server App Query execution", () => {
   it("invokes one filter instance once at each installed BC and Server boundary", async () => {
     const setup = createTestSetup();
     const calls: string[] = [];
-    class Mark extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Mark extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         calls.push(context.operation.kind);
         state.name += " visible";
         return state;
@@ -428,21 +453,18 @@ describe("Server App Query execution", () => {
         .add(
           new Repository({
             entityType: OverviewProjection,
-            schema: ProjectOverviewStateSchema,
-            handlers: EntityHandlers.define(
-              OverviewProjection,
-              ProjectOverviewStateSchema,
-              () => [],
-            ),
+            schema: ProjectOverviewSchema,
+            handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
           }),
         )
         .addReadSideFilter(policy)
         .addReadSideFilter(policy),
       setup,
     );
-    await projects.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Stored",
         priority: 1,
@@ -461,15 +483,13 @@ describe("Server App Query execution", () => {
       const result = await client.read(entityQuery("project-1"));
       const packed = result.message[0]?.state;
       if (packed === undefined) throw new Error("Expected Entity result.");
-      expect(AnyPacker.unpack(packed, ProjectOverviewStateSchema).name).toBe(
-        "Stored visible visible",
-      );
+      expect(AnyPacker.unpack(packed, ProjectOverviewSchema).name).toBe("Stored visible visible");
       expect(calls).toEqual(["query", "query"]);
       expect(
         (
           await projects
             .stand()
-            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] })
             .then((rows) => rows[0]?.state)
         )?.name,
       ).toBe("Stored visible");
@@ -549,9 +569,9 @@ describe("Server App Query execution", () => {
 
   it("preserves a sanitized child-read authorization status during App Query execution", async () => {
     const setup = createTestSetup();
-    class DenySource extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class DenySource extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
       filter(): never {
         throw new ConnectError("private child policy detail", Code.PermissionDenied);
@@ -563,20 +583,17 @@ describe("Server App Query execution", () => {
         .add(
           new Repository({
             entityType: OverviewProjection,
-            schema: ProjectOverviewStateSchema,
-            handlers: EntityHandlers.define(
-              OverviewProjection,
-              ProjectOverviewStateSchema,
-              () => [],
-            ),
+            schema: ProjectOverviewSchema,
+            handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
           }),
         )
         .addReadSideFilter(new DenySource()),
       setup,
     );
-    await projects.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Stored private",
         priority: 3,
@@ -633,11 +650,11 @@ describe("Server App Query execution", () => {
 
   it("filters public Entity Query output at the Server boundary without changing stored state", async () => {
     const setup = createTestSetup();
-    class EgressPolicy extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class EgressPolicy extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         expect(context.operation.kind).toBe("query");
         state.name = "Server visible";
         return state;
@@ -647,15 +664,16 @@ describe("Server App Query execution", () => {
       BoundedContext.singleTenant("PublicProjects").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
-    await projects.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Stored private",
         priority: 3,
@@ -675,12 +693,12 @@ describe("Server App Query execution", () => {
       expect(response.message).toHaveLength(1);
       const packed = response.message[0]?.state;
       if (packed === undefined) throw new Error("Expected Entity state result.");
-      expect(AnyPacker.unpack(packed, ProjectOverviewStateSchema).name).toBe("Server visible");
+      expect(AnyPacker.unpack(packed, ProjectOverviewSchema).name).toBe("Server visible");
       expect(
         (
           await projects
             .stand()
-            .queryVersioned(ProjectOverviewStateSchema, { ids: ["project-1"] })
+            .queryVersioned(ProjectOverviewSchema, { ids: ["project-1"] })
             .then((rows) => rows[0]?.state)
         )?.name,
       ).toBe("Stored private");
@@ -696,9 +714,9 @@ describe("Server App Query execution", () => {
     [Code.InvalidArgument, Code.Internal],
   ])("sanitizes Entity Query policy status %s as %s", async (raised, expected) => {
     const setup = createTestSetup();
-    class Fault extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class Fault extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
       filter(): never {
         throw new ConnectError("private Entity policy detail", raised);
@@ -708,15 +726,16 @@ describe("Server App Query execution", () => {
       BoundedContext.singleTenant("FaultedProjectReads").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
-    await projects.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Stored private",
         priority: 3,
@@ -748,11 +767,11 @@ describe("Server App Query execution", () => {
   it("applies BC source policy before handler execution and Server result policy only at RPC egress", async () => {
     const setup = createTestSetup();
     const seen: ReadSideContext[] = [];
-    class SourcePolicy extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class SourcePolicy extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         seen.push(context);
         state.name = "BC visible";
         return state;
@@ -777,20 +796,17 @@ describe("Server App Query execution", () => {
         .add(
           new Repository({
             entityType: OverviewProjection,
-            schema: ProjectOverviewStateSchema,
-            handlers: EntityHandlers.define(
-              OverviewProjection,
-              ProjectOverviewStateSchema,
-              () => [],
-            ),
+            schema: ProjectOverviewSchema,
+            handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
           }),
         )
         .addReadSideFilter(new SourcePolicy()),
       setup,
     );
-    await projects.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "project-1",
         name: "Stored private",
         priority: 3,
@@ -1015,18 +1031,17 @@ describe("Server App Query execution", () => {
       BoundedContext.singleTenant("OverviewProjects").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "Stored", priority: 3 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "Stored", priority: 3 }),
+    );
     const server = await attachApplication(
       new Server({ appQueries: [new ReadOverviewHandler()] }),
       setup,
@@ -1056,19 +1071,19 @@ describe("Server App Query execution", () => {
       GetProjectOverview_Response
     > {
       async execute(query: GetProjectOverview_Query, context: AppQueryContext) {
-        const states = await context.select(ProjectOverviewStateQuery.create().build()).read();
+        const states = await context.select(ProjectOverviewQuery.create().build()).read();
         const explicit = await context
           .select(
-            ProjectOverviewStateQuery.create()
-              .orderBy(ProjectOverviewStateQueryColumns.priority)
+            ProjectOverviewQuery.create()
+              .orderBy(ProjectOverviewQueryColumns.priority)
               .limit(10_001)
               .build(),
           )
           .read();
         const smaller = await context
           .select(
-            ProjectOverviewStateQuery.create()
-              .orderBy(ProjectOverviewStateQueryColumns.priority)
+            ProjectOverviewQuery.create()
+              .orderBy(ProjectOverviewQueryColumns.priority)
               .limit(3)
               .build(),
           )
@@ -1085,17 +1100,18 @@ describe("Server App Query execution", () => {
       BoundedContext.singleTenant("ManyOverviewProjects").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
     await Promise.all(
       Array.from({ length: 10_001 }, (_, index) =>
-        projects.stand().update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, {
+        seedContextState(
+          projects,
+          ProjectOverviewSchema,
+          create(ProjectOverviewSchema, {
             id: `project-${String(index)}`,
             name: "Stored",
             priority: index,
@@ -1134,18 +1150,17 @@ describe("Server App Query execution", () => {
       BoundedContext.singleTenant("ClosingProjects").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "Stored", priority: 3 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "Stored", priority: 3 }),
+    );
     const server = await attachApplication(
       new Server({ appQueries: [new PausedReadHandler()] }),
       setup,
@@ -1267,8 +1282,8 @@ describe("Server App Query execution", () => {
       BoundedContext.multiTenant("TenantProjects").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
@@ -1310,21 +1325,20 @@ describe("Server App Query execution", () => {
       BoundedContext.multiTenant("TenantReads").add(
         new Repository({
           entityType: OverviewProjection,
-          schema: ProjectOverviewStateSchema,
-          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewStateSchema, () => []),
+          schema: ProjectOverviewSchema,
+          handlers: EntityHandlers.define(OverviewProjection, ProjectOverviewSchema, () => []),
         }),
       ),
       setup,
     );
     const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
     await setup.index.keep(tenantId);
-    await context
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "Stored" }),
-        { tenantId },
-      );
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "Stored" }),
+      { tenantId },
+    );
     const server = await attachApplication(new Server({ appQueries: [new Twice()] }), setup);
     const running = await server.start();
     try {

@@ -14,7 +14,9 @@
 
 import { clone, create, equals, type MessageShape } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
-import { AnyPacker, Time, Validate, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
+import { Validate } from "@spine-event-engine/validation";
 import { isAiModel } from "@spine-event-engine/ai/spi/runtime";
 import type { AiModel } from "@spine-event-engine/ai";
 import {
@@ -188,7 +190,7 @@ export class ModelCommandSession implements AgentModelCommands {
       ...(this.input.version === undefined ? {} : { agentVersion: this.input.version }),
       capability: { value: definition.definition.name },
       capabilityRevision: { value: definition.definition.version },
-      conversation: clone(ConversationIdSchema, request.conversation),
+      conversation: request.conversation,
       whenRequested: Time.currentTime(),
     });
     const command = create(CallModelSchema, {

@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { and, Datastore, PropertyFilter } from "@google-cloud/datastore";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import {
   RecordStorage,
@@ -36,7 +36,6 @@ import {
 import {
   AgentHistoryRecords,
   AgentAttributes,
-  eventStoreRecordSpec,
   EventStoreGroups,
   eventHistorySpec,
   stateHistorySpec,
@@ -700,13 +699,6 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         const history = eventHistorySpec(input.stateSchema);
         await this.prepareRecordAdmitted(input.context, history.spec, history.group, mode, false);
       }
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-        false,
-      );
     });
   }
 
@@ -749,9 +741,7 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
   ): Promise<void> {
     return this.admit(async () => {
       if (this.#entityCreators.has(input.sourceType.typeName))
-        throw new Error(
-          "Custom Datastore Entity storage does not support native Agent transactions.",
-        );
+        throw new Error("Custom Datastore Entity storage does not support Agent records.");
       if (this.columnSignature(input.columns) !== this.columnSignature(input.recordSpec.columns))
         throw new Error("Datastore Entity query columns differ from current records.");
       await this.prepareRecordAdmitted(input.context, input.recordSpec, undefined, mode, false);
@@ -763,13 +753,6 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
         const layout = eventHistorySpec(input.stateSchema);
         await this.prepareRecordAdmitted(input.context, layout.spec, layout.group, mode, false);
       }
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-        false,
-      );
       await this.prepareAgentMetadata(input.context, input.stateSchema.typeName, mode);
     });
   }
@@ -1129,13 +1112,12 @@ export class DatastoreStorageFactory extends StorageFactory implements TenantCat
   ): EntityCommitStorage {
     const bundle = custom(input, this.#client) as DatastoreEntityStorageHandle<I, S>;
     const unsupported = () =>
-      Promise.reject(
-        new Error("Custom Datastore Entity storage does not support native Agent transactions."),
-      );
+      Promise.reject(new Error("Custom Datastore Entity storage does not support Agent records."));
     const adapter: EntityCommitStorage = {
       commit: (work) => bundle.commits.commit(work),
       readAgentCurrent: unsupported,
-      commitAgent: unsupported,
+      writeAgentAttributes: unsupported,
+      appendAgentHistory: unsupported,
       ...this.retainCleanup(bundle, () => this.#commits.delete(adapter)),
     };
     this.#commits.add(adapter);

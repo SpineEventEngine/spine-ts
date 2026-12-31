@@ -15,24 +15,11 @@ syntax = "proto3";
 
 import "spine/options.proto";
 
-message ProcessManagerState {
-  option (entity).kind = PROCESS_MANAGER;
-  option (entity).visibility = SUBSCRIBE;
+// Declares an empty Java tag to check TypeScript metadata.
+message InvalidTagProject {
+  option (entity).kind = PROJECTION;
+  option (is).java_type = "";
 
-  string id = 1;
-  string queue = 2 [(column) = true];
-}
-
-message FullVisibilityState {
-  option (entity).kind = ENTITY;
-  option (entity).visibility = FULL;
-
-  string id = 1;
-}
-
-message HiddenState {
-  option (entity).kind = ENTITY;
-  option (entity).visibility = NONE;
-
+  // Identifies the Projection.
   string id = 1;
 }

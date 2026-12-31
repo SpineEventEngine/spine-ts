@@ -22,7 +22,7 @@ import {
   defaultStringifierRegistry,
   KnownTypes,
   StringifierRegistry,
-} from "@spine-event-engine/core";
+} from "@spine-event-engine/base";
 import { UserIdSchema, VersionSchema } from "@spine-event-engine/proto";
 import { OrderBy_DirectionSchema } from "@spine-event-engine/proto/generated/spine/client/query_pb.js";
 import { EntityStateKeySchema } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";

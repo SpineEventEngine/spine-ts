@@ -15,8 +15,10 @@ syntax = "proto3";
 
 import "spine/options.proto";
 
-message UnknownKindState {
+// Omits a concrete Entity kind to exercise descriptor errors.
+message UntypedProject {
   option (entity).kind = KIND_UNKNOWN;
 
+  // Identifies the project.
   string id = 1;
 }

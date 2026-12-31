@@ -31,10 +31,10 @@ import {
   type Event,
 } from "@spine-event-engine/proto";
 import { describe, expect, it, vi } from "vitest";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
-  ProjectStateSchema,
-  type ProjectState,
+  ProjectSchema,
+  type Project,
 } from "../../../core/test-fixtures/generated/project_states_pb.js";
 
 import type { EntityStorageConformance } from "../../src/entity/history-conformance.js";
@@ -61,19 +61,19 @@ describe("InMemoryEntityHistory", () => {
   it("passes the reusable generated current-record and state-history conformance checks", async () => {
     const factory = new InMemoryStorageFactory();
     const adapter = {
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       state: stateValue,
-      value: (state: ProjectState) => state.title,
-      create: (entity: EntityStorageInput<string, ProjectState>) =>
-        factory.createEntityStorage(entity) as EntityStorageConformance<string, ProjectState>,
-      reopen: (entity: EntityStorageInput<string, ProjectState>) =>
-        factory.createEntityStorage(entity) as EntityStorageConformance<string, ProjectState>,
+      value: (state: Project) => state.title,
+      create: (entity: EntityStorageInput<string, Project>) =>
+        factory.createEntityStorage(entity) as EntityStorageConformance<string, Project>,
+      reopen: (entity: EntityStorageInput<string, Project>) =>
+        factory.createEntityStorage(entity) as EntityStorageConformance<string, Project>,
     };
     await EntityHistoryConformance.check(adapter);
   });
 
   it("keeps disabled history ports readable and maintenance-safe without writes", async () => {
-    const states = disabledStateHistoryPort<string, ProjectState>();
+    const states = disabledStateHistoryPort<string, Project>();
     const events = disabledEventHistoryPort<string>();
     await expect(states.backward("task", 1)).resolves.toEqual([]);
     await expect(states.stateAt("task", create(TimestampSchema))).resolves.toBeUndefined();
@@ -145,12 +145,12 @@ describe("InMemoryEntityHistory", () => {
     const createStorage = vi.spyOn(factory, "createRecordStorage");
     const storage = factory.createEntityStorage(input(false)) as EntityStorageConformance<
       string,
-      ProjectState
+      Project
     >;
     await expect(storage.states.append(record("task", "first", 1))).rejects.toThrow(/disabled/);
     expect(createStorage).not.toHaveBeenCalled();
 
-    const layout = stateHistorySpec(ProjectStateSchema);
+    const layout = stateHistorySpec(ProjectSchema);
     const raw = factory.createRecordStorage(input(false).context, layout.spec, layout.group);
     await expect(raw.query()).resolves.toEqual([]);
   });
@@ -159,7 +159,7 @@ describe("InMemoryEntityHistory", () => {
     const factory = new InMemoryStorageFactory();
     const storage = factory.createEntityStorage(input(true)) as EntityStorageConformance<
       string,
-      ProjectState
+      Project
     >;
     const first = record("task", "first", 1);
     const second = record("task", "second", 2);
@@ -172,7 +172,7 @@ describe("InMemoryEntityHistory", () => {
       stateValue("task", "first"),
     );
 
-    const layout = stateHistorySpec(ProjectStateSchema);
+    const layout = stateHistorySpec(ProjectSchema);
     const raw = factory.createRecordStorage(input(true).context, layout.spec, layout.group);
     expect(await raw.query()).toEqual([first, second]);
   });
@@ -181,7 +181,7 @@ describe("InMemoryEntityHistory", () => {
     const factory = new InMemoryStorageFactory();
     const storage = factory.createEntityStorage(input(true)) as EntityStorageConformance<
       string,
-      ProjectState
+      Project
     >;
     await storage.states.append(record("task", "first", 1));
     await storage.states.append(record("task", "second", 2));
@@ -216,7 +216,7 @@ describe("InMemoryEntityHistory", () => {
     await expect(
       history.append(
         create(EntityRecordSchema, {
-          state: AnyPacker.pack(ProjectStateSchema, stateValue("task", "bad")),
+          state: AnyPacker.pack(ProjectSchema, stateValue("task", "bad")),
         }),
       ),
     ).rejects.toThrow(/entityId/i);
@@ -265,14 +265,8 @@ describe("InMemoryEntityHistory", () => {
     const factory = new InMemoryStorageFactory();
     const tenant = input(true, multitenant("tenant-a"));
     const other = input(true, multitenant("tenant-b"));
-    const first = factory.createEntityStorage(tenant) as EntityStorageConformance<
-      string,
-      ProjectState
-    >;
-    const second = factory.createEntityStorage(other) as EntityStorageConformance<
-      string,
-      ProjectState
-    >;
+    const first = factory.createEntityStorage(tenant) as EntityStorageConformance<string, Project>;
+    const second = factory.createEntityStorage(other) as EntityStorageConformance<string, Project>;
     await first.states.append(record("task", "first", 1));
     expect(await second.states.backward("task", 1)).toEqual([]);
     first.close?.();
@@ -301,12 +295,12 @@ describe("InMemoryEntityHistory", () => {
   it("limits reads by depth and selects identifiers for retention", async () => {
     const factory = new InMemoryStorageFactory();
     const entity = input(true);
-    const layout = stateHistorySpec(ProjectStateSchema);
+    const layout = stateHistorySpec(ProjectSchema);
     const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
     const history = new InMemoryEntityHistory({
       id: entity.id,
       records,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       maintenance: { batchSize: 2 },
     });
     for (let version = 1; version <= 5; version++) {
@@ -328,12 +322,12 @@ describe("InMemoryEntityHistory", () => {
   it("uses a single version predicate to select an older state", async () => {
     const factory = new InMemoryStorageFactory();
     const entity = input(true);
-    const layout = stateHistorySpec(ProjectStateSchema);
+    const layout = stateHistorySpec(ProjectSchema);
     const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
     const history = new InMemoryEntityHistory({
       id: entity.id,
       records,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     for (let version = 1; version <= 100; version++) {
       await history.append(record("task", String(version), version));
@@ -436,7 +430,7 @@ describe("InMemoryEntityHistory", () => {
     const createStorage = vi.spyOn(factory, "createRecordStorage");
     const storage = factory.createEntityStorage(input(false)) as EntityStorageConformance<
       string,
-      ProjectState
+      Project
     > & { readonly events: MemoryEntityEventHistory<string> };
     await expect(storage.events.append(event("event", "task", 1, 1))).rejects.toThrow(/disabled/);
     expect(createStorage).not.toHaveBeenCalled();
@@ -460,7 +454,7 @@ describe("InMemoryEntityHistory", () => {
       "old",
     ]);
 
-    const layout = eventHistorySpec(ProjectStateSchema);
+    const layout = eventHistorySpec(ProjectSchema);
     const raw = factory.createRecordStorage(entity.context, layout.spec, layout.group);
     expect((await raw.query()).map((entry) => entry.id?.value).sort()).toEqual(
       ["a", "old", "é", "\uE000", "\u{10000}"].sort(),
@@ -470,7 +464,7 @@ describe("InMemoryEntityHistory", () => {
   it("orders a single backward Event by version and creation time", async () => {
     const factory = new InMemoryStorageFactory();
     const entity = input(false);
-    const layout = eventHistorySpec(ProjectStateSchema);
+    const layout = eventHistorySpec(ProjectSchema);
     const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
     const storage = new MemoryEntityEventHistory({ id: entity.id, records });
     const queries = vi.spyOn(records, "query");
@@ -662,7 +656,7 @@ describe("InMemoryEntityHistory", () => {
 function input(
   stateHistory: boolean,
   context: StorageContext = { name: "Tasks", multitenant: false },
-): EntityStorageInput<string, ProjectState> {
+): EntityStorageInput<string, Project> {
   return {
     context,
     id: {
@@ -676,7 +670,7 @@ function input(
     },
     columns: [],
     recordSpec: new RecordSpec<string, EntityRecord>({
-      sourceType: ProjectStateSchema,
+      sourceType: ProjectSchema,
       recordType: EntityRecordSchema,
       idKind: "string",
       extractId: (record) => {
@@ -684,8 +678,8 @@ function input(
         return AnyPacker.unpack(record.entityId, StringValueSchema).value;
       },
     }),
-    sourceType: ProjectStateSchema,
-    stateSchema: ProjectStateSchema,
+    sourceType: ProjectSchema,
+    stateSchema: ProjectSchema,
     stateHistory,
   };
 }
@@ -701,11 +695,11 @@ function multitenant(value: string): StorageContext {
 function createHistory(maintenance?: InMemoryMaintenance) {
   const factory = new InMemoryStorageFactory();
   const entity = input(true);
-  const layout = stateHistorySpec(ProjectStateSchema);
+  const layout = stateHistorySpec(ProjectSchema);
   return new InMemoryEntityHistory({
     id: entity.id,
     records: factory.createRecordStorage(entity.context, layout.spec, layout.group),
-    stateSchema: ProjectStateSchema,
+    stateSchema: ProjectSchema,
     ...(maintenance === undefined ? {} : { maintenance }),
   });
 }
@@ -717,7 +711,7 @@ function createEventHistory(maintenance?: InMemoryMaintenance) {
 function createEventHistoryBundle(maintenance?: InMemoryMaintenance) {
   const factory = new InMemoryStorageFactory();
   const entity = input(false);
-  const layout = eventHistorySpec(ProjectStateSchema);
+  const layout = eventHistorySpec(ProjectSchema);
   const records = factory.createRecordStorage(entity.context, layout.spec, layout.group);
   return {
     history: new MemoryEntityEventHistory({
@@ -736,7 +730,7 @@ function createEventHistoryBundle(maintenance?: InMemoryMaintenance) {
 function record(id: string, value: string, version: number, created = version): EntityRecord {
   return create(EntityRecordSchema, {
     entityId: pack(create(StringValueSchema, { value: id })),
-    state: AnyPacker.pack(ProjectStateSchema, stateValue(id, value)),
+    state: AnyPacker.pack(ProjectSchema, stateValue(id, value)),
     version: { number: version, timestamp: create(TimestampSchema, { seconds: BigInt(created) }) },
   });
 }
@@ -750,14 +744,14 @@ function currentRecord(
 ): EntityRecord {
   return create(EntityRecordSchema, {
     entityId: pack(create(StringValueSchema, { value: id })),
-    state: AnyPacker.pack(ProjectStateSchema, stateValue(id, value)),
+    state: AnyPacker.pack(ProjectSchema, stateValue(id, value)),
     version: { number: version },
     lifecycleFlags: { archived, deleted },
   });
 }
 
-function stateValue(id: string, title: string): ProjectState {
-  return create(ProjectStateSchema, { id, title });
+function stateValue(id: string, title: string): Project {
+  return create(ProjectSchema, { id, title });
 }
 
 function pack(value: StringValue) {
@@ -766,7 +760,7 @@ function pack(value: StringValue) {
 
 function state(record: EntityRecord) {
   if (record.state === undefined) throw new Error("Entity record has no state.");
-  return AnyPacker.unpack(record.state, ProjectStateSchema);
+  return AnyPacker.unpack(record.state, ProjectSchema);
 }
 
 function event(id: string, producer: string, version: number, timestamp: number): Event {

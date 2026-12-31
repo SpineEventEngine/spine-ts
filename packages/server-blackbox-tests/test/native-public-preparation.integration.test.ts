@@ -12,13 +12,15 @@
  * the License.
  */
 
+import { seedRepositoryCurrent } from "../../server/test-fixtures/seed-repository-current.js";
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createGrpcTransport } from "@connectrpc/connect-node";
 import { Pool } from "pg";
-import { AnyPacker, SignalEnvelopes, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -48,7 +50,7 @@ import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 import { expect, it, onTestFinished } from "vitest";
 
 import {
-  ProjectStateSchema,
+  ProjectSchema,
   type ProjectId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 import { CreateProjectSchema } from "../generated/spine/server/testing/project_commands_pb.js";
@@ -61,7 +63,7 @@ const tenantBUrl = process.env.SPINE_TS_POSTGRESQL_TENANT_B_URL;
 /**
  * Provides a domain-correct Project state registration for the native proof.
  */
-class Project extends Aggregate<ProjectId, typeof ProjectStateSchema> {}
+class Project extends Aggregate<ProjectId, typeof ProjectSchema> {}
 
 /**
  * Attempts every native test resource close and reports all cleanup failures.
@@ -109,7 +111,7 @@ it.skipIf(url === undefined)(
         .setServerEnvironment(environment)
         .add(
           BoundedContext.singleTenant(name).add(
-            new Repository({ entityType: Project, schema: ProjectStateSchema }),
+            new Repository({ entityType: Project, schema: ProjectSchema }),
           ),
         )
         .build({ createStorageStructures: false, startSubscriptionMonitoring: false });
@@ -118,9 +120,11 @@ it.skipIf(url === undefined)(
       await application.createStorageStructures();
       await application.checkStructureCompatibility();
       const id = projectWorkflowIds(name, 1).project;
-      await context.stand().update(
-        ProjectStateSchema,
-        create(ProjectStateSchema, {
+      await seedRepositoryCurrent(
+        selectedFactory,
+        ProjectSchema,
+        name,
+        create(ProjectSchema, {
           id,
           name: "native-prepared",
           status: "created",
@@ -129,7 +133,7 @@ it.skipIf(url === undefined)(
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [id] })
+          .queryVersioned(ProjectSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "native-prepared",
@@ -262,7 +266,7 @@ it
         id: create(TopicIdSchema, { value: `t-${randomUUID()}` }),
         target: [
           create(TargetSchema, {
-            type: ProjectStateSchema.typeName,
+            type: ProjectSchema.typeName,
             criterion: { case: "includeAll", value: true },
           }),
         ],
@@ -310,18 +314,18 @@ it
       const state = update?.case === "entityUpdates" ? update.value.update[0]?.kind : undefined;
       expect(state?.case).toBe("state");
       const project =
-        state?.case === "state" ? AnyPacker.tryUnpack(state.value, ProjectStateSchema) : undefined;
+        state?.case === "state" ? AnyPacker.tryUnpack(state.value, ProjectSchema) : undefined;
       expect(project?.name).toBe("tenant-a");
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [entityId] }, { tenantId: tenantA })
+          .queryVersioned(ProjectSchema, { ids: [entityId] }, { tenantId: tenantA })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "tenant-a" });
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: [entityId] }, { tenantId: tenantB })
+          .queryVersioned(ProjectSchema, { ids: [entityId] }, { tenantId: tenantB })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "tenant-b" });
       const tables = await Promise.all(

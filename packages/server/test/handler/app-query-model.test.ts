@@ -13,7 +13,8 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker, StringifierRegistry, type AppQueryResponseFor } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { type AppQueryResponseFor } from "@spine-event-engine/core";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { GetProjectOverview } from "../../test-fixtures/generated/repository-routing/project_queries_app_query.js";
 import {

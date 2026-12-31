@@ -38,7 +38,7 @@ import {
   type BackendMembershipKernelOptions,
 } from "@spine-event-engine/deployment/spi/backend-membership";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
-import { Validate } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/validation";
 import {
   ReaderForwarding,
   type ReaderProofIssuer,

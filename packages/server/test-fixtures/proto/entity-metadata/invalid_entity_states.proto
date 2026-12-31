@@ -15,9 +15,18 @@ syntax = "proto3";
 
 import "spine/options.proto";
 
-message InvalidTagState {
-  option (entity).kind = ENTITY;
-  option (is).java_type = "";
+// Negative fixture for an Entity without an identifier.
+message EmptyProject {
+  option (entity).kind = PROJECTION;
+}
 
+// Negative fixture for registration without a concrete Entity kind.
+message ProjectSearch {
+  option (entity).kind = ENTITY;
+
+  // Identifies the searchable project.
   string id = 1;
+
+  // Contains text available to search.
+  string searchable = 2 [(column) = true];
 }

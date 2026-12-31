@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import { Ordering } from "@spine-event-engine/core";

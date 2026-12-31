@@ -22,16 +22,16 @@ import {
 import { readAgentHistoryPage } from "@spine-event-engine/server/testing";
 import type { BlackBox } from "../src/black-box/black-box.js";
 import {
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
-  SupportKnowledgeStateSchema,
+  SupportKnowledgeSchema,
   type SupportKnowledgeId,
 } from "../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 
-class TypedHistoryAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {}
+class TypedHistoryAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {}
 class TypedKnowledgeProjection extends Projection<
   SupportKnowledgeId,
-  typeof SupportKnowledgeStateSchema
+  typeof SupportKnowledgeSchema
 > {}
 
 /**

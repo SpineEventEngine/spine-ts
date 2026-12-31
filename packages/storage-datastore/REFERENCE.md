@@ -266,15 +266,16 @@ the Inbox requests `when_received > 42000000007` in the same shard. Datastore
 orders the matching messages by `when_received` and then by `version`, both
 ascending. The adapter uses native cursors internally to finish a read.
 
-The provider Entity commit writes state history, diagnostic Events, delivery
-Events, and current state as independent records in that order. A later failure
+The provider Entity commit writes current state, state history, and diagnostic
+Entity Events as independent records in that order. A later failure
 can leave the completed prefix. It does not compare current state with an
 expected previous record. Success resolves without a value. Identical
 immutable retries remain accepted; divergent immutable content fails. A
 captured prepared input is retried once after an `ABORTED` provider failure,
 with the same record bytes, versions, and Event IDs; the application handler
-does not run again. Event presence alone does not prove the current record was
-written. Separate saves can interleave, including current-state writes.
+does not run again. A diagnostic Event does not prove that state history was
+written. Separate saves can interleave. EventBus writes delivery Events
+through the separate Event Store path.
 
 History reads use the native Datastore cursor to continue in the requested
 order. State history provides backward,
@@ -351,12 +352,12 @@ metadata after an application entity is written in that namespace.
 ## Agent live persistence
 
 `AgentHistoryStorage.appendAll()` saves one complete immutable audit group
-atomically. The live `EntityCommitStorage.commitAgent()` compares exact Entity
-state and Agent attributes before it writes accepted state, attributes, and
-history in one Datastore transaction. An attributes-only turn can leave
-the Entity Version unchanged. Saved pending calls do not replay execution
-after restart. Datastore entity, index, and transaction limits still apply.
-No transaction remains open during a model call.
+atomically. An Agent turn writes changed Entity state, replaces complete active
+attributes, then appends its audit group. Each operation settles before the
+next, so a failure can leave completed writes in place. An attributes-only turn
+can leave the Entity Version unchanged. Saved pending calls do not replay
+execution after restart. Datastore entity, index, and transaction limits still
+apply. No transaction remains open during a model call.
 
 ## Operations and errors
 

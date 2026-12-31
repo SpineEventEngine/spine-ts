@@ -35,7 +35,8 @@ describe("Datastore public compile-consumer contract", () => {
       commits: {
         commit: () => Promise.resolve(),
         readAgentCurrent: () => Promise.resolve({ current: undefined, attributes: undefined }),
-        commitAgent: () => Promise.resolve(),
+        writeAgentAttributes: () => Promise.resolve(),
+        appendAgentHistory: () => Promise.resolve(),
         close: () => Promise.resolve(),
         closeIdle: () => undefined,
       },

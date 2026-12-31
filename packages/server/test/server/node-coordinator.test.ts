@@ -36,7 +36,7 @@ import {
 } from "@spine-event-engine/auth";
 import { ApplicationNode } from "@spine-event-engine/deployment";
 import { BackendMembershipKernel } from "@spine-event-engine/deployment/spi/backend-membership";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ReaderForwarding } from "@spine-event-engine/core/spi/reader-forwarding";
 import { SUBSCRIPTION_ACTIVATION_HANDSHAKE_MS } from "@spine-event-engine/core/spi/subscription-lifecycle";
 import {
@@ -86,7 +86,7 @@ import {
 } from "../../src/server/node-coordinator.js";
 import { DurableSubscriptionBindings } from "../../src/browser/durable-subscription-bindings.js";
 import { TaskCreatedSchema } from "../../../../examples/todo/generated/spine/examples/todo/task_events_pb.js";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   GetProjectOverview_QuerySchema,
   GetProjectOverview_ResponseSchema,
@@ -2399,7 +2399,7 @@ function dynamicCoordinatorClient(endpoint: string): DynamicUnaryClient {
 
 function coordinatorTarget() {
   return create(TargetSchema, {
-    type: ProjectOverviewStateSchema.typeName,
+    type: ProjectOverviewSchema.typeName,
     criterion: { case: "includeAll", value: true },
   });
 }

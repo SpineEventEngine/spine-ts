@@ -14,7 +14,8 @@
 
 import { create, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker, RejectionThrowable } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { RejectionThrowable } from "@spine-event-engine/core";
 import {
   CommandSchema,
   EventContextSchema,
@@ -37,8 +38,8 @@ import { StandaloneHandlerRuntime } from "../../src/runtime/standalone-handler-r
 import { commitFenced, withDeliveryCommitFence } from "../../src/repository/commit-fence.js";
 import { EventDispatcherRegistry } from "../../src/bus/event-dispatcher-registry.js";
 import {
-  ProjectStateSchema,
-  type ProjectState,
+  ProjectSchema,
+  type Project,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
   AssignReviewTaskSchema,
@@ -70,14 +71,14 @@ class FilteredSubscriber extends AbstractSubscriber {
 class StateSubscriber extends AbstractEventSubscriber {
   readonly states: string[] = [];
 
-  subscribe(state: ProjectState): void {
+  subscribe(state: Project): void {
     this.states.push(state.id);
   }
 }
 
 class UndeclaredOutputReceiver extends AbstractEventReactor {
-  react(): ProjectState {
-    return create(ProjectStateSchema, { id: "unexpected", name: "Unexpected" });
+  react(): Project {
+    return create(ProjectSchema, { id: "unexpected", name: "Unexpected" });
   }
 }
 
@@ -658,7 +659,7 @@ describe("StandaloneHandlerRuntime", () => {
           ),
         }),
       ),
-    ).rejects.toThrow("Validation runtime failed.");
+    ).rejects.toThrow("invalid declared payload");
     expect(published).toEqual([]);
   });
 
@@ -1043,7 +1044,7 @@ describe("StandaloneHandlerRuntime", () => {
         {
           kind: "state-subscription",
           methodName: "subscribe",
-          input: { schema: ProjectStateSchema, origin: "domestic" },
+          input: { schema: ProjectSchema, origin: "domestic" },
           outcomes: { returned: [], thrown: [] },
           parameterCount: 1,
         },
@@ -1055,7 +1056,7 @@ describe("StandaloneHandlerRuntime", () => {
     if (dispatcher === undefined) throw new Error("Expected standalone state dispatcher.");
 
     await dispatcher.dispatch(
-      stateChanged(ProjectStateSchema, create(ProjectStateSchema, { id: "matching", name: "A" })),
+      stateChanged(ProjectSchema, create(ProjectSchema, { id: "matching", name: "A" })),
     );
     await dispatcher.dispatch(
       stateChanged(
@@ -1084,7 +1085,7 @@ describe("StandaloneHandlerRuntime", () => {
         {
           kind: "state-subscription",
           methodName: "subscribe",
-          input: { schema: ProjectStateSchema },
+          input: { schema: ProjectSchema },
           outcomes: { returned: [], thrown: [] },
           parameterCount: 1,
         },
@@ -1095,13 +1096,11 @@ describe("StandaloneHandlerRuntime", () => {
       { group: group(RemoteStateSubscriber), instance: remote, publisher: {} as never },
     ]).stateDispatcher();
     if (dispatcher === undefined) throw new Error("Expected state dispatcher.");
-    const imported = stateChanged(ProjectStateSchema, create(ProjectStateSchema, { id: "remote" }));
+    const imported = stateChanged(ProjectSchema, create(ProjectSchema, { id: "remote" }));
     imported.context = create(EventContextSchema, { external: true });
     await dispatcher.dispatch(imported);
-    await dispatcher.dispatch(
-      stateChanged(ProjectStateSchema, create(ProjectStateSchema, { id: "local" })),
-    );
-    expect(dispatcher.stateSchemas?.()).toEqual([ProjectStateSchema]);
+    await dispatcher.dispatch(stateChanged(ProjectSchema, create(ProjectSchema, { id: "local" })));
+    expect(dispatcher.stateSchemas?.()).toEqual([ProjectSchema]);
     expect(local.states).toEqual(["local"]);
     expect(remote.states).toEqual(["remote", "local"]);
   });

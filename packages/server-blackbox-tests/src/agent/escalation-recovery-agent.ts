@@ -27,7 +27,7 @@ import {
 } from "../../generated/spine/server/testing/support_agent_events_pb.js";
 // prettier-ignore
 import {
-  SupportEscalationRecoveryStateSchema as EscalationStateSchema,
+  SupportEscalationRecoverySchema as EscalationStateSchema,
 } from "../../generated/spine/server/testing/support_recovery_states_pb.js";
 import { SupportReplyProposalSchema } from "../../generated/spine/server/testing/support_recovery_types_pb.js";
 import type { SupportReplyAgentId } from "../../generated/spine/server/testing/support_agent_states_pb.js";

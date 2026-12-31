@@ -15,20 +15,18 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import { StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   EventContextSchema,
   EventIdSchema,
   EventSchema,
   type Event,
+  EventStreamQuerySchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
-import {
-  EventStore,
-  InMemoryStorageFactory,
-  type OnEventAccepted,
-} from "@spine-event-engine/storage";
+import { EventStore, InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EventBus, type EventDispatcher } from "../../src/index.js";
@@ -56,8 +54,8 @@ const agentInteractionSchemas = [
 
 const validationChecks = vi.hoisted(() => vi.fn());
 
-vi.mock("@spine-event-engine/core", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@spine-event-engine/core")>();
+vi.mock("@spine-event-engine/validation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@spine-event-engine/validation")>();
 
   return {
     ...actual,
@@ -84,7 +82,7 @@ describe("EventBus", () => {
     const observed: string[] = [];
     const bus = new EventBus(store, [
       createEventDispatcher([ReviewTaskAssignedSchema], async (event) => {
-        const stored = await store.read();
+        const stored = await readEvents(store);
 
         observed.push(`stored:${stored[0]?.id?.value ?? "missing"}`);
         observed.push(`dispatch:${event.id?.value ?? "missing"}`);
@@ -132,7 +130,7 @@ describe("EventBus", () => {
     const event = createReviewTaskAssigned("event-3");
 
     await expect(bus.post(event)).rejects.toThrow(/No event schema registered/);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
   it("stores valid events registered without a dispatcher", async () => {
@@ -146,7 +144,9 @@ describe("EventBus", () => {
 
     expect(eventBusAccess.eventSchemas(bus)).toEqual([ReviewTaskAssignedSchema]);
     await expect(bus.post(createReviewTaskAssigned("event-schema-only"))).resolves.toBeUndefined();
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-schema-only" } }]);
+    await expect(readEvents(store)).resolves.toMatchObject([
+      { id: { value: "event-schema-only" } },
+    ]);
   });
 
   it("rejects missing envelope context before admission, acceptance, or storage", async () => {
@@ -176,7 +176,7 @@ describe("EventBus", () => {
     event.context = undefined;
     await expect(bus.post(event)).rejects.toThrow();
     expect(observed).toEqual([]);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
   it("unregisters only target origin routes while preserving admission and unrelated dispatchers", async () => {
@@ -324,14 +324,8 @@ describe("EventBus", () => {
     await bus.post(createValidatedEvent("event-forgotten", "name"));
     await bus.close();
 
-    expect(observed).toEqual([
-      "validate",
-      "validate",
-      "accept",
-      "dispatch",
-      "subscriber:event-forgotten",
-    ]);
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(observed).toEqual(["validate", "accept", "dispatch", "subscriber:event-forgotten"]);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     storage.expectNoAccess();
     storage.restore();
   });
@@ -391,7 +385,7 @@ describe("EventBus", () => {
     ).rejects.toThrow("admission failed");
     await bus.close();
 
-    expect(observed).toEqual(["validate", "validate", "accept"]);
+    expect(observed).toEqual(["validate", "accept"]);
     storage.expectNoAccess();
     storage.restore();
   });
@@ -430,10 +424,7 @@ describe("EventBus", () => {
   it("does not invoke dispatchers when EventStore append fails", async () => {
     const observed: string[] = [];
     const store = {
-      acceptThenAppend: async (event: Event, onAccepted: OnEventAccepted) => {
-        await onAccepted(event);
-        throw new Error("append failed");
-      },
+      append: () => Promise.reject(new Error("append failed")),
     } as unknown as EventStore;
     const bus = new EventBus(store, [
       createEventDispatcher([ReviewTaskAssignedSchema], (event) => {
@@ -473,20 +464,18 @@ describe("EventBus", () => {
     await bus.post(event);
 
     await expect(
-      new EventStore(
-        { name: "Tasks", multitenant: true, tenantId: tenant("tenant-a") },
-        factory,
-      ).read(),
+      readEvents(
+        new EventStore({ name: "Tasks", multitenant: true, tenantId: tenant("tenant-a") }, factory),
+      ),
     ).resolves.toMatchObject([{ id: { value: "event-tenant-captured" } }]);
     await expect(
-      new EventStore(
-        { name: "Tasks", multitenant: true, tenantId: tenant("tenant-b") },
-        factory,
-      ).read(),
+      readEvents(
+        new EventStore({ name: "Tasks", multitenant: true, tenantId: tenant("tenant-b") }, factory),
+      ),
     ).resolves.toEqual([]);
   });
 
-  it("validates matching dispatchers before storing events", async () => {
+  it("retains a stored Event when a dispatcher refuses it", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
@@ -502,7 +491,7 @@ describe("EventBus", () => {
     await expect(bus.post(createReviewTaskAssigned("event-rejected"))).rejects.toThrow(
       "event rejected",
     );
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toMatchObject([{ id: { value: "event-rejected" } }]);
   });
 
   it("validates event-store identity before dispatcher acceptance", async () => {
@@ -527,10 +516,10 @@ describe("EventBus", () => {
     await expect(bus.post(event)).rejects.toThrow(/non-empty event\.id\.value/);
 
     expect(observed).toEqual([]);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
-  it("stores events after pre-store validation succeeds", async () => {
+  it("stores an Event before calling the dispatcher", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
@@ -556,7 +545,7 @@ describe("EventBus", () => {
     await bus.post(createReviewTaskAssigned("event-accepted"));
 
     expect(observed).toEqual(["accept:event-accepted", "dispatch:event-accepted"]);
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-accepted" } }]);
+    await expect(readEvents(store)).resolves.toMatchObject([{ id: { value: "event-accepted" } }]);
   });
 
   it("rejects invalid events before every normal event intake boundary", async () => {
@@ -599,35 +588,16 @@ describe("EventBus", () => {
     await expect(followUp).rejects.toThrow();
     expect(validationChecks).toHaveBeenCalledTimes(1);
     validationChecks.mockClear();
-
-    await expect(
-      eventBusAccess.postStored(bus, createValidatedEvent("event-invalid-stored", "")),
-    ).rejects.toThrow();
-    expect(validationChecks).toHaveBeenCalledTimes(1);
-    validationChecks.mockClear();
-
-    let storedFollowUp!: Promise<void>;
-    await eventBusAccess.runExclusive(bus, () => {
-      storedFollowUp = eventBusAccess.postStoredFollowUp(
-        bus,
-        createValidatedEvent("event-invalid-stored-follow-up", ""),
-      );
-    });
-    await expect(storedFollowUp).rejects.toThrow();
-
-    expect(validationChecks).toHaveBeenCalledTimes(1);
     expect(observed).toEqual([]);
-    await expect(store.read()).resolves.toEqual([]);
+    await expect(readEvents(store)).resolves.toEqual([]);
   });
 
   it("validates each admitted event once at every intake boundary", async () => {
     const observed: string[] = [];
     const store = {
-      acceptThenAppend: async (event: Event, onAccepted: OnEventAccepted) => {
-        observed.push(`store:${event.id?.value ?? "missing"}`);
-        await onAccepted(event);
+      append: (event: Event) => {
         observed.push(`append:${event.id?.value ?? "missing"}`);
-        return event;
+        return Promise.resolve();
       },
     } as unknown as EventStore;
     validationChecks.mockImplementation(() => {
@@ -648,15 +618,8 @@ describe("EventBus", () => {
     ]);
 
     await bus.post(createValidatedEvent("event-valid-post", "name"));
-    expect(validationChecks).toHaveBeenCalledTimes(2);
-    expect(observed).toEqual([
-      "validate",
-      "validate",
-      "store:event-valid-post",
-      "accept",
-      "append:event-valid-post",
-      "dispatch",
-    ]);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
+    expect(observed).toEqual(["validate", "append:event-valid-post", "accept", "dispatch"]);
 
     validationChecks.mockClear();
     observed.length = 0;
@@ -668,34 +631,8 @@ describe("EventBus", () => {
       );
     });
     await followUp;
-    expect(validationChecks).toHaveBeenCalledTimes(2);
-    expect(observed).toEqual([
-      "validate",
-      "validate",
-      "store:event-valid-follow-up",
-      "accept",
-      "append:event-valid-follow-up",
-      "dispatch",
-    ]);
-
-    validationChecks.mockClear();
-    observed.length = 0;
-    await eventBusAccess.postStored(bus, createValidatedEvent("event-valid-stored", "name"));
-    expect(validationChecks).toHaveBeenCalledTimes(2);
-    expect(observed).toEqual(["validate", "validate", "accept", "dispatch"]);
-
-    validationChecks.mockClear();
-    observed.length = 0;
-    let storedFollowUp!: Promise<void>;
-    await eventBusAccess.runExclusive(bus, () => {
-      storedFollowUp = eventBusAccess.postStoredFollowUp(
-        bus,
-        createValidatedEvent("event-valid-stored-follow-up", "name"),
-      );
-    });
-    await storedFollowUp;
-    expect(validationChecks).toHaveBeenCalledTimes(2);
-    expect(observed).toEqual(["validate", "validate", "accept", "dispatch"]);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
+    expect(observed).toEqual(["validate", "append:event-valid-follow-up", "accept", "dispatch"]);
   });
 
   it("validates an admitted event once before storing and dispatching it", async () => {
@@ -720,9 +657,9 @@ describe("EventBus", () => {
 
     await bus.post(createValidatedEvent("event-valid", "name"));
 
-    expect(validationChecks).toHaveBeenCalledTimes(2);
+    expect(validationChecks).toHaveBeenCalledTimes(1);
     expect(observed).toEqual(["accept", "dispatch"]);
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-valid" } }]);
+    await expect(readEvents(store)).resolves.toMatchObject([{ id: { value: "event-valid" } }]);
   });
 
   it("can retry registering a dispatcher after message schema collection fails", async () => {
@@ -800,7 +737,7 @@ describe("EventBus", () => {
     expect(observed).toEqual(["dispatch:event-6"]);
   });
 
-  it("dispatches already stored events without appending them again", async () => {
+  it("distinguishes direct append from posting and dispatches a repeated ID again", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
@@ -813,11 +750,15 @@ describe("EventBus", () => {
     ]);
     const event = createReviewTaskAssigned("event-stored-dispatch");
 
-    await store.append(event);
-    await eventBusAccess.postStored(bus, event);
-
-    expect(observed).toEqual(["dispatch:event-stored-dispatch"]);
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-stored-dispatch" } }]);
+    expect(bus.eventStore()).toBe(store);
+    await bus.eventStore().append(event);
+    expect(observed).toEqual([]);
+    await bus.post(event);
+    await bus.post(event);
+    expect(observed).toEqual(["dispatch:event-stored-dispatch", "dispatch:event-stored-dispatch"]);
+    await expect(readEvents(store)).resolves.toMatchObject([
+      { id: { value: "event-stored-dispatch" } },
+    ]);
   });
 
   it("notifies direct event subscribers after stored-event dispatch", async () => {
@@ -1062,82 +1003,7 @@ describe("EventBus", () => {
     await eventBusAccess.finishClose(bus);
   });
 
-  it("runs accept hooks before dispatching already stored events", async () => {
-    const store = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(),
-    );
-    const observed: string[] = [];
-    const bus = new EventBus(store, [
-      {
-        messageSchemas: () => [ReviewTaskAssignedSchema],
-        accept: (event) => {
-          observed.push(`accept:${event.id?.value ?? "missing"}`);
-          return Promise.resolve();
-        },
-        dispatch: (event) => {
-          observed.push(`dispatch:${event.id?.value ?? "missing"}`);
-          return Promise.resolve();
-        },
-      },
-    ]);
-    const event = createReviewTaskAssigned("event-stored-accepted");
-
-    await store.append(event);
-    await eventBusAccess.postStored(bus, event);
-
-    expect(observed).toEqual(["accept:event-stored-accepted", "dispatch:event-stored-accepted"]);
-    await expect(store.read()).resolves.toMatchObject([{ id: { value: "event-stored-accepted" } }]);
-  });
-
-  it("isolates already-stored accept failures to the delivery job", async () => {
-    const store = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(),
-    );
-    const observed: string[] = [];
-    const bus = new EventBus(store, [
-      {
-        messageSchemas: () => [ReviewTaskAssignedSchema],
-        accept: (event) => {
-          observed.push(`accept:${event.id?.value ?? "missing"}`);
-          return Promise.reject(new Error("stored accept failed"));
-        },
-        dispatch: (event) => {
-          observed.push(`dispatch:${event.id?.value ?? "missing"}`);
-          return Promise.resolve();
-        },
-      },
-    ]);
-    const event = createReviewTaskAssigned("event-stored-accept-failure");
-
-    await store.append(event);
-    await expect(eventBusAccess.postStored(bus, event)).rejects.toThrow("stored accept failed");
-
-    expect(observed).toEqual(["accept:event-stored-accept-failure"]);
-    await expect(store.read()).resolves.toMatchObject([
-      { id: { value: "event-stored-accept-failure" } },
-    ]);
-  });
-
-  it("rejects malformed already stored events before dispatcher lookup", async () => {
-    const store = new EventStore(
-      { name: "Tasks", multitenant: false },
-      new InMemoryStorageFactory(),
-    );
-    const bus = new EventBus(store);
-
-    await expect(
-      eventBusAccess.postStored(
-        bus,
-        create(EventSchema, {
-          id: create(EventIdSchema, { value: "event-stored-malformed" }),
-        }),
-      ),
-    ).rejects.toThrow(/event.message.typeUrl/);
-  });
-
-  it("drains stored follow-up dispatch scheduled by active event work during close", async () => {
+  it("drains follow-up dispatch scheduled by active event work during close", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
@@ -1153,8 +1019,7 @@ describe("EventBus", () => {
       context.resolveDispatchStarted?.();
       await dispatcherCanFinish;
       if (event.id?.value === "event-close-source" && context.bus !== undefined) {
-        await store.append(createReviewTaskAssigned("event-close-follow-up"));
-        void eventBusAccess.postStoredFollowUp(
+        void eventBusAccess.postFollowUp(
           context.bus,
           createReviewTaskAssigned("event-close-follow-up"),
         );
@@ -1188,7 +1053,7 @@ describe("EventBus", () => {
     const observed: string[] = [];
     const bus = new EventBus(store, [
       createEventDispatcher([ReviewTaskAssignedSchema], async (event) => {
-        const stored = await store.read();
+        const stored = await readEvents(store);
         observed.push(`dispatch:${event.id?.value ?? "missing"}`);
         observed.push(`stored:${stored.map((entry) => entry.id?.value ?? "missing").join(",")}`);
       }),
@@ -1222,7 +1087,7 @@ describe("EventBus", () => {
     ).rejects.toThrow(/closed/);
   });
 
-  it("rejects public and internal event intake after close", async () => {
+  it("rejects public event intake after close", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),
@@ -1233,21 +1098,6 @@ describe("EventBus", () => {
     await bus.close();
 
     await expect(bus.post(createReviewTaskAssigned("event-after-close"))).rejects.toThrow(/closed/);
-    await expect(
-      eventBusAccess.postStored(bus, createReviewTaskAssigned("event-stored-after-close")),
-    ).rejects.toThrow(/closed/);
-    await expect(
-      eventBusAccess.postStoredFollowUp(
-        bus,
-        createReviewTaskAssigned("event-follow-up-after-close"),
-      ),
-    ).rejects.toThrow(/closed/);
-  });
-
-  it("rejects stored-event dispatch for non-event-bus values", () => {
-    expect(() =>
-      eventBusAccess.postStored({} as EventBus, createReviewTaskAssigned("event-wrong-bus")),
-    ).toThrow(/EventBus instance/);
   });
 
   it("rejects exclusive framework work for non-event-bus values", () => {
@@ -1261,9 +1111,6 @@ describe("EventBus", () => {
 
     expect(() =>
       eventBusAccess.postFollowUp(bus, createReviewTaskAssigned("event-follow-up-post")),
-    ).toThrow(/EventBus instance/);
-    expect(() =>
-      eventBusAccess.postStoredFollowUp(bus, createReviewTaskAssigned("event-follow-up")),
     ).toThrow(/EventBus instance/);
     expect(() => {
       eventBusAccess.beginClose(bus);
@@ -1336,20 +1183,20 @@ function createValidatedEvent(id: string, name: string) {
 
 function observeEventStoreAccess() {
   const createStorage = vi.spyOn(InMemoryStorageFactory.prototype, "createRecordStorage");
-  const acceptThenAppend = vi.spyOn(EventStore.prototype, "acceptThenAppend");
+  const append = vi.spyOn(EventStore.prototype, "append");
   const read = vi.spyOn(EventStore.prototype, "read");
   const close = vi.spyOn(EventStore.prototype, "close");
 
   return {
     expectNoAccess() {
       expect(createStorage).not.toHaveBeenCalled();
-      expect(acceptThenAppend).not.toHaveBeenCalled();
+      expect(append).not.toHaveBeenCalled();
       expect(read).not.toHaveBeenCalled();
       expect(close).not.toHaveBeenCalled();
     },
     restore() {
       createStorage.mockRestore();
-      acceptThenAppend.mockRestore();
+      append.mockRestore();
       read.mockRestore();
       close.mockRestore();
     },
@@ -1362,4 +1209,15 @@ function delay(ms: number): Promise<"pending"> {
       resolve("pending");
     }, ms);
   });
+}
+
+async function readEvents(store: EventStore): Promise<Event[]> {
+  const events: Event[] = [];
+  await store.read(create(EventStreamQuerySchema), {
+    onNext: (event) => events.push(event),
+    onCompleted() {
+      // The test awaits the read.
+    },
+  });
+  return events;
 }

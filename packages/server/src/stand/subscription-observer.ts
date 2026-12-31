@@ -13,7 +13,7 @@
  */
 
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { clone, create, ScalarType, type Message } from "@bufbuild/protobuf";
+import { clone, create, ScalarType, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import {
   AnySchema,
@@ -27,7 +27,7 @@ import {
   UInt32ValueSchema,
   UInt64ValueSchema,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import {
   EventSchema,
   ResponseSchema,
@@ -36,6 +36,7 @@ import {
   VersionSchema,
   type Event,
   type TenantId,
+  type Version,
 } from "@spine-event-engine/proto";
 import { TenantBoundary } from "@spine-event-engine/storage/provider";
 import {
@@ -55,9 +56,45 @@ import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/ser
 
 import { eventBusAccess, type EventBus, type EventSubscription } from "../bus/event-bus.js";
 import { EventOriginFilters } from "./event-origin-filter.js";
-import type { StandSourceUpdate as StandUpdate } from "./stand-direct-delivery.js";
 
 /* eslint-disable @typescript-eslint/no-extraneous-class */
+
+/**
+ * Preserves committed metadata and detached domain values before public filtering.
+ *
+ * @typeParam Schema The registered state schema.
+ */
+interface StandUpdate<Schema extends MessageSchema = MessageSchema> {
+  /**
+   * Registered state type name.
+   */
+  readonly typeName: string;
+
+  /**
+   * Typed Entity identifier from the committed update.
+   */
+  readonly id: unknown;
+
+  /**
+   * Committed current state before filtering.
+   */
+  readonly state: MessageShape<Schema>;
+
+  /**
+   * Committed prior state when the update replaced one.
+   */
+  readonly previousState?: MessageShape<Schema>;
+
+  /**
+   * Committed state version when supplied.
+   */
+  readonly version?: Version;
+
+  /**
+   * Tenant recorded with the committed state.
+   */
+  readonly tenantId?: TenantId;
+}
 
 /**
  * Describes a state type that a Stand can observe for a canonical definition.
@@ -522,7 +559,7 @@ export class SubscriptionObservers {
                   match === "state"
                     ? {
                         case: "state",
-                        value: AnyPacker.pack(state.schema, clone(state.schema, update.state)),
+                        value: AnyPacker.pack(state.schema, update.state),
                       }
                     : { case: "noLongerMatching", value: true },
               }),
@@ -958,11 +995,9 @@ export class SubscriptionObservers {
   static #eventTenant(event: Event): TenantId | undefined {
     switch (event.context?.origin.case) {
       case "importContext":
-        return SubscriptionObservers.#tenantValue(event.context.origin.value.tenantId);
+        return event.context.origin.value.tenantId;
       case "pastMessage":
-        return SubscriptionObservers.#tenantValue(
-          event.context.origin.value.actorContext?.tenantId,
-        );
+        return event.context.origin.value.actorContext?.tenantId;
       default:
         return undefined;
     }

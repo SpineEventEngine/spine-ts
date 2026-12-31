@@ -332,7 +332,7 @@ import { equals } from "@bufbuild/protobuf";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import { Agent, Command } from "@spine-event-engine/server";
 import type { DraftSupportReply } from "../generated/spine/examples/support/commands_pb.js";
-import { SupportDraftStateSchema } from "../generated/spine/examples/support/states_pb.js";
+import { SupportDraftSchema } from "../generated/spine/examples/support/states_pb.js";
 import { SupportRequestSchema, type SupportTicketId } from
     "../generated/spine/examples/support/types_pb.js";
 import { draftSupportReply } from "./model.js";
@@ -340,7 +340,7 @@ import { draftSupportReply } from "./model.js";
 /**
  * Prepares reviewable support replies for a ticket.
  */
-class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
+class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
     /**
      * Prepares one model Command from the support request.
      *
@@ -403,6 +403,17 @@ subscriptions are live, best-effort notifications, so clients re-query after a
 reconnect or a possible gap. Configure a storage provider for durable
 application state and generated repository assembly; in-memory choices are
 for local development and tests.
+
+## Event Store
+
+`boundedContext.eventBus().eventStore()` gives application code the persistent
+Event Store for that Bounded Context. `append(event)` stores an Event without
+dispatching it. Use `boundedContext.eventBus().post(event)` when recipients
+should handle it. `appendAll(events)` stores a batch for one tenant; an empty
+batch does nothing. A later write with the same Event ID replaces the stored
+record. `read(query, observer)` accepts an `EventStreamQuery` with optional
+time bounds, filters, and limit, and calls `observer.onCompleted()` after a
+successful read. A multitenant read requires an explicitly selected tenant.
 
 ## Entity identifiers
 

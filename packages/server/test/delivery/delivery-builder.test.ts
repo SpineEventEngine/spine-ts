@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 /* eslint-disable @typescript-eslint/require-await */
 
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";

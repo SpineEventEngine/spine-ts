@@ -12,10 +12,12 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
-import { create, type MessageShape } from "@bufbuild/protobuf";
+import { Time } from "@spine-event-engine/time";
+import { create, type Message, type MessageShape } from "@bufbuild/protobuf";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Ordering, AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering, Identifiers } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandSchema,
@@ -77,29 +79,29 @@ void serverTestFixturesProtoModule;
 import { RegisteredTargets } from "../../src/services/registered-targets.js";
 import { ShardIndex } from "../../src/delivery/shard-index.js";
 import {
-  type ProjectState,
-  ProjectStateSchema,
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
+  type Project,
+  ProjectSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
   ProjectOverviewIdSchema,
-  type ProjectProfileState,
-  ProjectProfileStateSchema,
+  type ProjectProfileView,
+  ProjectProfileViewSchema,
 } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
 import {
-  ProjectOverviewStateQuery,
-  ProjectOverviewStateQueryColumns,
-  ProjectPortfolioStateQuery,
-  ProjectProfileStateQuery,
-  ProjectStateQuery,
+  ProjectOverviewQuery,
+  ProjectOverviewQueryColumns,
+  ProjectPortfolioQuery,
+  ProjectProfileViewQuery,
+  ProjectQuery,
 } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { InternalProjectQueueQuery } from "../../test-fixtures/generated/entity-metadata/queue_states_query.js";
-import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
+import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
 import {
-  type ProjectReviewState,
-  ProjectReviewStateSchema,
+  type ProjectReviewWorkflow,
+  ProjectReviewWorkflowSchema,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
-import { ProjectReviewStateQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
+import { ProjectReviewWorkflowQuery } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import {
   type ProjectCreated as ProjectionEvent,
   ProjectCreatedSchema as ProjectionEventSchema,
@@ -151,20 +153,42 @@ async function buildApplication(
   builders: readonly BoundedContextBuilder[],
   factory?: InMemoryStorageFactory,
 ): Promise<Application> {
+  const storageFactory = factory ?? new InMemoryStorageFactory();
   const index = new TestTenantIndex();
   for (const value of ["tenant-a", "tenant-b", "SINGLE_TENANT"]) {
     await index.keep(create(TenantIdSchema, { kind: { case: "value", value } }));
   }
   const environment = ServerEnvironment.newBuilder()
     .under(EnvironmentType.Local, (configuration) => {
-      configuration.use(factory === undefined ? {} : { storageFactory: factory });
+      configuration.use({ storageFactory });
     })
     .build();
   const builder = Application.newBuilder().setServerEnvironment(environment).setTenantIndex(index);
   for (const entry of builders) builder.add(entry);
   const application = await builder.build();
+  for (const context of application.contexts()) contextStorage.set(context, storageFactory);
   onTestFinished(() => application.close());
   return application;
+}
+
+const contextStorage = new WeakMap<BoundedContext, InMemoryStorageFactory>();
+
+async function seedContextState(
+  context: BoundedContext,
+  schema: DescriptorMessageSchema,
+  state: Message,
+  options: {
+    readonly tenantId?: import("@spine-event-engine/proto").TenantId;
+    readonly version?: import("@spine-event-engine/proto").Version;
+    readonly lifecycle?: { readonly archived: boolean; readonly deleted: boolean };
+  } = {},
+): Promise<void> {
+  const storage = contextStorage.get(context);
+  if (storage === undefined) throw new Error("Expected configured repository storage.");
+  await seedRepositoryCurrent(storage, schema, context.name.value, state, options.version ?? 1n, {
+    ...options.lifecycle,
+    ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
+  });
 }
 
 function requireContext(application: Application, position: number): BoundedContext {
@@ -173,26 +197,26 @@ function requireContext(application: Application, position: number): BoundedCont
   return context;
 }
 
-const sharedQuery = ProjectOverviewStateQuery.create()
+const sharedQuery = ProjectOverviewQuery.create()
   .name()
   .is("ready")
-  .orderBy(ProjectOverviewStateQueryColumns.priority, Ordering.descending)
+  .orderBy(ProjectOverviewQueryColumns.priority, Ordering.descending)
   .limit(1)
   .build();
 class ProjectQueue extends ProcessManager<string, typeof InternalProjectQueueSchema> {}
 
-class ProjectReview extends ProcessManager<string, typeof ProjectReviewStateSchema> {}
+class ProjectReview extends ProcessManager<string, typeof ProjectReviewWorkflowSchema> {}
 
-class ProjectProfile extends Projection<string, typeof ProjectProfileStateSchema> {}
+class ProjectProfile extends Projection<string, typeof ProjectProfileViewSchema> {}
 
-class MaskedProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSchema> {
-  static results: readonly ProjectProfileState[] = [];
+class MaskedProjectLookup extends ProcessManager<string, typeof QueueAssignmentSchema> {
+  static results: readonly ProjectProfileView[] = [];
   static failure: unknown;
 
   async assign(command: CreateReviewProject): Promise<ProjectionEvent> {
     try {
       MaskedProjectLookup.results = await this.select(
-        ProjectProfileStateQuery.create().byId(command.id).build(),
+        ProjectProfileViewQuery.create().byId(command.id).build(),
       ).read();
     } catch (error) {
       MaskedProjectLookup.failure = error;
@@ -202,27 +226,27 @@ class MaskedProjectLookup extends ProcessManager<string, typeof ProcessManagerSt
   }
 }
 
-class PausedProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class PausedProjectLookup extends ProcessManager<string, typeof QueueAssignmentSchema> {
   static onEntered: (() => void) | undefined;
   static wait: Promise<void> | undefined;
-  static results: readonly ProjectOverviewState[] = [];
+  static results: readonly ProjectOverview[] = [];
 
   async assign(command: CreateReviewProject): Promise<ProjectionEvent> {
     PausedProjectLookup.onEntered?.();
     await PausedProjectLookup.wait;
     PausedProjectLookup.results = await this.select(
-      ProjectOverviewStateQuery.create().byId(command.id).build(),
+      ProjectOverviewQuery.create().byId(command.id).build(),
     ).read();
     return create(ProjectionEventSchema, { id: command.id, name: "resumed" });
   }
 }
 
-class RejectionProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSchema> {
-  static results: readonly ProjectOverviewState[] = [];
+class RejectionProjectLookup extends ProcessManager<string, typeof QueueAssignmentSchema> {
+  static results: readonly ProjectOverview[] = [];
 
   async onRejected(rejection: ReviewRejected): Promise<CreateReviewProject | undefined> {
     RejectionProjectLookup.results = await this.select(
-      ProjectOverviewStateQuery.create().byId(rejection.id).build(),
+      ProjectOverviewQuery.create().byId(rejection.id).build(),
     ).read();
     this.update((draft) => {
       draft.queue = `rejected ${String(RejectionProjectLookup.results.length)}`;
@@ -231,7 +255,7 @@ class RejectionProjectLookup extends ProcessManager<string, typeof ProcessManage
   }
 }
 
-class HiddenLookup extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class HiddenLookup extends ProcessManager<string, typeof QueueAssignmentSchema> {
   static failure: unknown;
   static completed = false;
 
@@ -247,12 +271,12 @@ class HiddenLookup extends ProcessManager<string, typeof ProcessManagerStateSche
   }
 }
 
-class QueryProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class QueryProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribe(event: ProjectionEvent): void {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: event.name,
           priority: event.priority,
@@ -268,14 +292,14 @@ interface ProjectionNameFilter {
 
 const identityNameFilter: ProjectionNameFilter = { match: (name) => name };
 
-class ProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSchema> {
-  static results: readonly ProjectOverviewState[] = [];
-  static aggregateResults: readonly ProjectState[] = [];
-  static reviewResults: readonly ProjectReviewState[] = [];
+class ProjectLookup extends ProcessManager<string, typeof QueueAssignmentSchema> {
+  static results: readonly ProjectOverview[] = [];
+  static aggregateResults: readonly Project[] = [];
+  static reviewResults: readonly ProjectReviewWorkflow[] = [];
   static failure: unknown;
 
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     private readonly nameFilter: ProjectionNameFilter,
   ) {
     super(options);
@@ -296,21 +320,21 @@ class ProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSch
     try {
       if (command.name === "aggregate") {
         ProjectLookup.aggregateResults = await this.select(
-          ProjectStateQuery.create().byId(command.id).build(),
+          ProjectQuery.create().byId(command.id).build(),
         ).read();
       } else if (command.name === "review") {
         ProjectLookup.reviewResults = await this.select(
-          ProjectReviewStateQuery.create().byId(command.id).build(),
+          ProjectReviewWorkflowQuery.create().byId(command.id).build(),
         ).read();
       } else if (command.name === "compound") {
-        const query = ProjectOverviewStateQuery.create()
+        const query = ProjectOverviewQuery.create()
           .either(
             (branch) => branch.name().is("ready"),
             (branch) => branch.name().is("waiting"),
           )
           .priority()
           .isGreaterThan(0)
-          .orderBy(ProjectOverviewStateQueryColumns.priority, Ordering.descending)
+          .orderBy(ProjectOverviewQueryColumns.priority, Ordering.descending)
           .limit(1)
           .build();
         ProjectLookup.results = await this.select(query).read();
@@ -319,8 +343,8 @@ class ProjectLookup extends ProcessManager<string, typeof ProcessManagerStateSch
       } else {
         const query =
           command.name === "all"
-            ? ProjectOverviewStateQuery.create().build()
-            : ProjectOverviewStateQuery.create()
+            ? ProjectOverviewQuery.create().build()
+            : ProjectOverviewQuery.create()
                 .byId(command.id)
                 .name()
                 .is(this.nameFilter.match(command.name))
@@ -356,13 +380,13 @@ class ScopedAppQueryHandler extends AppQueryHandler<
   }
 }
 
-class ScopedAppQueryManager extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class ScopedAppQueryManager extends ProcessManager<string, typeof QueueAssignmentSchema> {
   static instance: ScopedAppQueryManager | undefined;
   static result: GetProjectOverview_Response | undefined;
   static failure: unknown;
 
   constructor(
-    options: EntityOptions<string, typeof ProcessManagerStateSchema>,
+    options: EntityOptions<string, typeof QueueAssignmentSchema>,
     private readonly ask: (
       query: GetProjectOverview_Query,
       context: ServerQueryExecutionContext,
@@ -395,8 +419,8 @@ class ScopedAppQueryManager extends ProcessManager<string, typeof ProcessManager
 function projectionRepository(): Repository<typeof QueryProjection> {
   return new Repository({
     entityType: QueryProjection,
-    schema: ProjectOverviewStateSchema,
-    handlers: EntityHandlers.define(QueryProjection, ProjectOverviewStateSchema, (builder) => [
+    schema: ProjectOverviewSchema,
+    handlers: EntityHandlers.define(QueryProjection, ProjectOverviewSchema, (builder) => [
       builder.subscribe(ProjectionEventSchema, "subscribe"),
     ]),
   });
@@ -408,10 +432,10 @@ function processManagerRepository(
 ): Repository<typeof ProjectLookup> {
   return new Repository({
     entityType: ProjectLookup,
-    schema: ProcessManagerStateSchema,
+    schema: QueueAssignmentSchema,
     handlers: HandlerMetadataValues.defineArity(
       ProjectLookup,
-      ProcessManagerStateSchema,
+      QueueAssignmentSchema,
       (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
       [
         {
@@ -434,10 +458,10 @@ function processManagerRepository(
 function hiddenLookupRepository(): Repository<typeof HiddenLookup> {
   return new Repository({
     entityType: HiddenLookup,
-    schema: ProcessManagerStateSchema,
+    schema: QueueAssignmentSchema,
     handlers: HandlerMetadataValues.defineArity(
       HiddenLookup,
-      ProcessManagerStateSchema,
+      QueueAssignmentSchema,
       (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
       [
         {
@@ -456,10 +480,10 @@ function hiddenLookupRepository(): Repository<typeof HiddenLookup> {
 function maskedLookupRepository(): Repository<typeof MaskedProjectLookup> {
   return new Repository({
     entityType: MaskedProjectLookup,
-    schema: ProcessManagerStateSchema,
+    schema: QueueAssignmentSchema,
     handlers: HandlerMetadataValues.defineArity(
       MaskedProjectLookup,
-      ProcessManagerStateSchema,
+      QueueAssignmentSchema,
       (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
       [
         {
@@ -478,10 +502,10 @@ function maskedLookupRepository(): Repository<typeof MaskedProjectLookup> {
 function pausedLookupRepository(): Repository<typeof PausedProjectLookup> {
   return new Repository({
     entityType: PausedProjectLookup,
-    schema: ProcessManagerStateSchema,
+    schema: QueueAssignmentSchema,
     handlers: HandlerMetadataValues.defineArity(
       PausedProjectLookup,
-      ProcessManagerStateSchema,
+      QueueAssignmentSchema,
       (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
       [
         {
@@ -503,7 +527,7 @@ function rejectionLookupRepository(): Repository<typeof RejectionProjectLookup> 
       {
         receiverKind: "entity",
         receiverType: RejectionProjectLookup,
-        stateSchema: ProcessManagerStateSchema,
+        stateSchema: QueueAssignmentSchema,
         handlers: [
           {
             kind: "command-reaction",
@@ -515,10 +539,10 @@ function rejectionLookupRepository(): Repository<typeof RejectionProjectLookup> 
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<RejectionProjectLookup, typeof ProcessManagerStateSchema>;
+  })[0] as EntityHandlersMetadata<RejectionProjectLookup, typeof QueueAssignmentSchema>;
   return new Repository({
     entityType: RejectionProjectLookup,
-    schema: ProcessManagerStateSchema,
+    schema: QueueAssignmentSchema,
     handlers,
     eventRouting: EventRouting.create<string>().route(ReviewRejectedSchema, (rejection) => [
       rejection.id,
@@ -529,8 +553,8 @@ function rejectionLookupRepository(): Repository<typeof RejectionProjectLookup> 
 function profileRepository(): Repository<typeof ProjectProfile> {
   return new Repository({
     entityType: ProjectProfile,
-    schema: ProjectProfileStateSchema,
-    handlers: EntityHandlers.define(ProjectProfile, ProjectProfileStateSchema, () => []),
+    schema: ProjectProfileViewSchema,
+    handlers: EntityHandlers.define(ProjectProfile, ProjectProfileViewSchema, () => []),
   });
 }
 
@@ -577,12 +601,11 @@ async function startPausedQueryServer(order: "target-first" | "handler-first") {
     .contexts()
     .find((context) => context.name.value === "PausedWorkflows");
   if (projects === undefined || workflows === undefined) throw new Error("Missing query contexts.");
-  await projects
-    .stand()
-    .update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
-    );
+  await seedContextState(
+    projects,
+    ProjectOverviewSchema,
+    create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
+  );
   return {
     projects,
     workflows,
@@ -630,10 +653,10 @@ describe("Process Manager querying", () => {
       BoundedContext.multiTenant("ScopedAppQueryWorkflows").add(
         new Repository({
           entityType: ScopedAppQueryManager,
-          schema: ProcessManagerStateSchema,
+          schema: QueueAssignmentSchema,
           handlers: HandlerMetadataValues.defineArity(
             ScopedAppQueryManager,
-            ProcessManagerStateSchema,
+            QueueAssignmentSchema,
             (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
             [
               {
@@ -675,7 +698,7 @@ describe("Process Manager querying", () => {
       expect(context?.authorityFacts).toBeUndefined();
       expect(() => ScopedAppQueryManager.instance?.afterHandler()).toThrow(/only during/u);
       expect(() =>
-        context?.select(ProjectOverviewStateQuery.create().byId("project-1").build()),
+        context?.select(ProjectOverviewQuery.create().byId("project-1").build()),
       ).toThrow(/only during/u);
     } finally {
       await running.close();
@@ -685,7 +708,7 @@ describe("Process Manager querying", () => {
 
   it("copies a generated message ID from the canonical first field", () => {
     const id = create(ProjectOverviewIdSchema, { value: "portfolio-1" });
-    const query = ProjectPortfolioStateQuery.create().byId(id).build();
+    const query = ProjectPortfolioQuery.create().byId(id).build();
     id.value = "changed";
     expect(query.buildPlan().predicate).toMatchObject({
       kind: "ids",
@@ -693,11 +716,11 @@ describe("Process Manager querying", () => {
     });
     expect(query.build().context).toBeUndefined();
     expect(() =>
-      ProjectPortfolioStateQuery.create()
+      ProjectPortfolioQuery.create()
         .byId("wrong" as never)
         .build(),
-    ).toThrow(/wrong type/u);
-    type Id = Parameters<ReturnType<typeof ProjectPortfolioStateQuery.create>["byId"]>[0];
+    ).toThrow(/cannot use field .* with message undefined/u);
+    type Id = Parameters<ReturnType<typeof ProjectPortfolioQuery.create>["byId"]>[0];
     type RejectsStringId = string extends Id ? false : true;
     const rejectsStringId: RejectsStringId = true;
     expect(rejectsStringId).toBe(true);
@@ -720,12 +743,11 @@ describe("Process Manager querying", () => {
       const workflows = requireContext(application, 0);
       const projects = route === "foreign" ? requireContext(application, 1) : undefined;
       const target = projects ?? workflows;
-      await target
-        .stand()
-        .update(
-          ProjectProfileStateSchema,
-          create(ProjectProfileStateSchema, { id: "project-1", mutableNote: "visible" }),
-        );
+      await seedContextState(
+        target,
+        ProjectProfileViewSchema,
+        create(ProjectProfileViewSchema, { id: "project-1", mutableNote: "visible" }),
+      );
       const running = await Server.atPort(0).setApplication(application).start();
 
       try {
@@ -744,11 +766,11 @@ describe("Process Manager querying", () => {
   it("finds a registered Entity in another context of the same server", async () => {
     ProjectLookup.reset();
     const observed: ReadSideContext[] = [];
-    class ObserveRead extends ReadSideFilter<typeof ProjectOverviewStateSchema> {
+    class ObserveRead extends ReadSideFilter<typeof ProjectOverviewSchema> {
       constructor() {
-        super(ProjectOverviewStateSchema);
+        super(ProjectOverviewSchema);
       }
-      filter(state: ProjectOverviewState, context: ReadSideContext): ProjectOverviewState {
+      filter(state: ProjectOverview, context: ReadSideContext): ProjectOverview {
         observed.push(context);
         return state;
       }
@@ -761,12 +783,11 @@ describe("Process Manager querying", () => {
     ]);
     const projects = requireContext(application, 0);
     const workflows = requireContext(application, 1);
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
 
     try {
@@ -774,7 +795,7 @@ describe("Process Manager querying", () => {
       await vi.waitFor(() => {
         expect(ProjectLookup.failure).toBeUndefined();
         expect(ProjectLookup.results).toEqual([
-          create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
+          create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
         ]);
       });
       expect(observed[0]?.operation.kind).toBe("query");
@@ -799,12 +820,11 @@ describe("Process Manager querying", () => {
     ]);
     const workflows = requireContext(application, 0);
     const firstProjects = requireContext(application, 1);
-    await firstProjects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "first", priority: 1 }),
-      );
+    await seedContextState(
+      firstProjects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "first", priority: 1 }),
+    );
     const [first, second] = await Promise.all([
       Server.atPort(0).setApplication(application).start(),
       Server.atPort(0).setApplication(application).start(),
@@ -873,12 +893,11 @@ describe("Process Manager querying", () => {
           .find((context) => context.name.value.startsWith("PendingProjects"));
         if (workflows === undefined || original === undefined)
           throw new Error("Expected the reserved query contexts.");
-        await original
-          .stand()
-          .update(
-            ProjectOverviewStateSchema,
-            create(ProjectOverviewStateSchema, { id: "shared", name: "original", priority: 1 }),
-          );
+        await seedContextState(
+          original,
+          ProjectOverviewSchema,
+          create(ProjectOverviewSchema, { id: "shared", name: "original", priority: 1 }),
+        );
         const running = await Server.atPort(0).setApplication(application).start();
         try {
           await workflows.commandBus().post(queryCommand("shared", "original"));
@@ -906,12 +925,11 @@ describe("Process Manager querying", () => {
     ]);
     const workflows = requireContext(application, 0);
     const original = requireContext(application, 1);
-    await original
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "original", priority: 1 }),
-      );
+    await seedContextState(
+      original,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "original", priority: 1 }),
+    );
     const first = await Server.atPort(0).setApplication(application).start();
     let closes = 0;
     closePhase.failAdapter = true;
@@ -934,7 +952,7 @@ describe("Process Manager querying", () => {
         expect(ProjectLookup.results[0]?.name).toBe("original");
       });
       expect(
-        RegisteredTargets.forStand(workflows.stand())?.find(ProjectOverviewStateSchema.typeName)
+        RegisteredTargets.forStand(workflows.stand())?.find(ProjectOverviewSchema.typeName)
           ?.context,
       ).toBe(original);
     } finally {
@@ -954,12 +972,11 @@ describe("Process Manager querying", () => {
     ]);
     const workflows = requireContext(application, 0);
     const projects = requireContext(application, 1);
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "ready", priority: 1 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "ready", priority: 1 }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
     const failing = BoundedContext.singleTenant("BuildGuardFailure");
     let buildAttempts = 0;
@@ -1023,14 +1040,14 @@ describe("Process Manager querying", () => {
       expect(closes).toBe(2);
       const projectContext = projectRef.current;
       if (projectContext === undefined) throw new Error("Expected the partial Bounded Context.");
-      await expect(
-        projectContext.stand().readAllVersioned(ProjectOverviewStateSchema),
-      ).rejects.toThrow("Stand is closed.");
+      await expect(projectContext.stand().readAllVersioned(ProjectOverviewSchema)).rejects.toThrow(
+        "Stand is closed.",
+      );
       const reused = await buildApplication([
         BoundedContext.singleTenant("PartialBuildProjects").add(projectionRepository()),
       ]);
       expect(requireContext(reused, 0).stand().stateTypes()).toContain(
-        ProjectOverviewStateSchema.typeName,
+        ProjectOverviewSchema.typeName,
       );
     } finally {
       closePhase.failBuild = undefined;
@@ -1058,7 +1075,7 @@ describe("Process Manager querying", () => {
     expect(RegisteredTargets.forStand(projects.stand())).toBeDefined();
     await application.close();
     expect(RegisteredTargets.forStand(projects.stand())).toBeUndefined();
-    await expect(projects.stand().readAllVersioned(ProjectOverviewStateSchema)).rejects.toThrow(
+    await expect(projects.stand().readAllVersioned(ProjectOverviewSchema)).rejects.toThrow(
       "Stand is closed.",
     );
   });
@@ -1129,18 +1146,17 @@ describe("Process Manager querying", () => {
       };
     };
     const first = await buildContexts();
-    await first.projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
-      );
+    await seedContextState(
+      first.projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
+    );
     const initial = await Server.atPort(0).setApplication(first.application).start();
     await first.workflows.commandBus().post(queryCommand("project-1", "ready"));
     await vi.waitFor(async () => {
       const current = await first.workflows
         .stand()
-        .queryVersioned(ProcessManagerStateSchema, { ids: ["project-1"] })
+        .queryVersioned(QueueAssignmentSchema, { ids: ["project-1"] })
         .then((rows) => rows[0]?.state);
       expect(current?.queue).toBe("read 1");
     });
@@ -1154,7 +1170,7 @@ describe("Process Manager querying", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "project-1"),
-        targetTypeName: ProcessManagerStateSchema.typeName,
+        targetTypeName: QueueAssignmentSchema.typeName,
       },
       signalId: pending.id?.uuid ?? "missing-command-id",
       signal: AnyPacker.pack(CommandSchema, pending),
@@ -1171,7 +1187,7 @@ describe("Process Manager querying", () => {
     try {
       await vi.waitFor(() => {
         expect(ProjectLookup.results).toEqual([
-          create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
+          create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
         ]);
       });
       expect(ProjectLookup.failure).toBeUndefined();
@@ -1190,12 +1206,11 @@ describe("Process Manager querying", () => {
     const projects = requireContext(application, 0);
     const workflows = requireContext(application, 1);
 
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
 
     try {
@@ -1206,7 +1221,7 @@ describe("Process Manager querying", () => {
       await expect(
         workflows
           .stand()
-          .queryVersioned(ProcessManagerStateSchema, { ids: ["project-1"] })
+          .queryVersioned(QueueAssignmentSchema, { ids: ["project-1"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "rejected 1" });
     } finally {
@@ -1226,7 +1241,7 @@ describe("Process Manager querying", () => {
         release = resolve;
       });
       const projectRef: { context?: BoundedContext } = {};
-      const results: ProjectOverviewState[][] = [];
+      const results: ProjectOverview[][] = [];
       const projectBuilder =
         BoundedContext.singleTenant("ClosingProjects").add(projectionRepository());
       const workflowBuilder = BoundedContext.singleTenant("ClosingWorkflows").addCommandDispatcher({
@@ -1236,7 +1251,7 @@ describe("Process Manager querying", () => {
           await released;
           const projects = projectRef.context;
           if (projects === undefined) throw new Error("Expected query Bounded Context.");
-          const states = await projects.stand().readAllVersioned(ProjectOverviewStateSchema);
+          const states = await projects.stand().readAllVersioned(ProjectOverviewSchema);
           results.push(states.map((result) => result.state));
         },
       });
@@ -1254,12 +1269,11 @@ describe("Process Manager querying", () => {
       if (projects === undefined || workflows === undefined)
         throw new Error("Expected both query Bounded Contexts.");
       projectRef.context = projects;
-      await projects
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 }),
-        );
+      await seedContextState(
+        projects,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 }),
+      );
       const running = await Server.atPort(0).setApplication(application).start();
       const unrelatedRuntime = new SingleProcessServerRuntime();
       await unrelatedRuntime.start();
@@ -1276,12 +1290,12 @@ describe("Process Manager querying", () => {
         const contexts = order === "target-first" ? [projects, workflows] : [workflows, projects];
         const closing = Promise.all(contexts.map((context) => context.close()));
         expect(() => projects.stand().stateTypes()).not.toThrow();
-        await expect(projects.stand().readAllVersioned(ProjectOverviewStateSchema)).rejects.toThrow(
+        await expect(projects.stand().readAllVersioned(ProjectOverviewSchema)).rejects.toThrow(
           "Bounded Context is closing.",
         );
         await expect(
           unrelatedRuntime.enqueue(async () => {
-            await projects.stand().readAllVersioned(ProjectOverviewStateSchema);
+            await projects.stand().readAllVersioned(ProjectOverviewSchema);
           }),
         ).rejects.toThrow("Bounded Context is closing.");
         release();
@@ -1289,7 +1303,7 @@ describe("Process Manager querying", () => {
         await closing;
         await running.close();
         expect(results).toEqual([
-          [create(ProjectOverviewStateSchema, { id: "project-1", name: "ready", priority: 1 })],
+          [create(ProjectOverviewSchema, { id: "project-1", name: "ready", priority: 1 })],
         ]);
       } finally {
         release();
@@ -1344,27 +1358,25 @@ describe("Process Manager querying", () => {
     const projects = requireContext(application, 0);
     const workflows = requireContext(application, 1);
 
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "A", priority: 1 }),
-        { tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } }) },
-      );
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "B", priority: 2 }),
-        { tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant-b" } }) },
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "A", priority: 1 }),
+      { tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } }) },
+    );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "B", priority: 2 }),
+      { tenantId: create(TenantIdSchema, { kind: { case: "value", value: "tenant-b" } }) },
+    );
     const running = await Server.atPort(0).setApplication(application).start();
 
     try {
       await workflows.commandBus().post(queryCommand("shared", "B", "tenant-b"));
       await vi.waitFor(() => {
         expect(ProjectLookup.results).toEqual([
-          create(ProjectOverviewStateSchema, { id: "shared", name: "B", priority: 2 }),
+          create(ProjectOverviewSchema, { id: "shared", name: "B", priority: 2 }),
         ]);
       });
       expect(ProjectLookup.failure).toBeUndefined();
@@ -1375,13 +1387,13 @@ describe("Process Manager querying", () => {
 
   it("reads a query-visible Aggregate registered in another context", async () => {
     ProjectLookup.reset();
-    class ProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {}
+    class ProjectAggregate extends Aggregate<string, typeof ProjectSchema> {}
     const application = await buildApplication([
       BoundedContext.singleTenant("AggregateProjects").add(
         new Repository({
           entityType: ProjectAggregate,
-          schema: ProjectStateSchema,
-          handlers: EntityHandlers.define(ProjectAggregate, ProjectStateSchema, () => []),
+          schema: ProjectSchema,
+          handlers: EntityHandlers.define(ProjectAggregate, ProjectSchema, () => []),
         }),
       ),
       BoundedContext.singleTenant("AggregateWorkflows").add(processManagerRepository()),
@@ -1389,9 +1401,11 @@ describe("Process Manager querying", () => {
     const projects = requireContext(application, 0);
     const workflows = requireContext(application, 1);
 
-    await projects
-      .stand()
-      .update(ProjectStateSchema, create(ProjectStateSchema, { id: "project-1", name: "ready" }));
+    await seedContextState(
+      projects,
+      ProjectSchema,
+      create(ProjectSchema, { id: "project-1", name: "ready" }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
 
     try {
@@ -1400,7 +1414,7 @@ describe("Process Manager querying", () => {
         expect(ProjectLookup.aggregateResults).toHaveLength(1);
       });
       expect(ProjectLookup.aggregateResults[0]).toEqual(
-        create(ProjectStateSchema, { id: "project-1", name: "ready" }),
+        create(ProjectSchema, { id: "project-1", name: "ready" }),
       );
       expect(ProjectLookup.failure).toBeUndefined();
     } finally {
@@ -1414,8 +1428,8 @@ describe("Process Manager querying", () => {
       BoundedContext.singleTenant("ReviewProjects").add(
         new Repository({
           entityType: ProjectReview,
-          schema: ProjectReviewStateSchema,
-          handlers: EntityHandlers.define(ProjectReview, ProjectReviewStateSchema, () => []),
+          schema: ProjectReviewWorkflowSchema,
+          handlers: EntityHandlers.define(ProjectReview, ProjectReviewWorkflowSchema, () => []),
         }),
       ),
       BoundedContext.singleTenant("ReviewWorkflows").add(processManagerRepository()),
@@ -1423,12 +1437,11 @@ describe("Process Manager querying", () => {
     const reviews = requireContext(application, 0);
     const workflows = requireContext(application, 1);
 
-    await reviews
-      .stand()
-      .update(
-        ProjectReviewStateSchema,
-        create(ProjectReviewStateSchema, { id: "project-1", queue: "ready" }),
-      );
+    await seedContextState(
+      reviews,
+      ProjectReviewWorkflowSchema,
+      create(ProjectReviewWorkflowSchema, { id: "project-1", queue: "ready" }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
 
     try {
@@ -1437,7 +1450,7 @@ describe("Process Manager querying", () => {
         expect(ProjectLookup.reviewResults).toHaveLength(1);
       });
       expect(ProjectLookup.reviewResults[0]).toEqual(
-        create(ProjectReviewStateSchema, { id: "project-1", queue: "ready" }),
+        create(ProjectReviewWorkflowSchema, { id: "project-1", queue: "ready" }),
       );
       expect(ProjectLookup.failure).toBeUndefined();
     } finally {
@@ -1451,7 +1464,7 @@ describe("Process Manager querying", () => {
     ]);
     const projects = requireContext(application, 0);
     const targets = new RegisteredTargets([projects]);
-    const target = targets.find(ProjectOverviewStateSchema.typeName);
+    const target = targets.find(ProjectOverviewSchema.typeName);
     if (target === undefined) throw new Error("Projection registration was not found.");
     const comparison = (column: string) => ({
       kind: "comparison" as const,
@@ -1494,12 +1507,11 @@ describe("Process Manager querying", () => {
       ["two", "ready", 2],
       ["three", "excluded", 3],
     ] as const) {
-      await projects
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id, name, priority }),
-        );
+      await seedContextState(
+        projects,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id, name, priority }),
+      );
     }
     const running = await Server.atPort(0).setApplication(application).start();
 
@@ -1532,12 +1544,11 @@ describe("Process Manager querying", () => {
     const projects = requireContext(application, 0);
     const workflows = requireContext(application, 1);
 
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "ready", priority: 2 }),
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "ready", priority: 2 }),
+    );
     const running = await Server.atPort(0).setApplication(application).start();
     try {
       await workflows.commandBus().post(queryCommand("shared", "shared"));
@@ -1563,13 +1574,12 @@ describe("Process Manager querying", () => {
     const singleTenant = create(TenantIdSchema, {
       kind: { case: "value", value: "SINGLE_TENANT" },
     });
-    await projects
-      .stand()
-      .update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, { id: "shared", name: "single", priority: 1 }),
-        { tenantId: singleTenant },
-      );
+    await seedContextState(
+      projects,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, { id: "shared", name: "single", priority: 1 }),
+      { tenantId: singleTenant },
+    );
     const observed: unknown[] = [];
     const observation = QueryReader.observe((query) => observed.push(query));
     const running = await Server.atPort(0).setApplication(application).start();
@@ -1596,7 +1606,7 @@ describe("Process Manager querying", () => {
         BoundedContext.singleTenant(first).add(projectionRepository()),
         BoundedContext.singleTenant(second).add(projectionRepository()),
       ]),
-    ).rejects.toThrow(new RegExp(`ProjectOverviewState.*${first}.*${second}`));
+    ).rejects.toThrow(new RegExp(`ProjectOverview.*${first}.*${second}`));
     const application = await buildApplication([
       BoundedContext.singleTenant(second).add(projectionRepository()),
     ]);
@@ -1754,8 +1764,8 @@ describe("Process Manager querying", () => {
     const lookup = new ProjectLookup(
       {
         id: "process-1",
-        schema: ProcessManagerStateSchema,
-        state: create(ProcessManagerStateSchema, { id: "process-1", queue: "waiting" }),
+        schema: QueueAssignmentSchema,
+        state: create(QueueAssignmentSchema, { id: "process-1", queue: "waiting" }),
         version: create(VersionSchema, { number: 1 }),
         lifecycle: { archived: false, deleted: false },
       },
@@ -1768,11 +1778,11 @@ describe("Process Manager querying", () => {
 
     const execute = vi.fn(() => Promise.resolve(Object.freeze([])));
     const release = processManagerQueryAccess.bind(lookup, execute, create(ActorContextSchema));
-    const generated = ProjectOverviewStateQuery.create()
+    const generated = ProjectOverviewQuery.create()
       .byId("projection-1")
       .name()
       .is("waiting")
-      .orderBy(ProjectOverviewStateQueryColumns.priority);
+      .orderBy(ProjectOverviewQueryColumns.priority);
     const query = lookup.queryShared(generated.build());
 
     expect(query).toHaveProperty("read");
@@ -1781,11 +1791,9 @@ describe("Process Manager querying", () => {
     expect(query).not.toHaveProperty("tenant");
     expectTypeOf(query).not.toHaveProperty("update");
     expectTypeOf(query).not.toHaveProperty("tenant");
-    expectTypeOf<Aggregate<string, typeof ProjectOverviewStateSchema>>().not.toHaveProperty(
-      "select",
-    );
+    expectTypeOf<Aggregate<string, typeof ProjectSchema>>().not.toHaveProperty("select");
     const manyIds = Array.from({ length: 1_001 }, (_, index) => `item-${String(index)}`);
-    const detached = ProjectOverviewStateQuery.create()
+    const detached = ProjectOverviewQuery.create()
       .byId(...manyIds)
       .build();
     await expect(lookup.queryShared(detached).read()).resolves.toEqual([]);
@@ -1801,8 +1809,8 @@ describe("Process Manager querying", () => {
     const lookup = new ProjectLookup(
       {
         id: "process-1",
-        schema: ProcessManagerStateSchema,
-        state: create(ProcessManagerStateSchema, { id: "process-1", queue: "waiting" }),
+        schema: QueueAssignmentSchema,
+        state: create(QueueAssignmentSchema, { id: "process-1", queue: "waiting" }),
         version: create(VersionSchema, { number: 1 }),
         lifecycle: { archived: false, deleted: false },
       },
@@ -1810,7 +1818,7 @@ describe("Process Manager querying", () => {
     );
     const states = Object.freeze(
       Array.from({ length: 10_001 }, (_, index) =>
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: `state-${String(index)}`,
           name: "waiting",
           priority: index,
@@ -1824,7 +1832,7 @@ describe("Process Manager querying", () => {
         plan: import("@spine-event-engine/core/spi/entity-query-plan").EntityQueryPlan,
         schema: Schema,
       ): Promise<readonly MessageShape<Schema>[]> => {
-        if (schema.typeName !== ProjectOverviewStateSchema.typeName) {
+        if (schema.typeName !== ProjectOverviewSchema.typeName) {
           return Promise.reject(new Error("Expected a Projection query."));
         }
         observedLimits.push(plan.limit);
@@ -1836,13 +1844,13 @@ describe("Process Manager querying", () => {
     );
 
     await expect(
-      lookup.queryShared(ProjectOverviewStateQuery.create().build()).read(),
+      lookup.queryShared(ProjectOverviewQuery.create().build()).read(),
     ).resolves.toHaveLength(10_001);
     await expect(
       lookup
         .queryShared(
-          ProjectOverviewStateQuery.create()
-            .orderBy(ProjectOverviewStateQueryColumns.priority)
+          ProjectOverviewQuery.create()
+            .orderBy(ProjectOverviewQueryColumns.priority)
             .limit(10_001)
             .build(),
         )
@@ -1851,8 +1859,8 @@ describe("Process Manager querying", () => {
     await expect(
       lookup
         .queryShared(
-          ProjectOverviewStateQuery.create()
-            .orderBy(ProjectOverviewStateQueryColumns.priority)
+          ProjectOverviewQuery.create()
+            .orderBy(ProjectOverviewQueryColumns.priority)
             .limit(3)
             .build(),
         )
@@ -1882,55 +1890,51 @@ describe("Process Manager querying", () => {
     const tenantB = create(TenantIdSchema, { kind: { case: "value", value: "tenant-b" } });
 
     try {
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "shared", name: "A", priority: 1 }),
-          { tenantId: tenantA },
-        );
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "shared", name: "B", priority: 2 }),
-          { tenantId: tenantB },
-        );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "shared", name: "A", priority: 1 }),
+        { tenantId: tenantA },
+      );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "shared", name: "B", priority: 2 }),
+        { tenantId: tenantB },
+      );
 
       await context.commandBus().post(queryCommand("shared", "A", "tenant-a"));
       await queryDeliveryIdle(application);
       expect(ProjectLookup.results).toEqual([
-        create(ProjectOverviewStateSchema, { id: "shared", name: "A", priority: 1 }),
+        create(ProjectOverviewSchema, { id: "shared", name: "A", priority: 1 }),
       ]);
 
       await context.commandBus().post(queryCommand("shared", "B", "tenant-b"));
       await queryDeliveryIdle(application);
       expect(ProjectLookup.results).toEqual([
-        create(ProjectOverviewStateSchema, { id: "shared", name: "B", priority: 2 }),
+        create(ProjectOverviewSchema, { id: "shared", name: "B", priority: 2 }),
       ]);
 
       await context.commandBus().post(queryCommand("shared", "A", "tenant-a", "restored"));
       await queryDeliveryIdle(application);
       expect(ProjectLookup.results).toEqual([
-        create(ProjectOverviewStateSchema, { id: "shared", name: "A", priority: 1 }),
+        create(ProjectOverviewSchema, { id: "shared", name: "A", priority: 1 }),
       ]);
       expect(createdVersions).toEqual([0, 0, 1]);
       expect(matchedNames).toEqual(["A", "B", "A"]);
 
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "shared-query", name: "ready", priority: 4 }),
-          { tenantId: tenantA },
-        );
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "shared-query", name: "ready", priority: 7 }),
-          { tenantId: tenantB },
-        );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "shared-query", name: "ready", priority: 4 }),
+        { tenantId: tenantA },
+      );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "shared-query", name: "ready", priority: 7 }),
+        { tenantId: tenantB },
+      );
       await context.commandBus().post(queryCommand("shared-query", "shared", "tenant-a"));
       await queryDeliveryIdle(application);
       expect(ProjectLookup.results[0]?.priority).toBe(4);
@@ -1986,26 +1990,23 @@ describe("Process Manager querying", () => {
     const context = requireContext(application, 0);
 
     try {
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "live", name: "live", priority: 1 }),
-        );
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "archived", name: "archived", priority: 2 }),
-          { lifecycle: { archived: true, deleted: false } },
-        );
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "deleted", name: "deleted", priority: 3 }),
-          { lifecycle: { archived: false, deleted: true } },
-        );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "live", name: "live", priority: 1 }),
+      );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "archived", name: "archived", priority: 2 }),
+        { lifecycle: { archived: true, deleted: false } },
+      );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "deleted", name: "deleted", priority: 3 }),
+        { lifecycle: { archived: false, deleted: true } },
+      );
 
       await context.commandBus().post(queryCommand("manager", "all", undefined, "second"));
       await queryDeliveryIdle(application);
@@ -2017,7 +2018,7 @@ describe("Process Manager querying", () => {
       await context.commandBus().post(queryCommand("manager", "all"));
       await queryDeliveryIdle(application);
       expect(ProjectLookup.results.find((state) => state.id === "live")).toEqual(
-        create(ProjectOverviewStateSchema, { id: "live", name: "live", priority: 1 }),
+        create(ProjectOverviewSchema, { id: "live", name: "live", priority: 1 }),
       );
     } finally {
       await context.close();

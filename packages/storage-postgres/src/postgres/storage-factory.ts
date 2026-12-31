@@ -14,7 +14,7 @@
 
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import type { TenantId } from "@spine-event-engine/proto";
 import {
   StorageFactory,
@@ -38,7 +38,6 @@ import {
   StoragePreparations,
   stateHistorySpec,
   eventHistorySpec,
-  eventStoreRecordSpec,
   EventStoreGroups,
   type EntityStoragePreparationInput,
   type StoragePreparationMode,
@@ -578,12 +577,6 @@ export class PostgresStorageFactory extends StorageFactory {
         const history = eventHistorySpec(input.stateSchema);
         await this.prepareRecordAdmitted(input.context, history.spec, history.group, mode);
       }
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-      );
     });
   }
 
@@ -648,12 +641,6 @@ export class PostgresStorageFactory extends StorageFactory {
         );
       await this.prepareRecordAdmitted(input.context, input.recordSpec, undefined, mode);
       await this.prepareEnabledAgentHistories(input, mode);
-      await this.prepareRecordAdmitted(
-        input.context,
-        eventStoreRecordSpec,
-        EventStoreGroups.forContext(input.context.name),
-        mode,
-      );
       const audit = AgentHistoryRecords.sqlSpec(
         AgentHistoryRecords.sqlIdText({ idText: input.id.key, unpackId: input.id.unpack }),
       );

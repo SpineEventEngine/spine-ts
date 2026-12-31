@@ -22,6 +22,7 @@ interface PostgresDataTypeNames {
   readonly bytea: "BYTEA";
   readonly doublePrecision: "DOUBLE PRECISION";
   readonly integer: "INT";
+  readonly numeric20: "NUMERIC(20,0)";
   readonly real: "REAL";
   readonly text: "TEXT";
   readonly varchar512: "VARCHAR(512)";
@@ -39,6 +40,7 @@ export const PostgresDataTypes: Readonly<PostgresDataTypeNames> = Object.freeze(
   bytea: "BYTEA",
   doublePrecision: "DOUBLE PRECISION",
   integer: "INT",
+  numeric20: "NUMERIC(20,0)",
   real: "REAL",
   text: "TEXT",
   varchar512: "VARCHAR(512)",

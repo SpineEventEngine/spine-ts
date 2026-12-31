@@ -13,7 +13,7 @@
  */
 
 import { clone } from "@bufbuild/protobuf";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import type { TenantId } from "@spine-event-engine/proto";
 import { QuerySchema, type Query } from "@spine-event-engine/proto/client";
 import type { NormalizedQueryPlan } from "@spine-event-engine/storage";

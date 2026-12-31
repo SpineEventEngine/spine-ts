@@ -13,8 +13,16 @@
  */
 syntax = "proto3";
 
-import "spine/options.proto";
+package repository_routing;
 
-message EmptyState {
-  option (entity).kind = ENTITY;
+// Negative fixture for a Command with a repeated target.
+message InviteProjectMembers {
+  // Names multiple members where a singular target is required.
+  repeated string id = 1;
+}
+
+// Negative fixture for a Command with a map as the target.
+message AssignProjectAttributes {
+  // Maps attribute names to values where a singular target is required.
+  map<string, string> id = 1;
 }

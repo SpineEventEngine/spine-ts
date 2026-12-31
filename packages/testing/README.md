@@ -20,7 +20,7 @@ The [warehouse support example](https://github.com/SpineEventEngine/spine-ts/blo
 
 ```ts
 import { create, equals } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { AiTestBackend, BlackBox } from "@spine-event-engine/testing";
 import {
     DraftSupportReplySchema,

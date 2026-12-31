@@ -15,7 +15,7 @@
 import type { Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 
 /**
  * Declared Datastore identifier schema or primitive kind.
@@ -73,22 +73,10 @@ export class DatastoreIdColumn<I> {
     DatastoreIds.keyName(value);
     if (typeof this.type !== "string")
       return this.#stringifiers.forMessage(this.type).fromString(value) as I;
-    switch (this.type) {
-      case "string":
-        return value as I;
-      case "int32": {
-        const number = Number(value);
-        DatastoreIds.primitive("int32", number);
-        return number as I;
-      }
-      case "int64": {
-        const integer = BigInt(value);
-        DatastoreIds.primitive("int64", integer);
-        return integer as I;
-      }
-      default:
-        throw new Error(`Datastore storage does not support primitive ID kind "${this.type}".`);
-    }
+    if (this.type === "string") return value as I;
+    const parsed = this.type === "int64" || this.type === "uint64" ? BigInt(value) : Number(value);
+    DatastoreIds.primitive(this.type, parsed);
+    return parsed as I;
   }
 }
 
@@ -101,7 +89,7 @@ const DatastoreIds = Object.freeze({
    */
   validateType<I>(type: DatastoreIdType<I>): void {
     if (typeof type !== "string") return;
-    if (!["string", "int32", "int64"].includes(type))
+    if (!["string", "int32", "uint32", "int64", "uint64", "enum"].includes(type))
       throw new Error(`Datastore storage does not support primitive ID kind "${type}".`);
   },
 
@@ -115,11 +103,19 @@ const DatastoreIds = Object.freeze({
   primitive(type: string, value: unknown): string {
     if (type === "string" && typeof value === "string") return value;
     if (
-      type === "int32" &&
+      (type === "int32" || type === "enum") &&
       typeof value === "number" &&
       Number.isInteger(value) &&
       value >= -2_147_483_648 &&
       value <= 2_147_483_647
+    )
+      return String(value);
+    if (
+      type === "uint32" &&
+      typeof value === "number" &&
+      Number.isInteger(value) &&
+      value >= 0 &&
+      value < 2 ** 32
     )
       return String(value);
     if (
@@ -128,6 +124,8 @@ const DatastoreIds = Object.freeze({
       value >= -(1n << 63n) &&
       value <= (1n << 63n) - 1n
     )
+      return value.toString();
+    if (type === "uint64" && typeof value === "bigint" && value >= 0n && value < 1n << 64n)
       return value.toString();
     throw new Error(`Datastore ${type} identifier is invalid.`);
   },

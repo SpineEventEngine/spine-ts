@@ -24,7 +24,7 @@ message ServerStatus {
 }
 
 // Records server startup activity independently from the current ServerStatus view.
-message ServerStartupAuditState {
+message ServerStartupAudit {
   option (entity).kind = PROJECTION;
 
   string id = 1;
@@ -32,7 +32,7 @@ message ServerStartupAuditState {
 }
 
 // Records whether the server has completed its startup transition.
-message ServerReadinessState {
+message ServerReadiness {
   option (entity).kind = PROJECTION;
 
   string id = 1;

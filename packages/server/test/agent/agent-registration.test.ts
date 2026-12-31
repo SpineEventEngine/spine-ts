@@ -16,8 +16,9 @@ import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type HistoryPage } from "@spine-event-engine/ai";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
-import { Time } from "@spine-event-engine/core/time";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 // prettier-ignore
 import {
   CommandDispatchedToHandlerSchema,
@@ -50,7 +51,6 @@ import {
 import { InMemoryStorageFactory, type StorageFactory } from "@spine-event-engine/storage";
 import { AgentHistoryStorageFactories } from "@spine-event-engine/storage/provider";
 import type {
-  AgentCommitInput,
   AgentHistoryStorage,
   AgentHistoryStorageInput,
   EntityCommitStorage,
@@ -74,7 +74,7 @@ import { HandlerMetadataValues } from "../../src/handler/handler-metadata.js";
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
   DraftSupportReplySchema,
@@ -92,7 +92,7 @@ import {
 import { InternalProjectQueueSchema } from "../../test-fixtures/generated/entity-metadata/queue_states_pb.js";
 import { modelRequest } from "../../../storage/test/entity/agent-history-fixtures.js";
 
-class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static latest: WaitingSupportAgent | undefined;
   static entered: (() => void) | undefined;
   static gate: Promise<void> | undefined;
@@ -123,10 +123,10 @@ class WaitingSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReply
 function waitingRepository(withModel = false) {
   return new Repository({
     entityType: WaitingSupportAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     handlers: HandlerMetadataValues.defineArity(
       WaitingSupportAgent,
-      SupportReplyAgentStateSchema,
+      SupportReplyDraftSchema,
       (builder) => [builder.assign(DraftSupportReplySchema, "draft")],
       [
         {
@@ -212,13 +212,10 @@ class GatedProtectedAgentHistoryFactory extends CountingAgentHistoryFactory {
     input: EntityStorageInput<I, S>,
   ): EntityCommitStorage {
     const storage = super.createEntityCommitStorage(input);
-    const commitAgent = storage.commitAgent.bind(storage);
-    storage.commitAgent = async <Id, State extends Message>(
-      transition: AgentCommitInput<Id, State>,
-    ) => {
-      await commitAgent(transition);
-      if (transition.historyEntries?.some((entry) => entry.item.case === "domainEvent"))
-        this.#domainEventAppended();
+    const appendAgentHistory = storage.appendAgentHistory.bind(storage);
+    storage.appendAgentHistory = async (entityId, entries) => {
+      await appendAgentHistory(entityId, entries);
+      if (entries.some((entry) => entry.item.case === "domainEvent")) this.#domainEventAppended();
     };
     return storage;
   }
@@ -717,14 +714,14 @@ describe("Agent registration readiness", () => {
     scope.reader.authorityFacts.roles.push("admin");
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "TenantAgentReads", multitenant: true, tenantId: tenantA },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -892,14 +889,14 @@ describe("Agent registration readiness", () => {
     const id = create(SupportReplyAgentIdSchema, { ticketNumber: "T-internal-history" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "InternalAgentHistory", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1005,14 +1002,14 @@ describe("Agent registration readiness", () => {
     const conversation = create(ConversationIdSchema, { value: "paged-draft" });
     const storage = AgentHistoryStorageFactories.create(factory, {
       context: { name: "PagedAgentReads", multitenant: false },
-      stateTypeName: SupportReplyAgentStateSchema.typeName,
+      stateTypeName: SupportReplyDraftSchema.typeName,
       idText: (id: SupportReplyAgentId) =>
         Buffer.from(toBinary(AnySchema, AnyPacker.pack(SupportReplyAgentIdSchema, id))).toString(
           "base64",
         ),
       agent: (value: SupportReplyAgentId) =>
         create(AgentIdSchema, {
-          stateTypeName: SupportReplyAgentStateSchema.typeName,
+          stateTypeName: SupportReplyDraftSchema.typeName,
           entityId: AnyPacker.pack(SupportReplyAgentIdSchema, value),
         }),
     });
@@ -1062,7 +1059,7 @@ describe("Agent registration readiness", () => {
             create(CommandDispatchedToHandlerSchema, {
               receiver: create(MessageIdSchema, {
                 id: AnyPacker.pack(SupportReplyAgentIdSchema, id),
-                typeName: SupportReplyAgentStateSchema.typeName,
+                typeName: SupportReplyDraftSchema.typeName,
               }),
               payload: command,
               whenDispatched: systemAt,

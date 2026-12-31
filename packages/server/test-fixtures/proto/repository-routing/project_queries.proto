@@ -34,6 +34,6 @@ message GetProjectOverview {
   // Returns the selected overview when it is visible.
   message Response {
     // Matching project overview, if present.
-    ProjectOverviewState project = 1;
+    ProjectOverview project = 1;
   }
 }

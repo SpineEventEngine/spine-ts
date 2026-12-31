@@ -13,7 +13,8 @@
  */
 
 import { clone, create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import { EventContextSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,

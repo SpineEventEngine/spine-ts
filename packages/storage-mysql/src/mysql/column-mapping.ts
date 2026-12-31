@@ -15,7 +15,7 @@
 import { ScalarType, type Message } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import type {
   ColumnMapping,
   ColumnTypeMapping,

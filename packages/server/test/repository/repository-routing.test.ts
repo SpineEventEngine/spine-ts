@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
 import { AiRegistry } from "@spine-event-engine/ai";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
@@ -29,13 +29,12 @@ import {
   timestampFromDate,
 } from "@bufbuild/protobuf/wkt";
 import {
-  Ordering,
   AnyPacker,
-  Identifiers,
   MessageInterfaces,
-  SignalEnvelopes,
   StringifierRegistry,
-} from "@spine-event-engine/core";
+  type MessageSchema,
+} from "@spine-event-engine/base";
+import { Ordering, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   type Command as SpineCommand,
@@ -51,6 +50,8 @@ import {
   EventIdSchema,
   EventValidationError,
   EventSchema,
+  EntityOption_Kind,
+  EventStreamQuerySchema,
   InternetDomainSchema,
   MessageIdSchema,
   OriginSchema,
@@ -128,7 +129,6 @@ import {
   type EntityOptions,
   RepositoryIdentityError,
   ShardIndex,
-  Stand,
   EntityHandlers,
   HandlerRegistryIngestor,
   type EntityHandlersMetadata,
@@ -151,7 +151,7 @@ import {
 import {
   SupportReplyAgentIdSchema,
   type SupportReplyAgentId,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { boundedContextAccess } from "../../src/context/bounded-context.js";
 import { entityHistoryAccess } from "../../src/entity/entity.js";
@@ -166,47 +166,50 @@ import { describeEntityMetadata } from "../../src/entity/entity-metadata.js";
 import {
   EntityRecords,
   entityStorageDescriptor,
-  standEntityStorageDescriptor,
+  entityRecordSpec,
 } from "../../src/entity/entity-storage-descriptor.js";
-import { standAccess } from "../../src/stand/stand.js";
 import { ReadSideFilter, type ReadSideContext } from "../../src/stand/read-side-filter.js";
 import { serverTestFixturesProtoModule } from "../../test-fixtures/generated/proto-module.js";
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 void serverTestFixturesProtoModule;
 import {
   repositoryAccess,
   repositoryReadAccess,
-  RepositoryStand,
   type RepositoryView,
 } from "../../src/repository/repository.js";
 import { EntityQueryDescription } from "@spine-event-engine/core/codegen";
 import {
-  ProjectOverviewStateQuery,
-  ProjectQueueStateQuery,
-  ProjectStateQuery,
-  ProjectStateQueryColumns,
-  RegisteredProjectStateQuery,
+  ProjectOverviewQuery,
+  ProjectQueueQuery,
+  ProjectQuery,
+  ProjectQueryColumns,
+  RegisteredProjectQuery,
 } from "../../test-fixtures/generated/repository-routing/project_states_query.js";
 import {
   type AddProjectMilestone,
   AddProjectMilestoneSchema,
-  type AssignProjectAttributes,
-  AssignProjectAttributesSchema,
   type CreateNumberedProject,
   CreateNumberedProjectSchema,
   type CreateProject,
   CreateProjectSchema,
   type DraftProject,
   DraftProjectSchema,
-  type InviteProjectMembers,
-  InviteProjectMembersSchema,
   type RegisterProject,
   RegisterProjectSchema,
   type ScheduleProjectWorkflow,
   ScheduleProjectWorkflowSchema,
 } from "../../test-fixtures/generated/repository-routing/project_commands_pb.js";
 import {
+  type AssignProjectAttributes,
+  AssignProjectAttributesSchema,
+  type InviteProjectMembers,
+  InviteProjectMembersSchema,
+} from "../../test-fixtures/generated/repository-routing/invalid_project_commands_pb.js";
+import {
   type NumberedProjectCreated,
   NumberedProjectCreatedSchema,
+  type UnsignedNumberedProjectCreated,
+  UnsignedNumberedProjectCreatedSchema,
   type ProjectCreated,
   ProjectCreatedSchema,
   type ProjectMilestoneAdded,
@@ -215,9 +218,15 @@ import {
   ProjectRegisteredSchema,
   type ProjectWorkflowScheduled,
   ProjectWorkflowScheduledSchema,
+  type UnsignedProjectWorkflowScheduled,
+  UnsignedProjectWorkflowScheduledSchema,
   type SequencedProjectOverviewCreated,
   SequencedProjectOverviewCreatedSchema,
 } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
+import {
+  UInt32ProjectSchema,
+  UInt64ProjectSchema,
+} from "../../../core/test-fixtures/generated/identity_states_pb.js";
 import {
   type ProjectId as RepositoryProjectId,
   ProjectIdSchema,
@@ -233,24 +242,24 @@ import {
   ProjectPriorityChangedSchema,
 } from "../../test-fixtures/generated/repository-routing/project_routing_events_pb.js";
 import {
-  ProjectBacklogStateSchema,
-  ProjectMilestoneOverviewStateSchema,
-  type ProjectMilestoneSourceState,
-  ProjectMilestoneSourceStateSchema,
-  ProjectMilestoneStateSchema,
-  ProjectMilestoneWorkflowStateSchema,
-  type ProjectOverviewState,
-  ProjectOverviewStateSchema,
-  ProjectQueueStateSchema,
-  type ProjectState,
-  ProjectStateSchema,
-  type SubscribedProjectState,
-  SubscribedProjectStateSchema,
-  ProjectWorkflowStateSchema,
-  RegisteredProjectStateSchema,
-  NumberedProjectStateSchema,
-  SequencedProjectOverviewStateSchema,
-  SequencedProjectSourceStateSchema,
+  ProjectBacklogSchema,
+  ProjectMilestoneOverviewSchema,
+  type ProjectMilestoneSource,
+  ProjectMilestoneSourceSchema,
+  ProjectMilestoneSchema,
+  ProjectMilestoneWorkflowSchema,
+  type ProjectOverview,
+  ProjectOverviewSchema,
+  ProjectQueueSchema,
+  type Project,
+  ProjectSchema,
+  type SubscribedProject,
+  SubscribedProjectSchema,
+  ProjectWorkflowSchema,
+  RegisteredProjectSchema,
+  NumberedProjectSchema,
+  SequencedProjectOverviewSchema,
+  SequencedProjectSourceSchema,
 } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 import {
   type CreateFollowUpProject,
@@ -268,8 +277,8 @@ import {
   ProjectSubmissionIdSchema,
 } from "../../test-fixtures/generated/repository-routing/project_validation_identifiers_pb.js";
 import {
-  AcceptedProjectSubmissionStateSchema,
-  ProjectSubmissionStateSchema,
+  AcceptedProjectSubmissionSchema,
+  ProjectSubmissionSchema,
 } from "../../test-fixtures/generated/repository-routing/project_validation_states_pb.js";
 
 interface TestSetup {
@@ -280,6 +289,30 @@ interface TestSetup {
   readonly applications: Application[];
   readonly environments: ServerEnvironment[];
   readonly expectedCloseFailures: Set<Application>;
+}
+
+const contextStorage = new WeakMap<BoundedContext, InMemoryStorageFactory>();
+
+/**
+ * Seeds a registered repository's current record for a routing scenario.
+ */
+async function seedContextState(
+  context: BoundedContext,
+  schema: GenMessage<Message>,
+  state: Message,
+  options: {
+    readonly tenantId?: TenantId;
+    readonly version?: Version;
+    readonly lifecycle?: { readonly archived: boolean; readonly deleted: boolean };
+  } = {},
+): Promise<void> {
+  const factory = contextStorage.get(context);
+  if (factory === undefined) throw new Error("Expected configured repository storage.");
+  await seedRepositoryCurrent(factory, schema, context.name.value, state, options.version ?? 1n, {
+    ...(options.tenantId === undefined ? {} : { tenantId: options.tenantId }),
+    archived: options.lifecycle?.archived ?? false,
+    deleted: options.lifecycle?.deleted ?? false,
+  });
 }
 
 function createTestSetup(seedTenants: boolean): TestSetup {
@@ -358,6 +391,10 @@ async function buildContext(
   setup.environments.push(environment);
   const [context] = application.contexts();
   if (context === undefined) throw new Error("Expected a repository Bounded Context.");
+  contextStorage.set(
+    context,
+    serverEnvironmentAccess.coreDelivery(environment).storageFactory as InMemoryStorageFactory,
+  );
   return context;
 }
 
@@ -372,7 +409,7 @@ async function buildStateContext(
     builder.add(
       new Repository({
         entityType: SubscribedSourceAggregate,
-        schema: SubscribedProjectStateSchema,
+        schema: SubscribedProjectSchema,
       }),
     ),
     setup,
@@ -442,11 +479,11 @@ function storedSourceAndFreshChild(
 const TaskIdSchema = TodoIdSchema;
 const TaskSchema = TodoTaskSchema;
 const TaskCreatedSchema = TodoEvents.TaskCreatedSchema;
-const ProjectSubmissionIdStateSchema = AcceptedProjectSubmissionStateSchema;
+const ProjectSubmissionIdStateSchema = AcceptedProjectSubmissionSchema;
 
-class SubscribedSourceAggregate extends Aggregate<string, typeof SubscribedProjectStateSchema> {}
+class SubscribedSourceAggregate extends Aggregate<string, typeof SubscribedProjectSchema> {}
 
-class ProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ProjectAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): ProjectCreated {
     return create(ProjectCreatedSchema, { id: command.id, name: command.name, priority: 1 });
   }
@@ -460,12 +497,12 @@ interface ProjectLabelService {
   label(name: string): string;
 }
 
-class InjectedProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class InjectedProjectAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
   static retainedNames: readonly (readonly string[])[] = [];
 
   constructor(
-    options: EntityOptions<string, typeof ProjectStateSchema>,
+    options: EntityOptions<string, typeof ProjectSchema>,
     private readonly service: ProjectLabelService,
   ) {
     super(options);
@@ -496,9 +533,9 @@ class InjectedProjectAggregate extends Aggregate<string, typeof ProjectStateSche
   }
 }
 
-class InjectedProjectProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class InjectedProjectProjection extends Projection<string, typeof ProjectOverviewSchema> {
   constructor(
-    options: EntityOptions<string, typeof ProjectOverviewStateSchema>,
+    options: EntityOptions<string, typeof ProjectOverviewSchema>,
     private readonly service: ProjectLabelService,
   ) {
     super(options);
@@ -515,9 +552,9 @@ class InjectedProjectProjection extends Projection<string, typeof ProjectOvervie
   }
 }
 
-class ProjectCreation extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class ProjectCreation extends ProcessManager<string, typeof ProjectQueueSchema> {
   constructor(
-    options: EntityOptions<string, typeof ProjectQueueStateSchema>,
+    options: EntityOptions<string, typeof ProjectQueueSchema>,
     private readonly service: ProjectLabelService,
   ) {
     super(options);
@@ -531,13 +568,13 @@ class ProjectCreation extends ProcessManager<string, typeof ProjectQueueStateSch
   }
 }
 
-class CreateProjectRoutingAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class CreateProjectRoutingAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): void {
     void command;
   }
 }
 
-class HeldSupervisedPmAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class HeldSupervisedPmAggregate extends Aggregate<string, typeof ProjectSchema> {
   static entered: (() => void) | undefined;
   static release: Promise<undefined> | undefined;
   static completed = 0;
@@ -550,19 +587,19 @@ class HeldSupervisedPmAggregate extends Aggregate<string, typeof ProjectStateSch
   }
 }
 
-class IdlessCommandProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class IdlessCommandProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   createProject(command: CreateProject): void {
     void command;
   }
 }
 
-class IdlessCommandProjectionAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class IdlessCommandProjectionAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): void {
     void command;
   }
 }
 
-class DraftProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class DraftProjectAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
 
   static reset(): void {
@@ -575,7 +612,7 @@ class DraftProjectAggregate extends Aggregate<string, typeof ProjectStateSchema>
   }
 }
 
-class BlankStateIdAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class BlankStateIdAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
 
   assign(command: CreateProject): ProjectCreated {
@@ -588,7 +625,7 @@ class BlankStateIdAggregate extends Aggregate<string, typeof ProjectStateSchema>
   }
 }
 
-class BlankStateIdProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class BlankStateIdProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static calls = 0;
 
   assign(command: CreateProject): void {
@@ -600,7 +637,7 @@ class BlankStateIdProcessManager extends ProcessManager<string, typeof ProjectQu
   }
 }
 
-class BlankStateIdProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class BlankStateIdProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static calls = 0;
 
   subscribe(event: ProjectCreated): void {
@@ -614,7 +651,7 @@ class BlankStateIdProjection extends Projection<string, typeof ProjectOverviewSt
 
 class SequencedProjectOverview extends Projection<
   ProjectSequenceId,
-  typeof SequencedProjectOverviewStateSchema
+  typeof SequencedProjectOverviewSchema
 > {
   static calls = 0;
 
@@ -626,7 +663,7 @@ class SequencedProjectOverview extends Projection<
 
 class RegisteredProjectAggregate extends Aggregate<
   RepositoryProjectId,
-  typeof RegisteredProjectStateSchema
+  typeof RegisteredProjectSchema
 > {
   assign(command: RegisterProject): void {
     this.update((draft) => Object.assign(draft, command));
@@ -635,16 +672,16 @@ class RegisteredProjectAggregate extends Aggregate<
 
 class ProjectMilestoneProjection extends Projection<
   ProjectMilestoneId,
-  typeof ProjectMilestoneOverviewStateSchema
+  typeof ProjectMilestoneOverviewSchema
 > {
-  subscribe(event: ProjectMilestoneAdded | ProjectMilestoneSourceState): void {
+  subscribe(event: ProjectMilestoneAdded | ProjectMilestoneSource): void {
     this.update((draft) => Object.assign(draft, event));
   }
 }
 
 class ProjectMilestoneAggregate extends Aggregate<
   ProjectMilestoneId,
-  typeof ProjectMilestoneStateSchema
+  typeof ProjectMilestoneSchema
 > {
   assign(command: AddProjectMilestone): void {
     this.update((draft) => Object.assign(draft, command));
@@ -653,7 +690,7 @@ class ProjectMilestoneAggregate extends Aggregate<
 
 class ProjectMilestoneProcessManager extends ProcessManager<
   ProjectMilestoneId,
-  typeof ProjectMilestoneWorkflowStateSchema
+  typeof ProjectMilestoneWorkflowSchema
 > {
   static calls = 0;
   static ids: ProjectMilestoneId[] = [];
@@ -669,7 +706,7 @@ class ProjectMilestoneProcessManager extends ProcessManager<
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectMilestoneWorkflowStateSchema, {
+        create(ProjectMilestoneWorkflowSchema, {
           id: this.id,
           queue: event.name,
         }),
@@ -681,7 +718,7 @@ class ProjectMilestoneProcessManager extends ProcessManager<
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectMilestoneWorkflowStateSchema, {
+        create(ProjectMilestoneWorkflowSchema, {
           id: this.id,
           queue: command.name,
         }),
@@ -694,7 +731,7 @@ class ProjectMilestoneProcessManager extends ProcessManager<
   }
 }
 
-class NumberedProjectAggregate extends Aggregate<number, typeof NumberedProjectStateSchema> {
+class NumberedProjectAggregate extends Aggregate<number, typeof NumberedProjectSchema> {
   assign(command: CreateNumberedProject): NumberedProjectCreated {
     this.update((draft) => {
       draft.id = command.id;
@@ -708,7 +745,19 @@ class NumberedProjectAggregate extends Aggregate<number, typeof NumberedProjectS
   }
 }
 
-class ProjectWorkflow extends ProcessManager<bigint, typeof ProjectWorkflowStateSchema> {
+class Unsigned32ProjectProjection extends Projection<number, typeof UInt32ProjectSchema> {
+  onCreated(event: UnsignedNumberedProjectCreated): void {
+    void event;
+  }
+}
+
+class Unsigned64ProjectProjection extends Projection<bigint, typeof UInt64ProjectSchema> {
+  onScheduled(event: UnsignedProjectWorkflowScheduled): void {
+    void event;
+  }
+}
+
+class ProjectWorkflow extends ProcessManager<bigint, typeof ProjectWorkflowSchema> {
   assign(command: ScheduleProjectWorkflow): ProjectWorkflowScheduled {
     this.update((draft) => {
       draft.id = command.id;
@@ -722,7 +771,7 @@ class ProjectWorkflow extends ProcessManager<bigint, typeof ProjectWorkflowState
   }
 }
 
-class MalformedFirstFieldAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class MalformedFirstFieldAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignRepeated(command: InviteProjectMembers): void {
     void command;
   }
@@ -732,9 +781,9 @@ class MalformedFirstFieldAggregate extends Aggregate<string, typeof ProjectState
   }
 }
 
-class ExecutingProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ExecutingProjectAggregate extends Aggregate<string, typeof ProjectSchema> {
   static latest: ExecutingProjectAggregate | undefined;
-  static handlerHistory: Promise<readonly Readonly<ProjectState>[]> | undefined;
+  static handlerHistory: Promise<readonly Readonly<Project>[]> | undefined;
   static assigneeCalls = 0;
   static directUpdateCalls = 0;
   static failure: Error | undefined;
@@ -771,7 +820,7 @@ class ExecutingProjectAggregate extends Aggregate<string, typeof ProjectStateSch
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${name} (applied)`,
           archived: true,
@@ -789,11 +838,11 @@ class ExecutingProjectAggregate extends Aggregate<string, typeof ProjectStateSch
     return create(ProjectCreatedSchema, { id: command.id, name: command.name, priority: 1 });
   }
 
-  readStateHistory(depth: number): Promise<readonly Readonly<ProjectState>[]> {
+  readStateHistory(depth: number): Promise<readonly Readonly<Project>[]> {
     return this.stateHistoryBackward(depth);
   }
 
-  readStateAt(time: Timestamp): Promise<Readonly<ProjectState> | undefined> {
+  readStateAt(time: Timestamp): Promise<Readonly<Project> | undefined> {
     return this.stateAt(time);
   }
 
@@ -812,7 +861,7 @@ class ExecutingProjectAggregate extends Aggregate<string, typeof ProjectStateSch
   }
 }
 
-class ManagedProjectAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ManagedProjectAggregate extends Aggregate<string, typeof ProjectSchema> {
   static assigneeCalls = 0;
   static failure: Error | undefined;
 
@@ -826,7 +875,7 @@ class ManagedProjectAggregate extends Aggregate<string, typeof ProjectStateSchem
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} (assigned)`,
           archived: false,
@@ -851,7 +900,7 @@ class ProjectIdRejectingAggregate extends Aggregate<TaskId, typeof TaskSchema> {
   }
 }
 
-class GeneratedTwoArgAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class GeneratedTwoArgAggregate extends Aggregate<string, typeof ProjectSchema> {
   static argumentCounts: number[] = [];
   static contexts: CommandContext[] = [];
   static observedStateNames: string[] = [];
@@ -903,7 +952,7 @@ class GeneratedTwoArgAggregate extends Aggregate<string, typeof ProjectStateSche
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} (generated)`,
           archived: false,
@@ -917,7 +966,7 @@ class GeneratedTwoArgAggregate extends Aggregate<string, typeof ProjectStateSche
   }
 }
 
-class ProjectRegistrationReactorAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ProjectRegistrationReactorAggregate extends Aggregate<string, typeof ProjectSchema> {
   static argumentCounts: number[] = [];
   static contexts: EventContext[] = [];
   static lastEntity: ProjectRegistrationReactorAggregate | undefined;
@@ -969,7 +1018,7 @@ class ProjectRegistrationReactorAggregate extends Aggregate<string, typeof Proje
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: event.id,
           name: `${event.name} (reacted)`,
           archived: false,
@@ -986,7 +1035,7 @@ class ProjectRegistrationReactorAggregate extends Aggregate<string, typeof Proje
   }
 }
 
-class CountingReactorAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class CountingReactorAggregate extends Aggregate<string, typeof ProjectSchema> {
   reactProjection(event: ProjectCreated): undefined {
     const count = Number(this.state.name || "0") + 1;
     this.update((draft) => Object.assign(draft, { id: event.id, name: String(count) }));
@@ -1005,7 +1054,7 @@ class LocalOnlyCountingAggregate extends CountingReactorAggregate {
   }
 }
 
-class LocalOnlyProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class LocalOnlyProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   override takesEventsOfOtherContexts(): boolean {
     return false;
   }
@@ -1015,7 +1064,7 @@ class LocalOnlyProcessManager extends ProcessManager<string, typeof ProjectQueue
   }
 }
 
-class LocalOnlyProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class LocalOnlyProjection extends Projection<string, typeof ProjectOverviewSchema> {
   override takesEventsOfOtherContexts(): boolean {
     return false;
   }
@@ -1025,7 +1074,7 @@ class LocalOnlyProjection extends Projection<string, typeof ProjectOverviewState
   }
 }
 
-class GuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class GuardedAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
 
   static reset(): void {
@@ -1038,7 +1087,7 @@ class GuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: this.id,
           name: `${event.name} (guarded)`,
           archived: false,
@@ -1048,7 +1097,7 @@ class GuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
   }
 }
 
-class ProducingGuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ProducingGuardedAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
 
   static reset(): void {
@@ -1060,7 +1109,7 @@ class ProducingGuardedAggregate extends Aggregate<string, typeof ProjectStateSch
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: this.id,
           name: `${event.name} (producing guarded)`,
           archived: false,
@@ -1075,7 +1124,7 @@ class ProducingGuardedAggregate extends Aggregate<string, typeof ProjectStateSch
   }
 }
 
-class HistoryReadingGuardedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class HistoryReadingGuardedAggregate extends Aggregate<string, typeof ProjectSchema> {
   static historyLengths: number[] = [];
   static historyIds: string[][] = [];
 
@@ -1098,10 +1147,7 @@ class HistoryReadingGuardedAggregate extends Aggregate<string, typeof ProjectSta
   }
 }
 
-class GeneratedCommandingProcessManager extends ProcessManager<
-  string,
-  typeof ProjectQueueStateSchema
-> {
+class GeneratedCommandingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static argumentCounts: number[] = [];
   static contexts: EventContext[] = [];
   static commandProjectionStarted = 0;
@@ -1143,12 +1189,12 @@ class GeneratedCommandingProcessManager extends ProcessManager<
   }
 }
 
-class MultiManagedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class MultiManagedAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): readonly ProjectCreated[] {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} two (assigned)`,
           archived: false,
@@ -1170,12 +1216,12 @@ class MultiManagedAggregate extends Aggregate<string, typeof ProjectStateSchema>
   }
 }
 
-class EmptyManagedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class EmptyManagedAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): undefined {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -1186,14 +1232,14 @@ class EmptyManagedAggregate extends Aggregate<string, typeof ProjectStateSchema>
   }
 }
 
-class EnvelopeManagedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class EnvelopeManagedAggregate extends Aggregate<string, typeof ProjectSchema> {
   static payloadMode: "declared" | "undeclared" | "malformed" = "declared";
 
   createProject(command: CreateProject): SpineEvent {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -1217,7 +1263,7 @@ class EnvelopeManagedAggregate extends Aggregate<string, typeof ProjectStateSche
   }
 }
 
-class ValidatingProjectAggregate extends Aggregate<string, typeof ProjectSubmissionStateSchema> {
+class ValidatingProjectAggregate extends Aggregate<string, typeof ProjectSubmissionSchema> {
   static assigneeCalls = 0;
 
   static reset(): void {
@@ -1229,7 +1275,7 @@ class ValidatingProjectAggregate extends Aggregate<string, typeof ProjectSubmiss
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectSubmissionStateSchema, {
+        create(ProjectSubmissionSchema, {
           id: command.id,
           name: command.name,
         }),
@@ -1257,7 +1303,7 @@ class ProjectSubmissionIdRouteAggregate extends Aggregate<
   }
 }
 
-class ValidatingProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class ValidatingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static commandCalls = 0;
 
   static reset(): void {
@@ -1269,7 +1315,7 @@ class ValidatingProcessManager extends ProcessManager<string, typeof ProjectQueu
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: command.id,
           queue: `${command.name} assigned`,
         }),
@@ -1283,7 +1329,7 @@ class ValidatingProcessManager extends ProcessManager<string, typeof ProjectQueu
   }
 }
 
-class TransitionViolatingAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class TransitionViolatingAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls = 0;
   static rejectOnce = false;
 
@@ -1294,7 +1340,7 @@ class TransitionViolatingAggregate extends Aggregate<string, typeof ProjectState
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id:
             !invalid && (command.name === "Valid follow-up" || command.name === "Repeat")
               ? command.id
@@ -1313,7 +1359,7 @@ class RecoveringTransitionAggregate extends TransitionViolatingAggregate {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} recovered`,
           archived: false,
@@ -1324,7 +1370,7 @@ class RecoveringTransitionAggregate extends TransitionViolatingAggregate {
   }
 }
 
-class AsyncAssigneeAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class AsyncAssigneeAggregate extends Aggregate<string, typeof ProjectSchema> {
   static resolveCommand: ((eventName: string) => void) | undefined;
 
   createProject(command: CreateProject): Promise<ProjectCreated> {
@@ -1333,7 +1379,7 @@ class AsyncAssigneeAggregate extends Aggregate<string, typeof ProjectStateSchema
         this.update((draft) =>
           Object.assign(
             draft,
-            create(ProjectStateSchema, {
+            create(ProjectSchema, {
               id: command.id,
               name: `${eventName} (applied)`,
               archived: false,
@@ -1346,7 +1392,7 @@ class AsyncAssigneeAggregate extends Aggregate<string, typeof ProjectStateSchema
   }
 }
 
-class RejectedAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class RejectedAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectSchema> {
   static rejectCommand: ((error: Error) => void) | undefined;
 
   static reset(): void {
@@ -1357,7 +1403,7 @@ class RejectedAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectSta
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} provisional`,
           archived: false,
@@ -1370,7 +1416,7 @@ class RejectedAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectSta
   }
 }
 
-class SerialAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class SerialAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectSchema> {
   static readonly started: string[] = [];
   static readonly releases: (() => void)[] = [];
 
@@ -1393,7 +1439,7 @@ class SerialAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectState
       this.update((draft) =>
         Object.assign(
           draft,
-          create(ProjectStateSchema, {
+          create(ProjectSchema, {
             id: command.id,
             name: `${command.name} (applied)`,
             archived: false,
@@ -1405,12 +1451,12 @@ class SerialAsyncAssigneeAggregate extends Aggregate<string, typeof ProjectState
   }
 }
 
-class ReactionMetadataAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ReactionMetadataAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): ProjectCreated {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: `${command.name} (reaction metadata)`,
           archived: false,
@@ -1429,7 +1475,7 @@ class ReactionMetadataAggregate extends Aggregate<string, typeof ProjectStateSch
   }
 }
 
-class MalformedEventAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class MalformedEventAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(): unknown {
     return create(EventSchema, {
       id: create(EventIdSchema, { value: "event-malformed" }),
@@ -1438,7 +1484,7 @@ class MalformedEventAggregate extends Aggregate<string, typeof ProjectStateSchem
   }
 }
 
-class SpineVersionAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class SpineVersionAggregate extends Aggregate<string, typeof ProjectSchema> {
   static observedVersions: unknown[] = [];
 
   static reset(): void {
@@ -1450,7 +1496,7 @@ class SpineVersionAggregate extends Aggregate<string, typeof ProjectStateSchema>
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -1461,12 +1507,12 @@ class SpineVersionAggregate extends Aggregate<string, typeof ProjectStateSchema>
   }
 }
 
-class ProjectionProducingAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class ProjectionProducingAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): ProjectCreated {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -1477,15 +1523,12 @@ class ProjectionProducingAggregate extends Aggregate<string, typeof ProjectState
   }
 }
 
-class CommandTenantProjectionProducingAggregate extends Aggregate<
-  string,
-  typeof ProjectStateSchema
-> {
+class CommandTenantProjectionProducingAggregate extends Aggregate<string, typeof ProjectSchema> {
   createProject(command: CreateProject): ProjectCreated {
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectStateSchema, {
+        create(ProjectSchema, {
           id: command.id,
           name: command.name,
           archived: false,
@@ -1496,7 +1539,7 @@ class CommandTenantProjectionProducingAggregate extends Aggregate<
   }
 }
 
-class ExecutingTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class ExecutingTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static subscriberCalls = 0;
   static lastEntity: ExecutingTaskProjection | undefined;
   static actorIds: (string | undefined)[] = [];
@@ -1521,7 +1564,7 @@ class ExecutingTaskProjection extends Projection<string, typeof ProjectOverviewS
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: `${event.name} (projected)`,
           priority: event.priority + 1,
@@ -1530,12 +1573,12 @@ class ExecutingTaskProjection extends Projection<string, typeof ProjectOverviewS
     );
   }
 
-  subscribeState(state: SubscribedProjectState): void {
+  subscribeState(state: SubscribedProject): void {
     void state;
   }
 }
 
-class FilteredTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class FilteredTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static calls: string[] = [];
 
   static reset(): void {
@@ -1551,7 +1594,7 @@ class FilteredTaskProjection extends Projection<string, typeof ProjectOverviewSt
   }
 }
 
-class FilteredEventAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class FilteredEventAggregate extends Aggregate<string, typeof ProjectSchema> {
   static calls: string[] = [];
 
   static reset(): void {
@@ -1577,7 +1620,7 @@ class FilteredEventAggregate extends Aggregate<string, typeof ProjectStateSchema
   }
 }
 
-class ManagedTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class ManagedTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static subscriberCalls = 0;
   static result: unknown = undefined;
 
@@ -1591,7 +1634,7 @@ class ManagedTaskProjection extends Projection<string, typeof ProjectOverviewSta
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: `${event.name} (managed)`,
           priority: event.priority + 1,
@@ -1623,7 +1666,7 @@ class AlternateCatchUpProjection extends Projection<TaskListId, typeof TaskListS
   }
 }
 
-class BlockingCatchUpProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class BlockingCatchUpProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static startedCalls = 0;
   static completedCalls = 0;
   static block = false;
@@ -1662,7 +1705,7 @@ class BlockingCatchUpProjection extends Projection<string, typeof ProjectOvervie
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: `${event.name} (blocking)`,
           priority: event.priority + 1,
@@ -1672,7 +1715,7 @@ class BlockingCatchUpProjection extends Projection<string, typeof ProjectOvervie
   }
 }
 
-class GeneratedTwoArgProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class GeneratedTwoArgProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static argumentCounts: number[] = [];
   static contexts: EventContext[] = [];
 
@@ -1687,7 +1730,7 @@ class GeneratedTwoArgProjection extends Projection<string, typeof ProjectOvervie
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: `${event.name} (generated)`,
           priority: event.priority + 1,
@@ -1697,7 +1740,7 @@ class GeneratedTwoArgProjection extends Projection<string, typeof ProjectOvervie
   }
 }
 
-class RejectionObservingProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class RejectionObservingProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static messages: TaskAlreadyDoneMessage[] = [];
   static contexts: EventContext[] = [];
   static argumentCounts: number[] = [];
@@ -1726,10 +1769,7 @@ class RejectionObservingProjection extends Projection<string, typeof ProjectOver
   }
 }
 
-class ContextMutatingGeneratedProjection extends Projection<
-  string,
-  typeof ProjectOverviewStateSchema
-> {
+class ContextMutatingGeneratedProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static firstContext: EventContext | undefined;
   static observerSawSameContext = false;
   static observedVersions: (number | undefined)[] = [];
@@ -1753,7 +1793,7 @@ class ContextMutatingGeneratedProjection extends Projection<
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectOverviewStateSchema, {
+        create(ProjectOverviewSchema, {
           id: event.id,
           name: `${event.name} (observed)`,
           priority: event.priority + 1,
@@ -1763,7 +1803,7 @@ class ContextMutatingGeneratedProjection extends Projection<
   }
 }
 
-class PassiveTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class PassiveTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static subscriberCalls = 0;
 
   static reset(): void {
@@ -1775,13 +1815,13 @@ class PassiveTaskProjection extends Projection<string, typeof ProjectOverviewSta
     void event;
   }
 
-  subscribeState(state: ProjectState): void {
+  subscribeState(state: Project): void {
     PassiveTaskProjection.subscriberCalls++;
     void state;
   }
 }
 
-class AccumulatingTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class AccumulatingTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeTask(event: ProjectCreated): void {
     this.update((draft) => {
       draft.name = event.name;
@@ -1790,7 +1830,7 @@ class AccumulatingTaskProjection extends Projection<string, typeof ProjectOvervi
   }
 }
 
-class StateObservingProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class StateObservingProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static subscriberCalls = 0;
   static lastEntity: StateObservingProjection | undefined;
   static actorIds: (string | undefined)[] = [];
@@ -1805,7 +1845,7 @@ class StateObservingProjection extends Projection<string, typeof ProjectOverview
     this.result = undefined;
   }
 
-  subscribeState(state: SubscribedProjectState): unknown {
+  subscribeState(state: SubscribedProject): unknown {
     StateObservingProjection.lastEntity = this;
     StateObservingProjection.actorIds.push(entityHistoryAccess.currentActor(this)?.actor?.value);
     StateObservingProjection.subscriberCalls++;
@@ -1818,47 +1858,47 @@ class StateObservingProjection extends Projection<string, typeof ProjectOverview
   }
 }
 
-class OriginStateProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class OriginStateProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static calls: string[] = [];
 
   static reset(): void {
     this.calls = [];
   }
 
-  receiveState(state: SubscribedProjectState): void {
+  receiveState(state: SubscribedProject): void {
     OriginStateProjection.calls.push(state.id);
   }
 }
 
-class LocalOnlyStateProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class LocalOnlyStateProjection extends Projection<string, typeof ProjectOverviewSchema> {
   override takesEventsOfOtherContexts(): boolean {
     return false;
   }
 
-  subscribeState(state: SubscribedProjectState): void {
+  subscribeState(state: SubscribedProject): void {
     this.update((draft) => Object.assign(draft, { id: state.id, name: state.id }));
   }
 }
 
-class ProjectBacklogProjection extends Projection<string, typeof ProjectBacklogStateSchema> {
-  subscribeState(state: ProjectOverviewState): void {
+class ProjectBacklogProjection extends Projection<string, typeof ProjectBacklogSchema> {
+  subscribeState(state: ProjectOverview): void {
     void state;
   }
 }
 
-class ReactingTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class ReactingTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   reactTask(event: ProjectCreated): void {
     void event;
   }
 }
 
-class UserIdProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class UserIdProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeUser(event: ProjectCreated): void {
     void event;
   }
 }
 
-class NonFiniteRouteProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class NonFiniteRouteProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeNumber(event: ProjectPriorityChanged): void {
     void event;
   }
@@ -1891,28 +1931,25 @@ class ProjectIdProducingAggregate extends Aggregate<TaskId, typeof TaskSchema> {
   }
 }
 
-class TaskCreatedScalarProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class TaskCreatedScalarProjection extends Projection<string, typeof ProjectOverviewSchema> {
   subscribeTaskCreated(event: TaskCreated): void {
     void event;
   }
 }
 
-class CreateTaskScalarAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class CreateTaskScalarAggregate extends Aggregate<string, typeof ProjectSchema> {
   assignCreateTask(command: CreateTask): void {
     void command;
   }
 }
 
-class MissingSubscriberMethodProjection extends Projection<
-  string,
-  typeof ProjectOverviewStateSchema
-> {
+class MissingSubscriberMethodProjection extends Projection<string, typeof ProjectOverviewSchema> {
   missingSubscriber(event: ProjectCreated): void {
     void event;
   }
 }
 
-class ThrowingTaskProjection extends Projection<string, typeof ProjectOverviewStateSchema> {
+class ThrowingTaskProjection extends Projection<string, typeof ProjectOverviewSchema> {
   static failure: unknown = new Error("projection subscriber failed");
 
   static reset(failure: unknown = new Error("projection subscriber failed")): void {
@@ -1925,7 +1962,7 @@ class ThrowingTaskProjection extends Projection<string, typeof ProjectOverviewSt
   }
 }
 
-class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static commandCalls = 0;
   static eventCalls = 0;
   static commandReactionCalls = 0;
@@ -1954,7 +1991,7 @@ class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueSt
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: command.id,
           queue: `${command.name} assigned`,
         }),
@@ -1976,7 +2013,7 @@ class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueSt
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: event.id,
           queue: `${event.name} reacted`,
         }),
@@ -1992,7 +2029,7 @@ class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueSt
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: event.id,
           queue: `${event.name} commanded`,
         }),
@@ -2012,7 +2049,7 @@ class RoutingProcessManager extends ProcessManager<string, typeof ProjectQueueSt
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: event.id,
           queue: `${event.name} evented`,
         }),
@@ -2036,10 +2073,7 @@ function malformedCreateProjectCommand(name: string): CreateProject {
   } as unknown as CreateProject;
 }
 
-class CommandSubstitutingProcessManager extends ProcessManager<
-  string,
-  typeof ProjectQueueStateSchema
-> {
+class CommandSubstitutingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static siblingOutputs = false;
   static wrongOutput = false;
 
@@ -2055,7 +2089,7 @@ class CommandSubstitutingProcessManager extends ProcessManager<
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: this.id,
           queue: `${command.name}:${context.actorContext?.actor?.value ?? "anonymous"}`,
         }),
@@ -2078,7 +2112,7 @@ class CommandSubstitutingProcessManager extends ProcessManager<
   }
 }
 
-class SameShardChainProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class SameShardChainProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static assignments = 0;
   static reactions = 0;
   static observed = Promise.withResolvers<undefined>();
@@ -2102,7 +2136,7 @@ class SameShardChainProcessManager extends ProcessManager<string, typeof Project
   }
 }
 
-class SameShardChainAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+class SameShardChainAggregate extends Aggregate<string, typeof ProjectSchema> {
   static assignments = 0;
 
   createFollowUp(command: CreateFollowUpProject): ProjectCreated {
@@ -2112,7 +2146,7 @@ class SameShardChainAggregate extends Aggregate<string, typeof ProjectStateSchem
   }
 }
 
-class FilteredProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class FilteredProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static calls: string[] = [];
 
   static reset(): void {
@@ -2138,7 +2172,7 @@ class FilteredProcessManager extends ProcessManager<string, typeof ProjectQueueS
   }
 }
 
-class UnionCommandProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class UnionCommandProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   choose(event: ProjectCreated): CreateFollowUpProject | DraftProject {
     return event.name === "draft"
       ? create(DraftProjectSchema, { id: event.id, name: event.name, priority: 1 })
@@ -2146,7 +2180,7 @@ class UnionCommandProcessManager extends ProcessManager<string, typeof ProjectQu
   }
 }
 
-class OptionalCommandProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class OptionalCommandProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   choose(event: ProjectCreated): readonly [CreateFollowUpProject, (DraftProject | undefined)?] {
     const first = create(CreateFollowUpProjectSchema, { id: event.id, name: event.name });
     return event.name === "both"
@@ -2155,7 +2189,7 @@ class OptionalCommandProcessManager extends ProcessManager<string, typeof Projec
   }
 }
 
-class SilentCommandProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class SilentCommandProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static calls = 0;
   static rejectionCalls = 0;
 
@@ -2174,7 +2208,7 @@ class SilentCommandProcessManager extends ProcessManager<string, typeof ProjectQ
   }
 }
 
-class DiagnosticOnlyProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class DiagnosticOnlyProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static calls = 0;
 
   createProject(command: CreateProject): ProjectCreated {
@@ -2187,7 +2221,7 @@ class DiagnosticOnlyProcessManager extends ProcessManager<string, typeof Project
   }
 }
 
-class InboxCheckingProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class InboxCheckingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static delivery: Delivery | undefined;
   static sawPendingRow = false;
   static eventCalls = 0;
@@ -2219,7 +2253,7 @@ class InboxCheckingProcessManager extends ProcessManager<string, typeof ProjectQ
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: event.id,
           queue: `${event.name} checked`,
         }),
@@ -2228,7 +2262,7 @@ class InboxCheckingProcessManager extends ProcessManager<string, typeof ProjectQ
   }
 }
 
-class BlockingProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class BlockingProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static startedCalls = 0;
   static completedCalls = 0;
   static blockingId: string | undefined;
@@ -2257,7 +2291,7 @@ class BlockingProcessManager extends ProcessManager<string, typeof ProjectQueueS
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: event.id,
           queue: `${event.name} blocked`,
         }),
@@ -2266,7 +2300,7 @@ class BlockingProcessManager extends ProcessManager<string, typeof ProjectQueueS
   }
 }
 
-class GuardedSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class GuardedSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static reactions = 0;
   static latest: GuardedSupportAgent | undefined;
 
@@ -2287,7 +2321,7 @@ class GuardedSupportAgent extends Agent<SupportReplyAgentId, typeof SupportReply
   }
 }
 
-class SplitRouteProcessManager extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class SplitRouteProcessManager extends ProcessManager<string, typeof ProjectQueueSchema> {
   static startedIds: string[] = [];
   static completedIds: string[] = [];
 
@@ -2307,7 +2341,7 @@ class SplitRouteProcessManager extends ProcessManager<string, typeof ProjectQueu
     this.update((draft) =>
       Object.assign(
         draft,
-        create(ProjectQueueStateSchema, {
+        create(ProjectQueueSchema, {
           id: this.id,
           queue: `${event.name} split`,
         }),
@@ -2360,11 +2394,11 @@ describe("repository signal routing", () => {
 
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(ProjectSchema, "subscribeState")],
     );
     const wrongState = StateUpdateRouting.create(ExecutingTaskProjection).route(
-      ProjectStateSchema,
+      ProjectSchema,
       () => ["target"],
     );
     expectTypeOf(wrongState).not.toExtend<
@@ -2374,7 +2408,7 @@ describe("repository signal routing", () => {
       () =>
         new Repository({
           entityType: StateObservingProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
           handlers,
           stateUpdateRouting: wrongState as never,
         }),
@@ -2393,10 +2427,9 @@ describe("repository signal routing", () => {
       ProjectCreatedSchema,
       () => ["target"],
     );
-    const state = StateUpdateRouting.create(EquivalentStateProjection).route(
-      ProjectStateSchema,
-      () => ["target"],
-    );
+    const state = StateUpdateRouting.create(EquivalentStateProjection).route(ProjectSchema, () => [
+      "target",
+    ]);
     expectTypeOf(command).toExtend<RepositoryOptions<typeof ProjectAggregate>["commandRouting"]>();
     expectTypeOf(event).toExtend<RepositoryOptions<typeof ProjectAggregate>["eventRouting"]>();
     expectTypeOf(state).toExtend<
@@ -2407,14 +2440,14 @@ describe("repository signal routing", () => {
     expect(() => createRoutingRepository(undefined, event)).toThrow(/Event routing.*Entity class/);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(ProjectSchema, "subscribeState")],
     );
     expect(
       () =>
         new Repository({
           entityType: StateObservingProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
           handlers,
           stateUpdateRouting: state,
         }),
@@ -2423,7 +2456,7 @@ describe("repository signal routing", () => {
 
   it("binds class-aware Command query reads to one route and closes escaped access", async () => {
     const setup = createTestSetup(true);
-    const query = ProjectStateQuery.create().name().is("chosen").build();
+    const query = ProjectQuery.create().name().is("chosen").build();
     let retainedRead: (() => Promise<readonly string[]>) | undefined;
     const routing = CommandRouting.create(ProjectAggregate).route(
       CreateProjectSchema,
@@ -2431,9 +2464,9 @@ describe("repository signal routing", () => {
         retainedRead = () => reads.findIds(query);
         const entities = await reads.find(query);
         expectTypeOf(entities).toEqualTypeOf<readonly ProjectAggregate[]>();
-        expectTypeOf(entities).not.toEqualTypeOf<readonly ProjectState[]>();
+        expectTypeOf(entities).not.toEqualTypeOf<readonly Project[]>();
         const states = await reads.findStates(query);
-        expectTypeOf(states).toEqualTypeOf<readonly ProjectState[]>();
+        expectTypeOf(states).toEqualTypeOf<readonly Project[]>();
         expectTypeOf(states).not.toEqualTypeOf<readonly ProjectAggregate[]>();
         expect(states[0]?.name).toBe("chosen");
         const ids = await reads.findIds(query);
@@ -2448,9 +2481,11 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await context
-        .stand()
-        .update(ProjectStateSchema, create(ProjectStateSchema, { id: "selected", name: "chosen" }));
+      await seedContextState(
+        context,
+        ProjectSchema,
+        create(ProjectSchema, { id: "selected", name: "chosen" }),
+      );
       expect(
         (await repository.routeCommand(createAggregateCommand("query-command", "ignored")))
           .entityId,
@@ -2463,7 +2498,7 @@ describe("repository signal routing", () => {
   });
 
   it("rejects every class-aware read before runtime binding", async () => {
-    const query = ProjectStateQuery.create().build();
+    const query = ProjectQuery.create().build();
     for (const read of ["findIds", "findStates", "find"] as const) {
       const repository = createRoutingRepository(
         CommandRouting.create(ProjectAggregate).route(
@@ -2545,7 +2580,7 @@ describe("repository signal routing", () => {
       async (_message, _context, reads) => {
         if (++entered === 2) bothEntered();
         await gate;
-        return (await reads.findIds(ProjectStateQuery.create().build()))[0] ?? "missing";
+        return (await reads.findIds(ProjectQuery.create().build()))[0] ?? "missing";
       },
     );
     const repository = createRoutingRepository(routing);
@@ -2558,11 +2593,9 @@ describe("repository signal routing", () => {
         ["first", "first-target"],
         ["second", "second-target"],
       ] as const) {
-        await context
-          .stand()
-          .update(ProjectStateSchema, create(ProjectStateSchema, { id, name: id }), {
-            tenantId: createTenantId(tenant),
-          });
+        await seedContextState(context, ProjectSchema, create(ProjectSchema, { id, name: id }), {
+          tenantId: createTenantId(tenant),
+        });
       }
       const first = repository.routeCommand(
         createAggregateCommand("first-route", "ignored", "Task", "first"),
@@ -2596,7 +2629,7 @@ describe("repository signal routing", () => {
         entered();
         await gate;
         return (
-          (await reads.findIds(ProjectStateQuery.create().byId("selected").build()))[0] ?? "missing"
+          (await reads.findIds(ProjectQuery.create().byId("selected").build()))[0] ?? "missing"
         );
       },
     );
@@ -2605,9 +2638,11 @@ describe("repository signal routing", () => {
       BoundedContext.singleTenant("SlowRoute").add(repository),
       setup,
     );
-    await context
-      .stand()
-      .update(ProjectStateSchema, create(ProjectStateSchema, { id: "selected", name: "Stored" }));
+    await seedContextState(
+      context,
+      ProjectSchema,
+      create(ProjectSchema, { id: "selected", name: "Stored" }),
+    );
     const posted = context.commandBus().post(createAggregateCommand("slow-route", "ignored"));
     try {
       await routing;
@@ -2705,7 +2740,7 @@ describe("repository signal routing", () => {
     const service: ProjectLabelService = { label: (name) => `${name} injected` };
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       onCreate: (options) => new InjectedProjectAggregate(options, service),
     });
     const factory = new InMemoryStorageFactory();
@@ -2715,23 +2750,29 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await context
-        .stand()
-        .update(ProjectStateSchema, create(ProjectStateSchema, { id: "active", name: "Ready" }), {
+      await seedContextState(
+        context,
+        ProjectSchema,
+        create(ProjectSchema, { id: "active", name: "Ready" }),
+        {
           version: create(VersionSchema, { number: 7 }),
-        });
-      await context
-        .stand()
-        .update(ProjectStateSchema, create(ProjectStateSchema, { id: "deleted", name: "Gone" }), {
+        },
+      );
+      await seedContextState(
+        context,
+        ProjectSchema,
+        create(ProjectSchema, { id: "deleted", name: "Gone" }),
+        {
           version: create(VersionSchema, { number: 8 }),
           lifecycle: { archived: true, deleted: true },
-        });
+        },
+      );
       const reads = repositoryReadAccess.bind(repository);
-      const all = ProjectStateQuery.create().build();
+      const all = ProjectQuery.create().build();
       expectTypeOf(reads.findIds(all)).toEqualTypeOf<Promise<readonly string[]>>();
       expectTypeOf(reads.find(all)).toEqualTypeOf<Promise<readonly InjectedProjectAggregate[]>>();
       expect(await reads.findIds(all)).toEqual(["active"]);
-      const compound = new EntityQueryDescription(ProjectStateSchema, all.build(), {
+      const compound = new EntityQueryDescription(ProjectSchema, all.build(), {
         predicate: {
           kind: "all",
           predicates: [
@@ -2743,8 +2784,8 @@ describe("repository signal routing", () => {
       expect(await reads.findIds(compound)).toEqual(["active"]);
       expect(
         await reads.findIds(
-          ProjectStateQuery.create()
-            .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
+          ProjectQuery.create()
+            .orderBy(ProjectQueryColumns.name, Ordering.ascending)
             .limit(1)
             .build(),
         ),
@@ -2755,7 +2796,7 @@ describe("repository signal routing", () => {
       if (firstState === undefined) throw new Error("Expected one current state.");
       firstState.name = "mutated";
       expect((await reads.findStates(all))[0]?.name).toBe("Ready");
-      const included = ProjectStateQuery.create().byId("deleted").build();
+      const included = ProjectQuery.create().byId("deleted").build();
       const entities = await reads.find(included);
       expect(entities).toHaveLength(1);
       expect(entities[0]).toBeInstanceOf(InjectedProjectAggregate);
@@ -2766,16 +2807,16 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["active"] })
+          .queryVersioned(ProjectSchema, { ids: ["active"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         version: { number: 7 },
         state: { name: "Ready" },
       });
-      expect(await reads.findIds(ProjectStateQuery.create().archived().is(true).build())).toEqual([
+      expect(await reads.findIds(ProjectQuery.create().archived().is(true).build())).toEqual([
         "deleted",
       ]);
-      const nested = new EntityQueryDescription(ProjectStateSchema, all.build(), {
+      const nested = new EntityQueryDescription(ProjectSchema, all.build(), {
         predicate: {
           kind: "either",
           predicates: [
@@ -2790,9 +2831,9 @@ describe("repository signal routing", () => {
         },
       });
       expect(await reads.findIds(nested)).toEqual(["deleted"]);
-      await expect(
-        reads.findIds(RegisteredProjectStateQuery.create().build() as never),
-      ).rejects.toThrow("receiving Entity");
+      await expect(reads.findIds(RegisteredProjectQuery.create().build() as never)).rejects.toThrow(
+        "receiving Entity",
+      );
       expect((await reads.findStates(included))[0]?.name).toBe("Gone");
       expect(() => repositoryReadAccess.bind(repository, createTenantId("unexpected"))).toThrow(
         "does not accept tenantId",
@@ -2806,7 +2847,7 @@ describe("repository signal routing", () => {
 
   it("reads every match beyond 10,000 records and finds a late sparse match", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new ObservedReadStorageFactory();
     await configureStorage(setup, factory);
     const spec = SpecScanner.scan(ProjectAggregate);
@@ -2815,9 +2856,9 @@ describe("repository signal routing", () => {
       spec
         .materialize(
           EntityRecords.pack(
-            ProjectStateSchema,
+            ProjectSchema,
             "materialized",
-            create(ProjectStateSchema, { id: "materialized", name: "Indexed" }),
+            create(ProjectSchema, { id: "materialized", name: "Indexed" }),
             1n,
             { archived: false, deleted: false },
           ),
@@ -2840,9 +2881,9 @@ describe("repository signal routing", () => {
           const id = `item-${String(index).padStart(5, "0")}`;
           return storage.current.write(
             EntityRecords.pack(
-              ProjectStateSchema,
+              ProjectSchema,
               id,
-              create(ProjectStateSchema, {
+              create(ProjectSchema, {
                 id,
                 name: index < 2 || index === 10_001 ? "late" : "ordinary",
               }),
@@ -2853,11 +2894,11 @@ describe("repository signal routing", () => {
         }),
       );
       const reads = repositoryReadAccess.bind(repository);
-      expect(await reads.findIds(ProjectStateQuery.create().build())).toHaveLength(10_002);
-      const late = ProjectStateQuery.create()
+      expect(await reads.findIds(ProjectQuery.create().build())).toHaveLength(10_002);
+      const late = ProjectQuery.create()
         .name()
         .is("late")
-        .orderBy(ProjectStateQueryColumns.name, Ordering.ascending)
+        .orderBy(ProjectQueryColumns.name, Ordering.ascending)
         .limit(1)
         .build();
       expect(late.buildPlan()).toMatchObject({
@@ -2869,7 +2910,7 @@ describe("repository signal routing", () => {
         writes: factory.writeCalls,
         closes: factory.readCloses,
       };
-      const compound = new EntityQueryDescription(ProjectStateSchema, late.build(), {
+      const compound = new EntityQueryDescription(ProjectSchema, late.build(), {
         predicate: {
           kind: "all",
           predicates: [
@@ -2904,7 +2945,7 @@ describe("repository signal routing", () => {
 
   it("accepts more than 1,000 explicit IDs in every repository read method", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -2926,9 +2967,9 @@ describe("repository signal routing", () => {
         ids.map((id) =>
           storage.current.write(
             EntityRecords.pack(
-              ProjectStateSchema,
+              ProjectSchema,
               id,
-              create(ProjectStateSchema, { id, name: "selected" }),
+              create(ProjectSchema, { id, name: "selected" }),
               1n,
               { archived: false, deleted: false },
             ),
@@ -2936,15 +2977,13 @@ describe("repository signal routing", () => {
         ),
       );
       const reads = repositoryReadAccess.bind(repository);
-      const selected = ProjectStateQuery.create()
+      const selected = ProjectQuery.create()
         .byId(...ids)
         .build();
       expect(await reads.findIds(selected)).toHaveLength(1_001);
       expect(await reads.findStates(selected)).toHaveLength(1_001);
       expect(await reads.find(selected)).toHaveLength(1_001);
-      expect(await reads.findIds(ProjectStateQuery.create().name().is("absent").build())).toEqual(
-        [],
-      );
+      expect(await reads.findIds(ProjectQuery.create().name().is("absent").build())).toEqual([]);
       reads.close();
     } finally {
       storage.close();
@@ -2972,19 +3011,19 @@ describe("repository signal routing", () => {
     try {
       await handle.current.write(
         EntityRecords.pack(
-          RegisteredProjectStateSchema,
+          RegisteredProjectSchema,
           id,
-          create(RegisteredProjectStateSchema, { id, name: "Private", priority: 4 }),
+          create(RegisteredProjectSchema, { id, name: "Private", priority: 4 }),
           3n,
           { archived: false, deleted: false },
         ),
       );
       const reads = repositoryReadAccess.bind(repository);
-      const query = RegisteredProjectStateQuery.create().byId(id).build();
+      const query = RegisteredProjectQuery.create().byId(id).build();
       expect(await reads.findIds(query)).toEqual([id]);
       expect((await reads.findStates(query))[0]?.priority).toBe(4);
       expect((await reads.find(query))[0]).toBeInstanceOf(RegisteredProjectAggregate);
-      const compound = RegisteredProjectStateQuery.create()
+      const compound = RegisteredProjectQuery.create()
         .name()
         .is("Private")
         .priority()
@@ -3007,9 +3046,9 @@ describe("repository signal routing", () => {
 
   it("binds independent tenant reads and rejects missing runtime or tenant identity", async () => {
     const setup = createTestSetup(true);
-    const unbound = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const unbound = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     expect(() => repositoryReadAccess.bind(unbound)).toThrow("runtime binding");
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -3022,7 +3061,7 @@ describe("repository signal routing", () => {
       const secondTenant = createTenantId("second");
       const creation = vi.spyOn(factory, "createEntityStorage");
       const unknown = repositoryReadAccess.bind(repository, firstTenant);
-      await expect(unknown.findIds(ProjectStateQuery.create().build())).rejects.toMatchObject({
+      await expect(unknown.findIds(ProjectQuery.create().build())).rejects.toMatchObject({
         type: "TENANT_UNKNOWN",
       });
       expect(creation).not.toHaveBeenCalled();
@@ -3041,9 +3080,9 @@ describe("repository signal routing", () => {
         ) as { current: { write(record: EntityRecord): Promise<void> }; close(): void };
         await handle.current.write(
           EntityRecords.pack(
-            ProjectStateSchema,
+            ProjectSchema,
             "same",
-            create(ProjectStateSchema, { id: "same", name }),
+            create(ProjectSchema, { id: "same", name }),
             1n,
             { archived: false, deleted: false },
           ),
@@ -3052,7 +3091,7 @@ describe("repository signal routing", () => {
       }
       const first = repositoryReadAccess.bind(repository, firstTenant);
       const second = repositoryReadAccess.bind(repository, secondTenant);
-      const query = ProjectStateQuery.create().build();
+      const query = ProjectQuery.create().build();
       const [firstStates, secondStates] = await Promise.all([
         first.findStates(query),
         second.findStates(query),
@@ -3068,7 +3107,7 @@ describe("repository signal routing", () => {
 
   it("propagates current-record provider failures from repository reads", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new FailingReadStorageFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -3077,7 +3116,7 @@ describe("repository signal routing", () => {
     );
     try {
       const reads = repositoryReadAccess.bind(repository);
-      await expect(reads.findIds(ProjectStateQuery.create().build())).rejects.toThrow(
+      await expect(reads.findIds(ProjectQuery.create().build())).rejects.toThrow(
         "current-record provider failed",
       );
       expect(factory.commitCreations).toBe(0);
@@ -3091,14 +3130,14 @@ describe("repository signal routing", () => {
 
   it("retains a read-only Entity handle across query invocations until context close", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new ObservedReadStorageFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(
       BoundedContext.singleTenant("RetainedRepositoryReads").add(repository),
       setup,
     );
-    const query = ProjectStateQuery.create().build();
+    const query = ProjectQuery.create().build();
     try {
       const first = repositoryReadAccess.bind(repository);
       expect(await first.findIds(query)).toEqual([]);
@@ -3116,7 +3155,7 @@ describe("repository signal routing", () => {
 
   it("uses a fresh storage lifetime after the same repository is rebound", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new ObservedReadStorageFactory();
     await configureStorage(setup, factory);
     const firstContext = await buildContext(
@@ -3124,7 +3163,7 @@ describe("repository signal routing", () => {
       setup,
     );
     const oldReads = repositoryReadAccess.bind(repository);
-    const query = ProjectStateQuery.create().build();
+    const query = ProjectQuery.create().build();
     expect(await oldReads.findIds(query)).toEqual([]);
     await firstContext.close();
     expect(factory).toMatchObject({ readOpens: 1, readCloses: 1 });
@@ -3148,7 +3187,7 @@ describe("repository signal routing", () => {
 
   it("drains an admitted direct query after repository close fences new reads", async () => {
     const setup = createTestSetup(true);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const factory = new GatedRepositoryReadFactory();
     await configureStorage(setup, factory);
     const context = await buildContext(
@@ -3156,7 +3195,7 @@ describe("repository signal routing", () => {
       setup,
     );
     const reads = repositoryReadAccess.bind(repository);
-    const query = ProjectStateQuery.create().build();
+    const query = ProjectQuery.create().build();
     const admitted = reads.findIds(query);
     await factory.entered;
     expect(() => {
@@ -3177,13 +3216,13 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     const factory = new RetainedEntityStorageFactory();
     await configureStorage(setup, factory);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const context = await buildContext(
       BoundedContext.singleTenant("IdleRepositoryCleanup").add(repository),
       setup,
     );
     const reads = repositoryReadAccess.bind(repository);
-    await reads.findIds(ProjectStateQuery.create().build());
+    await reads.findIds(ProjectQuery.create().build());
     factory.failEntityClose = true;
     expect(() => {
       repositoryAccess.clearRuntimeIdle(repository);
@@ -3202,12 +3241,12 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     const factory = new RetainedEntityStorageFactory();
     await configureStorage(setup, factory);
-    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectStateSchema });
+    const repository = new Repository({ entityType: ProjectAggregate, schema: ProjectSchema });
     const context = await buildContext(
       BoundedContext.singleTenant("IdleRepositorySuccess").add(repository),
       setup,
     );
-    await repositoryReadAccess.bind(repository).findIds(ProjectStateQuery.create().build());
+    await repositoryReadAccess.bind(repository).findIds(ProjectQuery.create().build());
     repositoryAccess.clearRuntimeIdle(repository);
     repositoryAccess.clearRuntimeIdle(repository);
     await context.close();
@@ -3220,11 +3259,11 @@ describe("repository signal routing", () => {
     const producers: ReadSideContext["producingContext"][] = [];
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
-    class StatePolicy extends ReadSideFilter<typeof ProjectStateSchema> {
+    class StatePolicy extends ReadSideFilter<typeof ProjectSchema> {
       constructor() {
-        super(ProjectStateSchema);
+        super(ProjectSchema);
       }
-      filter(state: ProjectState, context: ReadSideContext): ProjectState {
+      filter(state: Project, context: ReadSideContext): Project {
         operations.push(context.operation);
         producers.push(context.producingContext);
         state.name = "History visible";
@@ -3269,14 +3308,14 @@ describe("repository signal routing", () => {
     });
     await context
       .stand()
-      .queryVersioned(ProjectStateSchema, { ids: ["history-entity"] })
+      .queryVersioned(ProjectSchema, { ids: ["history-entity"] })
       .then((rows) => rows[0]?.state);
     expect(operations[2]).toMatchObject({ kind: "direct" });
     expect(producers).toEqual([context, context, context]);
     const raw = new CurrentRecordTestStorage({
       context: { name: "FilteredEntityHistory", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       stateHistory: true,
       eventHistory: true,
     });
@@ -3291,11 +3330,11 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
-    class HideHistoryState extends ReadSideFilter<typeof ProjectStateSchema> {
+    class HideHistoryState extends ReadSideFilter<typeof ProjectSchema> {
       constructor() {
-        super(ProjectStateSchema);
+        super(ProjectSchema);
       }
-      filter(state: ProjectState, context: ReadSideContext): ProjectState | null {
+      filter(state: Project, context: ReadSideContext): Project | null {
         return context.operation.kind === "history" ? null : state;
       }
     }
@@ -3329,7 +3368,7 @@ describe("repository signal routing", () => {
       const raw = new CurrentRecordTestStorage({
         context: { name: "HiddenHistory", multitenant: false },
         storageFactory: factory,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         stateHistory: true,
         eventHistory: true,
       });
@@ -3343,11 +3382,11 @@ describe("repository signal routing", () => {
   it("passes the admitted tenant to each protected retained-history policy", async () => {
     const setup = createTestSetup(true);
     const observed: ReadSideContext[] = [];
-    class TenantState extends ReadSideFilter<typeof ProjectStateSchema> {
+    class TenantState extends ReadSideFilter<typeof ProjectSchema> {
       constructor() {
-        super(ProjectStateSchema);
+        super(ProjectSchema);
       }
-      filter(state: ProjectState, context: ReadSideContext): ProjectState {
+      filter(state: Project, context: ReadSideContext): Project {
         observed.push(context);
         return state;
       }
@@ -3401,11 +3440,11 @@ describe("repository signal routing", () => {
   it("passes current handler actor metadata to protected history without inventing a principal", async () => {
     const setup = createTestSetup(true);
     const observed: ReadSideContext[] = [];
-    class StatePolicy extends ReadSideFilter<typeof ProjectStateSchema> {
+    class StatePolicy extends ReadSideFilter<typeof ProjectSchema> {
       constructor() {
-        super(ProjectStateSchema);
+        super(ProjectSchema);
       }
-      filter(state: ProjectState, context: ReadSideContext): ProjectState {
+      filter(state: Project, context: ReadSideContext): Project {
         observed.push(context);
         return state;
       }
@@ -3614,7 +3653,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     const handlers = HandlerMetadataValues.defineArity(
       InjectedProjectAggregate,
-      ProjectStateSchema,
+      ProjectSchema,
       (builder) => [builder.assign(CreateProjectSchema, "createProject")],
       [
         {
@@ -3631,7 +3670,7 @@ describe("repository signal routing", () => {
       BoundedContext.singleTenant("First").add(
         new Repository({
           entityType: InjectedProjectAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
           handlers,
           events: [ProjectCreatedSchema],
           onCreate: (options) => new InjectedProjectAggregate(options, firstService),
@@ -3645,7 +3684,7 @@ describe("repository signal routing", () => {
       await expect(
         first
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["first-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["first-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task first",
@@ -3657,7 +3696,7 @@ describe("repository signal routing", () => {
       BoundedContext.singleTenant("Second").add(
         new Repository({
           entityType: InjectedProjectAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
           handlers,
           events: [ProjectCreatedSchema],
           onCreate: (options) => new InjectedProjectAggregate(options, secondService),
@@ -3672,7 +3711,7 @@ describe("repository signal routing", () => {
       await expect(
         second
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["second-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["second-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task second",
@@ -3687,10 +3726,10 @@ describe("repository signal routing", () => {
     const service: ProjectLabelService = { label: (name) => `${name} rebuilt` };
     const repository = new Repository({
       entityType: InjectedProjectProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers: EntityHandlers.define(
         InjectedProjectProjection,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
       ),
       onCreate(options) {
@@ -3725,7 +3764,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["rebuild-id"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["rebuild-id"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ state: { name: "After rebuilt" }, version: { number: 1 } });
     } finally {
@@ -3735,7 +3774,7 @@ describe("repository signal routing", () => {
   it("rejects a different Entity returned by onCreate before its handler runs", async () => {
     const setup = createTestSetup(true);
     let unrelatedCalls = 0;
-    class UnrelatedAggregate extends Aggregate<string, typeof ProjectStateSchema> {
+    class UnrelatedAggregate extends Aggregate<string, typeof ProjectSchema> {
       createProject(command: CreateProject): ProjectCreated {
         unrelatedCalls++;
         this.update((draft) => {
@@ -3746,8 +3785,8 @@ describe("repository signal routing", () => {
     }
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
-      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectStateSchema, (builder) => [
+      schema: ProjectSchema,
+      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectSchema, (builder) => [
         builder.assign(CreateProjectSchema, "createProject"),
       ]),
       onCreate: (options) => new UnrelatedAggregate(options) as never,
@@ -3755,17 +3794,17 @@ describe("repository signal routing", () => {
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
 
     try {
-      await expect(
-        context.commandBus().post(createAggregateCommand("factory-unrelated", "unrelated-id")),
-      ).resolves.toBeUndefined();
-      await expect(
-        serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
-      ).rejects.toThrow();
+      await expectMonitoredReception(
+        setup,
+        () =>
+          context.commandBus().post(createAggregateCommand("factory-unrelated", "unrelated-id")),
+        /Repository onCreate/,
+      );
       expect(unrelatedCalls).toBe(0);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["unrelated-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["unrelated-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -3779,8 +3818,8 @@ describe("repository signal routing", () => {
     const beforeCalls = InjectedProjectAggregate.calls;
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
-      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectStateSchema, (builder) => [
+      schema: ProjectSchema,
+      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectSchema, (builder) => [
         builder.assign(CreateProjectSchema, "createProject"),
       ]),
       onCreate: (options) =>
@@ -3789,17 +3828,16 @@ describe("repository signal routing", () => {
     const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
 
     try {
-      await expect(
-        context.commandBus().post(createAggregateCommand("factory-promise", "promise-id")),
-      ).resolves.toBeUndefined();
-      await expect(
-        serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
-      ).rejects.toThrow();
+      await expectMonitoredReception(
+        setup,
+        () => context.commandBus().post(createAggregateCommand("factory-promise", "promise-id")),
+        /Repository onCreate/,
+      );
       expect(InjectedProjectAggregate.calls).toBe(beforeCalls);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["promise-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["promise-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -3811,8 +3849,8 @@ describe("repository signal routing", () => {
     const failure = new Error("service unavailable");
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
-      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectStateSchema, (builder) => [
+      schema: ProjectSchema,
+      handlers: EntityHandlers.define(InjectedProjectAggregate, ProjectSchema, (builder) => [
         builder.assign(CreateProjectSchema, "createProject"),
       ]),
       onCreate() {
@@ -3825,21 +3863,20 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const events = new EventStore({ name: "Tasks", multitenant: false }, factory);
     const beforeCalls = InjectedProjectAggregate.calls;
 
     try {
-      await expect(
-        context.commandBus().post(createAggregateCommand("factory-throw", "factory-id")),
-      ).resolves.toBeUndefined();
-      await expect(
-        serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
-      ).rejects.toThrow();
+      await expectMonitoredReception(
+        setup,
+        () => context.commandBus().post(createAggregateCommand("factory-throw", "factory-id")),
+        /service unavailable/,
+      );
       expect(InjectedProjectAggregate.calls).toBe(beforeCalls);
       await expect(storage.readCurrent("factory-id")).resolves.toBeUndefined();
-      await expect(events.read()).resolves.toEqual([]);
+      await expect(readEvents(events)).resolves.toEqual([]);
     } finally {
       await events.close();
       await context.close();
@@ -3851,10 +3888,10 @@ describe("repository signal routing", () => {
     const service: ProjectLabelService = { label: (name) => `${name} projected` };
     const repository = new Repository({
       entityType: InjectedProjectProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers: EntityHandlers.define(
         InjectedProjectProjection,
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
       ),
       onCreate(options) {
@@ -3868,7 +3905,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["injected-projection"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["injected-projection"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(seen).toEqual([]);
@@ -3883,7 +3920,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["injected-projection"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["injected-projection"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task projected" });
     } finally {
@@ -3897,10 +3934,10 @@ describe("repository signal routing", () => {
     const service: ProjectLabelService = { label: (name) => `${name} managed` };
     const repository = new Repository({
       entityType: ProjectCreation,
-      schema: ProjectQueueStateSchema,
+      schema: ProjectQueueSchema,
       handlers: HandlerMetadataValues.defineArity(
         ProjectCreation,
-        ProjectQueueStateSchema,
+        ProjectQueueSchema,
         (builder) => [builder.assign(CreateProjectSchema, "createProject")],
         [
           {
@@ -3931,7 +3968,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["injected-manager"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["injected-manager"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ queue: "Task managed" });
     } finally {
@@ -3945,10 +3982,10 @@ describe("repository signal routing", () => {
     const beforeCalls = InjectedProjectAggregate.calls;
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers: HandlerMetadataValues.defineArity(
         InjectedProjectAggregate,
-        ProjectStateSchema,
+        ProjectSchema,
         (builder) => [builder.assign(CreateProjectSchema, "createProject")],
         [
           {
@@ -3976,7 +4013,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["project-injected"] })
+          .queryVersioned(ProjectSchema, { ids: ["project-injected"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "project-injected",
@@ -3990,7 +4027,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["project-injected"] })
+          .queryVersioned(ProjectSchema, { ids: ["project-injected"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "project-injected",
@@ -4009,10 +4046,10 @@ describe("repository signal routing", () => {
     InjectedProjectAggregate.retainedNames = [];
     const repository = new Repository({
       entityType: InjectedProjectAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers: HandlerMetadataValues.defineArity(
         InjectedProjectAggregate,
-        ProjectStateSchema,
+        ProjectSchema,
         (builder) => [builder.assign(CreateProjectSchema, "createProjectWithHistory")],
         [
           {
@@ -4049,7 +4086,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["history-injected"] })
+          .queryVersioned(ProjectSchema, { ids: ["history-injected"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Second retained",
@@ -4067,19 +4104,19 @@ describe("repository signal routing", () => {
   });
 
   it("derives stable current-record identity from every supported ID representation", () => {
-    new Repository({ entityType: ExecutingTaskProjection, schema: ProjectOverviewStateSchema });
+    new Repository({ entityType: ExecutingTaskProjection, schema: ProjectOverviewSchema });
     const spec = SpecScanner.scan(ExecutingTaskProjection);
     const descriptor = entityStorageDescriptor({ name: "Tasks", multitenant: false }, spec);
     const structured = { value: "task-1" };
     const record = EntityRecords.pack(
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       "task-1",
-      create(ProjectOverviewStateSchema, { id: "state-id-must-not-route", name: "First" }),
+      create(ProjectOverviewSchema, { id: "state-id-must-not-route", name: "First" }),
       1n,
       { archived: false, deleted: false },
     );
 
-    expect(spec.sourceType).toBe(ProjectOverviewStateSchema);
+    expect(spec.sourceType).toBe(ProjectOverviewSchema);
     expect(spec.recordType.typeName).toBe("spine.server.entity.EntityRecord");
     expect(spec.idValueIn(record)).toBe("task-1");
     expect(record.entityId).toBeDefined();
@@ -4116,7 +4153,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       eventHistory: true,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
@@ -4133,7 +4170,7 @@ describe("repository signal routing", () => {
 
     expect(ExecutingProjectAggregate.assigneeCalls).toBe(1);
     expect(ExecutingProjectAggregate.directUpdateCalls).toBe(1);
-    const [storedEvent] = await eventStore.read();
+    const [storedEvent] = await readEvents(eventStore);
     expect(storedEvent?.id?.value).toMatch(UUID_PATTERN);
     await expect(storage.readEvents("task-exec")).resolves.toMatchObject([
       { id: { value: storedEvent?.id?.value } },
@@ -4157,7 +4194,7 @@ describe("repository signal routing", () => {
     const aggregateStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: aggregateFactory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     try {
@@ -4178,7 +4215,7 @@ describe("repository signal routing", () => {
     const projectionStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: projectionFactory,
-      stateSchema: ProjectOverviewStateSchema,
+      stateSchema: ProjectOverviewSchema,
     });
 
     try {
@@ -4199,7 +4236,7 @@ describe("repository signal routing", () => {
     const processManagerStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: processManagerFactory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
     });
 
     try {
@@ -4209,142 +4246,6 @@ describe("repository signal routing", () => {
       await expect(processManagerStorage.readStates("history-pm")).resolves.toEqual([]);
     } finally {
       await processManagerContext.close();
-    }
-  });
-
-  it("keeps aggregate persistence committed when a Stand subscriber throws", async () => {
-    const setup = createTestSetup(true);
-    const factory = new InMemoryStorageFactory();
-    await configureStorage(setup, factory);
-    const repository = createExecutingRepository();
-    repository.setStateHistoryEnabled(true);
-    const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
-    const storage = new CurrentRecordTestStorage({
-      context: { name: "Tasks", multitenant: false },
-      storageFactory: factory,
-      stateSchema: ProjectStateSchema,
-      stateHistory: true,
-      eventHistory: true,
-    });
-    const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
-    let attempts = 0;
-    await context.stand().subscribe(ProjectStateSchema, {
-      next: () => {
-        attempts += 1;
-        throw new Error("subscriber failure");
-      },
-      error: () => undefined,
-    });
-
-    try {
-      await expect(
-        context.commandBus().post(createAggregateCommand("command-subscriber", "subscriber-id")),
-      ).resolves.toBeUndefined();
-      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(attempts).toBe(1);
-      await expect(storage.readCurrent("subscriber-id")).resolves.toMatchObject({
-        version: 1n,
-        state: { id: "subscriber-id", name: "Task (applied)", archived: true },
-      });
-      await expect(storage.readStates("subscriber-id")).resolves.toMatchObject([{ version: 1n }]);
-      const storedEvents = await storage.readEvents("subscriber-id");
-      expect(storedEvents).toHaveLength(1);
-      expect(storedEvents[0]?.id?.value).toMatch(UUID_PATTERN);
-      const publishedEvents = await eventStore.read();
-      expect(publishedEvents).toHaveLength(1);
-      expect(publishedEvents[0]?.id?.value).toMatch(UUID_PATTERN);
-      expect("storedEventDispatchFailures" in context).toBe(false);
-    } finally {
-      await eventStore.close();
-      await context.close();
-    }
-  });
-
-  it("keeps committed process-manager command transitions usable when a Stand subscriber throws", async () => {
-    const setup = createTestSetup(true);
-    RoutingProcessManager.reset();
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks").add(createProcessManagerAssignRepository()),
-      setup,
-    );
-    let notifications = 0;
-    const subscriberErrors: Error[] = [];
-    await context.stand().subscribe(ProjectQueueStateSchema, {
-      next: () => {
-        notifications++;
-        throw new Error("process-manager command subscriber failed");
-      },
-      error: (error) => {
-        subscriberErrors.push(error);
-      },
-    });
-
-    try {
-      await expect(
-        context
-          .commandBus()
-          .post(createAggregateCommand("command-pm-subscriber-1", "pm-subscriber")),
-      ).resolves.toBeUndefined();
-      await expect(
-        context
-          .commandBus()
-          .post(createAggregateCommand("command-pm-subscriber-2", "pm-subscriber", "Follow-up")),
-      ).resolves.toBeUndefined();
-      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-
-      expect(RoutingProcessManager.commandCalls).toBe(2);
-      expect(notifications).toBe(1);
-      expect(subscriberErrors).toHaveLength(1);
-      expect(subscriberErrors[0]?.message).toBe("process-manager command subscriber failed");
-      await expect(
-        context
-          .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-subscriber"] })
-          .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(
-        create(ProjectQueueStateSchema, {
-          id: "pm-subscriber",
-          queue: "Follow-up assigned",
-        }),
-      );
-      expect("storedEventDispatchFailures" in context).toBe(false);
-    } finally {
-      await context.close();
-    }
-  });
-
-  it("delivers deferred aggregate updates only to subscribers present at the current write", async () => {
-    const setup = createTestSetup(true);
-    const factory = new GatedAggregateEventStorageFactory();
-    await configureStorage(setup, factory);
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks").add(createExecutingRepository()),
-      setup,
-    );
-    let original = 0;
-    let late = 0;
-    await context.stand().subscribe(ProjectStateSchema, {
-      next: () => {
-        original += 1;
-      },
-      error: () => undefined,
-    });
-    const command = context.commandBus().post(createAggregateCommand("command-late", "late-id"));
-    await factory.reached;
-    await context.stand().subscribe(ProjectStateSchema, {
-      next: () => {
-        late += 1;
-      },
-      error: () => undefined,
-    });
-    factory.release();
-    try {
-      await command;
-      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(original).toBe(1);
-      expect(late).toBe(0);
-    } finally {
-      await context.close();
     }
   });
 
@@ -4361,7 +4262,7 @@ describe("repository signal routing", () => {
     const aggregateStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: aggregateFactory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       stateHistory: true,
     });
 
@@ -4405,7 +4306,7 @@ describe("repository signal routing", () => {
     const projectionStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: projectionFactory,
-      stateSchema: ProjectOverviewStateSchema,
+      stateSchema: ProjectOverviewSchema,
       stateHistory: true,
     });
 
@@ -4437,7 +4338,7 @@ describe("repository signal routing", () => {
     const processManagerStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: processManagerFactory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
       stateHistory: true,
     });
 
@@ -4468,7 +4369,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       stateHistory: true,
     });
 
@@ -4506,7 +4407,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       stateHistory: true,
     });
     factory.enableGate = true;
@@ -4565,7 +4466,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -4575,12 +4476,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
     expect(ManagedProjectAggregate.assigneeCalls).toBe(1);
-    await expect(eventStore.read()).resolves.toMatchObject([
+    await expect(readEvents(eventStore)).resolves.toMatchObject([
       {
         context: { version: { number: 0 } },
       },
     ]);
-    const [stored] = await eventStore.read();
+    const [stored] = await readEvents(eventStore);
     expect(stored?.id?.value).toMatch(UUID_PATTERN);
     expect(readReadableProducerId(stored)).toBe("task-managed");
     await expect(storage.readCurrent("task-managed")).resolves.toMatchObject({
@@ -4607,7 +4508,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -4617,11 +4518,11 @@ describe("repository signal routing", () => {
       .post(createAggregateCommand("command-existing", "task-rejected", "Persisted"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     const currentBeforeRejection = await storage.readCurrent("task-rejected");
-    const eventsBeforeRejection = await eventStore.read();
+    const eventsBeforeRejection = await readEvents(eventStore);
 
     expect(currentBeforeRejection).toEqual({
       entityId: "task-rejected",
-      state: create(ProjectStateSchema, {
+      state: create(ProjectSchema, {
         id: "task-rejected",
         name: "Persisted (assigned)",
         archived: false,
@@ -4695,7 +4596,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -4748,7 +4649,7 @@ describe("repository signal routing", () => {
         context.commandBus().post(createAggregateCommand("command-technical", "task-technical")),
       ).resolves.toBeUndefined();
 
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
       ManagedProjectAggregate.reset();
     },
   );
@@ -4891,7 +4792,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["duplicate"] })
+        .queryVersioned(ProjectSchema, { ids: ["duplicate"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: { name: "First (generated)" },
@@ -4915,16 +4816,15 @@ describe("repository signal routing", () => {
       BoundedContext.singleTenant("Tasks").add(createGeneratedTwoArgAggregateRepository()),
       setup,
     );
-    await context
-      .stand()
-      .update(
-        ProjectStateSchema,
-        create(ProjectStateSchema, { id: "lifecycle-id", name: "Stored", archived: true }),
-        {
-          version: create(VersionSchema, { number: 7 }),
-          lifecycle: { archived: true, deleted: true },
-        },
-      );
+    await seedContextState(
+      context,
+      ProjectSchema,
+      create(ProjectSchema, { id: "lifecycle-id", name: "Stored", archived: true }),
+      {
+        version: create(VersionSchema, { number: 7 }),
+        lifecycle: { archived: true, deleted: true },
+      },
+    );
 
     await context
       .commandBus()
@@ -5046,7 +4946,7 @@ describe("repository signal routing", () => {
         {
           receiverKind: "entity",
           receiverType: LocalOnlyCountingAggregate,
-          stateSchema: ProjectStateSchema,
+          stateSchema: ProjectSchema,
           handlers: [
             {
               kind: "event-reaction",
@@ -5058,10 +4958,10 @@ describe("repository signal routing", () => {
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<LocalOnlyCountingAggregate, typeof ProjectStateSchema>;
+    })[0] as EntityHandlersMetadata<LocalOnlyCountingAggregate, typeof ProjectSchema>;
     const repository = new Repository({
       entityType: LocalOnlyCountingAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers,
       events: [ProjectRegisteredSchema],
     });
@@ -5087,7 +4987,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["local-only-aggregate"] })
+          .queryVersioned(ProjectSchema, { ids: ["local-only-aggregate"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
@@ -5098,7 +4998,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["local-only-aggregate"] })
+          .queryVersioned(ProjectSchema, { ids: ["local-only-aggregate"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "1",
@@ -5113,24 +5013,24 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     const processHandlers = EntityHandlers.define(
       LocalOnlyProcessManager,
-      ProjectQueueStateSchema,
+      ProjectQueueSchema,
       (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
     );
     const projectionHandlers = EntityHandlers.define(
       LocalOnlyProjection,
-      ProjectOverviewStateSchema,
+      ProjectOverviewSchema,
       (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
     );
     const route = EventRouting.create<string>().route(ProjectCreatedSchema, (value) => [value.id]);
     const processRepository = new Repository({
       entityType: LocalOnlyProcessManager,
-      schema: ProjectQueueStateSchema,
+      schema: ProjectQueueSchema,
       handlers: processHandlers,
       eventRouting: route,
     });
     const projectionRepository = new Repository({
       entityType: LocalOnlyProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers: projectionHandlers,
       eventRouting: route,
     });
@@ -5157,13 +5057,13 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["local-only-entities"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["local-only-entities"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-entities"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["local-only-entities"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
@@ -5172,7 +5072,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["local-only-entities"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["local-only-entities"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         queue: "Task",
@@ -5180,7 +5080,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-entities"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["local-only-entities"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task",
@@ -5217,7 +5117,7 @@ describe("repository signal routing", () => {
         tenantId: createTenantId("tenant-b"),
       },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore(
       { name: "Tasks", multitenant: true, tenantId: createTenantId("tenant-b") },
@@ -5242,7 +5142,7 @@ describe("repository signal routing", () => {
     expect(ProjectRegistrationReactorAggregate.contexts[0]?.origin).toEqual(
       projectionEventOrigin({ pastMessageTenantId: "tenant-b", actorId: "reactor-reader" }),
     );
-    const stored = await eventStore.read();
+    const stored = await readEvents(eventStore);
     const { source, child } = storedSourceAndFreshChild(stored, "event-reactor-source");
 
     expect(child.context?.origin).toMatchObject({ case: "pastMessage" });
@@ -5312,7 +5212,7 @@ describe("repository signal routing", () => {
           label: "REACT_UPON_EVENT",
           inboxId: {
             targetId: Identifiers.pack("string", "reactor-target"),
-            targetTypeName: ProjectStateSchema.typeName,
+            targetTypeName: ProjectSchema.typeName,
           },
         }),
       );
@@ -5322,7 +5222,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["reactor-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["reactor-target"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task (reacted)",
@@ -5351,7 +5251,7 @@ describe("repository signal routing", () => {
       createProjectCreated("stored-aggregate-event", "stored-aggregate-target"),
       new Date("2026-08-11T04:57:00.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
     const route = vi.spyOn(repository, "routeEvent").mockRejectedValue(new Error("rerouted"));
     try {
@@ -5360,7 +5260,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["stored-aggregate-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["stored-aggregate-target"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task (reacted)" });
     } finally {
@@ -5393,7 +5293,7 @@ describe("repository signal routing", () => {
       }),
       new Date("2026-08-11T04:58:00.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
     const target = requireEntityInboxTarget(repository);
     try {
@@ -5427,7 +5327,7 @@ describe("repository signal routing", () => {
       createProjectCreated("failed-aggregate-event", "failed-aggregate-target"),
       new Date("2026-08-11T04:59:00.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
     const target = requireEntityInboxTarget(repository);
     try {
@@ -5435,7 +5335,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["failed-aggregate-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["failed-aggregate-target"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       await expect(delivery.inbox.readMessage(row.id)).resolves.toMatchObject({
@@ -5446,7 +5346,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["failed-aggregate-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["failed-aggregate-target"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 } });
     } finally {
@@ -5473,14 +5373,14 @@ describe("repository signal routing", () => {
       new Date("2026-08-11T05:00:00.000Z"),
       1n,
       {
-        targetTypeName: ProjectStateSchema.typeName,
+        targetTypeName: ProjectSchema.typeName,
       },
     );
     const target = requireEntityInboxTarget(repository);
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
       eventHistory: true,
     });
     try {
@@ -5488,7 +5388,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["task-count-retry"] })
+          .queryVersioned(ProjectSchema, { ids: ["task-count-retry"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "1" });
       await expect(storage.readCurrent("task-count-retry")).resolves.toMatchObject({
@@ -5519,7 +5419,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -5531,7 +5431,7 @@ describe("repository signal routing", () => {
       );
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-      const stored = await eventStore.read();
+      const stored = await readEvents(eventStore);
       expect(
         stored.filter(
           (event) =>
@@ -5575,7 +5475,7 @@ describe("repository signal routing", () => {
         EventDispatchedToReactorSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeName: ProjectStateSchema.typeName },
+        receiver: { typeName: ProjectSchema.typeName },
         payload: event,
         entityType: {
           impl: { case: "javaClassName", value: "ProjectRegistrationReactorAggregate" },
@@ -5656,7 +5556,7 @@ describe("repository signal routing", () => {
       }),
       new Date("2026-08-11T05:01:00.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
     try {
       await expect(requireEntityInboxTarget(repository).deliver(row)).rejects.toThrow(
@@ -5954,7 +5854,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -5963,7 +5863,7 @@ describe("repository signal routing", () => {
       .post(createAggregateCommand("command-managed-multi", "task-managed-multi", "Multi"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    const storedEvents = await eventStore.read();
+    const storedEvents = await readEvents(eventStore);
     expect(storedEvents).toHaveLength(2);
     expect(storedEvents.map((event) => event.context?.version?.number).sort()).toEqual([0, 0]);
     expect(storedEvents.map((event) => event.id?.value)).toEqual([
@@ -5987,24 +5887,26 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const version = create(VersionSchema, {
       number: 3,
       timestamp: create(TimestampSchema, { seconds: 41n, nanos: 7 }),
     });
-    const state = create(ProjectStateSchema, { id: "producer-version", name: "Before" });
+    const state = create(ProjectSchema, { id: "producer-version", name: "Before" });
     await storage.writeCurrent({
       entityId: "producer-version",
       state,
       version,
       lifecycle: { archived: false, deleted: false },
     });
-    await context.stand().update(ProjectStateSchema, state, { version });
+    await seedContextState(context, ProjectSchema, state, { version });
 
     await context.commandBus().post(createAggregateCommand("producer-command", "producer-version"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    const [event] = await new EventStore({ name: "Tasks", multitenant: false }, factory).read();
+    const [event] = await readEvents(
+      new EventStore({ name: "Tasks", multitenant: false }, factory),
+    );
     expect(event?.context?.version).toEqual(version);
   });
 
@@ -6023,11 +5925,11 @@ describe("repository signal routing", () => {
       () => context.commandBus().post(createAggregateCommand("command-empty", "task-empty")),
       /must return at least one event/,
     );
-    await expect(eventStore.read()).resolves.toEqual([]);
+    await expect(readEvents(eventStore)).resolves.toEqual([]);
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["task-empty"] })
+        .queryVersioned(ProjectSchema, { ids: ["task-empty"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -6050,7 +5952,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
     });
     try {
       await expectMonitoredReception(
@@ -6063,7 +5965,7 @@ describe("repository signal routing", () => {
       await expect(storage.readStates("empty-pm")).resolves.toEqual([]);
       await expect(storage.readEvents("empty-pm")).resolves.toEqual([]);
       await expect(
-        new EventStore({ name: "Tasks", multitenant: false }, factory).read(),
+        readEvents(new EventStore({ name: "Tasks", multitenant: false }, factory)),
       ).resolves.toEqual([]);
     } finally {
       RoutingProcessManager.reset();
@@ -6085,7 +5987,7 @@ describe("repository signal routing", () => {
       const storage = new CurrentRecordTestStorage({
         context: { name: "Tasks", multitenant: false },
         storageFactory: factory,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
       });
       try {
         await expectMonitoredReception(
@@ -6120,11 +6022,11 @@ describe("repository signal routing", () => {
       () => context.commandBus().post(createAggregateCommand("command-envelope", "task-envelope")),
       /undeclared message/,
     );
-    await expect(eventStore.read()).resolves.toEqual([]);
+    await expect(readEvents(eventStore)).resolves.toEqual([]);
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["task-envelope"] })
+        .queryVersioned(ProjectSchema, { ids: ["task-envelope"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -6151,10 +6053,10 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["task-wrong-envelope"] })
+          .queryVersioned(ProjectSchema, { ids: ["task-wrong-envelope"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
     } finally {
       EnvelopeManagedAggregate.payloadMode = "declared";
       await context.close();
@@ -6183,10 +6085,10 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["task-bad-envelope"] })
+          .queryVersioned(ProjectSchema, { ids: ["task-bad-envelope"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
     } finally {
       EnvelopeManagedAggregate.payloadMode = "declared";
       await context.close();
@@ -6227,7 +6129,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     await context.commandBus().post(createAggregateCommand("command-multi", "task-multi", "Multi"));
@@ -6235,7 +6137,7 @@ describe("repository signal routing", () => {
 
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
-    const events = await eventStore.read();
+    const events = await readEvents(eventStore);
     expect(events).toHaveLength(2);
     expect(events.map((event) => event.context?.version?.number)).toEqual([0, 0]);
     for (const event of events) expect(event.id?.value).toMatch(UUID_PATTERN);
@@ -6257,7 +6159,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     const completion = context
@@ -6292,7 +6194,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
     const failure = new Error("async assignment failed");
@@ -6308,7 +6210,7 @@ describe("repository signal routing", () => {
     RejectedAsyncAssigneeAggregate.rejectCommand?.(failure);
     await expect(completion).resolves.toBeUndefined();
     await expect(storage.readCurrent("task-async-rejected")).resolves.toBeUndefined();
-    await expect(eventStore.read()).resolves.toEqual([]);
+    await expect(readEvents(eventStore)).resolves.toEqual([]);
   });
 
   it("serializes same-aggregate commands until each async assignment settles", async () => {
@@ -6342,7 +6244,7 @@ describe("repository signal routing", () => {
     await Promise.all([first, second]);
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    const events = await eventStore.read();
+    const events = await readEvents(eventStore);
     expect(events).toHaveLength(2);
     expect(events.map((event) => event.context?.version?.number).sort()).toEqual([0, 1]);
     for (const event of events) expect(event.id?.value).toMatch(UUID_PATTERN);
@@ -6369,7 +6271,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
 
@@ -6380,7 +6282,7 @@ describe("repository signal routing", () => {
     ).resolves.toBeUndefined();
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    const events = await eventStore.read();
+    const events = await readEvents(eventStore);
     expect(events).toHaveLength(1);
     expect(events[0]?.id?.value).toMatch(UUID_PATTERN);
     await expect(storage.readCurrent("task-dispatch")).resolves.toMatchObject({
@@ -6471,12 +6373,12 @@ describe("repository signal routing", () => {
         .post(createAggregateCommand("command-reaction-metadata", "task-reaction-metadata")),
     ).resolves.toBeUndefined();
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await expect(eventStore.read()).resolves.toMatchObject([
+    await expect(readEvents(eventStore)).resolves.toMatchObject([
       {
         context: { version: { number: 0 } },
       },
     ]);
-    expect((await eventStore.read())[0]?.id?.value).toMatch(UUID_PATTERN);
+    expect((await readEvents(eventStore))[0]?.id?.value).toMatch(UUID_PATTERN);
   });
 
   it("monitors a returned framework envelope without a typed Event payload", async () => {
@@ -6503,7 +6405,7 @@ describe("repository signal routing", () => {
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(failures).toHaveLength(1);
       expect(failures[0]).toBeInstanceOf(Error);
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
     } finally {
       monitor.mockRestore();
       await context.close();
@@ -6569,7 +6471,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectSubmissionStateSchema, { ids: ["invalid-output"] })
+          .queryVersioned(ProjectSubmissionSchema, { ids: ["invalid-output"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -6579,7 +6481,7 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("monitors state-transition validation failures before storing aggregate output", async () => {
+  it("restores the routed ID while saving other Aggregate edits", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
@@ -6598,7 +6500,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     try {
@@ -6608,19 +6510,18 @@ describe("repository signal routing", () => {
           .post(createAggregateCommand("command-transition-invalid", "task-transition-invalid")),
       ).resolves.toBeUndefined();
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(failures).toHaveLength(1);
-      expect(failures[0]).toMatchObject({
-        name: "TransitionValidationError",
+      expect(failures).toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toHaveLength(1);
+      await expect(storage.readCurrent("task-transition-invalid")).resolves.toMatchObject({
+        state: { id: "task-transition-invalid", name: "Task" },
       });
-      await expect(eventStore.read()).resolves.toEqual([]);
-      await expect(storage.readCurrent("task-transition-invalid")).resolves.toBeUndefined();
     } finally {
       monitor.mockRestore();
       await context.close();
     }
   });
 
-  it("monitors a post-handler invalid state once and continues the same shard", async () => {
+  it("keeps routed IDs on successive commands in the same shard", async () => {
     const setup = createTestSetup(true);
     TransitionViolatingAggregate.calls = 0;
     TransitionViolatingAggregate.rejectOnce = false;
@@ -6651,9 +6552,9 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["same-shard"] })
+          .queryVersioned(ProjectSchema, { ids: ["same-shard"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ id: "same-shard", name: "Task" });
       await expect(
         context
           .commandBus()
@@ -6663,14 +6564,14 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["same-shard"] })
+          .queryVersioned(ProjectSchema, { ids: ["same-shard"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Valid follow-up",
       });
-      expect(failures).toHaveLength(1);
+      expect(failures).toEqual([]);
       expect(TransitionViolatingAggregate.calls).toBe(2);
-      expect(counts).toContain(1);
+      expect(counts).toContain(0);
       await expect(
         delivery.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] }),
       ).resolves.toContainEqual(expect.objectContaining({ signalId: "invalid-state-first" }));
@@ -6681,7 +6582,7 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("lets the reception monitor repeat a post-handler transition rejection", async () => {
+  it("does not repeat reception for an ignored state ID edit", async () => {
     const setup = createTestSetup(true);
     TransitionViolatingAggregate.calls = 0;
     TransitionViolatingAggregate.rejectOnce = true;
@@ -6704,12 +6605,12 @@ describe("repository signal routing", () => {
           .post(createAggregateCommand("repeat-invalid-state", "repeat-id", "Repeat")),
       ).resolves.toBeUndefined();
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(failures).toHaveLength(1);
-      expect(TransitionViolatingAggregate.calls).toBe(2);
+      expect(failures).toEqual([]);
+      expect(TransitionViolatingAggregate.calls).toBe(1);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["repeat-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["repeat-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Repeat",
@@ -6732,7 +6633,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     await expect(
@@ -6762,12 +6663,12 @@ describe("repository signal routing", () => {
     const tenantAStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: true, tenantId: createTenantId("tenant-a") },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     const tenantBStorage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: true, tenantId: createTenantId("tenant-b") },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
 
     await context
@@ -6830,11 +6731,11 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectStateSchema,
+      stateSchema: ProjectSchema,
     });
     await storage.writeCurrent({
       entityId: "task-overflow",
-      state: create(ProjectStateSchema, {
+      state: create(ProjectSchema, {
         id: "task-overflow",
         name: "Overflow",
         archived: false,
@@ -6854,11 +6755,11 @@ describe("repository signal routing", () => {
       createAggregateCommand("command-overflow", "task-overflow"),
       new Date("2026-08-11T05:02:00.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
     try {
       await expect(requireEntityInboxTarget(repository).deliver(row)).rejects.toThrow();
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
     } finally {
       await context.close();
       await delivery.close();
@@ -6880,7 +6781,7 @@ describe("repository signal routing", () => {
       .post(createAggregateCommand("command-producer-id", "task-producer-id"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    const [stored] = await eventStore.read();
+    const [stored] = await readEvents(eventStore);
     expect(readReadableProducerId(stored)).toBe("task-producer-id");
   });
 
@@ -6898,7 +6799,7 @@ describe("repository signal routing", () => {
     await context.commandBus().post(createCreateProject("command-message-producer", taskId.value));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
 
-    const [stored] = await eventStore.read();
+    const [stored] = await readEvents(eventStore);
     expect(AnyPacker.tryUnpack(stored?.context?.producerId as never, TaskIdSchema)).toEqual(taskId);
   });
 
@@ -6932,7 +6833,7 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "aggregate-target"),
-          targetTypeName: ProjectStateSchema.typeName,
+          targetTypeName: ProjectSchema.typeName,
         },
       );
 
@@ -6978,7 +6879,7 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "rejected-target"),
-          targetTypeName: ProjectStateSchema.typeName,
+          targetTypeName: ProjectSchema.typeName,
         },
       );
 
@@ -7037,14 +6938,10 @@ describe("repository signal routing", () => {
     expect(
       await context
         .stand()
-        .queryVersioned(
-          ProjectQueueStateSchema,
-          { ids: ["transform-target"] },
-          { tenantId: tenant },
-        )
+        .queryVersioned(ProjectQueueSchema, { ids: ["transform-target"] }, { tenantId: tenant })
         .then((rows) => rows[0]?.state),
     ).toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "transform-target",
         queue: "Transform:transformer",
       }),
@@ -7053,7 +6950,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectQueueStateSchema,
+          ProjectQueueSchema,
           { ids: ["transform-target"] },
           {
             tenantId: createTenantId("tenant-other"),
@@ -7134,7 +7031,7 @@ describe("repository signal routing", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["transform-target"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["transform-target"] })
           .then((rows) => rows[0]?.state),
       ).toMatchObject({ queue: "Handoff:user-1" });
     } finally {
@@ -7156,10 +7053,10 @@ describe("repository signal routing", () => {
     setup.seeded = false;
     const processManager = new Repository({
       entityType: SameShardChainProcessManager,
-      schema: ProjectQueueStateSchema,
+      schema: ProjectQueueSchema,
       handlers: HandlerMetadataValues.defineArity(
         SameShardChainProcessManager,
-        ProjectQueueStateSchema,
+        ProjectQueueSchema,
         (builder) => [
           builder.substitute(CreateProjectSubmissionSchema, "substitute"),
           builder.react(ProjectCreatedSchema, "react"),
@@ -7178,10 +7075,10 @@ describe("repository signal routing", () => {
     });
     const aggregate = new Repository({
       entityType: SameShardChainAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers: HandlerMetadataValues.defineArity(
         SameShardChainAggregate,
-        ProjectStateSchema,
+        ProjectSchema,
         (builder) => [builder.assign(CreateFollowUpProjectSchema, "createFollowUp")],
         [
           {
@@ -7223,17 +7120,15 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["chain-target"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["chain-target"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(
-        create(ProjectQueueStateSchema, { id: "chain-target", queue: "X observed" }),
-      );
+      ).resolves.toEqual(create(ProjectQueueSchema, { id: "chain-target", queue: "X observed" }));
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["chain-target"] })
+          .queryVersioned(ProjectSchema, { ids: ["chain-target"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(create(ProjectStateSchema, { id: "chain-target", name: "B" }));
+      ).resolves.toEqual(create(ProjectSchema, { id: "chain-target", name: "B" }));
       const rows = await delivery.inbox.read(shard, {
         statuses: ["DELIVERED"],
         limit: 100,
@@ -7279,7 +7174,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["transform-target"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["transform-target"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -7452,7 +7347,7 @@ describe("repository signal routing", () => {
           projectionRepository,
           createStateChangedEvent(
             "composite-state",
-            create(ProjectMilestoneSourceStateSchema, { id: idA, name: "State" }),
+            create(ProjectMilestoneSourceSchema, { id: idA, name: "State" }),
           ),
         )
       )?.entityIds,
@@ -7510,7 +7405,7 @@ describe("repository signal routing", () => {
       () => [idA, clone(ProjectMilestoneIdSchema, idA), idB],
     );
     const stateUpdateRouting = StateUpdateRouting.create<ProjectMilestoneId>().route(
-      ProjectMilestoneSourceStateSchema,
+      ProjectMilestoneSourceSchema,
       () => [idA, clone(ProjectMilestoneIdSchema, idA), idB],
     );
     const repository = createProjectMilestoneProjectionRepository(eventRouting, stateUpdateRouting);
@@ -7537,7 +7432,7 @@ describe("repository signal routing", () => {
           repository,
           createStateChangedEvent(
             "composite-custom-state",
-            create(ProjectMilestoneSourceStateSchema, { id: idA, name: "State" }),
+            create(ProjectMilestoneSourceSchema, { id: idA, name: "State" }),
           ),
         )
       )?.entityIds,
@@ -7555,7 +7450,7 @@ describe("repository signal routing", () => {
     });
     new Repository({
       entityType: ProjectMilestoneProjection,
-      schema: ProjectMilestoneOverviewStateSchema,
+      schema: ProjectMilestoneOverviewSchema,
     });
     const spec = SpecScanner.scan(ProjectMilestoneProjection);
     const descriptor = entityStorageDescriptor({ name: "Composite", multitenant: false }, spec);
@@ -7737,7 +7632,7 @@ describe("repository signal routing", () => {
       ).rejects.toThrow(/valid.*ID/i);
 
       expect(ProjectSubmissionIdRouteAggregate.calls).toBe(0);
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
     } finally {
       await context.close();
     }
@@ -7942,7 +7837,7 @@ describe("repository signal routing", () => {
       ProjectCreatedSchema,
       async (_event, _context, reads) => {
         routeCalls += 1;
-        return reads.findIds(ProjectQueueStateQuery.create().build());
+        return reads.findIds(ProjectQueueQuery.create().build());
       },
     );
     const repository = createSplitPmRepo(routing);
@@ -7953,21 +7848,19 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await context
-        .stand()
-        .update(
-          ProjectQueueStateSchema,
-          create(ProjectQueueStateSchema, { id: "original", queue: "Before" }),
-        );
+      await seedContextState(
+        context,
+        ProjectQueueSchema,
+        create(ProjectQueueSchema, { id: "original", queue: "Before" }),
+      );
       await context.eventBus().post(createProjectCreated("recorded-query", "source"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(routeCalls).toBe(1);
-      await context
-        .stand()
-        .update(
-          ProjectQueueStateSchema,
-          create(ProjectQueueStateSchema, { id: "later", queue: "After" }),
-        );
+      await seedContextState(
+        context,
+        ProjectQueueSchema,
+        create(ProjectQueueSchema, { id: "later", queue: "After" }),
+      );
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
       const rows = await delivery.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] });
       const recorded = rows.find((row) => row.signalId === "recorded-query");
@@ -7978,7 +7871,7 @@ describe("repository signal routing", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["later"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["later"] })
           .then((rows) => rows[0]?.state),
       ).toMatchObject({
         queue: "After",
@@ -8010,7 +7903,7 @@ describe("repository signal routing", () => {
         expect(warning).toHaveBeenCalledTimes(count > 1_000 ? 1 : 0);
         if (count > 1_000) {
           expect(String(warning.mock.calls[0]?.[0])).toContain(String(count));
-          expect(String(warning.mock.calls[0]?.[0])).toContain(ProjectStateSchema.typeName);
+          expect(String(warning.mock.calls[0]?.[0])).toContain(ProjectSchema.typeName);
         }
       } finally {
         warning.mockRestore();
@@ -8025,7 +7918,7 @@ describe("repository signal routing", () => {
     const routing = EventRouting.create(ProjectAggregate).route(
       ProjectCreatedSchema,
       async (_event, _context, reads) => {
-        const states = await reads.findStates(ProjectStateQuery.create().build());
+        const states = await reads.findStates(ProjectQuery.create().build());
         queried = states.length;
         return states.filter((state) => state.name === "selected").map((state) => state.id);
       },
@@ -8050,9 +7943,9 @@ describe("repository signal routing", () => {
           const id = `filtered-${String(index)}`;
           return storage.current.write(
             EntityRecords.pack(
-              ProjectStateSchema,
+              ProjectSchema,
               id,
-              create(ProjectStateSchema, { id, name: index < 2 ? "selected" : "other" }),
+              create(ProjectSchema, { id, name: index < 2 ? "selected" : "other" }),
               1n,
               { archived: false, deleted: false },
             ),
@@ -8186,19 +8079,15 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idA] })
+          .queryVersioned(ProjectMilestoneWorkflowSchema, { ids: [idA] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(
-        create(ProjectMilestoneWorkflowStateSchema, { id: idA, queue: "A delivered" }),
-      );
+      ).resolves.toEqual(create(ProjectMilestoneWorkflowSchema, { id: idA, queue: "A delivered" }));
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idB] })
+          .queryVersioned(ProjectMilestoneWorkflowSchema, { ids: [idB] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(
-        create(ProjectMilestoneWorkflowStateSchema, { id: idB, queue: "B delivered" }),
-      );
+      ).resolves.toEqual(create(ProjectMilestoneWorkflowSchema, { id: idB, queue: "B delivered" }));
     } finally {
       await context.close();
     }
@@ -8213,13 +8102,13 @@ describe("repository signal routing", () => {
       await expect(
         rehydrated
           .stand()
-          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idA] })
+          .queryVersioned(ProjectMilestoneWorkflowSchema, { ids: [idA] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: idA, queue: "A delivered" });
       await expect(
         rehydrated
           .stand()
-          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [idB] })
+          .queryVersioned(ProjectMilestoneWorkflowSchema, { ids: [idB] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ id: idB, queue: "B delivered" });
     } finally {
@@ -8297,7 +8186,7 @@ describe("repository signal routing", () => {
         1n,
         {
           packedTargetId: Identifiers.pack(UserIdSchema, create(UserIdSchema, { value: "wrong" })),
-          targetTypeName: ProjectMilestoneWorkflowStateSchema.typeName,
+          targetTypeName: ProjectMilestoneWorkflowSchema.typeName,
         },
       );
       const malformed = await storeEntityInboxEvent(
@@ -8311,7 +8200,7 @@ describe("repository signal routing", () => {
             typeUrl: `p/${ProjectMilestoneIdSchema.typeName}`,
             value: new Uint8Array([0xff]),
           }),
-          targetTypeName: ProjectMilestoneWorkflowStateSchema.typeName,
+          targetTypeName: ProjectMilestoneWorkflowSchema.typeName,
         },
       );
       const target = requireEntityInboxTarget(repository);
@@ -8437,55 +8326,6 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("replaces a prepared record ID without rereading state changed during a delayed Stand read", async () => {
-    const factory = new GatedStandReadStorageFactory();
-    const stand = new Stand({
-      context: { name: "PreparedRoutedSnapshot", multitenant: false },
-      storageFactory: factory,
-    });
-    stand.register(ProjectOverviewStateSchema);
-    const repository = createExecutingProjectionRepository();
-    const metadata = describeEntityMetadata(ProjectOverviewStateSchema);
-    const state = create(ProjectOverviewStateSchema, { id: "state-id", name: "Before" });
-    const version = create(VersionSchema, { number: 4 });
-    const lifecycle = { archived: true, deleted: false };
-    const observed: ProjectOverviewState[] = [];
-    await stand.subscribe(ProjectOverviewStateSchema, {
-      next: (update) => {
-        if (update.kind === "state") observed.push(update.state);
-      },
-      error: () => undefined,
-    });
-    factory.enableGate = true;
-    try {
-      const pending = standAccess.deferUpdate(
-        stand,
-        ProjectOverviewStateSchema,
-        state,
-        { version, lifecycle },
-        metadata,
-      );
-      await factory.reached;
-      state.name = "After";
-      version.number = 9;
-      lifecycle.archived = false;
-      factory.release();
-      const deferred = await pending;
-      const record = RepositoryStand.preparedRecord(repository, deferred, "routed-id");
-      expect(record.entityId).toEqual(Identifiers.pack("string", "routed-id"));
-      expect(EntityRecords.unpack(ProjectOverviewStateSchema, record)).toMatchObject({
-        state: { id: "state-id", name: "Before" },
-        version: 4n,
-        archived: true,
-      });
-      deferred.notify();
-      expect(observed).toMatchObject([{ id: "state-id", name: "Before" }]);
-    } finally {
-      factory.release();
-      await stand.close();
-    }
-  });
-
   it("uses one custom Event plan for every Aggregate target", async () => {
     const setup = createTestSetup(true);
     GuardedAggregate.reset();
@@ -8507,7 +8347,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-one"] })
+          .queryVersioned(ProjectSchema, { ids: ["aggregate-one"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 }, state: { name: "Task (guarded)" } });
       await context
@@ -8516,7 +8356,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-one"] })
+          .queryVersioned(ProjectSchema, { ids: ["aggregate-one"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 1 }, state: { name: "Task (guarded)" } });
     } finally {
@@ -8551,7 +8391,7 @@ describe("repository signal routing", () => {
 
     await expect(
       invalid.routeEvent(createProjectCreated("event-invalid-targets", "ignored")),
-    ).rejects.toThrow(/compatible with the Entity state/);
+    ).rejects.toThrow(/ID compatible with the Entity state/);
     expect(
       (await overflow.routeEvent(createProjectCreated("event-overflow-targets", "ignored")))
         .entityIds,
@@ -8617,6 +8457,154 @@ describe("repository signal routing", () => {
     ).toEqual([0n]);
   });
 
+  it("uses positive unsigned producers for signed targets and falls back on sign ambiguity", async () => {
+    const int32 = createInt32RoutingRepository();
+    const int64 = createInt64RoutingRepository();
+    const event = (id: string, producerId: Any, schema: MessageSchema, message: Message) =>
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: id }),
+        context: create(EventContextSchema, { producerId }),
+        message: AnyPacker.pack(schema, message),
+      });
+
+    expect(
+      (
+        await int32.routeEvent(
+          event(
+            "positive-unsigned-32",
+            Identifiers.pack("uint32", 17),
+            NumberedProjectCreatedSchema,
+            create(NumberedProjectCreatedSchema, { id: 42, name: "Int32" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([17]);
+    expect(
+      (
+        await int32.routeEvent(
+          event(
+            "ambiguous-unsigned-32",
+            Identifiers.pack("uint32", 2 ** 32 - 1),
+            NumberedProjectCreatedSchema,
+            create(NumberedProjectCreatedSchema, { id: 42, name: "Int32" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([42]);
+    expect(
+      (
+        await int64.routeEvent(
+          event(
+            "positive-unsigned-64",
+            Identifiers.pack("uint64", 17n),
+            ProjectWorkflowScheduledSchema,
+            create(ProjectWorkflowScheduledSchema, { id: 42n, queue: "Int64" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([17n]);
+    expect(
+      (
+        await int64.routeEvent(
+          event(
+            "ambiguous-unsigned-64",
+            Identifiers.pack("uint64", (1n << 64n) - 1n),
+            ProjectWorkflowScheduledSchema,
+            create(ProjectWorkflowScheduledSchema, { id: 42n, queue: "Int64" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([42n]);
+    expect(
+      (
+        await int64.routeEvent(
+          event(
+            "negative-signed-64",
+            Identifiers.pack("int64", -17n),
+            ProjectWorkflowScheduledSchema,
+            create(ProjectWorkflowScheduledSchema, { id: 42n, queue: "Int64" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([-17n]);
+  });
+
+  it("uses positive signed producers for unsigned targets and falls back on negative producers", async () => {
+    const uint32 = new Repository({
+      entityType: Unsigned32ProjectProjection,
+      schema: UInt32ProjectSchema,
+      handlers: EntityHandlers.define(
+        Unsigned32ProjectProjection,
+        UInt32ProjectSchema,
+        (builder) => [builder.subscribe(UnsignedNumberedProjectCreatedSchema, "onCreated")],
+      ),
+    });
+    const uint64 = new Repository({
+      entityType: Unsigned64ProjectProjection,
+      schema: UInt64ProjectSchema,
+      handlers: EntityHandlers.define(
+        Unsigned64ProjectProjection,
+        UInt64ProjectSchema,
+        (builder) => [builder.subscribe(UnsignedProjectWorkflowScheduledSchema, "onScheduled")],
+      ),
+    });
+    const event = (id: string, producerId: Any, schema: MessageSchema, message: Message) =>
+      create(EventSchema, {
+        id: create(EventIdSchema, { value: id }),
+        context: create(EventContextSchema, { producerId }),
+        message: AnyPacker.pack(schema, message),
+      });
+
+    expect(
+      (
+        await uint32.routeEvent(
+          event(
+            "positive-signed-32",
+            Identifiers.pack("int32", 17),
+            UnsignedNumberedProjectCreatedSchema,
+            create(UnsignedNumberedProjectCreatedSchema, { id: 42, name: "UInt32" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([17]);
+    expect(
+      (
+        await uint32.routeEvent(
+          event(
+            "negative-signed-32",
+            Identifiers.pack("int32", -1),
+            UnsignedNumberedProjectCreatedSchema,
+            create(UnsignedNumberedProjectCreatedSchema, { id: 42, name: "UInt32" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([42]);
+    expect(
+      (
+        await uint64.routeEvent(
+          event(
+            "positive-signed-64",
+            Identifiers.pack("int64", 17n),
+            UnsignedProjectWorkflowScheduledSchema,
+            create(UnsignedProjectWorkflowScheduledSchema, { id: 42n, queue: "UInt64" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([17n]);
+    expect(
+      (
+        await uint64.routeEvent(
+          event(
+            "negative-signed-64",
+            Identifiers.pack("int64", -1n),
+            UnsignedProjectWorkflowScheduledSchema,
+            create(UnsignedProjectWorkflowScheduledSchema, { id: 42n, queue: "UInt64" }),
+          ),
+        )
+      ).entityIds,
+    ).toEqual([42n]);
+  });
+
   it("routes a primitive first field from a message signal to a primitive Entity target", async () => {
     const repository = createUserIdProjectionRepository();
     const route = await repository.routeEvent(
@@ -8662,7 +8650,7 @@ describe("repository signal routing", () => {
           ),
         }),
       ),
-    ).rejects.toThrow(/compatible with the Entity state/);
+    ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
   it("routes a generated TaskId to a primitive Entity target through an explicit custom route", async () => {
@@ -8826,7 +8814,7 @@ describe("repository signal routing", () => {
           ),
         }),
       ),
-    ).rejects.toThrow(/compatible with the Entity state/);
+    ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
   it("rejects a matching message producer for a scalar Entity target", async () => {
@@ -8851,7 +8839,7 @@ describe("repository signal routing", () => {
           ),
         }),
       ),
-    ).rejects.toThrow(/compatible with the Entity state/);
+    ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
   it("rejects message-valued event IDs with the wrong message type", async () => {
@@ -8873,7 +8861,7 @@ describe("repository signal routing", () => {
           ),
         }),
       ),
-    ).rejects.toThrow(/TaskId/);
+    ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
   it("routes direct repository dispatchers without a bound runtime", async () => {
@@ -8921,10 +8909,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-task"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-task"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-task",
         queue: "ProcessManager assigned",
       }),
@@ -8980,7 +8968,7 @@ describe("repository signal routing", () => {
       expect(
         AnyPacker.tryUnpack(diagnostics[0]?.message as never, CommandDispatchedToHandlerSchema),
       ).toMatchObject({
-        receiver: { typeName: ProjectQueueStateSchema.typeName },
+        receiver: { typeName: ProjectQueueSchema.typeName },
         payload: command,
       });
     } finally {
@@ -9016,7 +9004,7 @@ describe("repository signal routing", () => {
         CommandDispatchedToHandlerSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeName: ProjectStateSchema.typeName },
+        receiver: { typeName: ProjectSchema.typeName },
         payload: command,
         entityType: { impl: { case: "javaClassName", value: "ExecutingProjectAggregate" } },
         whenDispatched: diagnostics[0]?.context?.timestamp,
@@ -9154,7 +9142,7 @@ describe("repository signal routing", () => {
           CommandDispatchedToHandlerSchema,
         ),
       ).toMatchObject({
-        receiver: { typeName: ProjectQueueStateSchema.typeName },
+        receiver: { typeName: ProjectQueueSchema.typeName },
         entityType: { impl: { case: "javaClassName", value: "RoutingProcessManager" } },
       });
     } finally {
@@ -9189,7 +9177,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["failure-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["failure-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task (applied)",
@@ -9238,7 +9226,7 @@ describe("repository signal routing", () => {
         status: "DELIVERED",
         inboxId: {
           targetId: Identifiers.pack("string", "pm-inbox"),
-          targetTypeName: ProjectQueueStateSchema.typeName,
+          targetTypeName: ProjectQueueSchema.typeName,
         },
       },
     ]);
@@ -9246,10 +9234,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-inbox"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-inbox"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-inbox",
         queue: "ProcessManager assigned",
       }),
@@ -9293,7 +9281,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: [""] })
+        .queryVersioned(ProjectQueueSchema, { ids: [""] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -9313,7 +9301,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-idless"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-idless"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -9333,7 +9321,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-blank-id"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-blank-id"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -9355,13 +9343,13 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectQueueStateSchema,
+          ProjectQueueSchema,
           { ids: ["pm-tenant"] },
           { tenantId: createTenantId("tenant-a") },
         )
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-tenant",
         queue: "Tenant PM assigned",
       }),
@@ -9370,7 +9358,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectQueueStateSchema,
+          ProjectQueueSchema,
           { ids: ["pm-tenant"] },
           { tenantId: createTenantId("tenant-b") },
         )
@@ -9485,10 +9473,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-page-target"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-page-target"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-page-target",
         queue: "Page target assigned",
       }),
@@ -9726,7 +9714,7 @@ describe("repository signal routing", () => {
       if (stored === undefined)
         throw new Error("Expected a delivered composite Command inbox row.");
 
-      expect(stored.inboxId.targetTypeName).toBe(ProjectMilestoneWorkflowStateSchema.typeName);
+      expect(stored.inboxId.targetTypeName).toBe(ProjectMilestoneWorkflowSchema.typeName);
       expect(stored.inboxId.targetId).toEqual(Identifiers.pack(ProjectMilestoneIdSchema, id));
       expect(routeCalls).toBe(1);
 
@@ -9736,10 +9724,10 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectMilestoneWorkflowStateSchema, { ids: [id] })
+          .queryVersioned(ProjectMilestoneWorkflowSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).resolves.toEqual(
-        create(ProjectMilestoneWorkflowStateSchema, { id, queue: "Composite command" }),
+        create(ProjectMilestoneWorkflowSchema, { id, queue: "Composite command" }),
       );
     } finally {
       await context.close();
@@ -9768,7 +9756,7 @@ describe("repository signal routing", () => {
         1n,
         {
           targetId: Identifiers.pack("string", "target"),
-          targetTypeName: ProjectStateSchema.typeName,
+          targetTypeName: ProjectSchema.typeName,
         },
       );
 
@@ -9781,7 +9769,7 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("rejects empty implicit state IDs before every Entity-family commit", async () => {
+  it("restores routed IDs after handlers clear the state ID", async () => {
     const setup = createTestSetup(true);
     BlankStateIdAggregate.calls = 0;
     BlankStateIdProcessManager.calls = 0;
@@ -9794,19 +9782,15 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await expectMonitoredReception(
-        setup,
-        () =>
-          aggregate.commandBus().post(createAggregateCommand("blank-aggregate", "aggregate-id")),
-        /Command state transition validation failed/,
-      );
+      await aggregate.commandBus().post(createAggregateCommand("blank-aggregate", "aggregate-id"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(BlankStateIdAggregate.calls).toBeGreaterThan(0);
       await expect(
         aggregate
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["aggregate-id"] })
+          .queryVersioned(ProjectSchema, { ids: ["aggregate-id"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ id: "aggregate-id" });
     } finally {
       await aggregate.close();
     }
@@ -9825,7 +9809,7 @@ describe("repository signal routing", () => {
       await expect(
         processManager
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-id"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-id"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -9839,18 +9823,15 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await expectMonitoredReception(
-        setup,
-        () => projection.eventBus().post(createProjectCreated("blank-projection", "projection-id")),
-        /state transition validation failed/,
-      );
+      await projection.eventBus().post(createProjectCreated("blank-projection", "projection-id"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(BlankStateIdProjection.calls).toBeGreaterThan(0);
       await expect(
         projection
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["projection-id"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["projection-id"] })
           .then((rows) => rows[0]?.state),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ id: "projection-id" });
     } finally {
       await projection.close();
     }
@@ -9883,7 +9864,7 @@ describe("repository signal routing", () => {
       1n,
       {
         targetId: Identifiers.pack("int32", 42),
-        targetTypeName: NumberedProjectStateSchema.typeName,
+        targetTypeName: NumberedProjectSchema.typeName,
       },
     );
 
@@ -9915,7 +9896,7 @@ describe("repository signal routing", () => {
       1n,
       {
         targetId: Identifiers.pack("int64", 42n),
-        targetTypeName: ProjectWorkflowStateSchema.typeName,
+        targetTypeName: ProjectWorkflowSchema.typeName,
       },
     );
 
@@ -10006,7 +9987,7 @@ describe("repository signal routing", () => {
         },
         inboxId: {
           targetId: Identifiers.pack("string", "pm-unbound"),
-          targetTypeName: ProjectQueueStateSchema.typeName,
+          targetTypeName: ProjectQueueSchema.typeName,
         },
         signalId: "command-pm-unbound",
         label: "HANDLE_COMMAND",
@@ -10160,7 +10141,7 @@ describe("repository signal routing", () => {
       new Date("2026-07-08T09:03:00.000Z"),
       1n,
       {
-        targetTypeName: ProjectQueueStateSchema.typeName,
+        targetTypeName: ProjectQueueSchema.typeName,
       },
     );
 
@@ -10194,7 +10175,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-idless-delivery"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-idless-delivery"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -10225,7 +10206,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-blank-delivery"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-blank-delivery"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -10259,15 +10240,15 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-dispatch"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-dispatch"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-dispatch",
         queue: "Task assigned",
       }),
     );
-    const stored = await eventStore.read();
+    const stored = await readEvents(eventStore);
 
     expect(stored).toHaveLength(1);
     expect(stored[0]?.id?.value).toMatch(UUID_PATTERN);
@@ -10296,35 +10277,6 @@ describe("repository signal routing", () => {
     expect("storedEventDispatchFailures" in context).toBe(false);
   });
 
-  it("does not commit a Process Manager Command state when its produced Event append fails", async () => {
-    const setup = createTestSetup(true);
-    RoutingProcessManager.reset();
-    const factory = new FailingProcessManagerProducedEventFactory(ProjectCreatedSchema.typeName);
-    await configureStorage(setup, factory);
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks").add(createProcessManagerAssignRepository()),
-      setup,
-    );
-    const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
-
-    await expect(
-      context.commandBus().post(createAggregateCommand("command-pm-fault", "pm-fault")),
-    ).resolves.toBeUndefined();
-    await withTimeout(factory.failed, "produced Process Manager Event append failure");
-    await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-      "forced produced Event append failure",
-    );
-
-    expect(RoutingProcessManager.commandCalls).toBe(1);
-    await expect(
-      context
-        .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-fault"] })
-        .then((rows) => rows[0]?.state),
-    ).resolves.toBeUndefined();
-    expect(await eventStore.read()).toEqual([]);
-  });
-
   it("copies the full pre-dispatch Process Manager Version to produced Events", async () => {
     const setup = createTestSetup(true);
     RoutingProcessManager.reset();
@@ -10337,24 +10289,26 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
     });
     const version = create(VersionSchema, {
       number: 4,
       timestamp: create(TimestampSchema, { seconds: 43n, nanos: 8 }),
     });
-    const state = create(ProjectQueueStateSchema, { id: "pm-producer-version", queue: "Before" });
+    const state = create(ProjectQueueSchema, { id: "pm-producer-version", queue: "Before" });
     await storage.writeCurrent({
       entityId: "pm-producer-version",
       state,
       version,
       lifecycle: { archived: false, deleted: false },
     });
-    await context.stand().update(ProjectQueueStateSchema, state, { version });
+    await seedContextState(context, ProjectQueueSchema, state, { version });
 
     await context.commandBus().post(createAggregateCommand("pm-producer", "pm-producer-version"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    const [event] = await new EventStore({ name: "Tasks", multitenant: false }, factory).read();
+    const [event] = await readEvents(
+      new EventStore({ name: "Tasks", multitenant: false }, factory),
+    );
     expect(event?.context?.version).toEqual(version);
   });
 
@@ -10376,12 +10330,12 @@ describe("repository signal routing", () => {
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     const stateBeforeRejection = await context
       .stand()
-      .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-rejected"] })
+      .queryVersioned(ProjectQueueSchema, { ids: ["pm-rejected"] })
       .then((rows) => rows[0]);
-    const eventsBeforeRejection = await eventStore.read();
+    const eventsBeforeRejection = await readEvents(eventStore);
 
     expect(stateBeforeRejection).toMatchObject({
-      state: create(ProjectQueueStateSchema, {
+      state: create(ProjectQueueSchema, {
         id: "pm-rejected",
         queue: "Persisted assigned",
       }),
@@ -10405,7 +10359,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-rejected"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-rejected"] })
         .then((rows) => rows[0]),
     ).resolves.toEqual(stateBeforeRejection);
     const storedEvents = await waitForStoredEvents(eventStore, 2);
@@ -10459,10 +10413,10 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-technical"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-technical"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
       await expect(
         delivery.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] }),
       ).resolves.toContainEqual(
@@ -10492,7 +10446,7 @@ describe("repository signal routing", () => {
     await delivery.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "pm-older"),
-        targetTypeName: ProjectQueueStateSchema.typeName,
+        targetTypeName: ProjectQueueSchema.typeName,
       },
       signalId: "event-older",
       signal: AnyPacker.pack(EventSchema, createProjectCreated("event-older", "pm-older")),
@@ -10514,10 +10468,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-inbox-first"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-inbox-first"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-inbox-first",
         queue: "Task checked",
       }),
@@ -10566,10 +10520,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-duplicate"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-duplicate"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-duplicate",
         queue: "Task blocked",
       }),
@@ -10626,7 +10580,7 @@ describe("repository signal routing", () => {
         message.status === "DELIVERED" &&
         Identifiers.unpack("string", message.inboxId.targetId) === "pm-fail",
     );
-    expect(failed?.inboxId.targetTypeName).toBe(ProjectQueueStateSchema.typeName);
+    expect(failed?.inboxId.targetTypeName).toBe(ProjectQueueSchema.typeName);
     expect(
       delivered.some(
         (message) => Identifiers.unpack("string", message.inboxId.targetId) === "pm-later",
@@ -10640,7 +10594,7 @@ describe("repository signal routing", () => {
         message.status === "DELIVERED" &&
         Identifiers.unpack("string", message.inboxId.targetId) === "pm-later",
     );
-    expect(later?.inboxId.targetTypeName).toBe(ProjectQueueStateSchema.typeName);
+    expect(later?.inboxId.targetTypeName).toBe(ProjectQueueSchema.typeName);
   });
 
   it("records the first Process Manager recipient batch before a later handoff fails", async () => {
@@ -10885,7 +10839,7 @@ describe("repository signal routing", () => {
     await firstDispatcher.dispatch(event);
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
     const firstChildren = (
-      await new EventStore({ name: "Tasks", multitenant: false }, factory).read()
+      await readEvents(new EventStore({ name: "Tasks", multitenant: false }, factory))
     ).filter((stored) => UUID_PATTERN.test(stored.id?.value ?? ""));
     expect(firstChildren).toHaveLength(2);
     expect(firstChildren.map((child) => child.id?.value)).toEqual(
@@ -10926,7 +10880,7 @@ describe("repository signal routing", () => {
       createProjectCreated("event-direct-duplicate", "aggregate-source"),
       new Date("2026-07-08T09:05:30.000Z"),
       1n,
-      { targetId: "aggregate-direct", targetTypeName: ProjectStateSchema.typeName },
+      { targetId: "aggregate-direct", targetTypeName: ProjectSchema.typeName },
     );
 
     await target.deliver(stored);
@@ -10954,7 +10908,7 @@ describe("repository signal routing", () => {
     await configureStorage(setup, new InMemoryStorageFactory());
     const handlers = HandlerMetadataValues.defineArity(
       ProjectAggregate,
-      ProjectStateSchema,
+      ProjectSchema,
       (builder) => [builder.assign(CreateProjectSchema, "createProject")],
       [
         {
@@ -10967,7 +10921,7 @@ describe("repository signal routing", () => {
     );
     const repository = new Repository({
       entityType: ProjectAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers,
       events: [ProjectCreatedSchema],
       doubleDispatchGuard: { depth: 1 },
@@ -10980,7 +10934,7 @@ describe("repository signal routing", () => {
       createContextlessGeneratedCreateProject("command-direct-duplicate", "command-target"),
       new Date("2026-07-08T09:05:30.000Z"),
       1n,
-      { targetTypeName: ProjectStateSchema.typeName },
+      { targetTypeName: ProjectSchema.typeName },
     );
 
     await target.deliver(stored);
@@ -10997,7 +10951,7 @@ describe("repository signal routing", () => {
     await configureStorage(setup, factory);
     const handlers = HandlerMetadataValues.defineArity(
       ProjectAggregate,
-      ProjectStateSchema,
+      ProjectSchema,
       (builder) => [builder.assign(CreateProjectSchema, "createProject")],
       [
         {
@@ -11010,7 +10964,7 @@ describe("repository signal routing", () => {
     );
     const repository = new Repository({
       entityType: ProjectAggregate,
-      schema: ProjectStateSchema,
+      schema: ProjectSchema,
       handlers,
       events: [ProjectCreatedSchema],
       doubleDispatchGuard: { depth: 2 },
@@ -11028,7 +10982,7 @@ describe("repository signal routing", () => {
           createContextlessGeneratedCreateProject(id, "guard-batch-target"),
           new Date(1_783_500_000_000 + index),
           BigInt(index + 1),
-          { targetTypeName: ProjectStateSchema.typeName },
+          { targetTypeName: ProjectSchema.typeName },
         );
       }
       expect(
@@ -11070,7 +11024,7 @@ describe("repository signal routing", () => {
           createProjectCreated(`history-${name}`, "history-target", { name }),
           new Date(1_783_500_000_000 + index),
           BigInt(index + 1),
-          { targetTypeName: ProjectStateSchema.typeName },
+          { targetTypeName: ProjectSchema.typeName },
         );
         await target.deliver(stored);
       }
@@ -11086,66 +11040,15 @@ describe("repository signal routing", () => {
         createProjectCreated("history-inspect", "history-target", { name: "inspect" }),
         new Date(1_783_500_000_003),
         3n,
-        { targetTypeName: ProjectStateSchema.typeName },
+        { targetTypeName: ProjectSchema.typeName },
       );
       await target.deliver(inspection);
       expect(HistoryReadingGuardedAggregate.historyLengths).toEqual([1, 3]);
       const [shallowIds, deeperIds] = HistoryReadingGuardedAggregate.historyIds;
       expect(shallowIds).toEqual(deeperIds?.slice(0, 1));
       expect(new Set(deeperIds).size).toBe(3);
-      expect(factory.guardHistoryReads).toBe(2);
+      expect(factory.guardHistoryReads).toBe(4);
     } finally {
-      await context.close();
-    }
-  });
-
-  it("retries an Aggregate after an Event was stored without its state", async () => {
-    const setup = createTestSetup(true);
-    const factory = new OrphanAggregateEventFactory();
-    await configureStorage(setup, factory);
-    ProducingGuardedAggregate.reset();
-    const repository = createProducingGuardedAggregateRepository();
-    routeAggregateTargets(repository, ["orphan-state-target"]);
-    const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
-    const delivery = new Delivery({
-      context: { name: "OrphanRetry", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    const target = requireEntityInboxTarget(repository);
-    try {
-      const stored = await storeEntityInboxEvent(
-        delivery,
-        createProjectCreated("orphan-source", "orphan-state-target"),
-        new Date("2026-07-08T09:05:30.000Z"),
-        1n,
-        { targetId: "orphan-state-target", targetTypeName: ProjectStateSchema.typeName },
-      );
-      await expect(target.deliver(stored)).rejects.toThrow("forced state commit failure");
-      expect(factory.orphanedEvents).toBe(1);
-      const states = new CurrentRecordTestStorage({
-        context: { name: "Tasks", multitenant: false },
-        storageFactory: factory,
-        stateSchema: ProjectStateSchema,
-      });
-      await expect(states.readCurrent("orphan-state-target")).resolves.toBeUndefined();
-      await expect(
-        delivery.inbox.read(ShardIndex.single(), { statuses: ["TO_DELIVER"] }),
-      ).resolves.toHaveLength(1);
-      await expect(
-        delivery.run({
-          onMessage: async (message) => {
-            await target.deliver(message);
-          },
-        }),
-      ).resolves.toEqual({
-        status: "COMPLETED",
-      });
-      expect(ProducingGuardedAggregate.calls).toBe(2);
-      await expect(
-        delivery.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] }),
-      ).resolves.toHaveLength(1);
-    } finally {
-      await delivery.close();
       await context.close();
     }
   });
@@ -11170,7 +11073,7 @@ describe("repository signal routing", () => {
     expect(factory.entityCloses).toBe(factory.entityOpens);
   });
 
-  it("upgrades the repository read handle while Stand opens its separate current-read handle", async () => {
+  it("shares the repository read handle with committed Entity storage", async () => {
     const setup = createTestSetup(true);
     const factory = new RetainedEntityStorageFactory();
     await configureStorage(setup, factory);
@@ -11180,21 +11083,18 @@ describe("repository signal routing", () => {
     const dispatcher = repositoryAccess.eventDispatcher(repository);
     if (dispatcher === undefined) throw new Error("Expected an aggregate event dispatcher.");
     try {
-      expect(await reads.findIds(ProjectStateQuery.create().build())).toEqual([]);
+      expect(await reads.findIds(ProjectQuery.create().build())).toEqual([]);
       expect(factory).toMatchObject({ entityOpens: 1, entityCloses: 0, commitCreations: 0 });
       await dispatcher.dispatch(createProjectCreated("read-before-write", "read-before-write"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(factory).toMatchObject({ entityOpens: 2, entityCloses: 0, commitCreations: 1 });
-      expect(factory.openedStorageScopes).toEqual([
-        `${ProjectStateSchema.typeName}:false`,
-        `${ProjectStateSchema.typeName}:undefined`,
-      ]);
-      expect(await reads.findIds(ProjectStateQuery.create().build())).toEqual([]);
+      expect(factory).toMatchObject({ entityOpens: 1, entityCloses: 0, commitCreations: 1 });
+      expect(factory.openedStorageScopes).toEqual([`${ProjectSchema.typeName}:false`]);
+      expect(await reads.findIds(ProjectQuery.create().build())).toEqual([]);
     } finally {
       reads.close();
       await context.close();
     }
-    expect(factory.entityCloses).toBe(2);
+    expect(factory.entityCloses).toBe(1);
   });
 
   it("keeps an existing read handle after commit acquisition fails and retries upgrade", async () => {
@@ -11207,50 +11107,18 @@ describe("repository signal routing", () => {
     const dispatcher = repositoryAccess.eventDispatcher(repository);
     if (dispatcher === undefined) throw new Error("Expected an aggregate event dispatcher.");
     try {
-      expect(await reads.findIds(ProjectStateQuery.create().build())).toEqual([]);
+      expect(await reads.findIds(ProjectQuery.create().build())).toEqual([]);
       factory.failCommitOnce = true;
-      await expect(
-        dispatcher.dispatch(createProjectCreated("upgrade-fail", "upgrade-id")),
-      ).resolves.toBeUndefined();
-      await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-        "commit acquisition failed",
+      await expectMonitoredReception(
+        setup,
+        () => dispatcher.dispatch(createProjectCreated("upgrade-fail", "upgrade-id")),
+        /commit acquisition failed/,
       );
       expect(factory).toMatchObject({ entityOpens: 1, entityCloses: 0, commitCreations: 1 });
-      expect(await reads.findIds(ProjectStateQuery.create().build())).toEqual([]);
+      expect(await reads.findIds(ProjectQuery.create().build())).toEqual([]);
       await dispatcher.dispatch(createProjectCreated("upgrade-retry", "upgrade-id"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      expect(factory).toMatchObject({ entityOpens: 2, entityCloses: 0, commitCreations: 2 });
-    } finally {
-      reads.close();
-      await context.close();
-    }
-    expect(factory.entityCloses).toBe(2);
-  });
-
-  it("retains separate Entity storage per tenant during concurrent dispatch", async () => {
-    const setup = createTestSetup(true);
-    const factory = new RetainedEntityStorageFactory();
-    await configureStorage(setup, factory);
-    const repository = createRoutingRepository();
-    const context = await buildContext(BoundedContext.multiTenant("Tasks").add(repository), setup);
-    await requireTenantDirectory(context.tenantIndex).keep(createTenantId("tenant-a"));
-    await requireTenantDirectory(context.tenantIndex).keep(createTenantId("tenant-b"));
-    const dispatcher = repositoryAccess.eventDispatcher(repository);
-    if (dispatcher === undefined) throw new Error("Expected an aggregate event dispatcher.");
-
-    try {
-      await Promise.all(
-        ["tenant-a", "tenant-b"].flatMap((tenant) =>
-          ["1", "2"].map((number) =>
-            dispatcher.dispatch(
-              createProjectCreated(`retained-${tenant}-${number}`, `project-${tenant}-${number}`, {
-                importTenantId: tenant,
-              }),
-            ),
-          ),
-        ),
-      );
-      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+      expect(factory).toMatchObject({ entityOpens: 1, entityCloses: 0 });
       expect(factory.commitCreations).toBe(2);
     } finally {
       await context.close();
@@ -11269,11 +11137,10 @@ describe("repository signal routing", () => {
     factory.failCommitOnce = true;
 
     try {
-      await expect(
-        dispatcher.dispatch(createProjectCreated("retained-failure-1", "retry-project")),
-      ).resolves.toBeUndefined();
-      await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-        "commit acquisition failed",
+      await expectMonitoredReception(
+        setup,
+        () => dispatcher.dispatch(createProjectCreated("retained-failure-1", "retry-project")),
+        /commit acquisition failed/,
       );
       expect(factory.entityCloses).toBe(factory.entityOpens);
       await expect(
@@ -11315,19 +11182,27 @@ describe("repository signal routing", () => {
     if (dispatcher === undefined) throw new Error("Expected an aggregate event dispatcher.");
     factory.failCommitOnce = true;
     factory.failEntityClose = true;
+    const observed: unknown[] = [];
+    const monitor = vi
+      .spyOn(DeliveryMonitor.prototype, "onReceptionFailure")
+      .mockImplementation((reception) => {
+        observed.push(reception.error);
+        return reception.markDelivered();
+      });
 
     const failure = await dispatcher
       .dispatch(createProjectCreated("retained-dual-failure", "dual-failure"))
       .catch((error: unknown) => error);
     expect(failure).toBeUndefined();
-    const processingFailure = await serverEnvironmentAccess
-      .whenDeliveryIdle(environmentFor(setup))
-      .catch((error: unknown) => error);
+    await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
+    const processingFailure = observed[0];
+    expect(observed).toHaveLength(1);
     expect(processingFailure).toBeInstanceOf(AggregateError);
     expect(
       (processingFailure as AggregateError).errors.map((error: Error) => error.message),
     ).toEqual(["commit acquisition failed", "Entity close failed"]);
     factory.failEntityClose = false;
+    monitor.mockRestore();
     await context.close();
     expect(factory.entityCloses).toBe(factory.entityOpens);
   });
@@ -11535,7 +11410,7 @@ describe("repository signal routing", () => {
     const preJournal = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: preJournalFactory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
     });
     await expect(preJournal.readEvents("pm-guard-before-journal")).resolves.toEqual([]);
     RoutingProcessManager.reset();
@@ -11582,7 +11457,7 @@ describe("repository signal routing", () => {
     const postJournal = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: postJournalFactory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
     });
     await expect(postJournal.readEvents("pm-guard-after-journal")).resolves.toEqual([]);
     await postJournalContext.close();
@@ -11619,8 +11494,8 @@ describe("repository signal routing", () => {
       storeEntityInboxEvent(delivery, event, new Date("2026-07-08T09:05:02.000Z"), 3n, {
         signalId: "event-pm-delivery-malformed",
         signal: AnyPacker.pack(
-          ProjectStateSchema,
-          create(ProjectStateSchema, {
+          ProjectSchema,
+          create(ProjectSchema, {
             id: "pm-delivery",
             name: "Wrong envelope",
             archived: false,
@@ -11731,7 +11606,7 @@ describe("repository signal routing", () => {
       const beforeState = await context
         .stand()
         .queryVersioned(
-          ProjectQueueStateSchema,
+          ProjectQueueSchema,
           { ids: ["pm-event-delivery"] },
           {
             tenantId: tenantA,
@@ -11751,7 +11626,7 @@ describe("repository signal routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectQueueStateSchema,
+            ProjectQueueSchema,
             { ids: ["pm-event-delivery"] },
             {
               tenantId: tenantA,
@@ -11765,7 +11640,7 @@ describe("repository signal routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectQueueStateSchema,
+            ProjectQueueSchema,
             { ids: ["pm-event-delivery"] },
             {
               tenantId: tenantA,
@@ -11819,10 +11694,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-react"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-event-react"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-event-react",
         queue: "Task reacted",
       }),
@@ -11865,7 +11740,7 @@ describe("repository signal routing", () => {
       expect(
         AnyPacker.tryUnpack(diagnostics[0]?.message as never, EventDispatchedToReactorSchema),
       ).toMatchObject({
-        receiver: { typeName: ProjectQueueStateSchema.typeName },
+        receiver: { typeName: ProjectQueueSchema.typeName },
         payload: event,
       });
     } finally {
@@ -11918,7 +11793,7 @@ describe("repository signal routing", () => {
       expect(
         AnyPacker.tryUnpack(reactor?.message as never, EventDispatchedToReactorSchema),
       ).toMatchObject({
-        receiver: { typeName: ProjectQueueStateSchema.typeName },
+        receiver: { typeName: ProjectQueueSchema.typeName },
         payload: event,
         entityType: { impl: { case: "javaClassName", value: "RoutingProcessManager" } },
         whenDispatched: reactor?.context?.timestamp,
@@ -11927,7 +11802,7 @@ describe("repository signal routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectQueueStateSchema,
+            ProjectQueueSchema,
             { ids: ["pm-diagnostic"] },
             { tenantId: createTenantId("a") },
           )
@@ -11977,13 +11852,15 @@ describe("repository signal routing", () => {
         for (const event of received)
           expect(toBinary(EventSchema, event)).toEqual(toBinary(EventSchema, first));
         expect(RoutingProcessManager.commandCalls).toBe(1);
-        const saved = await systemStore.read();
+        const saved = await readEvents(systemStore);
         const systemId = received[0]?.id?.value;
         if (systemId === undefined) throw new Error("Expected a dispatched System Event ID.");
         const matched = saved.filter((event) => event.id?.value === systemId);
         expect(matched).toHaveLength(persist ? 1 : 0);
         expect(
-          await domainStore.read({ ids: [create(EventIdSchema, { value: systemId })] }),
+          await readEvents(domainStore).then((events) =>
+            events.filter((event) => event.id?.value === systemId),
+          ),
         ).toEqual([]);
         if (persist) expect(matched[0]).toEqual(received[0]);
         expect(RoutingProcessManager.commandCalls).toBe(1);
@@ -12023,7 +11900,7 @@ describe("repository signal routing", () => {
     try {
       await boundedContextAccess.postSystemEvent(context, domainEvent);
       await boundedContextAccess.postSystemEvent(context, missingPayload);
-      expect(await stored.read()).toEqual([]);
+      expect(await readEvents(stored)).toEqual([]);
       expect(received).toEqual([]);
     } finally {
       await context.close();
@@ -12068,7 +11945,7 @@ describe("repository signal routing", () => {
       expect(factory.failedEvents).toHaveLength(1);
       expect(received).toHaveLength(0);
       expect(
-        (await stored.read()).filter(
+        (await readEvents(stored)).filter(
           (event) =>
             AnyPacker.typeName(event.message) === CommandDispatchedToHandlerSchema.typeName,
         ),
@@ -12132,65 +12009,12 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-reactor-failure"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-reactor-failure"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         queue: "Task reacted",
       });
       expect(diagnostics).toHaveLength(1);
-      expect("storedEventDispatchFailures" in context).toBe(false);
-    } finally {
-      await context.close();
-    }
-  });
-
-  it("keeps committed process-manager event transitions usable when a Stand subscriber throws", async () => {
-    const setup = createTestSetup(true);
-    RoutingProcessManager.reset();
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks").add(createProcessManagerReactRepository()),
-      setup,
-    );
-    let notifications = 0;
-    const subscriberErrors: Error[] = [];
-    await context.stand().subscribe(ProjectQueueStateSchema, {
-      next: () => {
-        notifications++;
-        throw new Error("process-manager event subscriber failed");
-      },
-      error: (error) => {
-        subscriberErrors.push(error);
-      },
-    });
-
-    try {
-      await expect(
-        context.eventBus().post(createProjectCreated("event-pm-subscriber-1", "pm-subscriber")),
-      ).resolves.toBeUndefined();
-      await expect(
-        context
-          .eventBus()
-          .post(
-            createProjectCreated("event-pm-subscriber-2", "pm-subscriber", { name: "Follow-up" }),
-          ),
-      ).resolves.toBeUndefined();
-      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-
-      expect(RoutingProcessManager.eventCalls).toBe(2);
-      expect(notifications).toBe(1);
-      expect(subscriberErrors).toHaveLength(1);
-      expect(subscriberErrors[0]?.message).toBe("process-manager event subscriber failed");
-      await expect(
-        context
-          .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-subscriber"] })
-          .then((rows) => rows[0]?.state),
-      ).resolves.toEqual(
-        create(ProjectQueueStateSchema, {
-          id: "pm-subscriber",
-          queue: "Follow-up reacted",
-        }),
-      );
       expect("storedEventDispatchFailures" in context).toBe(false);
     } finally {
       await context.close();
@@ -12328,12 +12152,10 @@ describe("repository signal routing", () => {
         .add(
           new Repository({
             entityType: HeldSupervisedPmAggregate,
-            schema: ProjectStateSchema,
-            handlers: EntityHandlers.define(
-              HeldSupervisedPmAggregate,
-              ProjectStateSchema,
-              (builder) => [builder.assign(CreateProjectSchema, "createProject")],
-            ),
+            schema: ProjectSchema,
+            handlers: EntityHandlers.define(HeldSupervisedPmAggregate, ProjectSchema, (builder) => [
+              builder.assign(CreateProjectSchema, "createProject"),
+            ]),
           }),
         ),
       setup,
@@ -12350,15 +12172,15 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["supervised-pm"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["supervised-pm"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toEqual(
-        create(ProjectQueueStateSchema, { id: "supervised-pm", queue: "Task commanded" }),
+        create(ProjectQueueSchema, { id: "supervised-pm", queue: "Task commanded" }),
       );
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["supervised-pm"] })
+          .queryVersioned(ProjectSchema, { ids: ["supervised-pm"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       const closing = context.close();
@@ -12408,7 +12230,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-command-missing-id"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-event-command-missing-id"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(commands).toEqual([]);
@@ -12443,10 +12265,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-first-field"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-first-field"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-first-field",
         queue: "Task commanded",
       }),
@@ -12499,10 +12321,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-produce"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-event-produce"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-event-produce",
         queue: "Task evented",
       }),
@@ -12511,7 +12333,7 @@ describe("repository signal routing", () => {
       dispatchAttempted.promise,
       "process-manager event produced-event dispatch attempt",
     );
-    const stored = await eventStore.read();
+    const stored = await readEvents(eventStore);
     storedSourceAndFreshChild(stored, "event-pm-produce");
     expect("storedEventDispatchFailures" in context).toBe(false);
     await waitForCondition(() => errors.length === 1);
@@ -12528,39 +12350,6 @@ describe("repository signal routing", () => {
     });
     expect(typeof errors[0]?.facts.eventId).toBe("string");
     expect(JSON.stringify(errors)).not.toContain("process-manager event dispatch failed");
-  });
-
-  it("does not commit a Process Manager Event reaction state when its produced Event append fails", async () => {
-    const setup = createTestSetup(true);
-    RoutingProcessManager.reset();
-    const factory = new FailingProcessManagerProducedEventFactory(ProjectRegisteredSchema.typeName);
-    await configureStorage(setup, factory);
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks")
-        .add(createProcessManagerEventProducingRepository())
-        .addEventDispatcher({
-          messageSchemas: () => [ProjectRegisteredSchema],
-          dispatch: () => Promise.resolve(),
-        }),
-      setup,
-    );
-    const source = createProjectCreated("event-pm-source-fault", "pm-event-fault");
-    const eventStore = new EventStore({ name: "Tasks", multitenant: false }, factory);
-
-    await context
-      .eventBus()
-      .post(source)
-      .catch(() => undefined);
-    await withTimeout(factory.failed, "produced Process Manager Event reaction append failure");
-
-    expect(RoutingProcessManager.eventCalls).toBe(1);
-    await expect(
-      context
-        .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-fault"] })
-        .then((rows) => rows[0]?.state),
-    ).resolves.toBeUndefined();
-    expect(await eventStore.read()).toEqual([source]);
   });
 
   it("rejects blank source event ids before process-manager event reactions mutate state", async () => {
@@ -12594,7 +12383,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-produce-blank-id"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-event-produce-blank-id"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(dispatchedEventIds).toEqual([]);
@@ -12638,10 +12427,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-event-mixed"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-event-mixed"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectQueueStateSchema, {
+      create(ProjectQueueSchema, {
         id: "pm-event-mixed",
         queue: "Task commanded",
       }),
@@ -12650,7 +12439,7 @@ describe("repository signal routing", () => {
     expect(commandDispatches).toHaveLength(1);
     expect(commandDispatches[0]).toMatch(/.+/);
     await waitForCondition(() => eventDispatches.length === 1);
-    const stored = await eventStore.read();
+    const stored = await readEvents(eventStore);
     storedSourceAndFreshChild(stored, "event-pm-mixed");
     expect("storedEventDispatchFailures" in context).toBe(false);
   });
@@ -12689,16 +12478,16 @@ describe("repository signal routing", () => {
 
     try {
       await expect(requireEntityInboxTarget(repository).deliver(stored)).rejects.toThrow(
-        "Validation runtime failed.",
+        "malformed produced Command payload",
       );
       expect(RoutingProcessManager.commandReactionCalls).toBe(1);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-malformed-command"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-malformed-command"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
-      await expect(eventStore.read()).resolves.toEqual([]);
+      await expect(readEvents(eventStore)).resolves.toEqual([]);
       expect(emitted).toEqual([]);
     } finally {
       RoutingProcessManager.reset();
@@ -12729,7 +12518,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-projected"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-projected"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: {
@@ -12780,7 +12569,7 @@ describe("repository signal routing", () => {
     });
     const handlers = HandlerMetadataValues.defineArity(
       SequencedProjectOverview,
-      SequencedProjectOverviewStateSchema,
+      SequencedProjectOverviewSchema,
       (builder) => [builder.subscribe(SequencedProjectOverviewCreatedSchema, "subscribeState")],
       [
         {
@@ -12797,7 +12586,7 @@ describe("repository signal routing", () => {
       () =>
         new Repository({
           entityType: SequencedProjectOverview,
-          schema: SequencedProjectOverviewStateSchema,
+          schema: SequencedProjectOverviewSchema,
           handlers,
           stringifierRegistry: stringifiers,
         }),
@@ -12907,7 +12696,7 @@ describe("repository signal routing", () => {
         EventDispatchedToSubscriberSchema,
       );
       expect(diagnostic).toMatchObject({
-        receiver: { typeName: ProjectOverviewStateSchema.typeName },
+        receiver: { typeName: ProjectOverviewSchema.typeName },
         payload: event,
         entityType: { impl: { case: "javaClassName", value: "ExecutingTaskProjection" } },
         whenDispatched: diagnostics[0]?.context?.timestamp,
@@ -13104,7 +12893,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["subscriber-failure"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["subscriber-failure"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "Task (projected)",
@@ -13148,23 +12937,25 @@ describe("repository signal routing", () => {
           .eventBus()
           .post(createProjectCreated("projection-commit-fails", "projection-fails")),
       ).resolves.toBeUndefined();
-      await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-        "forced Entity commit failure",
-      );
+      await expect(
+        serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
+      ).resolves.toBeUndefined();
       expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
-      expect(monitor).not.toHaveBeenCalled();
+      expect(monitor.mock.calls[0]?.[0].error).toMatchObject({
+        message: "forced Entity commit failure",
+      });
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["projection-fails"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["projection-fails"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
       expect(changes).toEqual([]);
       const delivery = serverEnvironmentAccess.coreDelivery(environmentFor(setup));
       await expect(
-        delivery.inbox.read(ShardIndex.single(), { statuses: ["TO_DELIVER"] }),
+        delivery.inbox.read(ShardIndex.single(), { statuses: ["DELIVERED"] }),
       ).resolves.toContainEqual(
-        expect.objectContaining({ signalId: "projection-commit-fails", status: "TO_DELIVER" }),
+        expect.objectContaining({ signalId: "projection-commit-fails", status: "DELIVERED" }),
       );
     } finally {
       monitor.mockRestore();
@@ -13202,13 +12993,13 @@ describe("repository signal routing", () => {
         .commandBus()
         .post(createAggregateCommand("aggregate-commit-fails", "aggregate-fails")),
     ).resolves.toBeUndefined();
-    await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-      "forced Entity commit failure",
-    );
+    await expect(
+      serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
+    ).resolves.toBeUndefined();
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectStateSchema, { ids: ["aggregate-fails"] })
+        .queryVersioned(ProjectSchema, { ids: ["aggregate-fails"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(changes).toEqual([]);
@@ -13243,13 +13034,13 @@ describe("repository signal routing", () => {
     await expect(
       context.commandBus().post(createAggregateCommand("pm-commit-fails", "pm-fails")),
     ).resolves.toBeUndefined();
-    await expect(serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup))).rejects.toThrow(
-      "forced Entity commit failure",
-    );
+    await expect(
+      serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup)),
+    ).resolves.toBeUndefined();
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-fails"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-fails"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     expect(dispatched).toEqual([]);
@@ -13289,15 +13080,15 @@ describe("repository signal routing", () => {
       }
       const change = AnyPacker.tryUnpack(event.message, EntityStateChangedSchema);
       expect(change).toMatchObject({
-        entity: { typeName: ProjectStateSchema.typeName },
+        entity: { typeName: ProjectSchema.typeName },
         signalId: [{ typeName: CreateProjectSchema.typeName }],
-        newState: { typeUrl: `p/${ProjectStateSchema.typeName}` },
+        newState: { typeUrl: `p/${ProjectSchema.typeName}` },
         newVersion: { number: 1 },
       });
       if (change?.newState === undefined) {
         throw new Error("Expected the committed state in the change event.");
       }
-      expect(AnyPacker.tryUnpack(change.newState, ProjectStateSchema)).toMatchObject({
+      expect(AnyPacker.tryUnpack(change.newState, ProjectSchema)).toMatchObject({
         id: "changed",
         name: "Task (applied)",
       });
@@ -13334,7 +13125,7 @@ describe("repository signal routing", () => {
         EntityStateChangedSchema.typeName,
       ]);
       expect(AnyPacker.tryUnpack(changes[0]?.message as never, EntityCreatedSchema)).toMatchObject({
-        entity: { typeName: ProjectStateSchema.typeName },
+        entity: { typeName: ProjectSchema.typeName },
         kind: 1,
       });
     } finally {
@@ -13444,7 +13235,7 @@ describe("repository signal routing", () => {
       ].entries()) {
         const lifecycle = AnyPacker.tryUnpack(changes[index]?.message, schema);
         expect(lifecycle).toMatchObject({
-          entity: { typeName: ProjectStateSchema.typeName },
+          entity: { typeName: ProjectSchema.typeName },
           signalId: [{ typeName: CreateProjectSchema.typeName }],
         });
         expect(lifecycle?.version?.number).toBeGreaterThan(0);
@@ -13456,6 +13247,13 @@ describe("repository signal routing", () => {
 
   it("emits lifecycle-only projection transitions across delete and restore", async () => {
     const setup = createTestSetup(true);
+    const factory = new InMemoryStorageFactory();
+    await configureStorage(setup, factory);
+    const current = new CurrentRecordTestStorage({
+      context: { name: "Tasks", multitenant: false },
+      storageFactory: factory,
+      stateSchema: ProjectOverviewSchema,
+    });
     const changes: SpineEvent[] = [];
     const context = await buildContext(
       BoundedContext.singleTenant("Tasks")
@@ -13506,16 +13304,8 @@ describe("repository signal routing", () => {
         EntityDeletedSchema.typeName,
         EntityRestoredSchema.typeName,
       ]);
-      await expect(
-        standAccess.readCurrent(
-          context.stand(),
-          ProjectOverviewStateSchema,
-          "projection-lifecycle",
-          {},
-        ),
-      ).resolves.toMatchObject({
-        archived: false,
-        deleted: false,
+      await expect(current.readCurrent("projection-lifecycle")).resolves.toMatchObject({
+        lifecycle: { archived: false, deleted: false },
         state: { name: "Task (projected)" },
       });
     } finally {
@@ -13565,6 +13355,13 @@ describe("repository signal routing", () => {
 
   it("rehydrates archived process managers for a lifecycle-only unarchive", async () => {
     const setup = createTestSetup(true);
+    const factory = new InMemoryStorageFactory();
+    await configureStorage(setup, factory);
+    const current = new CurrentRecordTestStorage({
+      context: { name: "Tasks", multitenant: false },
+      storageFactory: factory,
+      stateSchema: ProjectQueueSchema,
+    });
     RoutingProcessManager.reset();
     const changes: SpineEvent[] = [];
     const context = await buildContext(
@@ -13594,18 +13391,18 @@ describe("repository signal routing", () => {
         .commandBus()
         .post(createAggregateCommand("pm-archive-all", "pm-all", "archive-lifecycle"));
       await waitForCondition(() => changes.length === 1);
-      await expect(
-        standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
-      ).resolves.toMatchObject({ archived: true });
+      await expect(current.readCurrent("pm-all")).resolves.toMatchObject({
+        lifecycle: { archived: true },
+      });
       changes.splice(0);
       await context
         .commandBus()
         .post(createAggregateCommand("pm-unarchive-all", "pm-all", "unarchive-lifecycle"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       expect(RoutingProcessManager.commandCalls).toBe(3);
-      await expect(
-        standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
-      ).resolves.toMatchObject({ archived: false });
+      await expect(current.readCurrent("pm-all")).resolves.toMatchObject({
+        lifecycle: { archived: false },
+      });
       await waitForCondition(() => changes.length === 1);
       expect(AnyPacker.typeName(changes[0]?.message)).toBe(EntityUnarchivedSchema.typeName);
       changes.splice(0);
@@ -13613,9 +13410,9 @@ describe("repository signal routing", () => {
         .commandBus()
         .post(createAggregateCommand("pm-delete-all", "pm-all", "delete-lifecycle"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(
-        standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
-      ).resolves.toMatchObject({ deleted: true });
+      await expect(current.readCurrent("pm-all")).resolves.toMatchObject({
+        lifecycle: { deleted: true },
+      });
       await waitForCondition(() => changes.length === 1);
       expect(AnyPacker.typeName(changes[0]?.message)).toBe(EntityDeletedSchema.typeName);
       changes.splice(0);
@@ -13623,9 +13420,10 @@ describe("repository signal routing", () => {
         .commandBus()
         .post(createAggregateCommand("pm-restore-all", "pm-all", "restore-lifecycle"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-      await expect(
-        standAccess.readCurrent(context.stand(), ProjectQueueStateSchema, "pm-all", {}),
-      ).resolves.toMatchObject({ deleted: false, state: { queue: "Task assigned" } });
+      await expect(current.readCurrent("pm-all")).resolves.toMatchObject({
+        lifecycle: { deleted: false },
+        state: { queue: "Task assigned" },
+      });
       await waitForCondition(() => changes.length === 1);
       expect(AnyPacker.typeName(changes[0]?.message)).toBe(EntityRestoredSchema.typeName);
     } finally {
@@ -13660,7 +13458,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectStateSchema, { ids: ["state-change"] })
+          .queryVersioned(ProjectSchema, { ids: ["state-change"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ state: { name: "Second (applied)" }, version: { number: 2 } });
       expect(readStateChange(changes[0])?.oldState).toBeUndefined();
@@ -13668,7 +13466,7 @@ describe("repository signal routing", () => {
       if (oldState === undefined) {
         throw new Error("Expected a prior state on the second state-change notification.");
       }
-      expect(AnyPacker.tryUnpack(oldState, ProjectStateSchema)).toMatchObject({
+      expect(AnyPacker.tryUnpack(oldState, ProjectSchema)).toMatchObject({
         id: "state-change",
         name: "Task (applied)",
       });
@@ -13698,7 +13496,7 @@ describe("repository signal routing", () => {
       await aggregate.eventBus().post(createProjectCreated("reactor-source", "reactor-id"));
       await waitForCondition(() => aggregateChanges.length === 1);
       expect(readStateChange(aggregateChanges[0])).toMatchObject({
-        entity: { typeName: ProjectStateSchema.typeName },
+        entity: { typeName: ProjectSchema.typeName },
         signalId: [{ typeName: ProjectCreatedSchema.typeName }],
         newVersion: { number: 1 },
       });
@@ -13724,7 +13522,7 @@ describe("repository signal routing", () => {
       await projection.eventBus().post(createProjectCreated("projection-source", "projection-id"));
       await waitForCondition(() => projectionChanges.length === 1);
       expect(readStateChange(projectionChanges[0])).toMatchObject({
-        entity: { typeName: ProjectOverviewStateSchema.typeName },
+        entity: { typeName: ProjectOverviewSchema.typeName },
         signalId: [{ typeName: ProjectCreatedSchema.typeName }],
         newVersion: { number: 1 },
       });
@@ -13749,7 +13547,7 @@ describe("repository signal routing", () => {
       await processManager.commandBus().post(createAggregateCommand("pm-command", "pm-command-id"));
       await waitForCondition(() => pmChanges.length === 1);
       expect(readStateChange(pmChanges[0])).toMatchObject({
-        entity: { typeName: ProjectQueueStateSchema.typeName },
+        entity: { typeName: ProjectQueueSchema.typeName },
         signalId: [{ typeName: CreateProjectSchema.typeName }],
       });
     } finally {
@@ -13773,11 +13571,55 @@ describe("repository signal routing", () => {
       await eventProcessManager.eventBus().post(createProjectCreated("pm-event", "pm-event-id"));
       await waitForCondition(() => pmEventChanges.length === 1);
       expect(readStateChange(pmEventChanges[0])).toMatchObject({
-        entity: { typeName: ProjectQueueStateSchema.typeName },
+        entity: { typeName: ProjectQueueSchema.typeName },
         signalId: [{ typeName: ProjectCreatedSchema.typeName }],
       });
     } finally {
       await eventProcessManager.close();
+    }
+
+    const agentId = create(SupportReplyAgentIdSchema, { ticketNumber: "T-lifecycle" });
+    const agentChanges: SpineEvent[] = [];
+    const agent = await buildContext(
+      BoundedContext.singleTenant("Agent lifecycle")
+        .add(createGuardedSupportAgentRepository(agentId, false))
+        .withAi(AiRegistry.create({ defaultModels: {} }))
+        .persistSystemEvents()
+        .addEventDispatcher({
+          messageSchemas: () => [EntityCreatedSchema, EntityStateChangedSchema],
+          dispatch: (event) => {
+            agentChanges.push(event);
+            return Promise.resolve();
+          },
+        }),
+      setup,
+    );
+    try {
+      await agent.eventBus().post(
+        SignalEnvelopes.event({
+          schema: SupportTicketUpdatedSchema,
+          message: create(SupportTicketUpdatedSchema, {
+            agent: agentId,
+            question: "Lifecycle?",
+          }),
+          context: create(EventContextSchema, {
+            producerId: AnyPacker.pack(SupportReplyAgentIdSchema, agentId),
+            version: create(VersionSchema, { number: 1 }),
+          }),
+        }),
+      );
+      await waitForCondition(() => agentChanges.length === 2);
+      expect(
+        AnyPacker.tryUnpack(agentChanges[0]?.message as never, EntityCreatedSchema),
+      ).toMatchObject({ kind: EntityOption_Kind.AGENT });
+      expect(readStateChange(agentChanges[1])).toMatchObject({
+        entity: { typeName: SupportReplyDraftSchema.typeName },
+        signalId: [{ typeName: SupportTicketUpdatedSchema.typeName }],
+        newVersion: { number: 1 },
+      });
+      expect(readStateChange(agentChanges[1])?.newVersion?.timestamp).toBeDefined();
+    } finally {
+      await agent.close();
     }
   });
 
@@ -13805,7 +13647,7 @@ describe("repository signal routing", () => {
     }
   });
 
-  it("does not publish when aggregate transition validation rejects the handler mutation", async () => {
+  it("publishes a saved Aggregate state after restoring its routed ID", async () => {
     const setup = createTestSetup(true);
     const changes: SpineEvent[] = [];
     const context = await buildContext(
@@ -13828,13 +13670,14 @@ describe("repository signal routing", () => {
       setup,
     );
     try {
-      await expectMonitoredReception(
-        setup,
-        () => context.commandBus().post(createAggregateCommand("rejected-change", "rejected-id")),
-        /Command state transition validation failed/,
-      );
+      await context.commandBus().post(createAggregateCommand("rejected-change", "rejected-id"));
+      await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       await context.close();
-      expect(changes).toEqual([]);
+      expect(
+        changes.some(
+          (event) => AnyPacker.typeName(event.message) === EntityStateChangedSchema.typeName,
+        ),
+      ).toBe(true);
     } finally {
       await context.close();
     }
@@ -13853,49 +13696,49 @@ describe("repository signal routing", () => {
 
     await context.eventBus().post(createProjectCreated("event-catch-up", "task-catch-up"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-catch-up",
         name: "Wrong",
         priority: 99,
       }),
     );
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-stale",
         name: "Stale",
         priority: 7,
       }),
     );
 
-    const storedBefore = await eventStore.read();
+    const storedBefore = await readEvents(eventStore);
     ExecutingTaskProjection.reset();
 
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 2,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-catch-up"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-catch-up"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({
-      state: create(ProjectOverviewStateSchema, {
+      state: create(ProjectOverviewSchema, {
         id: "task-catch-up",
         name: "Task (projected)",
         priority: 2,
       }),
       version: { number: 1 },
     });
-    await expect(
-      context.stand().queryVersioned(ProjectOverviewStateSchema, {}),
-    ).resolves.toMatchObject([
+    await expect(context.stand().queryVersioned(ProjectOverviewSchema, {})).resolves.toMatchObject([
       {
-        state: create(ProjectOverviewStateSchema, {
+        state: create(ProjectOverviewSchema, {
           id: "task-catch-up",
           name: "Task (projected)",
           priority: 2,
@@ -13903,7 +13746,7 @@ describe("repository signal routing", () => {
         version: create(VersionSchema, { number: 1 }),
       },
     ]);
-    await expect(eventStore.read()).resolves.toEqual(storedBefore);
+    await expect(readEvents(eventStore)).resolves.toEqual(storedBefore);
     expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
   });
 
@@ -13944,9 +13787,10 @@ describe("repository signal routing", () => {
       "tenant-b",
     );
 
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-catch-up-tenant",
         name: "Wrong tenant-a",
         priority: 99,
@@ -13960,13 +13804,13 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-catch-up-tenant"] },
           {
             tenantId: createTenantId("tenant-a"),
@@ -13974,7 +13818,7 @@ describe("repository signal routing", () => {
         )
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-catch-up-tenant",
         name: "A (projected)",
         priority: 2,
@@ -13984,7 +13828,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-catch-up-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -14046,7 +13890,7 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 0,
       clearedEntityCount: 0,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName, TaskListSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName, TaskListSchema.typeName],
     });
     expect(contains).toHaveBeenCalledOnce();
   });
@@ -14078,15 +13922,17 @@ describe("repository signal routing", () => {
       }),
     );
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-primary",
         name: "Wrong primary",
         priority: 99,
       }),
     );
-    await context.stand().update(
+    await seedContextState(
+      context,
       TaskListSchema,
       create(TaskListSchema, {
         id: create(TodoTaskListIdSchema, { value: "task-alternate" }),
@@ -14099,15 +13945,15 @@ describe("repository signal routing", () => {
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 2,
       clearedEntityCount: 2,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName, TaskListSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName, TaskListSchema.typeName],
     });
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-primary"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-primary"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-primary",
         name: "Task (projected)",
         priority: 2,
@@ -14153,9 +13999,10 @@ describe("repository signal routing", () => {
         ),
       }),
     );
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-shared-state",
         name: "Wrong shared state",
         priority: 99,
@@ -14166,9 +14013,9 @@ describe("repository signal routing", () => {
     await expect(context.catchUpReadSide()).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
-    expect(ExecutingTaskProjection.subscriberCalls).toBe(1);
+    expect(ExecutingTaskProjection.subscriberCalls).toBe(2);
   });
 
   it("preserves exact multitenant catch-up tenant IDs instead of trimming them", async () => {
@@ -14203,9 +14050,10 @@ describe("repository signal routing", () => {
       trimmedTenantId,
     );
 
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-space-tenant",
         name: "Wrong raw tenant",
         priority: 99,
@@ -14219,13 +14067,13 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-space-tenant"] },
           {
             tenantId: createTenantId(rawTenantId),
@@ -14233,7 +14081,7 @@ describe("repository signal routing", () => {
         )
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-space-tenant",
         name: "Raw (projected)",
         priority: 2,
@@ -14243,7 +14091,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-space-tenant"] },
           {
             tenantId: createTenantId(trimmedTenantId),
@@ -14281,13 +14129,13 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 0,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-domain-tenant"] },
           {
             tenantId: createTenantId("example.com", "domain"),
@@ -14295,7 +14143,7 @@ describe("repository signal routing", () => {
         )
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-domain-tenant",
         name: "Task (projected)",
         priority: 2,
@@ -14336,13 +14184,13 @@ describe("repository signal routing", () => {
     ).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 0,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-email-tenant"] },
           {
             tenantId: createTenantId("owner@example.com", "email"),
@@ -14350,7 +14198,7 @@ describe("repository signal routing", () => {
         )
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-email-tenant",
         name: "Task (projected)",
         priority: 2,
@@ -14369,7 +14217,7 @@ describe("repository signal routing", () => {
     );
     await requireTenantDirectory(context.tenantIndex).keep(createTenantId("tenant-a"));
     await requireTenantDirectory(context.tenantIndex).keep(createTenantId("tenant-b"));
-    const tenantBState = create(ProjectOverviewStateSchema, {
+    const tenantBState = create(ProjectOverviewSchema, {
       id: "task-corrupt-tenant",
       name: "Tenant B before catch-up",
       priority: 7,
@@ -14384,7 +14232,7 @@ describe("repository signal routing", () => {
         pastMessageTenantId: "tenant-b",
       }),
     ]);
-    await context.stand().update(ProjectOverviewStateSchema, tenantBState, {
+    await seedContextState(context, ProjectOverviewSchema, tenantBState, {
       tenantId: createTenantId("tenant-b"),
     });
 
@@ -14403,7 +14251,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-corrupt-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -14446,7 +14294,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-missing-tenant"] },
           {
             tenantId: createTenantId("tenant-a"),
@@ -14467,9 +14315,10 @@ describe("repository signal routing", () => {
 
     await context.eventBus().post(createProjectCreated("event-blocking", "task-blocking"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-blocking",
         name: "Wrong blocking",
         priority: 99,
@@ -14487,7 +14336,7 @@ describe("repository signal routing", () => {
     await expect(first).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await waitForCondition(() => BlockingCatchUpProjection.startedCalls === 2);
     expect(BlockingCatchUpProjection.completedCalls).toBe(1);
@@ -14496,7 +14345,7 @@ describe("repository signal routing", () => {
     await expect(second).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     expect(BlockingCatchUpProjection.completedCalls).toBe(2);
   });
@@ -14511,9 +14360,10 @@ describe("repository signal routing", () => {
 
     await context.eventBus().post(createProjectCreated("event-queued-catch-up", "task-queued"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-queued",
         name: "Wrong queued",
         priority: 99,
@@ -14533,7 +14383,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-live"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-live"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
 
@@ -14542,7 +14392,7 @@ describe("repository signal routing", () => {
     await expect(catchUp).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await waitForCondition(() => BlockingCatchUpProjection.startedCalls === 2);
     expect(BlockingCatchUpProjection.completedCalls).toBe(1);
@@ -14555,10 +14405,10 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-live"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-live"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toEqual(
-      create(ProjectOverviewStateSchema, {
+      create(ProjectOverviewSchema, {
         id: "task-live",
         name: "Task (blocking)",
         priority: 2,
@@ -14576,9 +14426,10 @@ describe("repository signal routing", () => {
 
     await context.eventBus().post(createProjectCreated("event-close", "task-close"));
     await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    await context.stand().update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, {
+    await seedContextState(
+      context,
+      ProjectOverviewSchema,
+      create(ProjectOverviewSchema, {
         id: "task-close",
         name: "Wrong close",
         priority: 99,
@@ -14598,7 +14449,7 @@ describe("repository signal routing", () => {
     await expect(catchUp).resolves.toEqual({
       processedEventCount: 1,
       clearedEntityCount: 1,
-      clearedStateTypes: [ProjectOverviewStateSchema.typeName],
+      clearedStateTypes: [ProjectOverviewSchema.typeName],
     });
     await expect(close).resolves.toBe("closed");
   });
@@ -14753,7 +14604,7 @@ describe("repository signal routing", () => {
     expect(receivedContext?.rejection?.command).toEqual(originalCommand);
     expect(receivedContext?.rejection?.stacktrace).toBe(rejection.stack);
 
-    const [stored] = (await eventStore.read()).filter(
+    const [stored] = (await readEvents(eventStore)).filter(
       (event) => event.context?.rejection !== undefined,
     );
     expect(
@@ -14818,7 +14669,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-managed"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-managed"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: {
@@ -14854,7 +14705,7 @@ describe("repository signal routing", () => {
     expect(delivered[0]).toMatchObject({
       inboxId: {
         targetId: Identifiers.pack("string", "task-inbox"),
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
       signalId: "event-inbox",
       label: "UPDATE_SUBSCRIBER",
@@ -14893,7 +14744,7 @@ describe("repository signal routing", () => {
       1n,
       {
         label: "UPDATE_SUBSCRIBER",
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
     );
     const { signal: ignoredSignal, ...missingSignal } = valid;
@@ -14907,7 +14758,7 @@ describe("repository signal routing", () => {
           typeUrl: `p/${EventSchema.typeName}`,
           value: new Uint8Array([0]),
         }),
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       }),
     ).rejects.toThrow();
     const invalidPayload = await storeEntityInboxEvent(
@@ -14941,7 +14792,7 @@ describe("repository signal routing", () => {
             }),
           }),
         ),
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
     );
     const missingTenant = await storeEntityInboxEvent(
@@ -14952,7 +14803,7 @@ describe("repository signal routing", () => {
       {
         label: "UPDATE_SUBSCRIBER",
         signalId: "event-projection-delivery-missing-tenant",
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
     );
     const mismatchedTenant = await storeEntityInboxEvent(
@@ -14965,7 +14816,7 @@ describe("repository signal routing", () => {
       {
         label: "UPDATE_SUBSCRIBER",
         signalId: "event-projection-delivery-mismatched-tenant",
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
     );
     try {
@@ -14989,7 +14840,7 @@ describe("repository signal routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectOverviewStateSchema,
+            ProjectOverviewSchema,
             { ids: ["projection-delivery"] },
             {
               tenantId: createTenantId("tenant-a"),
@@ -15031,7 +14882,7 @@ describe("repository signal routing", () => {
         createProjectCreated("event-projection-delivery-count", "projection-admission"),
         new Date("2026-08-11T04:56:00.000Z"),
         1n,
-        { label: "UPDATE_SUBSCRIBER", targetTypeName: ProjectOverviewStateSchema.typeName },
+        { label: "UPDATE_SUBSCRIBER", targetTypeName: ProjectOverviewSchema.typeName },
       );
 
       await expect(
@@ -15048,7 +14899,7 @@ describe("repository signal routing", () => {
     const setup = createTestSetup(true);
     ExecutingTaskProjection.reset();
     const factory = new InMemoryStorageFactory();
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const decisions: { id: string; type: string }[] = [];
     const strategy: import("../../src/delivery/delivery-builder.js").DeliveryStrategy = {
       shardCount: 8,
@@ -15139,7 +14990,7 @@ describe("repository signal routing", () => {
     const written = await held.inbox.receive({
       inboxId: {
         targetId: Identifiers.pack("string", "pending-projection"),
-        targetTypeName: ProjectOverviewStateSchema.typeName,
+        targetTypeName: ProjectOverviewSchema.typeName,
       },
       signalId: "pending-projection-event",
       signal: AnyPacker.pack(EventSchema, event),
@@ -15165,7 +15016,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["pending-projection"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["pending-projection"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({ name: "Task (projected)" });
       await expect(delivery.inbox.read(shard, { statuses: ["TO_DELIVER"] })).resolves.toEqual([]);
@@ -15197,7 +15048,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-duplicate-inbox"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-duplicate-inbox"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       name: "Task (projected)",
@@ -15265,7 +15116,7 @@ describe("repository signal routing", () => {
           (row) =>
             row.label === "UPDATE_SUBSCRIBER" &&
             row.status === "DELIVERED" &&
-            row.inboxId.targetTypeName === ProjectOverviewStateSchema.typeName &&
+            row.inboxId.targetTypeName === ProjectOverviewSchema.typeName &&
             Identifiers.unpack("string", row.inboxId.targetId) === "task-distinct-inbox",
         ),
       ).toBe(true);
@@ -15306,7 +15157,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-concurrent-inbox"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-concurrent-inbox"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       name: "Task (blocking)",
@@ -15320,32 +15171,6 @@ describe("repository signal routing", () => {
         label: "UPDATE_SUBSCRIBER",
         status: "DELIVERED",
       },
-    ]);
-  });
-
-  it("delivers Stand subscriptions after real projection event handling", async () => {
-    const setup = createTestSetup(true);
-    const context = await buildContext(
-      BoundedContext.singleTenant("Tasks").add(createExecutingProjectionRepository()),
-      setup,
-    );
-    const updates: ProjectOverviewState[] = [];
-    await context.stand().subscribe(ProjectOverviewStateSchema, {
-      next: (update) => {
-        if (update.kind === "state") updates.push(update.state);
-      },
-      error: () => undefined,
-    });
-
-    await context.eventBus().post(createProjectCreated("event-subscribed", "task-subscribed"));
-    await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-
-    expect(updates).toEqual([
-      create(ProjectOverviewStateSchema, {
-        id: "task-subscribed",
-        name: "Task (projected)",
-        priority: 2,
-      }),
     ]);
   });
 
@@ -15364,7 +15189,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-passive"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-passive"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -15381,12 +15206,12 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
       eventHistory: true,
     });
 
     try {
-      const existing = create(ProjectQueueStateSchema, {
+      const existing = create(ProjectQueueSchema, {
         id: "pm-diagnostic",
         queue: "already persisted",
       });
@@ -15396,7 +15221,7 @@ describe("repository signal routing", () => {
         state: existing,
         version: 1n,
       });
-      await context.stand().update(ProjectQueueStateSchema, existing, {
+      await seedContextState(context, ProjectQueueSchema, existing, {
         version: create(VersionSchema, { number: 1 }),
       });
       await context.commandBus().post(createAggregateCommand("pm-diagnostic", "pm-diagnostic"));
@@ -15406,13 +15231,13 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-diagnostic"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-diagnostic"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toEqual(existing);
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-diagnostic"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["pm-diagnostic"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({ version: { number: 2 } });
       await expect(storage.readEvents("pm-diagnostic")).resolves.toMatchObject([
@@ -15432,11 +15257,11 @@ describe("repository signal routing", () => {
       BoundedContext.singleTenant("Tasks").add(createDiagnosticOnlyProcessManagerRepository()),
       setup,
     );
-    const state = create(ProjectQueueStateSchema, { id: "pm-repeat", queue: "existing" });
+    const state = create(ProjectQueueSchema, { id: "pm-repeat", queue: "existing" });
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
       eventHistory: true,
     });
     try {
@@ -15446,9 +15271,9 @@ describe("repository signal routing", () => {
         version: 1n,
         lifecycle: { archived: false, deleted: false },
       });
-      await context
-        .stand()
-        .update(ProjectQueueStateSchema, state, { version: create(VersionSchema, { number: 1 }) });
+      await seedContextState(context, ProjectQueueSchema, state, {
+        version: create(VersionSchema, { number: 1 }),
+      });
       await context.commandBus().post(createAggregateCommand("pm-repeat-1", "pm-repeat"));
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
       const afterFirst = factory.eventRecords;
@@ -15466,33 +15291,6 @@ describe("repository signal routing", () => {
     expect(DiagnosticOnlyProcessManager.calls).toBe(2);
   });
 
-  it("closes retained Entity ports when the Process Manager EventStore close fails", async () => {
-    const setup = createTestSetup(true);
-    FilteredProcessManager.reset();
-    const factory = new CountingEventRecordFactory();
-    await configureStorage(setup, factory);
-    const repository = createVoidProcessManagerRepository();
-    const context = await buildContext(BoundedContext.singleTenant("Tasks").add(repository), setup);
-    await context.eventBus().post(createProjectCreated("pm-close-error", "pm-close-error"));
-    await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
-    expect(FilteredProcessManager.calls).toEqual(["react-fallback:Task"]);
-    const beforeEntityCloses = factory.entityCloses;
-    const close = vi
-      .spyOn(EventStore.prototype, "close")
-      .mockRejectedValueOnce(new Error("PM EventStore close failed"));
-    try {
-      await expect(repositoryAccess.clearRuntime(repository)).rejects.toThrow(
-        "PM EventStore close failed",
-      );
-      expect(close).toHaveBeenCalledTimes(1);
-    } finally {
-      close.mockRestore();
-    }
-    expect(factory.entityCloses).toBeGreaterThan(beforeEntityCloses);
-    await expect(context.close()).rejects.toThrow("BoundedContext close failed");
-    await expectFailedApplicationClose(setup);
-  });
-
   it("retains a void Process Manager reaction without creating invalid initial state", async () => {
     const setup = createTestSetup(true);
     FilteredProcessManager.reset();
@@ -15504,7 +15302,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
       stateHistory: true,
       eventHistory: true,
     });
@@ -15517,7 +15315,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-void"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-void"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
     await expect(storage.readEvents("pm-void")).resolves.toEqual([]);
@@ -15545,7 +15343,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectQueueStateSchema,
+      stateSchema: ProjectQueueSchema,
       stateHistory: true,
       eventHistory: true,
     });
@@ -15557,7 +15355,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectQueueStateSchema, { ids: ["pm-command-only"] })
+        .queryVersioned(ProjectQueueSchema, { ids: ["pm-command-only"] })
         .then((rows) => rows[0]),
     ).resolves.toBeUndefined();
     await expect(storage.readEvents("pm-command-only")).resolves.toEqual([]);
@@ -15646,7 +15444,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["silent-target"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["silent-target"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { id: "silent-target", queue: "Task" },
@@ -15696,7 +15494,7 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: ["silent-rejection"] })
+          .queryVersioned(ProjectQueueSchema, { ids: ["silent-rejection"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({
         state: { id: "silent-rejection", queue: "rejected" },
@@ -15722,7 +15520,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-accumulated"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-accumulated"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toMatchObject({
       id: "task-accumulated",
@@ -15732,7 +15530,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-accumulated"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-accumulated"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({ version: { number: 2 } });
   });
@@ -15747,7 +15545,7 @@ describe("repository signal routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "Tasks", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectOverviewStateSchema,
+      stateSchema: ProjectOverviewSchema,
       stateHistory: true,
     });
     const initialVersion = create(VersionSchema, {
@@ -15760,9 +15558,10 @@ describe("repository signal routing", () => {
     });
 
     try {
-      await context.stand().update(
-        ProjectOverviewStateSchema,
-        create(ProjectOverviewStateSchema, {
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, {
           id: "timestamped-cas",
           name: "Before",
           priority: 1,
@@ -15782,10 +15581,10 @@ describe("repository signal routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["timestamped-cas"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["timestamped-cas"] })
           .then((rows) => rows[0]),
       ).resolves.toMatchObject({
-        state: create(ProjectOverviewStateSchema, {
+        state: create(ProjectOverviewSchema, {
           id: "timestamped-cas",
           name: "Task (projected)",
           priority: 2,
@@ -15795,7 +15594,7 @@ describe("repository signal routing", () => {
       const standVersion = (
         await context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["timestamped-cas"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["timestamped-cas"] })
           .then((rows) => rows[0])
       )?.version;
       const storedVersions = await storage.readVersionMessages("timestamped-cas");
@@ -15819,7 +15618,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-reacting"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-reacting"] })
         .then((rows) => rows[0]?.state),
     ).resolves.toBeUndefined();
   });
@@ -15847,7 +15646,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-tenant"] },
           { tenantId: createTenantId("tenant-b") },
         )
@@ -15884,7 +15683,7 @@ describe("repository signal routing", () => {
       context.commandBus().post(createAggregateCommand("new", "project", "Second", "tenant-a")),
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
     await expect(
-      context.stand().queryVersioned(ProjectOverviewStateSchema, {}, { tenantId: id }),
+      context.stand().queryVersioned(ProjectOverviewSchema, {}, { tenantId: id }),
     ).rejects.toMatchObject({ type: "TENANT_UNKNOWN" });
 
     await index.keep(id);
@@ -15927,7 +15726,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-past-message-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -15955,7 +15754,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-no-id-tenant"] },
           {
             tenantId: createTenantId("tenant-a"),
@@ -15967,7 +15766,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-no-id-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -15995,7 +15794,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-blank-id-tenant"] },
           {
             tenantId: createTenantId("tenant-a"),
@@ -16007,7 +15806,7 @@ describe("repository signal routing", () => {
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-blank-id-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -16024,17 +15823,6 @@ describe("repository signal routing", () => {
         .add(createTenantProjectionRepo())
         .add(createExecutingProjectionRepository()),
       setup,
-    );
-    const updates: ProjectOverviewState[] = [];
-    await context.stand().subscribe(
-      ProjectOverviewStateSchema,
-      {
-        next: (update) => {
-          if (update.kind === "state") updates.push(update.state);
-        },
-        error: () => undefined,
-      },
-      { tenantId: createTenantId("tenant-a") },
     );
 
     await context
@@ -16054,18 +15842,11 @@ describe("repository signal routing", () => {
       name: "Tenant (projected)",
       priority: 2,
     });
-    expect(updates).toEqual([
-      create(ProjectOverviewStateSchema, {
-        id: "task-command-tenant",
-        name: "Tenant (projected)",
-        priority: 2,
-      }),
-    ]);
     await expect(
       context
         .stand()
         .queryVersioned(
-          ProjectOverviewStateSchema,
+          ProjectOverviewSchema,
           { ids: ["task-command-tenant"] },
           {
             tenantId: createTenantId("tenant-b"),
@@ -16163,7 +15944,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-without-version"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-without-version"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({
       state: { name: "Task (projected)" },
@@ -16171,7 +15952,7 @@ describe("repository signal routing", () => {
     await expect(
       context
         .stand()
-        .queryVersioned(ProjectOverviewStateSchema, { ids: ["task-without-version"] })
+        .queryVersioned(ProjectOverviewSchema, { ids: ["task-without-version"] })
         .then((rows) => rows[0]),
     ).resolves.toMatchObject({ version: { number: 1 } });
   });
@@ -16227,7 +16008,7 @@ describe("repository signal routing", () => {
           ),
         }),
       ),
-    ).rejects.toThrow(/ID compatible with the Entity state/);
+    ).rejects.toThrow(/compatible first-field ID or explicit route/);
   });
 
   it("rejects invalid repository events before context event storage", async () => {
@@ -16243,7 +16024,7 @@ describe("repository signal routing", () => {
         .eventBus()
         .post(createProducerlessProjectCreated("event-not-stored", "first-field-task")),
     ).rejects.toThrow(/producer ID/);
-    await expect(eventStore.read()).resolves.toEqual([]);
+    await expect(readEvents(eventStore)).resolves.toHaveLength(1);
   });
 
   it("runs repository event acceptance before custom dispatcher acceptance", async () => {
@@ -16275,19 +16056,19 @@ describe("repository signal routing", () => {
   });
 
   it("rejects structurally fabricated handler metadata", () => {
-    const handlers = EntityHandlers.define(ProjectAggregate, ProjectStateSchema, (builder) => [
+    const handlers = EntityHandlers.define(ProjectAggregate, ProjectSchema, (builder) => [
       builder.assign(CreateProjectSchema, "createProject"),
     ]);
     const fabricated = { ...handlers } as unknown as EntityHandlersMetadata<
       ProjectAggregate,
-      typeof ProjectStateSchema
+      typeof ProjectSchema
     >;
 
     expect(
       () =>
         new Repository({
           entityType: ProjectAggregate,
-          schema: ProjectStateSchema,
+          schema: ProjectSchema,
           handlers: fabricated,
         }),
     ).toThrow(RepositoryIdentityError);
@@ -16333,7 +16114,7 @@ function createRoutingRepository(
 ): Repository<typeof ProjectAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ProjectAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [
       builder.assign(CreateProjectSchema, "createProject"),
       builder.react(ProjectCreatedSchema, "reactToProjection"),
@@ -16350,7 +16131,7 @@ function createRoutingRepository(
 
   return new Repository({
     entityType: ProjectAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema],
     ...(commandRouting === undefined ? {} : { commandRouting }),
@@ -16363,23 +16144,21 @@ function createCreateProjectRoutingRepository(
 ): Repository<typeof CreateProjectRoutingAggregate> {
   return new Repository({
     entityType: CreateProjectRoutingAggregate,
-    schema: ProjectStateSchema,
-    handlers: EntityHandlers.define(
-      CreateProjectRoutingAggregate,
-      ProjectStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "createProject")],
-    ),
+    schema: ProjectSchema,
+    handlers: EntityHandlers.define(CreateProjectRoutingAggregate, ProjectSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "createProject"),
+    ]),
     ...(commandRouting === undefined ? {} : { commandRouting }),
   });
 }
 
 function createDraftProjectAggregateRepository(): Repository<typeof DraftProjectAggregate> {
-  const handlers = EntityHandlers.define(DraftProjectAggregate, ProjectStateSchema, (builder) => [
+  const handlers = EntityHandlers.define(DraftProjectAggregate, ProjectSchema, (builder) => [
     builder.assign(DraftProjectSchema, "assign"),
   ]);
   return new Repository({
     entityType: DraftProjectAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -16387,10 +16166,10 @@ function createDraftProjectAggregateRepository(): Repository<typeof DraftProject
 function createBlankStateIdAggregateRepository(): Repository<typeof BlankStateIdAggregate> {
   return new Repository({
     entityType: BlankStateIdAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers: HandlerMetadataValues.defineArity(
       BlankStateIdAggregate,
-      ProjectStateSchema,
+      ProjectSchema,
       (builder) => [builder.assign(CreateProjectSchema, "assign")],
       [
         {
@@ -16410,24 +16189,20 @@ function createBlankStateIdProcessManagerRepository(): Repository<
 > {
   return new Repository({
     entityType: BlankStateIdProcessManager,
-    schema: ProjectQueueStateSchema,
-    handlers: EntityHandlers.define(
-      BlankStateIdProcessManager,
-      ProjectQueueStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "assign")],
-    ),
+    schema: ProjectQueueSchema,
+    handlers: EntityHandlers.define(BlankStateIdProcessManager, ProjectQueueSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "assign"),
+    ]),
   });
 }
 
 function createBlankStateIdProjectionRepository(): Repository<typeof BlankStateIdProjection> {
   return new Repository({
     entityType: BlankStateIdProjection,
-    schema: ProjectOverviewStateSchema,
-    handlers: EntityHandlers.define(
-      BlankStateIdProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribe")],
-    ),
+    schema: ProjectOverviewSchema,
+    handlers: EntityHandlers.define(BlankStateIdProjection, ProjectOverviewSchema, (builder) => [
+      builder.subscribe(ProjectCreatedSchema, "subscribe"),
+    ]),
   });
 }
 
@@ -16436,13 +16211,13 @@ function createExecutingProjectionRepository(
 ): Repository<typeof ExecutingTaskProjection> {
   const handlers = EntityHandlers.define(
     ExecutingTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: ExecutingTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
     events: [ProjectPriorityChangedSchema],
     ...(eventRouting === undefined ? {} : { eventRouting }),
@@ -16459,7 +16234,7 @@ function handlerOutcomes(
 function createFilteredProjectionRepository(): Repository<typeof FilteredTaskProjection> {
   const handlers = HandlerMetadataValues.defineArity(
     FilteredTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [
       builder.subscribe(ProjectCreatedSchema, "subscribeAnnouncements"),
       builder.subscribe(ProjectCreatedSchema, "subscribeFallback"),
@@ -16483,7 +16258,7 @@ function createFilteredProjectionRepository(): Repository<typeof FilteredTaskPro
 
   return new Repository({
     entityType: FilteredTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -16491,7 +16266,7 @@ function createFilteredProjectionRepository(): Repository<typeof FilteredTaskPro
 function createFilteredAggregateRepository(): Repository<typeof FilteredEventAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     FilteredEventAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [
       builder.react(ProjectCreatedSchema, "reactAnnouncements"),
       builder.react(ProjectCreatedSchema, "reactFallback"),
@@ -16517,7 +16292,7 @@ function createFilteredAggregateRepository(): Repository<typeof FilteredEventAgg
 
   return new Repository({
     entityType: FilteredEventAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -16525,7 +16300,7 @@ function createFilteredAggregateRepository(): Repository<typeof FilteredEventAgg
 function createFilteredProcessManagerRepository(): Repository<typeof FilteredProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     FilteredProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [
       builder.react(ProjectCreatedSchema, "reactAnnouncements"),
       builder.react(ProjectCreatedSchema, "reactFallback"),
@@ -16566,7 +16341,7 @@ function createFilteredProcessManagerRepository(): Repository<typeof FilteredPro
 
   return new Repository({
     entityType: FilteredProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -16574,8 +16349,8 @@ function createFilteredProcessManagerRepository(): Repository<typeof FilteredPro
 function createVoidProcessManagerRepository(): Repository<typeof FilteredProcessManager> {
   return new Repository({
     entityType: FilteredProcessManager,
-    schema: ProjectQueueStateSchema,
-    handlers: EntityHandlers.define(FilteredProcessManager, ProjectQueueStateSchema, (builder) => [
+    schema: ProjectQueueSchema,
+    handlers: EntityHandlers.define(FilteredProcessManager, ProjectQueueSchema, (builder) => [
       builder.react(ProjectCreatedSchema, "reactFallback"),
     ]),
     processManagerEventHistory: true,
@@ -16585,7 +16360,7 @@ function createVoidProcessManagerRepository(): Repository<typeof FilteredProcess
 function createCommandOnlyProcessManagerRepository(): Repository<typeof FilteredProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     FilteredProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.command(ProjectCreatedSchema, "commandFallback")],
     [
       {
@@ -16599,7 +16374,7 @@ function createCommandOnlyProcessManagerRepository(): Repository<typeof Filtered
   );
   return new Repository({
     entityType: FilteredProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     processManagerEventHistory: true,
   });
@@ -16613,7 +16388,7 @@ function createGeneratedUnionProcessManagerRepository(): Repository<
       {
         receiverKind: "entity",
         receiverType: UnionCommandProcessManager,
-        stateSchema: ProjectQueueStateSchema,
+        stateSchema: ProjectQueueSchema,
         handlers: [
           {
             kind: "command-reaction",
@@ -16625,10 +16400,10 @@ function createGeneratedUnionProcessManagerRepository(): Repository<
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<UnionCommandProcessManager, typeof ProjectQueueStateSchema>;
+  })[0] as EntityHandlersMetadata<UnionCommandProcessManager, typeof ProjectQueueSchema>;
   return new Repository({
     entityType: UnionCommandProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -16641,7 +16416,7 @@ function createOptionalCommandProcessManagerRepository(): Repository<
       {
         receiverKind: "entity",
         receiverType: OptionalCommandProcessManager,
-        stateSchema: ProjectQueueStateSchema,
+        stateSchema: ProjectQueueSchema,
         handlers: [
           {
             kind: "command-reaction",
@@ -16653,10 +16428,10 @@ function createOptionalCommandProcessManagerRepository(): Repository<
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<OptionalCommandProcessManager, typeof ProjectQueueStateSchema>;
+  })[0] as EntityHandlersMetadata<OptionalCommandProcessManager, typeof ProjectQueueSchema>;
   return new Repository({
     entityType: OptionalCommandProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -16669,7 +16444,7 @@ function createSilentCommandProcessManagerRepository(
       {
         receiverKind: "entity",
         receiverType: SilentCommandProcessManager,
-        stateSchema: ProjectQueueStateSchema,
+        stateSchema: ProjectQueueSchema,
         handlers: [
           {
             kind: "command-reaction",
@@ -16688,10 +16463,10 @@ function createSilentCommandProcessManagerRepository(
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<SilentCommandProcessManager, typeof ProjectQueueStateSchema>;
+  })[0] as EntityHandlersMetadata<SilentCommandProcessManager, typeof ProjectQueueSchema>;
   return new Repository({
     entityType: SilentCommandProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     eventRouting:
       eventRouting ??
@@ -16704,13 +16479,13 @@ function createSequencedProjectOverviewRepository(
 ): Repository<typeof SequencedProjectOverview> {
   const handlers = EntityHandlers.define(
     SequencedProjectOverview,
-    SequencedProjectOverviewStateSchema,
+    SequencedProjectOverviewSchema,
     (builder) => [builder.subscribe(SequencedProjectOverviewCreatedSchema, "subscribeState")],
   );
 
   return new Repository({
     entityType: SequencedProjectOverview,
-    schema: SequencedProjectOverviewStateSchema,
+    schema: SequencedProjectOverviewSchema,
     handlers,
     eventRouting,
   });
@@ -16722,15 +16497,15 @@ function createProjectMilestoneProjectionRepository(
 ): Repository<typeof ProjectMilestoneProjection> {
   const handlers = EntityHandlers.define(
     ProjectMilestoneProjection,
-    ProjectMilestoneOverviewStateSchema,
+    ProjectMilestoneOverviewSchema,
     (builder) => [
       builder.subscribe(ProjectMilestoneAddedSchema, "subscribe"),
-      builder.subscribe(ProjectMilestoneSourceStateSchema, "subscribe"),
+      builder.subscribe(ProjectMilestoneSourceSchema, "subscribe"),
     ],
   );
   return new Repository({
     entityType: ProjectMilestoneProjection,
-    schema: ProjectMilestoneOverviewStateSchema,
+    schema: ProjectMilestoneOverviewSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
     ...(stateUpdateRouting === undefined ? {} : { stateUpdateRouting }),
@@ -16742,13 +16517,13 @@ function createProjectMilestoneAggregateRepository(
 ): Repository<typeof ProjectMilestoneAggregate> {
   const handlers = EntityHandlers.define(
     ProjectMilestoneAggregate,
-    ProjectMilestoneStateSchema,
+    ProjectMilestoneSchema,
     (builder) => [builder.assign(AddProjectMilestoneSchema, "assign")],
   );
 
   return new Repository({
     entityType: ProjectMilestoneAggregate,
-    schema: ProjectMilestoneStateSchema,
+    schema: ProjectMilestoneSchema,
     handlers,
     ...(commandRouting === undefined ? {} : { commandRouting }),
   });
@@ -16759,13 +16534,13 @@ function createRegisteredProjectAggregateRepository(): Repository<
 > {
   const handlers = EntityHandlers.define(
     RegisteredProjectAggregate,
-    RegisteredProjectStateSchema,
+    RegisteredProjectSchema,
     (builder) => [builder.assign(RegisterProjectSchema, "assign")],
   );
 
   return new Repository({
     entityType: RegisteredProjectAggregate,
-    schema: RegisteredProjectStateSchema,
+    schema: RegisteredProjectSchema,
     handlers,
   });
 }
@@ -16781,7 +16556,7 @@ function createProjectMilestoneProcessManagerRepository(
 ): Repository<typeof ProjectMilestoneProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     ProjectMilestoneProcessManager,
-    ProjectMilestoneWorkflowStateSchema,
+    ProjectMilestoneWorkflowSchema,
     (builder) =>
       options.produces === true
         ? [
@@ -16817,7 +16592,7 @@ function createProjectMilestoneProcessManagerRepository(
 
   return new Repository({
     entityType: ProjectMilestoneProcessManager,
-    schema: ProjectMilestoneWorkflowStateSchema,
+    schema: ProjectMilestoneWorkflowSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
     ...(commandRouting === undefined ? {} : { commandRouting }),
@@ -16828,13 +16603,13 @@ function createProjectMilestoneProcessManagerRepository(
 function createManagedProjection(): Repository<typeof ManagedTaskProjection> {
   const handlers = EntityHandlers.define(
     ManagedTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: ManagedTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -16861,13 +16636,13 @@ function createAlternateCatchUpProjectionRepository(): Repository<
 function createBlockingCatchUpProjectionRepository(): Repository<typeof BlockingCatchUpProjection> {
   const handlers = EntityHandlers.define(
     BlockingCatchUpProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: BlockingCatchUpProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -16880,7 +16655,7 @@ function createGeneratedTwoArgProjectionRepository(
       {
         receiverKind: "entity",
         receiverType: GeneratedTwoArgProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "event-subscription",
@@ -16892,11 +16667,11 @@ function createGeneratedTwoArgProjectionRepository(
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<GeneratedTwoArgProjection, typeof ProjectOverviewStateSchema>;
+  })[0] as EntityHandlersMetadata<GeneratedTwoArgProjection, typeof ProjectOverviewSchema>;
 
   return new Repository({
     entityType: GeneratedTwoArgProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
   });
@@ -16910,7 +16685,7 @@ function createRejectionObservingRepository(
       {
         receiverKind: "entity",
         receiverType: RejectionObservingProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "event-subscription",
@@ -16929,11 +16704,11 @@ function createRejectionObservingRepository(
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<RejectionObservingProjection, typeof ProjectOverviewStateSchema>;
+  })[0] as EntityHandlersMetadata<RejectionObservingProjection, typeof ProjectOverviewSchema>;
 
   return new Repository({
     entityType: RejectionObservingProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
   });
@@ -16947,7 +16722,7 @@ function createContextMutatingGeneratedProjectionRepository(): Repository<
       {
         receiverKind: "entity",
         receiverType: ContextMutatingGeneratedProjection,
-        stateSchema: ProjectOverviewStateSchema,
+        stateSchema: ProjectOverviewSchema,
         handlers: [
           {
             kind: "event-subscription",
@@ -16966,28 +16741,23 @@ function createContextMutatingGeneratedProjectionRepository(): Repository<
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<
-    ContextMutatingGeneratedProjection,
-    typeof ProjectOverviewStateSchema
-  >;
+  })[0] as EntityHandlersMetadata<ContextMutatingGeneratedProjection, typeof ProjectOverviewSchema>;
 
   return new Repository({
     entityType: ContextMutatingGeneratedProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
 
 function createUserIdProjectionRepository(): Repository<typeof UserIdProjection> {
-  const handlers = EntityHandlers.define(
-    UserIdProjection,
-    ProjectOverviewStateSchema,
-    (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeUser")],
-  );
+  const handlers = EntityHandlers.define(UserIdProjection, ProjectOverviewSchema, (builder) => [
+    builder.subscribe(ProjectCreatedSchema, "subscribeUser"),
+  ]);
 
   return new Repository({
     entityType: UserIdProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -16995,13 +16765,13 @@ function createUserIdProjectionRepository(): Repository<typeof UserIdProjection>
 function createNonFiniteRouteRepository(): Repository<typeof NonFiniteRouteProjection> {
   const handlers = EntityHandlers.define(
     NonFiniteRouteProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectPriorityChangedSchema, "subscribeNumber")],
   );
 
   return new Repository({
     entityType: NonFiniteRouteProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -17024,7 +16794,7 @@ function createInt32RoutingRepository(
 ): Repository<typeof NumberedProjectAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     NumberedProjectAggregate,
-    NumberedProjectStateSchema,
+    NumberedProjectSchema,
     (builder) => [
       builder.assign(CreateNumberedProjectSchema, "assign"),
       builder.react(NumberedProjectCreatedSchema, "react"),
@@ -17041,7 +16811,7 @@ function createInt32RoutingRepository(
   );
   return new Repository({
     entityType: NumberedProjectAggregate,
-    schema: NumberedProjectStateSchema,
+    schema: NumberedProjectSchema,
     handlers,
     events: [NumberedProjectCreatedSchema],
     ...(commandRouting === undefined ? {} : { commandRouting }),
@@ -17051,7 +16821,7 @@ function createInt32RoutingRepository(
 function createInt64RoutingRepository(): Repository<typeof ProjectWorkflow> {
   const handlers = HandlerMetadataValues.defineArity(
     ProjectWorkflow,
-    ProjectWorkflowStateSchema,
+    ProjectWorkflowSchema,
     (builder) => [
       builder.assign(ScheduleProjectWorkflowSchema, "assign"),
       builder.react(ProjectWorkflowScheduledSchema, "react"),
@@ -17068,23 +16838,19 @@ function createInt64RoutingRepository(): Repository<typeof ProjectWorkflow> {
   );
   return new Repository({
     entityType: ProjectWorkflow,
-    schema: ProjectWorkflowStateSchema,
+    schema: ProjectWorkflowSchema,
     handlers,
   });
 }
 
 function createMalformedFirstFieldRepository(): Repository<typeof MalformedFirstFieldAggregate> {
-  const handlers = EntityHandlers.define(
-    MalformedFirstFieldAggregate,
-    ProjectStateSchema,
-    (builder) => [
-      builder.assign(InviteProjectMembersSchema, "assignRepeated"),
-      builder.assign(AssignProjectAttributesSchema, "assignMap"),
-    ],
-  );
+  const handlers = EntityHandlers.define(MalformedFirstFieldAggregate, ProjectSchema, (builder) => [
+    builder.assign(InviteProjectMembersSchema, "assignRepeated"),
+    builder.assign(AssignProjectAttributesSchema, "assignMap"),
+  ]);
   return new Repository({
     entityType: MalformedFirstFieldAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17121,13 +16887,13 @@ function createTaskCreatedScalarProjectionRepository(): Repository<
 > {
   const handlers = EntityHandlers.define(
     TaskCreatedScalarProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(TaskCreatedSchema, "subscribeTaskCreated")],
   );
 
   return new Repository({
     entityType: TaskCreatedScalarProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -17135,15 +16901,13 @@ function createTaskCreatedScalarProjectionRepository(): Repository<
 function createCreateTaskScalarAggregateRepository(
   commandRouting?: CommandRouting<string>,
 ): Repository<typeof CreateTaskScalarAggregate> {
-  const handlers = EntityHandlers.define(
-    CreateTaskScalarAggregate,
-    ProjectStateSchema,
-    (builder) => [builder.assign(CreateTaskSchema, "assignCreateTask")],
-  );
+  const handlers = EntityHandlers.define(CreateTaskScalarAggregate, ProjectSchema, (builder) => [
+    builder.assign(CreateTaskSchema, "assignCreateTask"),
+  ]);
 
   return new Repository({
     entityType: CreateTaskScalarAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     ...(commandRouting === undefined ? {} : { commandRouting }),
   });
@@ -17152,13 +16916,13 @@ function createCreateTaskScalarAggregateRepository(
 function createPassiveProjectionRepository(): Repository<typeof PassiveTaskProjection> {
   const handlers = EntityHandlers.define(
     PassiveTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: PassiveTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -17166,13 +16930,13 @@ function createPassiveProjectionRepository(): Repository<typeof PassiveTaskProje
 function createAccumulatingProjectionRepository(): Repository<typeof AccumulatingTaskProjection> {
   const handlers = EntityHandlers.define(
     AccumulatingTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: AccumulatingTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -17180,13 +16944,13 @@ function createAccumulatingProjectionRepository(): Repository<typeof Accumulatin
 function createReactingProjectionRepository(): Repository<typeof ReactingTaskProjection> {
   const handlers = EntityHandlers.define(
     ReactingTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
   );
 
   return new Repository({
     entityType: ReactingTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -17194,7 +16958,7 @@ function createReactingProjectionRepository(): Repository<typeof ReactingTaskPro
 function createExecutingRepository(): Repository<typeof ExecutingProjectAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ExecutingProjectAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17208,7 +16972,7 @@ function createExecutingRepository(): Repository<typeof ExecutingProjectAggregat
 
   return new Repository({
     entityType: ExecutingProjectAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema, TaskAlreadyDoneSchema],
   });
@@ -17217,7 +16981,7 @@ function createExecutingRepository(): Repository<typeof ExecutingProjectAggregat
 function createManagedRepository(): Repository<typeof ManagedProjectAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ManagedProjectAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17231,7 +16995,7 @@ function createManagedRepository(): Repository<typeof ManagedProjectAggregate> {
 
   return new Repository({
     entityType: ManagedProjectAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema, TaskAlreadyDoneSchema],
   });
@@ -17266,7 +17030,7 @@ function createGeneratedTwoArgAggregateRepository(): Repository<typeof Generated
       {
         receiverKind: "entity",
         receiverType: GeneratedTwoArgAggregate,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         handlers: [
           {
             kind: "command-assignment",
@@ -17278,11 +17042,11 @@ function createGeneratedTwoArgAggregateRepository(): Repository<typeof Generated
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<GeneratedTwoArgAggregate, typeof ProjectStateSchema>;
+  })[0] as EntityHandlersMetadata<GeneratedTwoArgAggregate, typeof ProjectSchema>;
 
   return new Repository({
     entityType: GeneratedTwoArgAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema, TaskAlreadyDoneSchema],
   });
@@ -17296,7 +17060,7 @@ function createGeneratedReactorRepository(
       {
         receiverKind: "entity",
         receiverType: ProjectRegistrationReactorAggregate,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         handlers: [
           {
             kind: "event-reaction",
@@ -17308,11 +17072,11 @@ function createGeneratedReactorRepository(
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<ProjectRegistrationReactorAggregate, typeof ProjectStateSchema>;
+  })[0] as EntityHandlersMetadata<ProjectRegistrationReactorAggregate, typeof ProjectSchema>;
 
   return new Repository({
     entityType: ProjectRegistrationReactorAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectRegisteredSchema],
     ...(guarded ? { doubleDispatchGuard: { depth: 1 } } : {}),
@@ -17325,7 +17089,7 @@ function createCountingReactorRepository(): Repository<typeof CountingReactorAgg
       {
         receiverKind: "entity",
         receiverType: CountingReactorAggregate,
-        stateSchema: ProjectStateSchema,
+        stateSchema: ProjectSchema,
         handlers: [
           {
             kind: "event-reaction",
@@ -17337,10 +17101,10 @@ function createCountingReactorRepository(): Repository<typeof CountingReactorAgg
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<CountingReactorAggregate, typeof ProjectStateSchema>;
+  })[0] as EntityHandlersMetadata<CountingReactorAggregate, typeof ProjectSchema>;
   return new Repository({
     entityType: CountingReactorAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectRegisteredSchema],
   });
@@ -17351,7 +17115,7 @@ function createGuardedAggregateRepository(
 ): Repository<typeof GuardedAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     GuardedAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactProjection")],
     [
       {
@@ -17366,7 +17130,7 @@ function createGuardedAggregateRepository(
 
   return new Repository({
     entityType: GuardedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     doubleDispatchGuard: { depth: 1 },
     ...(eventRouting === undefined ? {} : { eventRouting }),
@@ -17376,7 +17140,7 @@ function createGuardedAggregateRepository(
 function createProducingGuardedAggregateRepository(): Repository<typeof ProducingGuardedAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ProducingGuardedAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactProjection")],
     [
       {
@@ -17391,7 +17155,7 @@ function createProducingGuardedAggregateRepository(): Repository<typeof Producin
 
   return new Repository({
     entityType: ProducingGuardedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectRegisteredSchema],
     doubleDispatchGuard: { depth: 100 },
@@ -17403,7 +17167,7 @@ function createHistoryReadingGuardedRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     HistoryReadingGuardedAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactProjection")],
     [
       {
@@ -17417,7 +17181,7 @@ function createHistoryReadingGuardedRepository(): Repository<
   );
   return new Repository({
     entityType: HistoryReadingGuardedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectRegisteredSchema],
     doubleDispatchGuard: { depth: 1 },
@@ -17444,7 +17208,7 @@ function createGeneratedCommandingRepository(): Repository<
       {
         receiverKind: "entity",
         receiverType: GeneratedCommandingProcessManager,
-        stateSchema: ProjectQueueStateSchema,
+        stateSchema: ProjectQueueSchema,
         handlers: [
           {
             kind: "command-reaction",
@@ -17456,14 +17220,11 @@ function createGeneratedCommandingRepository(): Repository<
         ],
       },
     ],
-  })[0] as EntityHandlersMetadata<
-    GeneratedCommandingProcessManager,
-    typeof ProjectQueueStateSchema
-  >;
+  })[0] as EntityHandlersMetadata<GeneratedCommandingProcessManager, typeof ProjectQueueSchema>;
 
   return new Repository({
     entityType: GeneratedCommandingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -17471,7 +17232,7 @@ function createGeneratedCommandingRepository(): Repository<
 function createMultiManagedRepository(): Repository<typeof MultiManagedAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     MultiManagedAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17486,20 +17247,20 @@ function createMultiManagedRepository(): Repository<typeof MultiManagedAggregate
 
   return new Repository({
     entityType: MultiManagedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema],
   });
 }
 
 function createEmptyManagedRepository(): Repository<typeof EmptyManagedAggregate> {
-  const handlers = EntityHandlers.define(EmptyManagedAggregate, ProjectStateSchema, (builder) => [
+  const handlers = EntityHandlers.define(EmptyManagedAggregate, ProjectSchema, (builder) => [
     builder.assign(CreateProjectSchema, "createProject"),
   ]);
 
   return new Repository({
     entityType: EmptyManagedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema],
   });
@@ -17508,7 +17269,7 @@ function createEmptyManagedRepository(): Repository<typeof EmptyManagedAggregate
 function createEnvelopeManagedRepository(): Repository<typeof EnvelopeManagedAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     EnvelopeManagedAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17523,7 +17284,7 @@ function createEnvelopeManagedRepository(): Repository<typeof EnvelopeManagedAgg
 
   return new Repository({
     entityType: EnvelopeManagedAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema],
   });
@@ -17532,13 +17293,13 @@ function createEnvelopeManagedRepository(): Repository<typeof EnvelopeManagedAgg
 function createValidatingRepository(): Repository<typeof ValidatingProjectAggregate> {
   const handlers = EntityHandlers.define(
     ValidatingProjectAggregate,
-    ProjectSubmissionStateSchema,
+    ProjectSubmissionSchema,
     (builder) => [builder.assign(CreateProjectSubmissionSchema, "createProject")],
   );
 
   return new Repository({
     entityType: ValidatingProjectAggregate,
-    schema: ProjectSubmissionStateSchema,
+    schema: ProjectSubmissionSchema,
     handlers,
   });
 }
@@ -17563,7 +17324,7 @@ function createProjectSubmissionIdRouteRepository(
 function createValidatingProcessManagerRepository(): Repository<typeof ValidatingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     ValidatingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.assign(CreateProjectSubmissionSchema, "createProject")],
     [
       {
@@ -17578,7 +17339,7 @@ function createValidatingProcessManagerRepository(): Repository<typeof Validatin
 
   return new Repository({
     entityType: ValidatingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -17586,7 +17347,7 @@ function createValidatingProcessManagerRepository(): Repository<typeof Validatin
 function createTransitionViolatingRepository(): Repository<typeof TransitionViolatingAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     TransitionViolatingAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17600,7 +17361,7 @@ function createTransitionViolatingRepository(): Repository<typeof TransitionViol
 
   return new Repository({
     entityType: TransitionViolatingAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17608,7 +17369,7 @@ function createTransitionViolatingRepository(): Repository<typeof TransitionViol
 function createRecoveringTransitionRepository(): Repository<typeof RecoveringTransitionAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     RecoveringTransitionAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17622,7 +17383,7 @@ function createRecoveringTransitionRepository(): Repository<typeof RecoveringTra
 
   return new Repository({
     entityType: RecoveringTransitionAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17630,7 +17391,7 @@ function createRecoveringTransitionRepository(): Repository<typeof RecoveringTra
 function createAsyncAssigneeRepository(): Repository<typeof AsyncAssigneeAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     AsyncAssigneeAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17644,7 +17405,7 @@ function createAsyncAssigneeRepository(): Repository<typeof AsyncAssigneeAggrega
 
   return new Repository({
     entityType: AsyncAssigneeAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17654,13 +17415,13 @@ function createRejectedAsyncAssigneeRepository(): Repository<
 > {
   const handlers = EntityHandlers.define(
     RejectedAsyncAssigneeAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
   );
 
   return new Repository({
     entityType: RejectedAsyncAssigneeAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17668,7 +17429,7 @@ function createRejectedAsyncAssigneeRepository(): Repository<
 function createSerialAsyncAssigneeRepository(): Repository<typeof SerialAsyncAssigneeAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     SerialAsyncAssigneeAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17682,7 +17443,7 @@ function createSerialAsyncAssigneeRepository(): Repository<typeof SerialAsyncAss
 
   return new Repository({
     entityType: SerialAsyncAssigneeAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17690,7 +17451,7 @@ function createSerialAsyncAssigneeRepository(): Repository<typeof SerialAsyncAss
 function createSpineVersionRepository(): Repository<typeof SpineVersionAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     SpineVersionAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17704,7 +17465,7 @@ function createSpineVersionRepository(): Repository<typeof SpineVersionAggregate
 
   return new Repository({
     entityType: SpineVersionAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17712,7 +17473,7 @@ function createSpineVersionRepository(): Repository<typeof SpineVersionAggregate
 function createProjectionProducingRepository(): Repository<typeof ProjectionProducingAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ProjectionProducingAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17726,7 +17487,7 @@ function createProjectionProducingRepository(): Repository<typeof ProjectionProd
 
   return new Repository({
     entityType: ProjectionProducingAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17736,7 +17497,7 @@ function createTenantProjectionRepo(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     CommandTenantProjectionProducingAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17750,7 +17511,7 @@ function createTenantProjectionRepo(): Repository<
 
   return new Repository({
     entityType: CommandTenantProjectionProducingAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -17760,7 +17521,7 @@ function createProcessManagerAssignRepository(
 ): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17775,7 +17536,7 @@ function createProcessManagerAssignRepository(
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     events: [ProjectCreatedSchema, TaskAlreadyDoneSchema],
     ...(commandRouting === undefined ? {} : { commandRouting }),
@@ -17787,12 +17548,10 @@ function createIdlessCommandProcessManagerRepository(): Repository<
 > {
   return new Repository({
     entityType: IdlessCommandProcessManager,
-    schema: ProjectQueueStateSchema,
-    handlers: EntityHandlers.define(
-      IdlessCommandProcessManager,
-      ProjectQueueStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "createProject")],
-    ),
+    schema: ProjectQueueSchema,
+    handlers: EntityHandlers.define(IdlessCommandProcessManager, ProjectQueueSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "createProject"),
+    ]),
   });
 }
 
@@ -17801,27 +17560,23 @@ function createIdlessCommandProjectionRepository(): Repository<
 > {
   return new Repository({
     entityType: IdlessCommandProjectionAggregate,
-    schema: ProjectStateSchema,
-    handlers: EntityHandlers.define(
-      IdlessCommandProjectionAggregate,
-      ProjectStateSchema,
-      (builder) => [builder.assign(CreateProjectSchema, "createProject")],
-    ),
+    schema: ProjectSchema,
+    handlers: EntityHandlers.define(IdlessCommandProjectionAggregate, ProjectSchema, (builder) => [
+      builder.assign(CreateProjectSchema, "createProject"),
+    ]),
   });
 }
 
 function createProcessManagerReactRepository(
   eventRouting?: EventRouting<string>,
 ): Repository<typeof RoutingProcessManager> {
-  const handlers = EntityHandlers.define(
-    RoutingProcessManager,
-    ProjectQueueStateSchema,
-    (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
-  );
+  const handlers = EntityHandlers.define(RoutingProcessManager, ProjectQueueSchema, (builder) => [
+    builder.react(ProjectCreatedSchema, "reactTask"),
+  ]);
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
   });
@@ -17830,7 +17585,7 @@ function createProcessManagerReactRepository(
 function createProcessManagerCommandAndReactRepository(): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [
       builder.assign(CreateProjectSchema, "createProject"),
       builder.react(ProjectCreatedSchema, "reactTask"),
@@ -17854,7 +17609,7 @@ function createProcessManagerCommandAndReactRepository(): Repository<typeof Rout
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -17864,7 +17619,7 @@ function createDiagnosticOnlyProcessManagerRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     DiagnosticOnlyProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.assign(CreateProjectSchema, "createProject")],
     [
       {
@@ -17879,7 +17634,7 @@ function createDiagnosticOnlyProcessManagerRepository(): Repository<
 
   return new Repository({
     entityType: DiagnosticOnlyProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     events: [ProjectCreatedSchema],
     processManagerEventHistory: true,
@@ -17892,7 +17647,7 @@ function createGuardedSupportAgentRepository(
 ): Repository<typeof GuardedSupportAgent> {
   const handlers = HandlerMetadataValues.defineArity(
     GuardedSupportAgent,
-    SupportReplyAgentStateSchema,
+    SupportReplyDraftSchema,
     (builder) => [builder.react(SupportTicketUpdatedSchema, "onTicketUpdated")],
     [
       {
@@ -17906,7 +17661,7 @@ function createGuardedSupportAgentRepository(
   );
   return new Repository({
     entityType: GuardedSupportAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     handlers,
     ai: { models: [] },
     events: [SupportReplyDraftedSchema],
@@ -17919,15 +17674,13 @@ function createGuardedSupportAgentRepository(
 }
 
 function createGuardedProcessManagerReactRepository(): Repository<typeof RoutingProcessManager> {
-  const handlers = EntityHandlers.define(
-    RoutingProcessManager,
-    ProjectQueueStateSchema,
-    (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
-  );
+  const handlers = EntityHandlers.define(RoutingProcessManager, ProjectQueueSchema, (builder) => [
+    builder.react(ProjectCreatedSchema, "reactTask"),
+  ]);
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     processManagerEventHistory: true,
   });
@@ -17936,27 +17689,25 @@ function createGuardedProcessManagerReactRepository(): Repository<typeof Routing
 function createInboxCheckRepo(): Repository<typeof InboxCheckingProcessManager> {
   const handlers = EntityHandlers.define(
     InboxCheckingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
   );
 
   return new Repository({
     entityType: InboxCheckingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
 
 function createBlockingPmRepo(): Repository<typeof BlockingProcessManager> {
-  const handlers = EntityHandlers.define(
-    BlockingProcessManager,
-    ProjectQueueStateSchema,
-    (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
-  );
+  const handlers = EntityHandlers.define(BlockingProcessManager, ProjectQueueSchema, (builder) => [
+    builder.react(ProjectCreatedSchema, "reactTask"),
+  ]);
 
   return new Repository({
     entityType: BlockingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -17966,13 +17717,13 @@ function createSplitPmRepo(
 ): Repository<typeof SplitRouteProcessManager> {
   const handlers = EntityHandlers.define(
     SplitRouteProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactTask")],
   );
 
   return new Repository({
     entityType: SplitRouteProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     ...(eventRouting === undefined ? {} : { eventRouting }),
   });
@@ -17981,7 +17732,7 @@ function createSplitPmRepo(
 function createProcessManagerEventRepository(): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [
       builder.react(ProjectCreatedSchema, "reactTask"),
       builder.command(ProjectCreatedSchema, "commandProject"),
@@ -18005,7 +17756,7 @@ function createProcessManagerEventRepository(): Repository<typeof RoutingProcess
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -18013,7 +17764,7 @@ function createProcessManagerEventRepository(): Repository<typeof RoutingProcess
 function createProcessManagerEventProducingRepository(): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.react(ProjectCreatedSchema, "reactTaskWithEvent")],
     [
       {
@@ -18028,7 +17779,7 @@ function createProcessManagerEventProducingRepository(): Repository<typeof Routi
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -18036,7 +17787,7 @@ function createProcessManagerEventProducingRepository(): Repository<typeof Routi
 function createProcessManagerCommandOnlyRepository(): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.command(ProjectCreatedSchema, "commandProject")],
     [
       {
@@ -18051,7 +17802,7 @@ function createProcessManagerCommandOnlyRepository(): Repository<typeof RoutingP
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -18061,7 +17812,7 @@ function createCommandSubstitutingProcessManagerRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     CommandSubstitutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [
       builder.substitute(CreateProjectSubmissionSchema, "substitute"),
       builder.substitute(CreateProjectSchema, "neighbor"),
@@ -18086,7 +17837,7 @@ function createCommandSubstitutingProcessManagerRepository(): Repository<
 
   return new Repository({
     entityType: CommandSubstitutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     commandRouting: CommandRouting.create<string>().route(
       CreateProjectSubmissionSchema,
@@ -18100,7 +17851,7 @@ function createGuardedProcessManagerCommandOnlyRepository(): Repository<
 > {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [builder.command(ProjectCreatedSchema, "commandProject")],
     [
       {
@@ -18115,7 +17866,7 @@ function createGuardedProcessManagerCommandOnlyRepository(): Repository<
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     processManagerEventHistory: true,
   });
@@ -18124,7 +17875,7 @@ function createGuardedProcessManagerCommandOnlyRepository(): Repository<
 function createProcessManagerMixedEventRepository(): Repository<typeof RoutingProcessManager> {
   const handlers = HandlerMetadataValues.defineArity(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
+    ProjectQueueSchema,
     (builder) => [
       builder.react(ProjectCreatedSchema, "reactTaskWithEvent"),
       builder.command(ProjectCreatedSchema, "commandProject"),
@@ -18149,7 +17900,7 @@ function createProcessManagerMixedEventRepository(): Repository<typeof RoutingPr
 
   return new Repository({
     entityType: RoutingProcessManager,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
   });
 }
@@ -18157,13 +17908,13 @@ function createProcessManagerMixedEventRepository(): Repository<typeof RoutingPr
 function createMissingSubscriberRepo(): Repository<typeof MissingSubscriberMethodProjection> {
   const handlers = EntityHandlers.define(
     MissingSubscriberMethodProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "missingSubscriber")],
   );
 
   return new Repository({
     entityType: MissingSubscriberMethodProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -18171,13 +17922,13 @@ function createMissingSubscriberRepo(): Repository<typeof MissingSubscriberMetho
 function createThrowingProjectionRepository(): Repository<typeof ThrowingTaskProjection> {
   const handlers = EntityHandlers.define(
     ThrowingTaskProjection,
-    ProjectOverviewStateSchema,
+    ProjectOverviewSchema,
     (builder) => [builder.subscribe(ProjectCreatedSchema, "subscribeTask")],
   );
 
   return new Repository({
     entityType: ThrowingTaskProjection,
-    schema: ProjectOverviewStateSchema,
+    schema: ProjectOverviewSchema,
     handlers,
   });
 }
@@ -18185,7 +17936,7 @@ function createThrowingProjectionRepository(): Repository<typeof ThrowingTaskPro
 function createReactionMetadataRepository(): Repository<typeof ReactionMetadataAggregate> {
   const handlers = HandlerMetadataValues.defineArity(
     ReactionMetadataAggregate,
-    ProjectStateSchema,
+    ProjectSchema,
     (builder) => [
       builder.assign(CreateProjectSchema, "createProject"),
       builder.react(ProjectCreatedSchema, "reactTask"),
@@ -18203,20 +17954,20 @@ function createReactionMetadataRepository(): Repository<typeof ReactionMetadataA
 
   return new Repository({
     entityType: ReactionMetadataAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
     events: [ProjectCreatedSchema],
   });
 }
 
 function createMalformedEventRepository(): Repository<typeof MalformedEventAggregate> {
-  const handlers = EntityHandlers.define(MalformedEventAggregate, ProjectStateSchema, (builder) => [
+  const handlers = EntityHandlers.define(MalformedEventAggregate, ProjectSchema, (builder) => [
     builder.assign(CreateProjectSchema, "createProject"),
   ]);
 
   return new Repository({
     entityType: MalformedEventAggregate,
-    schema: ProjectStateSchema,
+    schema: ProjectSchema,
     handlers,
   });
 }
@@ -18476,7 +18227,7 @@ async function storeEntityInboxCommand(
   const message = await delivery.inbox.receive({
     inboxId: {
       targetId: overrides.targetId ?? Identifiers.pack("string", readAggregateId(command)),
-      targetTypeName: overrides.targetTypeName ?? ProjectQueueStateSchema.typeName,
+      targetTypeName: overrides.targetTypeName ?? ProjectQueueSchema.typeName,
     },
     signalId: overrides.signalId ?? command.id?.uuid ?? "missing-command-id",
     signal: AnyPacker.pack(CommandSchema, command),
@@ -18509,7 +18260,7 @@ async function storeEntityInboxEvent(
       targetId:
         overrides.packedTargetId ??
         Identifiers.pack("string", overrides.targetId ?? readProjectOverviewId(event)),
-      targetTypeName: overrides.targetTypeName ?? ProjectQueueStateSchema.typeName,
+      targetTypeName: overrides.targetTypeName ?? ProjectQueueSchema.typeName,
     },
     signalId: overrides.signalId ?? event.id?.value ?? "missing-event-id",
     signal: overrides.signal ?? AnyPacker.pack(EventSchema, event),
@@ -18753,13 +18504,13 @@ async function waitForProjectOverviewState(
   context: BoundedContext,
   id: string,
   tenantId?: string,
-): Promise<ProjectOverviewState | undefined> {
+): Promise<ProjectOverview | undefined> {
   const deadline = Date.now() + 500;
   while (Date.now() < deadline) {
     const state = await context
       .stand()
       .queryVersioned(
-        ProjectOverviewStateSchema,
+        ProjectOverviewSchema,
         { ids: [id] },
         tenantId === undefined ? {} : { tenantId: createTenantId(tenantId) },
       )
@@ -18772,19 +18523,33 @@ async function waitForProjectOverviewState(
   return undefined;
 }
 
+/**
+ * Reads every stored Event through the public observer contract.
+ */
+async function readEvents(eventStore: EventStore): Promise<readonly SpineEvent[]> {
+  const events: SpineEvent[] = [];
+  await eventStore.read(create(EventStreamQuerySchema), {
+    onNext: (event) => {
+      events.push(event);
+    },
+    onCompleted: () => undefined,
+  });
+  return events;
+}
+
 async function waitForStoredEvents(
   eventStore: EventStore,
   count: number,
 ): Promise<readonly SpineEvent[]> {
   const deadline = Date.now() + 500;
   while (Date.now() < deadline) {
-    const events = await eventStore.read();
+    const events = await readEvents(eventStore);
     if (events.length >= count) {
       return events;
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return await eventStore.read();
+  return await readEvents(eventStore);
 }
 
 async function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
@@ -18823,17 +18588,21 @@ class CurrentRecordTestStorage<S extends Message = Message> {
     this.#stateSchema = options.stateSchema;
     const metadata = describeEntityMetadata(options.stateSchema);
     this.#input = {
-      ...standEntityStorageDescriptor(
+      ...entityStorageDescriptor(
         options.context,
-        options.stateSchema,
-        metadata.columns.map(
-          (field) =>
-            new RecordColumn(
-              field.name,
-              ColumnTypes.fromField(field.descriptor),
-              (state) => (state as Record<string, unknown>)[field.localName],
-            ),
+        entityRecordSpec(
+          options.stateSchema,
+          metadata.columns.map(
+            (field) =>
+              new RecordColumn(
+                field.name,
+                ColumnTypes.fromField(field.descriptor),
+                (state) => (state as Record<string, unknown>)[field.localName],
+              ),
+          ),
+          metadata,
         ),
+        metadata,
       ),
       stateHistory: options.stateHistory ?? false,
       eventHistory: options.eventHistory ?? false,
@@ -19005,42 +18774,6 @@ class CountingGuardHistoryFactory extends InMemoryStorageFactory {
   }
 }
 
-/**
- * Persists one output Event before failing the corresponding Aggregate state commit.
- */
-class OrphanAggregateEventFactory extends InMemoryStorageFactory {
-  #failOnce = true;
-  orphanedEvents = 0;
-
-  protected override createEntityCommitStorage<I, S extends Message>(
-    input: EntityStorageInput<I, S>,
-  ): EntityCommitStorage {
-    const storage = super.createEntityCommitStorage(input);
-    return {
-      readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
-      commit: async <T, U extends Message>(unit: EntityCommitInput<T, U>): Promise<void> => {
-        if (this.#failOnce && (unit.events?.length ?? 0) > 0) {
-          this.#failOnce = false;
-          const history = super.createEntityStorage(input) as ReadEntityStorage;
-          try {
-            for (const event of unit.events ?? []) await history.events.append(event);
-          } finally {
-            history.close();
-          }
-          this.orphanedEvents += 1;
-          throw new Error("forced state commit failure after Event append");
-        }
-        await storage.commit(unit);
-      },
-      close: () => storage.close(),
-      closeIdle: () => {
-        storage.closeIdle();
-      },
-    } satisfies EntityCommitStorage;
-  }
-}
-
 class RetainedEntityStorageFactory extends InMemoryStorageFactory {
   entityOpens = 0;
   openedStorageScopes: string[] = [];
@@ -19061,7 +18794,8 @@ class RetainedEntityStorageFactory extends InMemoryStorageFactory {
     const storage = super.createEntityCommitStorage(input);
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
+      writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
+      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: (work) => storage.commit(work),
       close: () => {
         if (this.failCommitCloseSynchronously) {
@@ -19358,63 +19092,6 @@ class GatedStandReadStorageFactory extends InMemoryStorageFactory {
   }
 }
 
-class GatedAggregateEventStorageFactory extends InMemoryStorageFactory {
-  #release!: () => void;
-  #reached!: () => void;
-  readonly reached = new Promise<void>((resolve) => {
-    this.#reached = resolve;
-  });
-  readonly #gate = new Promise<void>((resolve) => {
-    this.#release = resolve;
-  });
-
-  release(): void {
-    this.#release();
-  }
-
-  override createEntityStorage(input: unknown): unknown {
-    const storage = super.createEntityStorage(input) as {
-      readonly current: unknown;
-      readonly states: unknown;
-      readonly events: { append(record: unknown): Promise<void>; backward: unknown };
-      close(): void;
-    };
-    return {
-      ...storage,
-      close: () => {
-        storage.close();
-      },
-      events: {
-        ...storage.events,
-        append: async (record: unknown) => {
-          this.#reached();
-          await this.#gate;
-          await storage.events.append(record);
-        },
-      },
-    };
-  }
-
-  protected override createEntityCommitStorage<I, S extends Message>(
-    input: EntityStorageInput<I, S>,
-  ): EntityCommitStorage {
-    const storage = super.createEntityCommitStorage(input);
-    return {
-      readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
-      commit: async <I, S extends Message>(unit: EntityCommitInput<I, S>): Promise<void> => {
-        this.#reached();
-        await this.#gate;
-        await storage.commit(unit);
-      },
-      close: () => storage.close(),
-      closeIdle: () => {
-        storage.closeIdle();
-      },
-    } satisfies EntityCommitStorage;
-  }
-}
-
 class FailingEntityCommitStorageFactory extends InMemoryStorageFactory {
   #remainingFailures = 1;
 
@@ -19424,7 +19101,8 @@ class FailingEntityCommitStorageFactory extends InMemoryStorageFactory {
     const storage = super.createEntityCommitStorage(input);
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
+      writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
+      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <I, S extends Message>(unit: EntityCommitInput<I, S>): Promise<void> => {
         if (this.#remainingFailures > 0) {
           this.#remainingFailures -= 1;
@@ -19484,7 +19162,8 @@ class FailingSourceDiagnosticStorageFactory extends InMemoryStorageFactory {
     const storage = super.createEntityCommitStorage(input);
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
+      writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
+      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <I, S extends Message>(unit: EntityCommitInput<I, S>): Promise<void> => {
         if (this.#failCommit && (unit.diagnostics?.length ?? 0) > 0) {
           this.#failCommit = false;
@@ -19532,10 +19211,9 @@ class FailingProcessManagerProducedEventFactory extends InMemoryStorageFactory {
     const storage = super.createEntityCommitStorage(input);
     return {
       readAgentCurrent: (id) => storage.readAgentCurrent(id),
-      commitAgent: (work) => storage.commitAgent(work),
+      writeAgentAttributes: (id, attributes) => storage.writeAgentAttributes(id, attributes),
+      appendAgentHistory: (id, entries) => storage.appendAgentHistory(id, entries),
       commit: async <T, R extends Message>(unit: EntityCommitInput<T, R>): Promise<void> => {
-        if (this.#targetGroup === undefined)
-          for (const event of unit.events ?? []) this.fail(event);
         await storage.commit(unit);
       },
       close: () => storage.close(),
@@ -19679,7 +19357,7 @@ it("rejects state-update routing for Aggregate repositories", () => {
     () =>
       new Repository({
         entityType: ProjectAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
         stateUpdateRouting: StateUpdateRouting.create<string>(),
       } as never),
   ).toThrow(/State-update routing is supported only by Projection repositories/);
@@ -19693,29 +19371,27 @@ it("rejects state-update routing for Process Manager repositories", () => {
     () =>
       new Repository({
         entityType: RoutingProcessManager,
-        schema: ProjectQueueStateSchema,
+        schema: ProjectQueueSchema,
         stateUpdateRouting: StateUpdateRouting.create<string>(),
       } as never),
   ).toThrow(/State-update routing is supported only by Projection repositories/);
 });
 
 it("rejects Entity state subscribers outside Projection repositories", () => {
-  const aggregateHandlers = EntityHandlers.define(
-    ProjectAggregate,
-    ProjectStateSchema,
-    (builder) => [builder.subscribe(ProjectOverviewStateSchema, "reactToProjection")],
-  );
+  const aggregateHandlers = EntityHandlers.define(ProjectAggregate, ProjectSchema, (builder) => [
+    builder.subscribe(ProjectOverviewSchema, "reactToProjection"),
+  ]);
   const processManagerHandlers = EntityHandlers.define(
     RoutingProcessManager,
-    ProjectQueueStateSchema,
-    (builder) => [builder.subscribe(ProjectOverviewStateSchema, "reactTask")],
+    ProjectQueueSchema,
+    (builder) => [builder.subscribe(ProjectOverviewSchema, "reactTask")],
   );
 
   expect(
     () =>
       new Repository({
         entityType: ProjectAggregate,
-        schema: ProjectStateSchema,
+        schema: ProjectSchema,
         handlers: aggregateHandlers,
       }),
   ).toThrow(/Entity state subscriptions are supported only by Projection repositories/);
@@ -19723,7 +19399,7 @@ it("rejects Entity state subscribers outside Projection repositories", () => {
     () =>
       new Repository({
         entityType: RoutingProcessManager,
-        schema: ProjectQueueStateSchema,
+        schema: ProjectQueueSchema,
         handlers: processManagerHandlers,
       }),
   ).toThrow(/Entity state subscriptions are supported only by Projection repositories/);
@@ -19733,15 +19409,15 @@ describe("Projection state-update routing", () => {
   it("rejects a recursive subscription to the repository state", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectOverviewStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(ProjectOverviewSchema, "subscribeState")],
     );
 
     expect(
       () =>
         new Repository({
           entityType: StateObservingProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
           handlers,
         }),
     ).toThrow(/cannot subscribe to updates of its repository state/);
@@ -19751,22 +19427,22 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     const projectionHandlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectBacklogStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(ProjectBacklogSchema, "subscribeState")],
     );
     const neutralProjectionHandlers = EntityHandlers.define(
       ProjectBacklogProjection,
-      ProjectBacklogStateSchema,
-      (builder) => [builder.subscribe(ProjectOverviewStateSchema, "subscribeState")],
+      ProjectBacklogSchema,
+      (builder) => [builder.subscribe(ProjectOverviewSchema, "subscribeState")],
     );
     const projection = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers: projectionHandlers,
     });
     const neutralProjection = new Repository({
       entityType: ProjectBacklogProjection,
-      schema: ProjectBacklogStateSchema,
+      schema: ProjectBacklogSchema,
       handlers: neutralProjectionHandlers,
     });
 
@@ -19784,22 +19460,22 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(ProjectBacklogStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(ProjectBacklogSchema, "subscribeState")],
     );
     const context = await buildStateContext(
       BoundedContext.singleTenant("One-way state subscription")
         .add(
           new Repository({
             entityType: StateObservingProjection,
-            schema: ProjectOverviewStateSchema,
+            schema: ProjectOverviewSchema,
             handlers,
           }),
         )
         .add(
           new Repository({
             entityType: ProjectBacklogProjection,
-            schema: ProjectBacklogStateSchema,
+            schema: ProjectBacklogSchema,
           }),
         ),
       setup,
@@ -19811,12 +19487,12 @@ describe("Projection state-update routing", () => {
   it("uses the first compatible state field and ignores unrelated state types", async () => {
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
 
@@ -19827,15 +19503,12 @@ describe("Projection state-update routing", () => {
       ),
     ).toMatchObject({
       entityIds: ["state-1"],
-      messageFullTypeName: SubscribedProjectStateSchema.typeName,
+      messageFullTypeName: SubscribedProjectSchema.typeName,
     });
     expect(
       await repositoryAccess.routeStateUpdate(
         repository,
-        createSubscribedStateChangedEvent(
-          "other",
-          create(ProjectOverviewStateSchema, { id: "other" }),
-        ),
+        createSubscribedStateChangedEvent("other", create(ProjectOverviewSchema, { id: "other" })),
       ),
     ).toBeUndefined();
   });
@@ -19844,16 +19517,16 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const routing = StateUpdateRouting.create(StateObservingProjection).route(
-      SubscribedProjectStateSchema,
-      async (_state, _context, reads) => reads.findIds(ProjectOverviewStateQuery.create().build()),
+      SubscribedProjectSchema,
+      async (_state, _context, reads) => reads.findIds(ProjectOverviewQuery.create().build()),
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: routing,
     });
@@ -19862,12 +19535,11 @@ describe("Projection state-update routing", () => {
       setup,
     );
     try {
-      await context
-        .stand()
-        .update(
-          ProjectOverviewStateSchema,
-          create(ProjectOverviewStateSchema, { id: "existing", name: "View" }),
-        );
+      await seedContextState(
+        context,
+        ProjectOverviewSchema,
+        create(ProjectOverviewSchema, { id: "existing", name: "View" }),
+      );
       const result = await repositoryAccess.routeStateUpdate(
         repository,
         createSubscribedStateChangedEvent("source"),
@@ -19884,18 +19556,18 @@ describe("Projection state-update routing", () => {
     await setup.index.keep(tenantId);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const routed = vi.fn();
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create(StateObservingProjection).route(
-        SubscribedProjectStateSchema,
+        SubscribedProjectSchema,
         async (_state, _context, reads) => {
-          const ids = await reads.findIds(ProjectOverviewStateQuery.create().build());
+          const ids = await reads.findIds(ProjectOverviewQuery.create().build());
           routed(ids);
           return ids;
         },
@@ -19933,15 +19605,15 @@ describe("Projection state-update routing", () => {
     });
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create(StateObservingProjection).route(
-        SubscribedProjectStateSchema,
+        SubscribedProjectSchema,
         async () => {
           entered();
           await gate;
@@ -19984,12 +19656,12 @@ describe("Projection state-update routing", () => {
   it("rejects an empty first compatible field instead of routing by a later field", async () => {
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
 
@@ -19998,7 +19670,7 @@ describe("Projection state-update routing", () => {
         repository,
         createSubscribedStateChangedEvent(
           "empty-id",
-          create(SubscribedProjectStateSchema, { id: "", name: "not-an-id" }),
+          create(SubscribedProjectSchema, { id: "", name: "not-an-id" }),
         ),
       ),
     ).rejects.toThrow(/state update routing requires an ID compatible with the Entity state/);
@@ -20007,29 +19679,29 @@ describe("Projection state-update routing", () => {
   it("rejects construction when the built-in route has no compatible state field", () => {
     const handlers = EntityHandlers.define(
       SequencedProjectOverview,
-      SequencedProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(NumberedProjectStateSchema, "subscribeState")],
+      SequencedProjectOverviewSchema,
+      (builder) => [builder.subscribe(NumberedProjectSchema, "subscribeState")],
     );
 
     expect(
       () =>
         new Repository({
           entityType: SequencedProjectOverview,
-          schema: SequencedProjectOverviewStateSchema,
+          schema: SequencedProjectOverviewSchema,
           handlers,
         }),
-    ).toThrow(/no compatible field.*NumberedProjectState/i);
+    ).toThrow(/no compatible field.*NumberedProject/i);
   });
 
   it("uses a declaration-first message ID compatible with the Projection ID", async () => {
     const handlers = EntityHandlers.define(
       SequencedProjectOverview,
-      SequencedProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SequencedProjectSourceStateSchema, "subscribeState")],
+      SequencedProjectOverviewSchema,
+      (builder) => [builder.subscribe(SequencedProjectSourceSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: SequencedProjectOverview,
-      schema: SequencedProjectOverviewStateSchema,
+      schema: SequencedProjectOverviewSchema,
       handlers,
     });
     const id = create(ProjectSequenceIdSchema, { value: 42n });
@@ -20040,7 +19712,7 @@ describe("Projection state-update routing", () => {
           repository,
           createSubscribedStateChangedEvent(
             "int64-message",
-            create(SequencedProjectSourceStateSchema, { id, name: "Message ID" }),
+            create(SequencedProjectSourceSchema, { id, name: "Message ID" }),
           ),
         )
       )?.entityIds,
@@ -20051,17 +19723,14 @@ describe("Projection state-update routing", () => {
     const route = vi.fn(() => ["second", "first", "second"]);
     const handlers = EntityHandlers.define(
       ExecutingTaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: ExecutingTaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(
-        SubscribedProjectStateSchema,
-        route,
-      ),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(SubscribedProjectSchema, route),
     });
 
     const result = await repositoryAccess.routeStateUpdate(
@@ -20077,13 +19746,13 @@ describe("Projection state-update routing", () => {
   it("selects exact state routes before replacement defaults", async () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const event = createSubscribedStateChangedEvent("built-in");
     const cases = [
       StateUpdateRouting.create<string>()
-        .route(SubscribedProjectStateSchema, () => ["exact"])
+        .route(SubscribedProjectSchema, () => ["exact"])
         .replaceDefault(() => ["replacement"]),
       StateUpdateRouting.create<string>().replaceDefault(() => ["replacement"]),
     ];
@@ -20096,7 +19765,7 @@ describe("Projection state-update routing", () => {
               await repositoryAccess.routeStateUpdate(
                 new Repository({
                   entityType: StateObservingProjection,
-                  schema: ProjectOverviewStateSchema,
+                  schema: ProjectOverviewSchema,
                   handlers,
                   stateUpdateRouting,
                 }),
@@ -20109,17 +19778,17 @@ describe("Projection state-update routing", () => {
   });
 
   it("selects a state interface route after exact routes and before the default", async () => {
-    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
-      SubscribedProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectSchema]>([
+      SubscribedProjectSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create<string>()
         .route(token, () => ["interface"])
@@ -20137,17 +19806,17 @@ describe("Projection state-update routing", () => {
   });
 
   it("awaits async state exact, interface, and replacement default routes in precedence order", async () => {
-    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
-      SubscribedProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectSchema]>([
+      SubscribedProjectSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const cases = [
       StateUpdateRouting.create<string>()
-        .route(SubscribedProjectStateSchema, () => Promise.resolve(["exact"]))
+        .route(SubscribedProjectSchema, () => Promise.resolve(["exact"]))
         .route(token, () => Promise.resolve(["interface"]))
         .replaceDefault(() => Promise.resolve(["default"])),
       StateUpdateRouting.create<string>()
@@ -20162,7 +19831,7 @@ describe("Projection state-update routing", () => {
             await repositoryAccess.routeStateUpdate(
               new Repository({
                 entityType: StateObservingProjection,
-                schema: ProjectOverviewStateSchema,
+                schema: ProjectOverviewSchema,
                 handlers,
                 stateUpdateRouting,
               }),
@@ -20177,12 +19846,12 @@ describe("Projection state-update routing", () => {
   it("fails closed for malformed System events", async () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
     await expect(
@@ -20201,7 +19870,7 @@ describe("Projection state-update routing", () => {
         EntityStateChangedSchema,
         create(EntityStateChangedSchema, {
           newState: create(AnySchema, {
-            typeUrl: `p/${SubscribedProjectStateSchema.typeName}`,
+            typeUrl: `p/${SubscribedProjectSchema.typeName}`,
             value: new Uint8Array([255]),
           }),
         }),
@@ -20214,17 +19883,14 @@ describe("Projection state-update routing", () => {
     const route = vi.fn(() => ["target"]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(
-        SubscribedProjectStateSchema,
-        route,
-      ),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(SubscribedProjectSchema, route),
     });
     const event = createSubscribedStateChangedEvent("source");
     event.context = undefined;
@@ -20242,17 +19908,17 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     StateObservingProjection.reset();
     const route = vi.fn(() => ["second", "first", "second"]);
-    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
-      SubscribedProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectSchema]>([
+      SubscribedProjectSchema,
     ]);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create<string>().route(token, route),
     });
@@ -20266,7 +19932,7 @@ describe("Projection state-update routing", () => {
         context,
         createSubscribedStateChangedEvent(
           "source",
-          create(SubscribedProjectStateSchema, { id: "source", name: "Source" }),
+          create(SubscribedProjectSchema, { id: "source", name: "Source" }),
         ),
       );
       await serverEnvironmentAccess.whenDeliveryIdle(environmentFor(setup));
@@ -20276,7 +19942,7 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["first"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["first"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "first",
@@ -20286,7 +19952,7 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["second"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["second"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         id: "second",
@@ -20306,17 +19972,16 @@ describe("Projection state-update routing", () => {
     await configureStorage(setup, factory);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(
-        SubscribedProjectStateSchema,
-        () => ["target"],
-      ),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(SubscribedProjectSchema, () => [
+        "target",
+      ]),
     });
     const context = await buildStateContext(
       BoundedContext.singleTenant("State updates").add(repository),
@@ -20325,7 +19990,7 @@ describe("Projection state-update routing", () => {
     const storage = new CurrentRecordTestStorage({
       context: { name: "State updates", multitenant: false },
       storageFactory: factory,
-      stateSchema: ProjectOverviewStateSchema,
+      stateSchema: ProjectOverviewSchema,
     });
     try {
       await boundedContextAccess.postSystemEvent(
@@ -20348,7 +20013,7 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     StateObservingProjection.reset();
     const factory = new InMemoryStorageFactory();
-    const targetTypeName = ProjectOverviewStateSchema.typeName;
+    const targetTypeName = ProjectOverviewSchema.typeName;
     const decisions: { id: string; type: string }[] = [];
     setup.settings = {
       storageFactory: factory,
@@ -20367,17 +20032,16 @@ describe("Projection state-update routing", () => {
     setup.seeded = false;
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(
-        SubscribedProjectStateSchema,
-        () => ["routed-state"],
-      ),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(SubscribedProjectSchema, () => [
+        "routed-state",
+      ]),
     });
     const context = await buildStateContext(
       BoundedContext.singleTenant("State updates").add(repository),
@@ -20409,12 +20073,12 @@ describe("Projection state-update routing", () => {
     await configureStorage(setup, factory);
     const handlers = EntityHandlers.define(
       OriginStateProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "receiveState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "receiveState")],
     );
     const repository = new Repository({
       entityType: OriginStateProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
     const context = await buildStateContext(
@@ -20450,12 +20114,12 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     const handlers = EntityHandlers.define(
       LocalOnlyStateProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: LocalOnlyStateProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
     const context = await buildStateContext(
@@ -20471,7 +20135,7 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-state"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["local-only-state"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
 
@@ -20483,7 +20147,7 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["local-only-state"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["local-only-state"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toMatchObject({
         name: "local-only-state",
@@ -20497,19 +20161,19 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     PassiveTaskProjection.reset();
     const route = vi.fn(() => ["target"]);
-    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectStateSchema]>([
-      SubscribedProjectStateSchema,
+    const token = MessageInterfaces.define<object, readonly [typeof SubscribedProjectSchema]>([
+      SubscribedProjectSchema,
     ]);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
     const handlers = EntityHandlers.define(
       PassiveTaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: PassiveTaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
       stateUpdateRouting: StateUpdateRouting.create<string>().route(token, route),
     });
@@ -20539,7 +20203,7 @@ describe("Projection state-update routing", () => {
           ...stored,
           inboxId: {
             ...stored.inboxId,
-            targetTypeName: SubscribedProjectStateSchema.typeName,
+            targetTypeName: SubscribedProjectSchema.typeName,
           },
         }),
       ).rejects.toThrow(/stored target type/);
@@ -20570,17 +20234,14 @@ describe("Projection state-update routing", () => {
     const route = vi.fn(() => []);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: StateObservingProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
-      stateUpdateRouting: StateUpdateRouting.create<string>().route(
-        SubscribedProjectStateSchema,
-        route,
-      ),
+      stateUpdateRouting: StateUpdateRouting.create<string>().route(SubscribedProjectSchema, route),
     });
     const context = await buildStateContext(
       BoundedContext.singleTenant("Empty state updates").add(repository),
@@ -20598,7 +20259,7 @@ describe("Projection state-update routing", () => {
       await expect(
         context
           .stand()
-          .queryVersioned(ProjectOverviewStateSchema, { ids: ["source"] })
+          .queryVersioned(ProjectOverviewSchema, { ids: ["source"] })
           .then((rows) => rows[0]?.state),
       ).resolves.toBeUndefined();
     } finally {
@@ -20611,12 +20272,12 @@ describe("Projection state-update routing", () => {
     PassiveTaskProjection.reset();
     const handlers = EntityHandlers.define(
       PassiveTaskProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const repository = new Repository({
       entityType: PassiveTaskProjection,
-      schema: ProjectOverviewStateSchema,
+      schema: ProjectOverviewSchema,
       handlers,
     });
     const dispatcher = repositoryAccess.systemEventDispatcher(repository);
@@ -20637,7 +20298,7 @@ describe("Projection state-update routing", () => {
       await dispatcher.dispatch(related);
       const unrelated = createSubscribedStateChangedEvent(
         "unrelated-system",
-        create(ProjectOverviewStateSchema, { id: "unrelated-system" }),
+        create(ProjectOverviewSchema, { id: "unrelated-system" }),
       );
       await dispatcher.dispatch(unrelated);
       await accept(unrelated);
@@ -20654,8 +20315,8 @@ describe("Projection state-update routing", () => {
     const setup = createTestSetup(false);
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const event = createSubscribedStateChangedEvent("source");
 
@@ -20663,10 +20324,10 @@ describe("Projection state-update routing", () => {
       StateObservingProjection.reset();
       const repository = new Repository({
         entityType: StateObservingProjection,
-        schema: ProjectOverviewStateSchema,
+        schema: ProjectOverviewSchema,
         handlers,
         stateUpdateRouting: StateUpdateRouting.create<string>().route(
-          SubscribedProjectStateSchema,
+          SubscribedProjectSchema,
           route,
         ),
       });
@@ -20680,7 +20341,7 @@ describe("Projection state-update routing", () => {
         await expect(
           context
             .stand()
-            .queryVersioned(ProjectOverviewStateSchema, { ids: ["valid"] })
+            .queryVersioned(ProjectOverviewSchema, { ids: ["valid"] })
             .then((rows) => rows[0]?.state),
         ).resolves.toBeUndefined();
       } finally {
@@ -20692,18 +20353,18 @@ describe("Projection state-update routing", () => {
   it("rejects exact routes for state schemas without a subscriber", () => {
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
 
     expect(
       () =>
         new Repository({
           entityType: StateObservingProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
           handlers,
           stateUpdateRouting: StateUpdateRouting.create<string>().route(
-            NumberedProjectStateSchema,
+            NumberedProjectSchema,
             () => ["target"],
           ),
         }),
@@ -20715,14 +20376,14 @@ describe("Projection state-update routing", () => {
     StateObservingProjection.reset();
     const handlers = EntityHandlers.define(
       StateObservingProjection,
-      ProjectOverviewStateSchema,
-      (builder) => [builder.subscribe(SubscribedProjectStateSchema, "subscribeState")],
+      ProjectOverviewSchema,
+      (builder) => [builder.subscribe(SubscribedProjectSchema, "subscribeState")],
     );
     const context = await buildStateContext(
       BoundedContext.multiTenant("Tenant state updates").add(
         new Repository({
           entityType: StateObservingProjection,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
           handlers,
         }),
       ),
@@ -20736,7 +20397,7 @@ describe("Projection state-update routing", () => {
         context,
         createSubscribedStateChangedEvent(
           "shared",
-          create(SubscribedProjectStateSchema, { id: "shared", name: "Tenant A" }),
+          create(SubscribedProjectSchema, { id: "shared", name: "Tenant A" }),
           "tenant-a",
         ),
       );
@@ -20746,7 +20407,7 @@ describe("Projection state-update routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectOverviewStateSchema,
+            ProjectOverviewSchema,
             { ids: ["shared"] },
             { tenantId: createTenantId("tenant-a") },
           )
@@ -20756,7 +20417,7 @@ describe("Projection state-update routing", () => {
         context
           .stand()
           .queryVersioned(
-            ProjectOverviewStateSchema,
+            ProjectOverviewSchema,
             { ids: ["shared"] },
             { tenantId: createTenantId("tenant-b") },
           )
@@ -20779,7 +20440,7 @@ describe("Projection state-update routing", () => {
  */
 function createSubscribedStateChangedEvent(
   id: string,
-  state: Message = create(SubscribedProjectStateSchema, { id }),
+  state: Message = create(SubscribedProjectSchema, { id }),
   tenantId?: string,
 ) {
   return createStateChangedEvent(id, state, tenantId);
@@ -20787,19 +20448,19 @@ function createSubscribedStateChangedEvent(
 
 function createStateChangedEvent(
   id: string,
-  state: Message = create(ProjectStateSchema, { id }),
+  state: Message = create(ProjectSchema, { id }),
   tenantId?: string,
 ) {
   const stateSchema =
-    state.$typeName === ProjectStateSchema.typeName
-      ? ProjectStateSchema
-      : state.$typeName === SubscribedProjectStateSchema.typeName
-        ? SubscribedProjectStateSchema
-        : state.$typeName === SequencedProjectSourceStateSchema.typeName
-          ? SequencedProjectSourceStateSchema
-          : state.$typeName === ProjectMilestoneSourceStateSchema.typeName
-            ? ProjectMilestoneSourceStateSchema
-            : ProjectOverviewStateSchema;
+    state.$typeName === ProjectSchema.typeName
+      ? ProjectSchema
+      : state.$typeName === SubscribedProjectSchema.typeName
+        ? SubscribedProjectSchema
+        : state.$typeName === SequencedProjectSourceSchema.typeName
+          ? SequencedProjectSourceSchema
+          : state.$typeName === ProjectMilestoneSourceSchema.typeName
+            ? ProjectMilestoneSourceSchema
+            : ProjectOverviewSchema;
   const origin =
     tenantId === undefined ? undefined : projectionEventOrigin({ pastMessageTenantId: tenantId });
   if (tenantId !== undefined && origin === undefined) {

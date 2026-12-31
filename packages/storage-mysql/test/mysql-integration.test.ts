@@ -22,13 +22,15 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import {
   EventIdSchema,
+  EventStreamQuerySchema,
   EventSchema,
   type Event,
   TenantIdSchema,
   UserIdSchema,
   VersionSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker, Ordering, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import { ProjectCreatedSchema } from "../../core/test-fixtures/generated/project_events_pb.js";
 import {
   TaskIdSchema,
@@ -410,19 +412,29 @@ live("MySQL-family record layout", () => {
       }
       await expect(second.appendAll(records)).resolves.toBeUndefined();
       await expect(
-        first.read(query).then((events) => events.map((event) => toBinary(EventSchema, event))),
+        readEvents(
+          first,
+          query.ids.map((id) => id.value),
+        ).then((events) => events.map((event) => toBinary(EventSchema, event))),
       ).resolves.toEqual(records.map((event) => toBinary(EventSchema, event)));
       const identical = await Promise.allSettled([
         first.append(secondEvent),
         second.append(secondEvent),
       ]);
       expect(identical.every(({ status }) => status === "fulfilled")).toBe(true);
-      await expect(second.append(makeEvent(`${seed}-second`, "other-task"))).rejects.toThrow(
-        /unique event IDs/,
-      );
       await expect(
-        first.read(query).then((events) => events.map((event) => toBinary(EventSchema, event))),
-      ).resolves.toEqual(records.map((event) => toBinary(EventSchema, event)));
+        second.append(makeEvent(`${seed}-second`, "other-task")),
+      ).resolves.toBeUndefined();
+      await expect(
+        readEvents(
+          first,
+          query.ids.map((id) => id.value),
+        ).then((events) => events.map((event) => toBinary(EventSchema, event))),
+      ).resolves.toEqual(
+        [firstEvent, makeEvent(`${seed}-second`, "other-task")].map((event) =>
+          toBinary(EventSchema, event),
+        ),
+      );
       if (process.env.SPINE_TS_TRACE_MARKERS === "1") {
         const marker = createPool(url);
         try {
@@ -470,13 +482,13 @@ live("MySQL-family record layout", () => {
     try {
       await first.append(make("first"));
       await second.append(make("second"));
-      expect((await first.read()).map((entry) => toBinary(EventSchema, entry))).toEqual([
+      expect((await readEvents(first)).map((entry) => toBinary(EventSchema, entry))).toEqual([
         toBinary(EventSchema, make("first")),
       ]);
-      expect((await second.read()).map((entry) => toBinary(EventSchema, entry))).toEqual([
+      expect((await readEvents(second)).map((entry) => toBinary(EventSchema, entry))).toEqual([
         toBinary(EventSchema, make("second")),
       ]);
-      await expect(first.append(make("conflict"))).rejects.toThrow(/unique event IDs/);
+      await expect(first.append(make("conflict"))).resolves.toBeUndefined();
     } finally {
       await Promise.all([first.close(), second.close()]);
     }
@@ -530,8 +542,8 @@ live("MySQL-family record layout", () => {
       );
       const receivedColumn = spec.column("received");
       const ordered = await storage.query(spec.queryBuilder().orderBy(receivedColumn).build());
-      expect(ordered.map((event) => event.id?.value)).toEqual(
-        events.map((event) => event.id?.value),
+      expect(ordered.map((event) => event.id?.value ?? "")).toEqual(
+        events.map((event) => event.id?.value ?? ""),
       );
       expect(ordered.map((event) => event.context?.timestamp)).toEqual([first, middle, last]);
       expect(ordered.map((event) => toBinary(EventSchema, event))).toEqual(
@@ -545,7 +557,7 @@ live("MySQL-family record layout", () => {
           .isGreaterThan(first)
           .build(),
       );
-      expect(continued.map((event) => event.id?.value)).toEqual(["m-middle", "a-last"]);
+      expect(continued.map((event) => event.id?.value ?? "")).toEqual(["m-middle", "a-last"]);
       expect(continued.map((event) => event.context?.timestamp)).toEqual([middle, last]);
     } finally {
       storage.close();
@@ -583,7 +595,7 @@ live("MySQL-family record layout", () => {
       const assignee = spec.column("assignee");
       expect(
         (await storage.query(spec.queryBuilder().orderBy(assignee).build())).map(
-          (value) => value.id?.value,
+          (value) => value.id?.value ?? "",
         ),
       ).toEqual(["a", "b", "c"]);
       const belowHighest = await storage.query(
@@ -594,7 +606,7 @@ live("MySQL-family record layout", () => {
           .orderBy(assignee, Ordering.ascending)
           .build(),
       );
-      expect(belowHighest.map((value) => value.id?.value)).toEqual(["b"]);
+      expect(belowHighest.map((value) => value.id?.value ?? "")).toEqual(["b"]);
     } finally {
       storage.close();
     }
@@ -878,12 +890,9 @@ live("MySQL-family record layout", () => {
     try {
       // Materialize the actual current/state-history/diagnostic-history/EventStore families.
       await commits.commit(mutation(context, input, "seed"));
-      const initialEvents = (await eventStore.read()).length;
-      const actualTables = [
-        ...mysqlEntityTables(input),
-        mysqlRecordTableName(eventStoreRecordSpec, EventStoreGroups.forContext(context.name)),
-      ];
-      expect(actualTables).toHaveLength(4);
+      const initialEvents = (await readEvents(eventStore)).length;
+      const actualTables = mysqlEntityTables(input);
+      expect(actualTables).toHaveLength(3);
       for (const tableName of actualTables)
         await pool.query(
           engine === "innodb"
@@ -896,11 +905,15 @@ live("MySQL-family record layout", () => {
       >(
         "SELECT table_name AS table_name, engine AS engine " +
           "FROM information_schema.tables WHERE table_schema=DATABASE() " +
-          "AND table_name IN (?, ?, ?, ?)",
-        actualTables,
+          "AND table_name IN (?, ?, ?)",
+        [...actualTables],
       );
       expect(engines).toHaveLength(actualTables.length);
       expect(engines.every((table) => table.engine.toLowerCase() === engine)).toBe(true);
+      const [[database]] = await pool.query<(RowDataPacket & { name: string })[]>(
+        "SELECT DATABASE() AS name",
+      );
+      if (database === undefined) throw new Error("Expected the active MySQL database.");
 
       const run = randomUUID().replaceAll("-", "");
       for (const [index, tableName] of actualTables.entries()) {
@@ -909,27 +922,27 @@ live("MySQL-family record layout", () => {
         if (admin === undefined)
           throw new Error("SPINE_TS_MYSQL_ADMIN_URL is required for trigger injection.");
         await admin.query(
-          `CREATE TRIGGER \`${trigger}\` BEFORE INSERT ON \`${tableName}\` ` +
+          `CREATE TRIGGER \`${database.name}\`.\`${trigger}\` ` +
+            `BEFORE INSERT ON \`${database.name}\`.\`${tableName}\` ` +
             "FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='t0134 injected'",
         );
         try {
           await expect(commits.commit(mutation(context, input, id))).rejects.toThrow();
         } finally {
-          await admin.query(`DROP TRIGGER IF EXISTS \`${trigger}\``);
+          await admin.query(`DROP TRIGGER IF EXISTS \`${database.name}\`.\`${trigger}\``);
         }
         const expected = [
-          { states: 1, entityEvents: 1, deliveryEvents: 1 },
-          { states: 0, entityEvents: 0, deliveryEvents: 0 },
-          { states: 1, entityEvents: 0, deliveryEvents: 0 },
-          { states: 1, entityEvents: 1, deliveryEvents: 0 },
-        ][index] ?? { states: 0, entityEvents: 0, deliveryEvents: 0 };
-        await expect(mysqlCurrentRecord(pool, input, id)).resolves.toBeUndefined();
+          { current: false, states: 0, entityEvents: 0 },
+          { current: true, states: 0, entityEvents: 0 },
+          { current: true, states: 1, entityEvents: 0 },
+        ][index];
+        if (expected === undefined) throw new Error("Unexpected Entity family index.");
+        const saved = await mysqlCurrentRecord(pool, input, id);
+        expect(saved !== undefined).toBe(expected.current);
         const history = await mysqlHistoryCounts(pool, input, id);
         expect(history.states, `table ${String(index)} state prefix`).toBe(expected.states);
         expect(history.events, `table ${String(index)} event prefix`).toBe(expected.entityEvents);
-        await expect(eventStore.read()).resolves.toHaveLength(
-          initialEvents + index + expected.deliveryEvents,
-        );
+        await expect(readEvents(eventStore)).resolves.toHaveLength(initialEvents);
         await expect(commits.commit(mutation(context, input, id))).resolves.toBeUndefined();
         const persisted = await mysqlCurrentRecord(pool, input, id);
         if (persisted === undefined) throw new Error("Committed Entity record is missing.");
@@ -969,12 +982,6 @@ live("MySQL-family record layout", () => {
           ...mutation(context, input, "conflict"),
         }),
       ).resolves.toBeUndefined();
-      await expect(
-        commits.commit({
-          ...mutation(context, input, "missing-event-id"),
-          events: [create(EventSchema)],
-        }),
-      ).rejects.toThrow(/requires non-blank unique delivery event IDs/i);
     } finally {
       await commits.close();
     }
@@ -1015,10 +1022,7 @@ live("MySQL-family record layout", () => {
     let tables: readonly string[] = [];
     try {
       await commits.commit(mutation(context, input, "seed"));
-      tables = [
-        ...mysqlEntityTables(input),
-        mysqlRecordTableName(eventStoreRecordSpec, EventStoreGroups.forContext(context.name)),
-      ];
+      tables = mysqlEntityTables(input);
       for (const table of tables)
         await pool.query(
           `ALTER TABLE \`${table}\` MODIFY \`ID\` VARCHAR(512) ` +
@@ -1044,16 +1048,7 @@ live("MySQL-family record layout", () => {
         expect(await mysqlHistoryCounts(pool, input, id)).toEqual(
           id === "with-history" ? { states: 1, events: 1 } : { states: 0, events: 0 },
         );
-        const delivery = await eventStore.read({
-          ids: [create(EventIdSchema, { value: `${id}-delivery` })],
-        });
-        expect(delivery.map((event) => Buffer.from(toBinary(EventSchema, event)))).toEqual(
-          id === "with-history"
-            ? mutation(context, input, id).events.map((event) =>
-                Buffer.from(toBinary(EventSchema, event)),
-              )
-            : [],
-        );
+        await expect(readEvents(eventStore, [`${id}-delivery`])).resolves.toEqual([]);
       }
       const historic = mutation(context, input, "with-history");
       const historicState = historic.states[0];
@@ -1284,12 +1279,7 @@ live("MySQL-family record layout", () => {
       expect(diagnostics.map((row) => Buffer.from(row.bytes))).toContainEqual(
         Buffer.from(toBinary(EventSchema, expectedDiagnostic)),
       );
-      const delivered = await eventStore.read({
-        ids: [create(EventIdSchema, { value: "same-delivery" })],
-      });
-      expect(delivered.map((event) => Buffer.from(toBinary(EventSchema, event)))).toEqual(
-        left.events.map((event) => Buffer.from(toBinary(EventSchema, event))),
-      );
+      await expect(readEvents(eventStore, ["same-delivery"])).resolves.toEqual([]);
     } finally {
       await eventStore.close();
       await first.close();
@@ -1445,12 +1435,6 @@ function mutation(context: StorageContext, input: ReturnType<typeof entityInput>
       }),
     ],
     diagnostics: [diagnostic],
-    events: [
-      create(EventSchema, {
-        id: create(EventIdSchema, { value: `${id}-delivery` }),
-        message: taskCreated(id),
-      }),
-    ],
   };
 }
 
@@ -1463,4 +1447,21 @@ function taskCreated(id: string) {
       taskListId: create(TaskListIdSchema, { value: "list-1" }),
     }),
   );
+}
+
+/**
+ * Collects a successful Event Store read through its observer API.
+ * @param store Event Store selected for the test.
+ * @param ids Optional Event IDs selected after the stream completes.
+ * @returns Matching Events in stream order.
+ */
+async function readEvents(store: EventStore, ids?: readonly string[]): Promise<Event[]> {
+  const rows: Event[] = [];
+  await store.read(create(EventStreamQuerySchema), {
+    onNext(event) {
+      rows.push(event);
+    },
+    onCompleted: () => undefined,
+  });
+  return ids === undefined ? rows : rows.filter((event) => ids.includes(event.id?.value ?? ""));
 }

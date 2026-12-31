@@ -16,7 +16,8 @@ import { create, equals, isMessage } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import { AiModel, AiRegistry, ModelRef, type AiScope } from "@spine-event-engine/ai";
 import { createBackendRegistration } from "@spine-event-engine/ai/spi/adapter";
-import { AnyPacker, Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers, SignalEnvelopes } from "@spine-event-engine/core";
 import {
   AiOperationFinishedSchema,
   ModelSelectionChangedSchema,
@@ -40,6 +41,8 @@ import { BoundedContext, type BoundedContextBuilder } from "../../src/context/bo
 import { Application } from "../../src/server/application.js";
 import { EnvironmentType } from "../../src/server/environment.js";
 import { ServerEnvironment, serverEnvironmentAccess } from "../../src/server/server-environment.js";
+import { DeliveryMonitor } from "../../src/delivery/delivery-monitor.js";
+import { ShardIndex } from "../../src/delivery/shard-index.js";
 import { HandlerRegistryIngestor } from "../../src/handler/generated-handler-registry.js";
 import type { EntityHandlersMetadata } from "../../src/handler/handler-metadata.js";
 import { Repository } from "../../src/repository/repository.js";
@@ -51,7 +54,7 @@ import {
 } from "../../src/testing/index.js";
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
   type SupportReplyAgentId,
 } from "../../test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import {
@@ -119,7 +122,7 @@ const proposal = AiModel.define({
 });
 const alternateRef = ModelRef.of("source-support-alternate", "v1");
 
-class DraftingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class DraftingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static historyCount = 0;
   static stateHistoryCount = 0;
   static pendingCase:
@@ -205,7 +208,7 @@ class DraftingAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentS
   }
 }
 
-class FollowupAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentStateSchema> {
+class FollowupAgent extends Agent<SupportReplyAgentId, typeof SupportReplyDraftSchema> {
   static gate: { entered: () => void; release: Promise<undefined> } | undefined;
 
   substitute(command: DraftSupportReply): ReviewSupportReply {
@@ -223,14 +226,14 @@ class FollowupAgent extends Agent<SupportReplyAgentId, typeof SupportReplyAgentS
 function followupRepository() {
   return new Repository({
     entityType: FollowupAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     ai: { models: [] },
     handlers: new HandlerRegistryIngestor().ingest({
       receivers: [
         {
           receiverKind: "entity",
           receiverType: FollowupAgent,
-          stateSchema: SupportReplyAgentStateSchema,
+          stateSchema: SupportReplyDraftSchema,
           handlers: [
             {
               kind: "command-substitution",
@@ -249,7 +252,7 @@ function followupRepository() {
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<FollowupAgent, typeof SupportReplyAgentStateSchema>,
+    })[0] as EntityHandlersMetadata<FollowupAgent, typeof SupportReplyDraftSchema>,
     events: [SupportReplyDraftedSchema],
   });
 }
@@ -257,7 +260,7 @@ function followupRepository() {
 function draftingRepository(aiOptions: Partial<RepositoryAiOptions> = {}) {
   return new Repository({
     entityType: DraftingAgent,
-    schema: SupportReplyAgentStateSchema,
+    schema: SupportReplyDraftSchema,
     stateHistory: true,
     ai: { models: [proposal], ...aiOptions },
     handlers: new HandlerRegistryIngestor().ingest({
@@ -265,7 +268,7 @@ function draftingRepository(aiOptions: Partial<RepositoryAiOptions> = {}) {
         {
           receiverKind: "entity",
           receiverType: DraftingAgent,
-          stateSchema: SupportReplyAgentStateSchema,
+          stateSchema: SupportReplyDraftSchema,
           handlers: [
             {
               kind: "command-assignment",
@@ -277,7 +280,7 @@ function draftingRepository(aiOptions: Partial<RepositoryAiOptions> = {}) {
           ],
         },
       ],
-    })[0] as EntityHandlersMetadata<DraftingAgent, typeof SupportReplyAgentStateSchema>,
+    })[0] as EntityHandlersMetadata<DraftingAgent, typeof SupportReplyDraftSchema>,
     events: [SupportReplyDraftedSchema],
   });
 }
@@ -379,7 +382,7 @@ describe("Agent repository source integration", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       const before = await readAgentHistoryPage(context, repository, id, { pageSize: 50 });
@@ -390,7 +393,7 @@ describe("Agent repository source integration", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       const after = await readAgentHistoryPage(context, repository, id, { pageSize: 50 });
@@ -521,7 +524,7 @@ describe("Agent repository source integration", () => {
       expect(
         await context
           .stand()
-          .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+          .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).toBeUndefined();
       expect(produced).toEqual([]);
@@ -554,7 +557,7 @@ describe("Agent repository source integration", () => {
             (
               await context
                 .stand()
-                .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+                .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
                 .then((rows) => rows[0]?.state)
             )?.proposedReply,
           ).toBe("We can help.");
@@ -599,6 +602,16 @@ describe("Agent repository source integration", () => {
         { timeout: 10_000 },
       );
       const runNext = async (question: string, expectedFailure?: string) => {
+        const failures: unknown[] = [];
+        const monitor =
+          expectedFailure === undefined
+            ? undefined
+            : vi
+                .spyOn(DeliveryMonitor.prototype, "onReceptionFailure")
+                .mockImplementation((reception) => {
+                  failures.push(reception.error);
+                  return reception.markDelivered();
+                });
         const next = SignalEnvelopes.command({
           schema: DraftSupportReplySchema,
           message: create(DraftSupportReplySchema, { agent: id, question }),
@@ -608,11 +621,22 @@ describe("Agent repository source integration", () => {
             }),
           }),
         });
-        await context.commandBus().post(next);
-        const idle = serverEnvironmentAccess.whenDeliveryIdle(environment);
-        if (expectedFailure === undefined) await idle;
-        else await expect(idle).rejects.toThrow(expectedFailure);
-        return next;
+        try {
+          await context.commandBus().post(next);
+          await serverEnvironmentAccess.whenDeliveryIdle(environment);
+          if (expectedFailure !== undefined) {
+            expect(failures).toHaveLength(1);
+            expect(failures[0]).toBeInstanceOf(Error);
+            expect((failures[0] as Error).message).toContain(expectedFailure);
+            const rows = await serverEnvironmentAccess
+              .coreDelivery(environment)
+              .inbox.read(ShardIndex.single());
+            expect(rows.find((row) => row.signalId === next.id?.uuid)?.status).toBe("DELIVERED");
+          }
+          return next;
+        } finally {
+          monitor?.mockRestore();
+        }
       };
       await runNext("Prefer alternate");
       await vi.waitFor(() => {
@@ -636,7 +660,7 @@ describe("Agent repository source integration", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0])
         )?.version?.number,
       ).toBe(1);
@@ -698,7 +722,7 @@ describe("Agent repository source integration", () => {
         (
           await context
             .stand()
-            .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+            .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
             .then((rows) => rows[0])
         )?.version?.number,
       ).toBe(1);
@@ -804,7 +828,7 @@ describe("Agent repository source integration", () => {
           (
             await context
               .stand()
-              .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+              .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
               .then((rows) => rows[0]?.state)
           )?.proposedReply,
         ).toBe("Late model worked.");
@@ -847,7 +871,7 @@ describe("Agent repository source integration", () => {
           (
             await context
               .stand()
-              .queryVersioned(SupportReplyAgentStateSchema, { ids: [id] })
+              .queryVersioned(SupportReplyDraftSchema, { ids: [id] })
               .then((rows) => rows[0]?.state)
           )?.proposedReply,
         ).toBe("Reviewed");

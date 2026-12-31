@@ -15,7 +15,8 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { access } from "node:fs/promises";
-import { AnyPacker, Identifiers, StringifierRegistry } from "@spine-event-engine/core";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import {
   InboxMessageSchema,
   ShardSessionRecordSchema,

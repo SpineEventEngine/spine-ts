@@ -72,14 +72,13 @@ message PortfolioId {
 }
 
 // Stores a project and its current schedule.
-message ProjectState {
+message Project {
   option (entity).kind = AGGREGATE;
 
   // Identifies this project.
   ProjectId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the project name.
@@ -90,14 +89,13 @@ message ProjectState {
 }
 
 // Tracks project-planning work.
-message PlanningState {
+message Planning {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies this planning process.
   PlanningId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the project name observed by the process.
@@ -105,14 +103,13 @@ message PlanningState {
 }
 
 // Tracks project-staffing work.
-message StaffingState {
+message Staffing {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies this staffing process.
   StaffingId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the project name observed by the process.
@@ -120,14 +117,13 @@ message StaffingState {
 }
 
 // Coordinates follow-up commands for a project.
-message CoordinationState {
+message Coordination {
   option (entity).kind = PROCESS_MANAGER;
 
   // Identifies the project whose work is coordinated.
   ProjectId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the project name observed by the process.
@@ -135,15 +131,14 @@ message CoordinationState {
 }
 
 // Presents one portfolio's project information.
-message PortfolioState {
+message Portfolio {
   option (entity).kind = PROJECTION;
   option (entity).visibility = FULL;
 
   // Identifies this portfolio view.
   PortfolioId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the latest project name.
@@ -151,15 +146,14 @@ message PortfolioState {
 }
 
 // Presents one project's information.
-message ProjectProjectionState {
+message ProjectView {
   option (entity).kind = PROJECTION;
   option (entity).visibility = FULL;
 
   // Identifies the represented project.
   ProjectId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the project name.

@@ -14,7 +14,7 @@
 
 import { equals } from "@bufbuild/protobuf";
 import { DescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 
 /**
  * Checks duplicate declarations of one Protobuf message name.

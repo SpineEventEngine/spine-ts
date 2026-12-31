@@ -12,9 +12,11 @@
  * the License.
  */
 
+import { seedRepositoryCurrent } from "../../test-fixtures/seed-repository-current.js";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import {
   ActorContextSchema,
   CommandContextSchema,
@@ -36,9 +38,9 @@ import { ShardIndex } from "../../src/delivery/shard-index.js";
 import { ProcessManager, Projection } from "../../src/entity/entity.js";
 import { HandlerMetadataValues } from "../../src/handler/handler-metadata.js";
 import { Repository } from "../../src/repository/repository.js";
-import { ProcessManagerStateSchema } from "../../test-fixtures/generated/entity-metadata/visibility_pb.js";
-import { ProjectOverviewStateSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
-import { ProjectOverviewStateQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
+import { QueueAssignmentSchema } from "../../test-fixtures/generated/entity-metadata/visibility_states_pb.js";
+import { ProjectOverviewSchema } from "../../test-fixtures/generated/entity-metadata/project_states_pb.js";
+import { ProjectOverviewQuery } from "../../test-fixtures/generated/entity-metadata/project_states_query.js";
 import {
   type CreateReviewProject,
   CreateReviewProjectSchema,
@@ -132,14 +134,14 @@ it("attaches a ThirdParty declaration before activation and closes it after fail
   }
 });
 
-class ProjectOverview extends Projection<string, typeof ProjectOverviewStateSchema> {}
+class ProjectOverview extends Projection<string, typeof ProjectOverviewSchema> {}
 
-class RecoveryReader extends ProcessManager<string, typeof ProcessManagerStateSchema> {
+class RecoveryReader extends ProcessManager<string, typeof QueueAssignmentSchema> {
   static names: string[] = [];
 
   async assign(command: CreateReviewProject): Promise<ProjectCreated> {
     const projects = await this.select(
-      ProjectOverviewStateQuery.create().byId(command.id).build(),
+      ProjectOverviewQuery.create().byId(command.id).build(),
     ).read();
     RecoveryReader.names.push(projects[0]?.name ?? "missing");
     return create(ProjectCreatedSchema, { id: command.id, name: "Recovered" });
@@ -162,19 +164,19 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
       BoundedContext.singleTenant("Projects").add(
         new Repository({
           entityType: ProjectOverview,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
         }),
       ),
     )
     .build();
   const projects = first.contexts()[0];
   if (projects === undefined) throw new Error("Expected Projects Bounded Context.");
-  await projects
-    .stand()
-    .update(
-      ProjectOverviewStateSchema,
-      create(ProjectOverviewStateSchema, { id: "project-1", name: "Ready", priority: 1 }),
-    );
+  await seedRepositoryCurrent(
+    new InMemoryStorageFactory(backend),
+    ProjectOverviewSchema,
+    projects.name.value,
+    create(ProjectOverviewSchema, { id: "project-1", name: "Ready", priority: 1 }),
+  );
   await first.close();
 
   const inboxStorage = new InboxStorage({
@@ -196,7 +198,7 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
   });
   const written = await new Inbox(inboxStorage).receive({
     inboxId: {
-      targetTypeName: ProcessManagerStateSchema.typeName,
+      targetTypeName: QueueAssignmentSchema.typeName,
       targetId: Identifiers.pack("string", "project-1"),
     },
     signalId: "retained-project-1",
@@ -220,10 +222,10 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
       BoundedContext.singleTenant("Workflows").add(
         new Repository({
           entityType: RecoveryReader,
-          schema: ProcessManagerStateSchema,
+          schema: QueueAssignmentSchema,
           handlers: HandlerMetadataValues.defineArity(
             RecoveryReader,
-            ProcessManagerStateSchema,
+            QueueAssignmentSchema,
             (builder) => [builder.assign(CreateReviewProjectSchema, "assign")],
             [
               {
@@ -243,7 +245,7 @@ it("lets the first recovered handler query a later Bounded Context", async () =>
       BoundedContext.singleTenant("Projects").add(
         new Repository({
           entityType: ProjectOverview,
-          schema: ProjectOverviewStateSchema,
+          schema: ProjectOverviewSchema,
         }),
       ),
     )

@@ -23,7 +23,9 @@ import {
   type Any,
   type Timestamp,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes, Time, type TimeProvider } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
+import { Time, type TimeProvider } from "@spine-event-engine/time";
 import {
   ActorContextSchema,
   type ActorContext,
@@ -53,7 +55,7 @@ export interface SignalMetadataOptions {
   // prettier-ignore
 
   /**
-   * Supplies precise timestamps; defaults to shared `Time` from `@spine-event-engine/core/time`.
+   * Supplies precise timestamps; defaults to shared `Time` from `@spine-event-engine/time`.
    */
   readonly timeProvider?: TimeProvider;
 }

@@ -13,9 +13,19 @@
  */
 
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { clone, create, ScalarType, type Message } from "@bufbuild/protobuf";
-import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, Identifiers, Validate } from "@spine-event-engine/core";
+import { clone, create, ScalarType, type DescField, type Message } from "@bufbuild/protobuf";
+import {
+  AnySchema,
+  EnumValueSchema,
+  Int32ValueSchema,
+  Int64ValueSchema,
+  StringValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+  type Any,
+} from "@bufbuild/protobuf/wkt";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Identifiers } from "@spine-event-engine/core";
 import { VersionSchema } from "@spine-event-engine/proto";
 import {
   EntityRecordSchema,
@@ -73,7 +83,6 @@ export const EntityRecords: EntityRecordConverter = Object.freeze({
       idField === undefined
         ? EntityIds.pack(schema, entityId)
         : EntityIds.packField(idField.descriptor, entityId);
-    Validate.check(schema, state);
     return create(EntityRecordSchema, {
       entityId: packedId,
       state: AnyPacker.pack(schema, state),
@@ -143,10 +152,7 @@ export function entityStorageDescriptor<I>(
     context,
     id: {
       clone: (id) => structuredClone(id),
-      key: (id) =>
-        metadata === undefined
-          ? canonicalEntityIdKey(spec.sourceType, id)
-          : PackedIdentity.key(packId(id)),
+      key: (id) => PackedIdentity.key(packId(id)),
       pack: packId,
       unpack: (id): I | undefined => {
         try {
@@ -191,42 +197,9 @@ export const EntityIds: Readonly<{
    * @returns The packed identifier.
    */
   packField(field: DescriptorFieldMetadata["descriptor"], entityId: unknown): Any {
-    if (field.fieldKind === "message") {
-      return Identifiers.pack(field.message as DescriptorMessageSchema, entityId as never);
-    }
-    if (field.fieldKind === "scalar") {
-      switch (primitiveIdKind(field.scalar)) {
-        case "string":
-          return Identifiers.pack("string", entityId as string);
-        case "int32":
-          return Identifiers.pack("int32", entityId as number);
-        case "int64":
-          return Identifiers.pack("int64", entityId as bigint);
-      }
-    }
-    throw new Error("Entity ID field must be scalar or message-valued.");
+    return PackedIdentity.packField(field, entityId);
   },
 });
-
-/**
- * Creates the internal Stand storage input for a registered Entity state schema.
- *
- * @param context Identifies the storage namespace for entity records.
- * @param schema The registered generated state schema.
- * @param columns The state columns selected by Stand registration.
- * @returns Storage input backed by generated JVM EntityRecord values.
- * @internal
- */
-export function standEntityStorageDescriptor(
-  context: StorageContext,
-  schema: DescriptorMessageSchema,
-  columns: readonly RecordColumn<Message>[],
-): EntityStorageInput<unknown, Message> {
-  return entityStorageDescriptor(context, entityRecordSpec(schema, columns)) as EntityStorageInput<
-    unknown,
-    Message
-  >;
-}
 
 /**
  * Builds the shared JVM EntityRecord specification for one Entity state schema.
@@ -247,18 +220,22 @@ export function entityRecordSpec(
   const description = metadata ?? describeEntityMetadata(schema);
   const input = EntityRecordSpecValues.input(schema, columns);
   const idField = description.idField.descriptor;
-  if (idField.fieldKind === "message")
+  if (idField.fieldKind === "message" && scalarWrapperKind(idField.message.typeName) === undefined)
     return new RecordSpec<Message, EntityRecord>({
       ...input,
       idSchema: idField.message as unknown as DescriptorMessageSchema,
       extractId: (record) =>
         unpackMessageId(record, idField.message as unknown as DescriptorMessageSchema),
     });
-  if (idField.fieldKind === "scalar")
+  if (
+    idField.fieldKind === "scalar" ||
+    idField.fieldKind === "enum" ||
+    idField.fieldKind === "message"
+  )
     return new RecordSpec<PrimitiveId, EntityRecord>({
       ...input,
-      idKind: primitiveIdKind(idField.scalar),
-      extractId: (record) => unpackPrimitiveId(record, primitiveIdKind(idField.scalar)),
+      idKind: entityIdKind(idField),
+      extractId: (record) => unpackPrimitiveId(record, idField),
     });
   throw new Error(`Entity ID field "${idField.name}" must be scalar or message-valued.`);
 }
@@ -302,21 +279,60 @@ const EntityRecordSpecValues = {
   },
 };
 
-function primitiveIdKind(type: ScalarType): "string" | "int32" | "int64" {
-  switch (type) {
+/**
+ * Returns the storage kind declared by an Entity ID field.
+ *
+ * @param field Declared Entity ID field.
+ * @returns Primitive ID storage kind.
+ */
+export function entityIdKind(
+  field: DescField,
+): "string" | "int32" | "uint32" | "int64" | "uint64" | "enum" {
+  if (field.fieldKind === "enum") return "enum";
+  if (field.fieldKind === "message") {
+    const wrapper = scalarWrapperKind(field.message.typeName);
+    if (wrapper !== undefined) return wrapper;
+    throw new Error("Entity ID message is not a scalar wrapper.");
+  }
+  if (field.fieldKind !== "scalar")
+    throw new Error("Entity ID field must be scalar or message-valued.");
+  switch (field.scalar) {
     case ScalarType.STRING:
       return "string";
     case ScalarType.INT32:
     case ScalarType.SINT32:
     case ScalarType.SFIXED32:
       return "int32";
+    case ScalarType.UINT32:
+    case ScalarType.FIXED32:
+      return "uint32";
     case ScalarType.INT64:
     case ScalarType.SINT64:
     case ScalarType.SFIXED64:
       return "int64";
+    case ScalarType.UINT64:
+    case ScalarType.FIXED64:
+      return "uint64";
     default:
       throw new Error("Spine JVM storage does not support this primitive Entity ID type.");
   }
+}
+
+/**
+ * Maps an allowed well-known wrapper to its scalar identifier kind.
+ *
+ * @param typeName Full Protobuf type name of the wrapper.
+ * @returns Scalar ID kind, if this wrapper is allowed.
+ */
+function scalarWrapperKind(
+  typeName: string,
+): "string" | "int32" | "uint32" | "int64" | "uint64" | undefined {
+  if (typeName === StringValueSchema.typeName) return "string";
+  if (typeName === Int32ValueSchema.typeName) return "int32";
+  if (typeName === UInt32ValueSchema.typeName) return "uint32";
+  if (typeName === Int64ValueSchema.typeName) return "int64";
+  if (typeName === UInt64ValueSchema.typeName) return "uint64";
+  return undefined;
 }
 
 function unpackMessageId(record: EntityRecord, schema: DescriptorMessageSchema): Message {
@@ -329,7 +345,21 @@ function unpackMessageId(record: EntityRecord, schema: DescriptorMessageSchema):
   return id;
 }
 
-function unpackPrimitiveId(record: EntityRecord, kind: "string" | "int32" | "int64"): PrimitiveId {
+function unpackPrimitiveId(record: EntityRecord, field: DescField): PrimitiveId {
+  const kind = entityIdKind(field);
+  if (kind === "enum") {
+    if (field.fieldKind !== "enum") throw new Error("Entity enum ID field is invalid.");
+    const value =
+      record.entityId === undefined
+        ? undefined
+        : AnyPacker.tryUnpack(record.entityId, EnumValueSchema);
+    const member = field.enum.values.find(
+      (candidate) => candidate.number === value?.number && candidate.name === value.name,
+    );
+    if (member === undefined || member.number === 0)
+      throw new Error("EntityRecord ID does not match the Entity ID enum.");
+    return member.number;
+  }
   const id =
     record.entityId === undefined
       ? undefined
@@ -337,7 +367,11 @@ function unpackPrimitiveId(record: EntityRecord, kind: "string" | "int32" | "int
         ? Identifiers.unpack("string", record.entityId)
         : kind === "int32"
           ? Identifiers.unpack("int32", record.entityId)
-          : Identifiers.unpack("int64", record.entityId);
+          : kind === "uint32"
+            ? Identifiers.unpack("uint32", record.entityId)
+            : kind === "uint64"
+              ? Identifiers.unpack("uint64", record.entityId)
+              : Identifiers.unpack("int64", record.entityId);
   if (id === undefined) throw new Error("EntityRecord ID does not match the Entity ID schema.");
   return id;
 }
@@ -380,7 +414,3 @@ type EntityRecordConverter = Readonly<{
 }>;
 
 const stateCache = new WeakMap<EntityRecord, Map<DescriptorMessageSchema, EntityRecordValue>>();
-
-function canonicalEntityIdKey(schema: DescriptorMessageSchema, id: unknown): string {
-  return PackedIdentity.key(EntityIds.pack(schema, id));
-}

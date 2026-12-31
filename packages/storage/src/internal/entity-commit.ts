@@ -30,9 +30,9 @@ import { TenantBoundary } from "./tenancy.js";
 /**
  * Describes one prepared provider mutation for an Entity commit.
  *
- * This provider-only ordinary `commit()` input combines current state, retained
- * histories, and framework delivery events. Providers write histories, diagnostic events,
- * delivery events, then current state independently. A failed commit can leave
+ * This provider-only ordinary `commit()` input combines current state and retained
+ * histories. Providers write current state, state history, then Entity event history.
+ * A failed commit can leave
  * a completed prefix on every provider. Single-record conditional operations
  * remain atomic per storage slot; this port does not coordinate multiple records.
  *
@@ -71,53 +71,10 @@ export interface EntityCommitInput<I, S extends Message> {
    * Adds retained diagnostic Entity-event rows.
    */
   readonly diagnostics?: readonly Event[];
-
-  /**
-   * Adds canonical framework delivery events.
-   */
-  readonly events?: readonly Event[];
 }
 
 /**
- * One live Agent transition and its captured initial provider image.
- *
- * @typeParam I Typed Agent identifier.
- * @typeParam S Generated Agent state.
- */
-export interface AgentCommitInput<I, S extends Message> {
-  /**
-   * Typed Agent identifier bound to this retained Entity commit handle.
-   */
-  readonly entityId: I;
-
-  /**
-   * Entity Version observed when the live turn began, including zero for absence.
-   */
-  readonly expectedVersion: number;
-
-  /**
-   * Absent record or complete attributes observed when the live turn began.
-   */
-  readonly expectedAttributes: ActiveAgentRecord | undefined;
-
-  /**
-   * Complete attributes replacing the observed image.
-   */
-  readonly attributes: ActiveAgentRecord;
-
-  /**
-   * Optional changed current Entity and state-history mutation.
-   */
-  readonly entityCommit?: EntityCommitInput<I, S>;
-
-  /**
-   * Final Agent audit entries committed with state and preferences.
-   */
-  readonly historyEntries?: readonly AgentHistoryEntry[];
-}
-
-/**
- * One coordinated current-state and Agent-attributes provider image.
+ * One paired read of current state and active Agent attributes.
  */
 export interface AgentCurrentData {
   /**
@@ -163,21 +120,23 @@ export const EntityCommitSnapshots: Readonly<{
     const context: StorageContext = boundary.tenantId === undefined
       ? { name: input.context.name, multitenant: false }
       : { name: input.context.name, multitenant: true, tenantId: boundary.tenantId };
+    const next = clone(EntityRecordSchema, input.next);
     return {
       ...input,
       context,
       entity: { ...input.entity, context },
       entityId: input.entity.id.clone(input.entityId),
-      next: clone(EntityRecordSchema, input.next),
+      next,
       ...(input.states === undefined
         ? {}
-        : { states: input.states.map((record) => clone(EntityRecordSchema, record)) }),
+        : {
+            states: input.states.map((record) =>
+              record === input.next ? next : clone(EntityRecordSchema, record),
+            ),
+          }),
       ...(input.diagnostics === undefined
         ? {}
         : { diagnostics: input.diagnostics.map((event) => clone(EventSchema, event)) }),
-      ...(input.events === undefined
-        ? {}
-        : { events: input.events.map((event) => clone(EventSchema, event)) }),
     };
   },
 });
@@ -188,17 +147,17 @@ export const EntityCommitSnapshots: Readonly<{
  * An ordinary `commit()` may retain a completed prefix when a later record fails. Retrying
  * the same captured input reuses versions and Event IDs. An Event's presence
  * alone does not establish that current state was saved.
- * `commitAgent()` conditionally commits the complete live Agent transition atomically.
+ * Agent attributes and history use separate writes.
  */
 export interface EntityCommitStorage {
   // prettier-ignore
 
   /**
-   * Applies one Entity mutation across its current, history, and delivery records.
+   * Applies one Entity mutation across its current and history records.
    *
    * @typeParam I Entity identifier type.
    * @typeParam S Entity state message type.
-   * @param input Defines the unit of Entity, history, and delivery-event work.
+   * @param input Defines the current record and retained history work.
    * @returns Resolves when the Entity mutation completes.
    */
   commit<I, S extends Message>(input: EntityCommitInput<I, S>): Promise<void>;
@@ -212,14 +171,20 @@ export interface EntityCommitStorage {
   readAgentCurrent(entityId: unknown): Promise<AgentCurrentData>;
 
   /**
-   * Commits conditionally current state, final audit, and complete attributes together.
-   *
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
-   * @param input Captured initial images and prepared mutation.
-   * @returns Completion after one provider-atomic conditional transition.
+   * Replaces the complete active Agent record by its typed Entity ID.
+   * @param entityId Typed Agent identifier.
+   * @param attributes Complete active Agent record.
+   * @returns Completion after the active record is stored.
    */
-  commitAgent<I, S extends Message>(input: AgentCommitInput<I, S>): Promise<void>;
+  writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void>;
+
+  /**
+   * Writes an Agent history group atomically within its one history family.
+   * @param entityId Typed Agent identifier.
+   * @param entries Agent audit entries in their append order.
+   * @returns Completion after the history group is stored.
+   */
+  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void>;
 
   /**
    * Closes retained resources after admitted work settles.
@@ -263,7 +228,7 @@ interface EntityCommitFactoryAccess {
    * Registers the Entity commit capability of one storage factory.
    *
    * @param factory Identifies the storage factory that provides the capability.
-   * @param creator Creates coordinated commit handles for that provider.
+   * @param creator Creates commit handles for that provider.
    */
   register(factory: StorageFactory, creator: EntityCommitStorageFactory): void;
 

@@ -13,7 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
 import { CommandContextSchema, EventIdSchema, EventSchema } from "@spine-event-engine/proto";
 import { CompositeFilterSchema } from "@spine-event-engine/proto/client";
 import { describe, expect, it } from "vitest";

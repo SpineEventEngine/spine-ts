@@ -7,5 +7,12 @@
     "tsBuildInfoFile": "dist/tsconfig.tsbuildinfo"
   },
   "include": ["generated/**/*.ts"],
-  "references": [{ "path": "../../proto" }]
+  "references": [
+    {
+      "path": "../../proto"
+    },
+    {
+      "path": "../../base"
+    }
+  ]
 }

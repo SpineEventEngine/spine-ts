@@ -17,6 +17,7 @@ import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
   EventIdSchema,
   EventSchema,
+  EventStreamQuerySchema,
   TenantIdSchema,
   VersionSchema,
   type Event,
@@ -26,7 +27,7 @@ import {
   type EntityRecord,
 } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
 import { describe, expect, it, vi } from "vitest";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   TaskIdSchema,
   TaskListIdSchema,
@@ -48,9 +49,9 @@ import { InMemoryStorageBackend } from "../../src/memory/in-memory-storage-backe
 import {
   MemoryEntityRecordStorage,
   MemoryEntityStorageFactory,
+  InMemoryEntityHistory,
 } from "../../src/memory/in-memory-entity-history.js";
 import { InMemoryRecordStorage } from "../../src/memory/in-memory-record-storage.js";
-import { TenantRecords } from "../../src/memory/tenant-records.js";
 import { RecordStorage } from "../../src/record/record-storage.js";
 import { RecordSpec } from "../../src/record/record-spec.js";
 import { StorageFactory } from "../../src/storage/storage-factory.js";
@@ -386,49 +387,6 @@ describe("MemoryEntityCommitStorage", () => {
       await factory.close();
     }
   });
-  it("attempts every retained close and catalog cleanup after multiple failures", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const commits = commitStorage(factory, input);
-    await commits.commit({
-      context: input.context,
-      entity: input,
-      entityId: "task",
-      next: current("stored", 1n),
-      states: [state("stored", 1n)],
-      diagnostics: [diagnostic("stored-diagnostic", 1n)],
-      events: [event("stored-event")],
-    });
-    const failures = [
-      new Error("state close"),
-      new Error("diagnostic close"),
-      new Error("delivery close"),
-    ];
-    const catalogFailure = new Error("catalog close");
-    const originalClose = Object.getOwnPropertyDescriptor(RecordStorage.prototype, "close")
-      ?.value as InMemoryRecordStorage<unknown, Message>["close"];
-    let closed = 0;
-    const close = vi.spyOn(InMemoryRecordStorage.prototype, "close").mockImplementation(function (
-      this: InMemoryRecordStorage<unknown, Message>,
-    ) {
-      originalClose.call(this);
-      throw failures[closed++] ?? new Error("Unexpected retained close.");
-    });
-    const catalog = vi.spyOn(factory.tenantCatalog(), "close").mockRejectedValue(catalogFailure);
-    try {
-      const outcome = factory.close();
-      await expect(outcome).rejects.toMatchObject({
-        errors: [{ errors: failures }, catalogFailure],
-      });
-      expect(closed).toBe(3);
-      expect(catalog).toHaveBeenCalledTimes(1);
-      await expect(commits.close()).rejects.toMatchObject({ errors: failures });
-      expect(factory.close()).toBe(outcome);
-    } finally {
-      close.mockRestore();
-      catalog.mockRestore();
-    }
-  });
   it("replaces a different current record without an expected-state result", async () => {
     const factory = new InMemoryStorageFactory();
     const input = entityInput(false);
@@ -486,469 +444,6 @@ describe("MemoryEntityCommitStorage", () => {
     await expect(entity.current.read("seed-499")).resolves.toEqual(
       current("seed-499", 1n, undefined, "seed-499"),
     );
-    await commits.close();
-    entity.close();
-  });
-
-  it("allows a prepared save for the same Entity to finish while an earlier current write is blocked", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const entered = deferred();
-    const release = deferred();
-    const original = Object.getOwnPropertyDescriptor(MemoryEntityRecordStorage.prototype, "write")
-      ?.value as MemoryEntityRecordStorage<unknown>["write"];
-    let writes = 0;
-    const write = vi
-      .spyOn(MemoryEntityRecordStorage.prototype, "write")
-      .mockImplementation(async function (this: MemoryEntityRecordStorage<unknown>, record) {
-        if (++writes === 1) {
-          entered.resolve(undefined);
-          await release.promise;
-        }
-        return original.call(this, record);
-      });
-    try {
-      const first = commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("first", 1n),
-        states: [state("first", 1n)],
-      });
-      await entered.promise;
-      await expect(
-        commits.commit({
-          context: input.context,
-          entity: input,
-          entityId: "task",
-          next: current("second", 2n),
-          states: [state("second", 2n)],
-        }),
-      ).resolves.toBeUndefined();
-      await expect(entity.current.read("task")).resolves.toEqual(current("second", 2n));
-      await expect(entity.states.backward("task", 2)).resolves.toEqual([
-        state("second", 2n),
-        state("first", 1n),
-      ]);
-      release.resolve(undefined);
-      await first;
-      await expect(entity.current.read("task")).resolves.toEqual(current("first", 1n));
-    } finally {
-      release.resolve(undefined);
-      write.mockRestore();
-      await commits.close();
-      entity.close();
-    }
-  });
-
-  it("isolates current, history, and delivery records from caller mutation", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const next = current("next", 1n);
-    const retained = state("next", 1n);
-    const delivery = event("delivery-isolated");
-    await commits.commit({
-      context: input.context,
-      entity: input,
-      entityId: "task",
-      next,
-      states: [retained],
-      events: [delivery],
-    });
-    if (next.version === undefined || retained.version === undefined || delivery.id === undefined)
-      throw new Error("Expected versioned Entity records and a delivery ID.");
-    next.version.number = 99;
-    retained.version.number = 99;
-    delivery.id.value = "changed";
-    await expect(entity.current.read("task")).resolves.toEqual(current("next", 1n));
-    await expect(entity.states.backward("task", 1)).resolves.toEqual([state("next", 1n)]);
-    const events = new EventStore(input.context, factory);
-    expect((await events.read()).map((entry) => entry.id?.value)).toEqual(["delivery-isolated"]);
-    await events.close();
-    await commits.close();
-    entity.close();
-  });
-
-  it("keeps staged history keys and writes on the pre-await input snapshot", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const entered = deferred();
-    const release = deferred();
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Call keeps the concrete storage receiver.
-    const original = MemoryEntityRecordStorage.prototype.write;
-    const write = vi
-      .spyOn(MemoryEntityRecordStorage.prototype, "write")
-      .mockImplementation(async function (this: MemoryEntityRecordStorage<unknown>, record) {
-        entered.resolve(undefined);
-        await release.promise;
-        return original.call(this, record);
-      });
-    const next = current("accepted", 1n);
-    const retained = state("accepted", 1n);
-    const observed = diagnostic("accepted-diagnostic", 1n);
-    const delivery = event("accepted-delivery");
-    try {
-      const pending = commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next,
-        states: [retained],
-        diagnostics: [observed],
-        events: [delivery],
-      });
-      await entered.promise;
-      if (
-        next.version === undefined ||
-        retained.version === undefined ||
-        observed.context?.version === undefined ||
-        delivery.id === undefined
-      )
-        throw new Error("Expected versioned records and an Event ID.");
-      next.version.number = 8;
-      retained.version.number = 8;
-      observed.context.version.number = 8;
-      delivery.id.value = "later-delivery";
-      release.resolve(undefined);
-      await expect(pending).resolves.toBeUndefined();
-      await expect(entity.current.read("task")).resolves.toEqual(current("accepted", 1n));
-      await expect(entity.states.backward("task", 1)).resolves.toEqual([state("accepted", 1n)]);
-      expect((await entity.events.backward("task", 1))[0]?.id?.value).toBe("accepted-diagnostic");
-      const events = new EventStore(input.context, factory);
-      expect((await events.read()).map((entry) => entry.id?.value)).toEqual(["accepted-delivery"]);
-      await events.close();
-    } finally {
-      release.resolve(undefined);
-      write.mockRestore();
-      await commits.close();
-      entity.close();
-    }
-  });
-
-  it("snapshots a queued commit before the earlier Entity write releases", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const entered = deferred();
-    const release = deferred();
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Call keeps the concrete storage receiver.
-    const original = MemoryEntityRecordStorage.prototype.write;
-    let writes = 0;
-    const write = vi
-      .spyOn(MemoryEntityRecordStorage.prototype, "write")
-      .mockImplementation(async function (this: MemoryEntityRecordStorage<unknown>, record) {
-        if (++writes === 1) {
-          entered.resolve(undefined);
-          await release.promise;
-        }
-        return original.call(this, record);
-      });
-    try {
-      const first = commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("first", 1n),
-        states: [state("first", 1n)],
-      });
-      await entered.promise;
-      const next = current("second", 2n);
-      const retained = state("second", 2n);
-      const second = commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next,
-        states: [retained],
-      });
-      if (next.version === undefined || retained.version === undefined)
-        throw new Error("Expected versioned Entity records.");
-      next.version.number = 9;
-      retained.version.number = 9;
-      release.resolve(undefined);
-      await Promise.all([first, second]);
-      await expect(entity.current.read("task")).resolves.toEqual(current("second", 2n));
-      await expect(entity.states.backward("task", 2)).resolves.toEqual([
-        state("second", 2n),
-        state("first", 1n),
-      ]);
-    } finally {
-      release.resolve(undefined);
-      write.mockRestore();
-      await commits.close();
-      entity.close();
-    }
-  });
-
-  it("keeps queued current, history, and delivery records in the selected tenant", async () => {
-    const factory = new InMemoryStorageFactory();
-    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "A" } });
-    const selected = { name: "Tasks", multitenant: true as const, tenantId };
-    const input = { ...entityInput(), context: selected };
-    const commits = commitStorage(factory, input);
-    const entered = deferred();
-    const release = deferred();
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Call keeps the concrete storage receiver.
-    const original = MemoryEntityRecordStorage.prototype.write;
-    let writes = 0;
-    const write = vi
-      .spyOn(MemoryEntityRecordStorage.prototype, "write")
-      .mockImplementation(async function (this: MemoryEntityRecordStorage<unknown>, record) {
-        if (++writes === 1) {
-          entered.resolve(undefined);
-          await release.promise;
-        }
-        return original.call(this, record);
-      });
-    try {
-      const first = commits.commit({
-        context: selected,
-        entity: input,
-        entityId: "task",
-        next: current("first", 1n),
-        states: [state("first", 1n)],
-      });
-      await entered.promise;
-      const second = commits.commit({
-        context: selected,
-        entity: input,
-        entityId: "task",
-        next: current("second", 2n),
-        states: [state("second", 2n)],
-        events: [event("queued-A")],
-      });
-      tenantId.kind = { case: "value", value: "B" };
-      release.resolve(undefined);
-      await Promise.all([first, second]);
-
-      const contextA = {
-        name: "Tasks",
-        multitenant: true as const,
-        tenantId: create(TenantIdSchema, { kind: { case: "value", value: "A" } }),
-      };
-      const entityA = factory.createEntityStorage({ ...input, context: contextA }) as EntityHandle;
-      await expect(entityA.current.read("task")).resolves.toEqual(current("second", 2n));
-      await expect(entityA.states.backward("task", 2)).resolves.toEqual([
-        state("second", 2n),
-        state("first", 1n),
-      ]);
-      const eventsA = new EventStore(contextA, factory);
-      expect((await eventsA.read()).map((entry) => entry.id?.value)).toEqual(["queued-A"]);
-      await eventsA.close();
-      entityA.close();
-
-      const contextB = {
-        name: "Tasks",
-        multitenant: true as const,
-        tenantId: create(TenantIdSchema, { kind: { case: "value", value: "B" } }),
-      };
-      const entityB = factory.createEntityStorage({ ...input, context: contextB }) as EntityHandle;
-      await expect(entityB.current.read("task")).resolves.toBeUndefined();
-      await expect(entityB.states.backward("task", 2)).resolves.toEqual([]);
-      const eventsB = new EventStore(contextB, factory);
-      expect(await eventsB.read()).toEqual([]);
-      await eventsB.close();
-      entityB.close();
-      expect(() =>
-        commits.commit({
-          context: selected,
-          entity: input,
-          entityId: "task",
-          next: current("wrong-scope", 3n),
-        }),
-      ).toThrow(/another Entity storage scope/);
-      expect(() =>
-        commits.commit({
-          context: contextA,
-          entity: input,
-          entityId: "task",
-          next: current("wrong-entity-scope", 3n),
-        }),
-      ).toThrow(/another Entity storage scope/);
-    } finally {
-      release.resolve(undefined);
-      write.mockRestore();
-      await commits.close();
-    }
-  });
-
-  it("rejects a divergent live history slot before changing current state", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    await commits.commit({
-      context: input.context,
-      entity: input,
-      entityId: "task",
-      next: current("first", 1n),
-      states: [state("first", 1n)],
-    });
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("second", 2n),
-        states: [state("different", 1n)],
-      }),
-    ).rejects.toThrow(/divergent content/);
-    await expect(entity.current.read("task")).resolves.toEqual(current("first", 1n));
-    await expect(entity.states.backward("task", 2)).resolves.toEqual([state("first", 1n)]);
-    await commits.close();
-    entity.close();
-  });
-
-  it("retains history and diagnostic records if a later delivery Event insert fails", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const original = Object.getOwnPropertyDescriptor(TenantRecords.prototype, "compareAndSet")
-      ?.value as TenantRecords<unknown, Message>["compareAndSet"];
-    const compareAndSet = vi
-      .spyOn(TenantRecords.prototype, "compareAndSet")
-      .mockImplementation(function (this: TenantRecords<unknown, Message>, id, expected, next) {
-        if ((next as { record: Message } | undefined)?.record.$typeName === EventSchema.typeName)
-          throw new Error("injected delivery Event failure");
-        return original.call(this, id, expected, next);
-      });
-    try {
-      await expect(
-        commits.commit({
-          context: input.context,
-          entity: input,
-          entityId: "task",
-          next: current("partial", 1n),
-          states: [state("partial", 1n)],
-          diagnostics: [diagnostic("partial-diagnostic", 1n)],
-          events: [event("partial-delivery")],
-        }),
-      ).rejects.toThrow(/injected delivery Event failure/);
-    } finally {
-      compareAndSet.mockRestore();
-    }
-    await expect(entity.current.read("task")).resolves.toBeUndefined();
-    await expect(entity.states.backward("task", 1)).resolves.toEqual([state("partial", 1n)]);
-    await expect(entity.events.backward("task", 1)).resolves.toMatchObject([
-      { id: { value: "partial-diagnostic" } },
-    ]);
-    const events = new EventStore(input.context, factory);
-    await expect(events.read()).resolves.toEqual([]);
-    await events.close();
-    await commits.close();
-    entity.close();
-  });
-
-  it("makes current state, both histories, and delivery events visible as one commit", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const delivery = event("delivery-1");
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("next", 1n),
-        states: [state("next", 1n)],
-        diagnostics: [diagnostic("diagnostic-1", 1n)],
-        events: [delivery],
-      }),
-    ).resolves.toBeUndefined();
-
-    await expect(entity.current.read("task")).resolves.toEqual(current("next", 1n));
-    await expect(entity.states.backward("task", 10)).resolves.toEqual([state("next", 1n)]);
-    await expect(entity.events.backward("task", 10)).resolves.toMatchObject([
-      { id: { value: "diagnostic-1" } },
-    ]);
-    const events = new EventStore(input.context, factory);
-    await expect(events.read()).resolves.toMatchObject([{ id: { value: "delivery-1" } }]);
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("next", 1n),
-        states: [state("next", 1n)],
-        diagnostics: [diagnostic("diagnostic-1", 1n)],
-        events: [delivery],
-      }),
-    ).resolves.toBeUndefined();
-    await events.close();
-    await commits.close();
-    entity.close();
-  });
-
-  it("leaves every store unchanged when preflight rejects the commit", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-    const duplicate = event("duplicate");
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("partial", 1n),
-        states: [state("partial", 1n)],
-        diagnostics: [diagnostic("diagnostic-partial", 1n)],
-        events: [duplicate, duplicate],
-      }),
-    ).rejects.toThrow(/unique delivery-event IDs/);
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("partial", 1n),
-        events: [create(EventSchema, { message: event("missing-id").message })],
-      }),
-    ).rejects.toThrow(/unique delivery-event IDs/);
-
-    await expect(entity.current.read("task")).resolves.toBeUndefined();
-    await expect(entity.states.backward("task", 10)).resolves.toEqual([]);
-    await expect(entity.events.backward("task", 10)).resolves.toEqual([]);
-    const events = new EventStore(input.context, factory);
-    await expect(events.read()).resolves.toEqual([]);
-    await events.close();
-    await commits.close();
-    entity.close();
-  });
-
-  it("retains a completed state-history prefix when a later diagnostic write fails", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("partial", 1n),
-        states: [state("partial", 1n)],
-        diagnostics: [event("invalid-diagnostic")],
-      }),
-    ).rejects.toThrow(/producer ID/);
-
-    await expect(entity.current.read("task")).resolves.toBeUndefined();
-    await expect(entity.states.backward("task", 10)).resolves.toEqual([state("partial", 1n)]);
-    await expect(entity.events.backward("task", 10)).resolves.toEqual([]);
     await commits.close();
     entity.close();
   });
@@ -1115,31 +610,6 @@ describe("MemoryEntityCommitStorage", () => {
     entity.close();
   });
 
-  it("commits a current record when optional histories and delivery events are omitted", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const entity = factory.createEntityStorage(input) as EntityHandle;
-    const commits = commitStorage(factory, input);
-
-    await expect(
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("current-only", 1n),
-      }),
-    ).resolves.toBeUndefined();
-
-    await expect(entity.current.read("task")).resolves.toEqual(current("current-only", 1n));
-    await expect(entity.states.backward("task", 10)).resolves.toEqual([]);
-    await expect(entity.events.backward("task", 10)).resolves.toEqual([]);
-    const events = new EventStore(input.context, factory);
-    await expect(events.read()).resolves.toEqual([]);
-    await events.close();
-    await commits.close();
-    entity.close();
-  });
-
   it("does not bind any grouped histories or the Event Store for a current-only commit", async () => {
     const factory = new InMemoryStorageFactory();
     const input = entityInput(false);
@@ -1214,31 +684,6 @@ describe("MemoryEntityCommitStorage", () => {
     await commits.close();
   });
 
-  it("retains a direct Event Store append concurrent with an Entity commit", async () => {
-    const factory = new InMemoryStorageFactory();
-    const input = entityInput();
-    const commits = commitStorage(factory, input);
-    const events = new EventStore(input.context, factory);
-
-    await Promise.all([
-      events.append(event("direct")),
-      commits.commit({
-        context: input.context,
-        entity: input,
-        entityId: "task",
-        next: current("next", 1n),
-        events: [event("committed")],
-      }),
-    ]);
-
-    expect((await events.read()).map((entry) => entry.id?.value).sort()).toEqual([
-      "committed",
-      "direct",
-    ]);
-    await events.close();
-    await commits.close();
-  });
-
   it("retains a direct event-history append concurrent with an Entity commit", async () => {
     const factory = new InMemoryStorageFactory();
     const input = entityInput();
@@ -1288,6 +733,89 @@ describe("MemoryEntityCommitStorage", () => {
     await expect(entity.current.read("task")).resolves.toEqual(current("unexpected", 2n));
     entity.close();
     await commits.close();
+  });
+
+  it("keeps the saved current record when state history rejects the next write", async () => {
+    const factory = new InMemoryStorageFactory();
+    const input = entityInput();
+    const commits = commitStorage(factory, input);
+    const entity = factory.createEntityStorage(input) as EntityHandle;
+    const append = vi
+      .spyOn(InMemoryEntityHistory.prototype, "append")
+      .mockRejectedValueOnce(new Error("history unavailable"));
+    try {
+      await expect(
+        commits.commit({
+          context: input.context,
+          entity: input,
+          entityId: "task",
+          next: current("saved", 1n),
+          states: [state("saved", 1n)],
+          diagnostics: [diagnostic("not-emitted", 1n)],
+        }),
+      ).rejects.toThrow("history unavailable");
+      await expect(entity.current.read("task")).resolves.toEqual(current("saved", 1n));
+      await expect(entity.states.backward("task", 1)).resolves.toEqual([]);
+      await expect(entity.events.backward("task", 1)).resolves.toEqual([]);
+    } finally {
+      append.mockRestore();
+      entity.close();
+      await commits.close();
+      await factory.close();
+    }
+  });
+
+  it("does not write domain Events to Event Store during an Entity commit", async () => {
+    const factory = new InMemoryStorageFactory();
+    const input = entityInput();
+    const commits = commitStorage(factory, input);
+    const events = new EventStore(input.context, factory);
+    try {
+      await commits.commit({
+        context: input.context,
+        entity: input,
+        entityId: "task",
+        next: current("saved", 1n),
+        diagnostics: [diagnostic("entity-history", 1n)],
+      });
+      const read: Event[] = [];
+      await events.read(create(EventStreamQuerySchema), {
+        onNext(value) {
+          read.push(value);
+        },
+        onCompleted: () => undefined,
+      });
+      expect(read).toEqual([]);
+    } finally {
+      await events.close();
+      await commits.close();
+      await factory.close();
+    }
+  });
+
+  it("captures one shared next record before the caller can change it", async () => {
+    const factory = new InMemoryStorageFactory();
+    const input = entityInput();
+    const commits = commitStorage(factory, input);
+    const entity = factory.createEntityStorage(input) as EntityHandle;
+    const next = state("captured", 1n);
+    try {
+      const pending = commits.commit({
+        context: input.context,
+        entity: input,
+        entityId: "task",
+        next,
+        states: [next],
+      });
+      next.state = current("mutated", 1n).state;
+      await pending;
+      await expect(entity.current.read("task")).resolves.toEqual(state("captured", 1n));
+      await expect(entity.states.backward("task", 1)).resolves.toEqual([state("captured", 1n)]);
+    } finally {
+      entity.close();
+      await commits.close();
+      await factory.close();
+    }
   });
 
   it("keeps sibling handles usable after a handle is closed repeatedly", async () => {
@@ -1435,13 +963,6 @@ function diagnostic(id: string, version: bigint, producer = "task") {
       version: create(VersionSchema, { number: Number(version) }),
       timestamp: create(TimestampSchema, { seconds: version }),
     },
-    message: taskCreated(id),
-  });
-}
-
-function event(id: string) {
-  return create(EventSchema, {
-    id: create(EventIdSchema, { value: id }),
     message: taskCreated(id),
   });
 }

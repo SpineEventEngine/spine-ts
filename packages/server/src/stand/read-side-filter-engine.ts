@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   clone,
   fromBinary,
@@ -24,7 +24,7 @@ import {
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { AnySchema, type Any } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import type { TypeRegistryLookup } from "@spine-event-engine/core";
+import type { TypeRegistryLookup } from "@spine-event-engine/base";
 import { ReadSideMessages } from "./read-side-message.js";
 import type { ReadSideContext, ReadSideField, ReadSideFilter } from "./read-side-filter.js";
 

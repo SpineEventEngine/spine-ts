@@ -17,10 +17,10 @@ package example.validation_refusal;
 
 import "spine/options.proto";
 
-message ReviewProjectState {
+message ReviewProject {
   option (entity).kind = AGGREGATE;
   option (is).java_type = "example.tags.AggregateTag";
 
-  string id = 1 [(set_once) = true];
+  string id = 1;
   string name = 2 [(column) = true];
 }

@@ -14,7 +14,9 @@
 
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
-import { Validate, Time, type MessageSchema } from "@spine-event-engine/core";
+import { type MessageSchema } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
+import { Validate } from "@spine-event-engine/validation";
 import type {
   AgentAi,
   AiFailure,
@@ -52,7 +54,7 @@ import {
 import type { RepositoryAiOptions } from "../repository/repository.js";
 import { AgentModelSelection } from "./agent-model-selection.js";
 import { AgentLiveAiAudit } from "./agent-live-ai-audit.js";
-import type { AgentLiveAudit } from "./agent-live-audit.js";
+import { AgentHistoryWriteErrors, type AgentLiveAudit } from "./agent-live-audit.js";
 import { AgentLiveBudget, type AgentPhysicalTicket } from "./agent-live-budget.js";
 import type { AgentLiveModel } from "./agent-live-inputs.js";
 import type { AgentOperationIdentity } from "./agent-live-inputs.js";
@@ -105,6 +107,16 @@ export class AgentLiveAiRuntime implements AgentAi {
    */
   failureCode(): AiFailure["code"] | undefined {
     return this.#operationFailure?.code;
+  }
+
+  /**
+   * Checks whether a mandatory Agent history write failed.
+   *
+   * @param error Error caught while invoking the model provider.
+   * @returns True when the local history write raised the error.
+   */
+  historyWriteFailed(error: unknown): boolean {
+    return AgentHistoryWriteErrors.is(error);
   }
 
   /**
@@ -326,6 +338,47 @@ export class AgentLiveAiRuntime implements AgentAi {
     const { identity, connection } = await this.authorize(backend, deadline);
     const audit = new AgentLiveAiAudit(this.audit, operation, { ...selected, connection }, model);
     await audit.started(request.input);
+    return this.runWithAudit(
+      model,
+      request,
+      operationId,
+      backend,
+      identity,
+      operation,
+      audit,
+      deadline,
+    );
+  }
+
+  /**
+   * Executes the authorized operation and records its outcome or failure.
+   *
+   * @typeParam I Generated input schema.
+   * @typeParam O Generated output schema.
+   * @param model Selected model.
+   * @param request Typed operation request.
+   * @param operationId Operation identifier.
+   * @param backend Selected backend.
+   * @param identity Authenticated connection identity.
+   * @param operation Audited operation reference.
+   * @param audit Original audit recorder.
+   * @param deadline Operation deadline, when configured.
+   * @returns Authenticated backend outcome.
+   */
+  private async runWithAudit<I extends MessageSchema, O extends MessageSchema>(
+    model: AiModel<I, O>,
+    request: {
+      call: string;
+      conversation: MessageShape<typeof ConversationIdSchema>;
+      input: MessageShape<I>;
+    },
+    operationId: MessageShape<typeof AiOperationIdSchema>,
+    backend: Parameters<typeof this.runAuthorized>[3],
+    identity: Parameters<typeof this.runAuthorized>[4],
+    operation: Parameters<typeof this.runAuthorized>[5],
+    audit: AgentLiveAiAudit,
+    deadline: Parameters<typeof this.runAuthorized>[7],
+  ) {
     let result: Awaited<ReturnType<typeof this.runAuthorized>>;
     try {
       result = await this.runAuthorized(
@@ -339,6 +392,7 @@ export class AgentLiveAiRuntime implements AgentAi {
         deadline,
       );
     } catch (error) {
+      if (AgentHistoryWriteErrors.is(error)) throw error;
       await this.auditError(audit, error, deadline);
       throw error;
     }
@@ -519,10 +573,12 @@ export class AgentLiveAiRuntime implements AgentAi {
     try {
       outcome = await run();
     } catch (error) {
+      if (AgentHistoryWriteErrors.is(error)) throw error;
       this.#operationFailure = this.classify(error, deadline);
       try {
         this.#operationFailure = await this.closeCalls(attempts, audit, this.#operationFailure);
       } catch (closeError) {
+        if (AgentHistoryWriteErrors.is(closeError)) throw closeError;
         throw new AggregateError([error, closeError], "Agent execution and call audit failed.");
       }
       throw error;

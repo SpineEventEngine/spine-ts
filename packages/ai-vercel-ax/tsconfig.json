@@ -11,5 +11,21 @@
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"],
-  "references": [{ "path": "../ai" }, { "path": "../core" }, { "path": "../proto" }]
+  "references": [
+    {
+      "path": "../ai"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../proto"
+    },
+    {
+      "path": "../base"
+    },
+    {
+      "path": "../time"
+    }
+  ]
 }

@@ -12,10 +12,10 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { create, equals } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { ValidationException, Validate } from "@spine-event-engine/core";
+import { ValidationException, Validate } from "@spine-event-engine/validation";
 import {
   CommandContextSchema,
   CommandSchema,

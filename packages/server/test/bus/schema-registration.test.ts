@@ -15,14 +15,12 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { FieldDescriptorProto_Type, FileDescriptorProtoSchema } from "@bufbuild/protobuf/wkt";
-import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { describe, expect, it } from "vitest";
 
 import { CommandDispatcherRegistry } from "../../src/bus/command-dispatcher-registry.js";
 import { EventDispatcherRegistry } from "../../src/bus/event-dispatcher-registry.js";
 import type { CommandDispatcher } from "../../src/bus/command-dispatcher.js";
 import type { EventDispatcher } from "../../src/bus/event-dispatcher.js";
-import { Stand } from "../../src/stand/stand.js";
 
 function schema(messageName: string, fieldType: FieldDescriptorProto_Type) {
   const proto = create(FileDescriptorProtoSchema, {
@@ -48,9 +46,6 @@ const intSchema = schema("OrderPlaced", FieldDescriptorProto_Type.INT32);
 const stringCommand = schema("PlaceOrder", FieldDescriptorProto_Type.STRING);
 const equivalentCommand = schema("PlaceOrder", FieldDescriptorProto_Type.STRING);
 const intCommand = schema("PlaceOrder", FieldDescriptorProto_Type.INT32);
-const stringState = schema("Order", FieldDescriptorProto_Type.STRING);
-const equivalentState = schema("Order", FieldDescriptorProto_Type.STRING);
-const intState = schema("Order", FieldDescriptorProto_Type.INT32);
 
 function eventDispatcher(...schemas: (typeof stringSchema)[]): EventDispatcher {
   return { messageSchemas: () => schemas, dispatch: () => Promise.resolve() };
@@ -114,20 +109,5 @@ describe("schema registration", () => {
     expect(() => {
       registry.register(commandDispatcher(equivalentCommand));
     }).toThrow(/Duplicate command dispatcher/);
-  });
-
-  it("rejects a conflicting Stand state and accepts equivalent registration", () => {
-    const stand = new Stand({
-      context: { name: "Orders", multitenant: false },
-      storageFactory: new InMemoryStorageFactory(),
-    });
-    stand.register(stringState);
-    expect(() => {
-      stand.register(intState);
-    }).toThrow(/incompatible/i);
-    expect(() => {
-      stand.register(equivalentState);
-    }).not.toThrow();
-    expect(stand.stateTypes()).toEqual([stringState.typeName]);
   });
 });

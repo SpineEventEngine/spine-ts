@@ -21,7 +21,7 @@ import { DatastoreStorageFactory } from "../src/index.js";
 import { DatastoreEntityCommitStorage } from "../src/datastore/entity-history.js";
 
 describe("Datastore Agent preparation without an emulator", () => {
-  it("propagates one native Agent transaction abort after rollback", async () => {
+  it("propagates an Agent history transaction abort after rollback", async () => {
     const failure = Object.assign(new Error("native contention"), { code: 10 });
     const transaction = {
       run: vi.fn().mockResolvedValue(undefined),
@@ -29,19 +29,15 @@ describe("Datastore Agent preparation without an emulator", () => {
       commit: vi.fn().mockRejectedValue(failure),
       rollback: vi.fn().mockResolvedValue(undefined),
     };
-    const attributes = { transaction: vi.fn(() => transaction) };
-    const commits = new DatastoreEntityCommitStorage(entityInput() as never, () => {
+    const history = { transaction: vi.fn(() => transaction) };
+    const storage = new DatastoreEntityCommitStorage(entityInput() as never, () => {
       throw new Error("unused");
     });
-    const internal = commits as unknown as {
-      agentLocked: () => Promise<void>;
-      agentTransaction: (...args: unknown[]) => Promise<void>;
+    const internal = storage as unknown as {
+      writeAgentHistoryRows(storage: typeof history, rows: never[]): Promise<void>;
     };
-    vi.spyOn(internal, "agentLocked").mockResolvedValue(undefined);
-    await expect(
-      internal.agentTransaction({ attributes }, "agent", 0, undefined, {}, undefined, []),
-    ).rejects.toBe(failure);
-    expect(attributes.transaction).toHaveBeenCalledOnce();
+    await expect(internal.writeAgentHistoryRows(history, [])).rejects.toBe(failure);
+    expect(history.transaction).toHaveBeenCalledOnce();
     expect(transaction.rollback).toHaveBeenCalledOnce();
   });
 
@@ -56,7 +52,7 @@ describe("Datastore Agent preparation without an emulator", () => {
     try {
       await expect(
         StoragePreparations.for(factory).prepareAgentCommit(layout, "create"),
-      ).rejects.toThrow(/does not support native Agent transactions/i);
+      ).rejects.toThrow(/does not support Agent records/i);
     } finally {
       await factory.close();
     }

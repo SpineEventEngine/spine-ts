@@ -35,7 +35,7 @@ import {
   type AgentHistoryEntry,
 } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   SupportTicketFactsSchema,
   SupportTicketNumberSchema,
@@ -55,7 +55,7 @@ import {
 // prettier-ignore
 import {
   SupportReplyAgentIdSchema,
-  SupportReplyAgentStateSchema,
+  SupportReplyDraftSchema,
 } from "../../../server/test-fixtures/generated/entity-metadata/support_agent_states_pb.js";
 import { AgentHistoryConformance, AgentHistoryRecords } from "../../src/provider.js";
 import { AgentHistoryStorageFactories } from "../../src/provider.js";
@@ -122,7 +122,7 @@ function event(id: string, time: Timestamp, system: boolean): AgentHistoryEntry 
         create(ModelSelectionChangedSchema, {
           agent: create(MessageIdSchema, {
             id: packed(SupportReplyAgentIdSchema, ticket),
-            typeName: SupportReplyAgentStateSchema.typeName,
+            typeName: SupportReplyDraftSchema.typeName,
           }),
           sourceSignal: create(MessageIdSchema, {
             id: packed(EventIdSchema, create(EventIdSchema, { value: id })),

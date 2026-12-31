@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { clone } from "@bufbuild/protobuf";
 import { CommandSchema, EventSchema, type Command, type Event } from "@spine-event-engine/proto";
 import type { ILogLayer } from "loglayer";
@@ -151,38 +151,13 @@ export class SignalPublisher {
   }
 
   /**
-   * Dispatches a committed Entity Event once after persistence.
-   * @param event The committed Event envelope.
-   * @returns Completion after registered dispatchers settle or a handoff failure is contained.
-   */
-  publishCommittedEvent(event: Event): Promise<void> {
-    const snapshot = clone(EventSchema, event);
-    return this.#publish("event", snapshot, () =>
-      eventBusAccess.postStored(this.#eventBus, snapshot),
-    );
-  }
-
-  /**
-   * Dispatches a committed reactor or Process Manager Event once as follow-up work.
-   * @param event The committed Event envelope.
-   * @returns Completion after registered dispatchers settle or a handoff failure is contained.
-   */
-  publishReactorEvent(event: Event): Promise<void> {
-    const snapshot = clone(EventSchema, event);
-    return this.#publish("event", snapshot, () =>
-      eventBusAccess.postStoredFollowUp(this.#eventBus, snapshot),
-    );
-  }
-
-  /**
    * Dispatches a produced System Event once, persisting it when configured.
    * @param event The produced System Event envelope.
    * @returns Completion after registered dispatchers settle or a handoff failure is contained.
    */
   publishSystemEvent(event: Event): Promise<void> {
-    const snapshot = clone(EventSchema, event);
-    return this.#publish("system-event", snapshot, () =>
-      eventBusAccess.postFollowUp(this.#systemEventBus, snapshot),
+    return this.#publish("system-event", event, () =>
+      eventBusAccess.postFollowUp(this.#systemEventBus, event),
     );
   }
 
@@ -296,14 +271,13 @@ export class SignalPublisher {
       });
       return rejected;
     }
-    const handled = Promise.resolve()
-      .then(() => {
-        if (this.#state === "closed") throw new Error("SignalPublisher is closed.");
-        return publish();
-      })
-      .catch((error: unknown) => {
-        this.reportFailure(kind, signal, error);
-      });
+    // The bus captures the envelope synchronously, before the caller can edit it.
+    // Dispatch still runs in the queue. A synchronous error also reaches the logger.
+    const handled = new Promise<void>((resolve) => {
+      resolve(publish());
+    }).catch((error: unknown) => {
+      this.reportFailure(kind, signal, error);
+    });
     this.#inFlight.add(handled);
     void handled.then(() => {
       this.#inFlight.delete(handled);

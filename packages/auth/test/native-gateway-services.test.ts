@@ -28,7 +28,7 @@ import {
   TenantIdSchema,
   UserIdSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import {
   CommandService,

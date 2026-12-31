@@ -32,7 +32,7 @@ import {
   GetProjectOverview_QuerySchema,
 } from "../../server/test-fixtures/generated/repository-routing/project_queries_pb.js";
 import { ProjectIdSchema } from "../../server/test-fixtures/generated/repository-routing/project_identifiers_pb.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { CreateProjectSchema } from "../../testing/test-fixtures/generated/project_commands_pb.js";
 import { describe, expect, it } from "vitest";
 

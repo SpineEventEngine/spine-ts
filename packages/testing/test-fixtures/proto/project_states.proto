@@ -20,14 +20,14 @@ import "spine/options.proto";
 message Project {
   option (entity).kind = AGGREGATE;
 
-  string id = 1 [(set_once) = true];
+  string id = 1;
   string name = 2 [(column) = true];
 }
 
 message ProjectOverview {
   option (entity).kind = PROJECTION;
 
-  string id = 1 [(set_once) = true];
+  string id = 1;
   string name = 2 [(column) = true];
   int32 priority = 3 [(column) = true];
 }

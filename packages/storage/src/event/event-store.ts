@@ -12,15 +12,15 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
-import { clone, create, equals, ScalarType } from "@bufbuild/protobuf";
+import { AnyPacker } from "@spine-event-engine/base";
+import { clone, create, ScalarType } from "@bufbuild/protobuf";
 import { type Timestamp, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import type { Event, EventId, TenantId } from "@spine-event-engine/proto";
+import type { Event, EventId, EventStreamQuery, TenantId } from "@spine-event-engine/proto";
 import { EventIdSchema, EventSchema, TenantIdSchema } from "@spine-event-engine/proto";
 
 import { RecordColumn } from "../record/record-column.js";
 import { ColumnTypes } from "../record/column-type.js";
-import type { RecordQuery, RecordQueryBuilder } from "../record/record-query.js";
+import { EventSelection } from "./event-selection.js";
 import { RecordSpec } from "../record/record-spec.js";
 import type { RecordStorage } from "../record/record-storage.js";
 import { StorageGroup } from "../record/storage-group.js";
@@ -65,10 +65,8 @@ export const EventStoreGroups: Readonly<{
 /**
  * Framework event store backed by record storage.
  *
- * Snapshots input Events and rejects missing, blank, or repeated IDs within a
- * batch. Immutable append accepts identical complete stored Events and leaves
- * completed prefixes when a later insert fails. Admission methods reject every
- * existing ID, including an identical Event.
+ * Appending an Event replaces any previous record with its ID. Direct writes
+ * do not dispatch the Event. The EventBus appends before selecting recipients.
  */
 export class EventStore {
   /**
@@ -210,136 +208,49 @@ export class EventStore {
   }
 
   /**
-   * Validates strict new admission without storing an Event. An identical
-   * existing Event still rejects; this precheck does not reserve its ID.
+   * Stores one Event in its tenant without dispatching it.
    *
-   * @param event Supplies the event to validate.
-   * @returns Completes when the event is accepted.
-   */
-  async accept(event: Event): Promise<void> {
-    const record = clone(EventSchema, event);
-    const context = EventContexts.snapshotForEvent(this.#context, record);
-
-    await this.checkUnique([EventIds.require(record)], context);
-  }
-
-  /**
-   * Checks strict new admission, runs caller acceptance, then atomically inserts
-   * under one captured context. Competing callbacks may both run, but only one
-   * absent-slot insertion can succeed.
-   *
-   * @param event Supplies the event to accept.
-   * @param onAccepted Runs after uniqueness validation and before append.
-   * @returns Resolves to the appended event snapshot.
-   */
-  async acceptThenAppend(event: Event, onAccepted: OnEventAccepted): Promise<Event> {
-    const record = clone(EventSchema, event);
-    const context = EventContexts.snapshotForEvent(this.#context, record);
-
-    await this.checkUnique([EventIds.require(record)], context);
-    await onAccepted(clone(EventSchema, record));
-    await this.appendUnique([record], context);
-    return clone(EventSchema, record);
-  }
-
-  /**
-   * Writes one complete Event, accepting an identical immutable retry without
-   * overwriting it. A conflicting Event at the same ID rejects.
-   *
-   * @param event Supplies the event to append.
-   * @returns Completes when the event is appended.
+   * @param event Event envelope to store.
+   * @returns Completion of the write.
    */
   async append(event: Event): Promise<void> {
-    const record = clone(EventSchema, event);
-
-    await this.appendImmutable([record], EventContexts.snapshotForEvent(this.#context, record));
-  }
-
-  /**
-   * Writes generated Events in order, accepting identical immutable retries.
-   * A later failure retains the completed prefix for retry with the same IDs.
-   *
-   * @param events Supplies the events to append.
-   * @returns Completes when the events are appended.
-   */
-  async appendAll(events: Iterable<Event>): Promise<void> {
-    this.requireOpen();
-    const records = [...events].map((event) => clone(EventSchema, event));
-
-    if (records.length > 0) {
-      await this.appendImmutable(records, EventContexts.batch(this.#context, records));
-    }
-  }
-
-  /**
-   * Returns the complete type name and creation timestamp columns for Event queries.
-   * @returns The same column objects used to store each Event.
-   */
-  get columns(): EventStoreColumns {
-    return eventStoreRecordSpec.columns;
-  }
-
-  /**
-   * Creates a query for the stored Event envelopes.
-   * @returns A builder that accepts this store's columns and Event IDs.
-   */
-  queryBuilder(): RecordQueryBuilder<EventId, Event> {
-    return eventStoreRecordSpec.queryBuilder();
-  }
-
-  /**
-   * Reads the complete stored Events matching a record query.
-   *
-   * @param query Specifies the record query.
-   * @returns Resolves to matching events.
-   */
-  async read(query: RecordQuery<EventId> = {}): Promise<readonly Event[]> {
-    this.requireOpen();
-    return this.runStorage(EventContexts.snapshot(this.#context), (storage) =>
-      storage.query(query),
+    await this.runStorage(EventContexts.snapshotForEvent(this.#context, event), (storage) =>
+      storage.write(event),
     );
   }
 
   /**
-   * Writes strictly new Events after caller acceptance.
+   * Writes a batch of Events for a single tenant.
    *
-   * @param records Supplies validated Event snapshots.
-   * @param context Selects their storage boundary.
-   * @returns Completion after every strict insertion.
+   * @param events Event envelopes to store.
+   * @returns Completion of the writes.
    */
-  private async appendUnique(records: readonly Event[], context: StorageContext): Promise<void> {
+  async appendAll(events: Iterable<Event>): Promise<void> {
     this.requireOpen();
-    const ids = records.map((record) => EventIds.require(record));
-    EventIds.rejectDuplicates(ids);
-
-    await this.runStorage(context, (storage) => EventIds.insertUnique(storage, records));
+    const records = Array.isArray(events) ? (events as Event[]) : [...events];
+    if (records.length === 0) return;
+    await this.runStorage(EventContexts.batch(this.#context, records), (storage) =>
+      storage.writeAll(records),
+    );
   }
 
   /**
-   * Writes captured immutable Events, accepting identical stored retries.
+   * Sends matching Events to the observer in chronological order.
+   * A failed query or observer callback rejects the read without completing the stream.
    *
-   * @param records Supplies ordered Event snapshots.
-   * @param context Selects their single storage boundary.
-   * @returns Completion after every immutable Event is confirmed.
+   * @param query Time bounds, alternative filters and optional limit.
+   * @param observer Receives each Event and successful completion.
+   * @returns Completion of the read.
    */
-  private async appendImmutable(records: readonly Event[], context: StorageContext): Promise<void> {
-    this.requireOpen();
-    EventIds.rejectDuplicates(records.map((record) => EventIds.require(record)));
-    await this.runStorage(context, (storage) => EventIds.insertImmutable(storage, records));
-  }
-
-  /**
-   * Checks strict admission without writing an Event.
-   *
-   * @param ids Supplies IDs that must be absent.
-   * @param context Selects the storage boundary.
-   * @returns Completion when no ID is stored.
-   */
-  private async checkUnique(ids: readonly EventId[], context: StorageContext): Promise<void> {
-    this.requireOpen();
-    EventIds.rejectDuplicates(ids);
-
-    await this.runStorage(context, (storage) => EventIds.rejectStored(storage, ids));
+  async read(query: EventStreamQuery, observer: EventObserver): Promise<void> {
+    const selection = new EventSelection(query);
+    const records = selection.records(eventStoreRecordSpec);
+    await this.runStorage(EventContexts.snapshot(this.#context), async (storage) => {
+      for (const event of await storage.query(records)) {
+        if (selection.matches(event)) observer.onNext(event);
+      }
+      observer.onCompleted();
+    });
   }
 
   /**
@@ -355,7 +266,7 @@ export class EventStore {
     onStorage: (storage: RecordStorage<EventId, Event>) => Promise<T>,
   ): Promise<T> {
     const storage = this.storageFor(context);
-    const work = Promise.resolve().then(() => onStorage(storage));
+    const work = onStorage(storage);
     this.#active.add(work);
     try {
       return await work;
@@ -446,12 +357,21 @@ export type EventStoreContext =
     };
 
 /**
- * Accepts an event after `EventStore` prechecks it and before append.
- *
- * @param event Supplies the validated event snapshot.
- * @returns Completes after caller acceptance finishes.
+ * Receives Events selected by an Event Store query.
  */
-export type OnEventAccepted = (event: Event) => Promise<void> | void;
+export interface EventObserver {
+  /**
+   * Processes one matching Event.
+   *
+   * @param event Event envelope read from storage.
+   */
+  onNext(event: Event): void;
+
+  /**
+   * Marks the end of a successful read.
+   */
+  onCompleted(): void;
+}
 
 /**
  * Validates event IDs before record-store operations.
@@ -471,85 +391,6 @@ const EventIds = {
       throw new Error("EventStore requires a non-empty event.id.value.");
     }
     return event.id;
-  },
-
-  /**
-   * Rejects IDs that already exist in storage.
-   *
-   * @param storage Reads existing Events.
-   * @param ids Supplies IDs that must be absent.
-   * @returns Completion when no ID exists.
-   */
-  async rejectStored(
-    storage: RecordStorage<EventId, Event>,
-    ids: readonly EventId[],
-  ): Promise<void> {
-    if ((await storage.index({ ids })).length > 0) {
-      throw new Error("EventStore requires unique event IDs.");
-    }
-  },
-
-  /**
-   * Writes each strictly new Event, retaining a completed prefix on failure.
-   *
-   * @param storage Supplies atomic record insertion.
-   * @param records Supplies accepted Event snapshots.
-   * @returns Completion after every new Event is stored.
-   */
-  async insertUnique(
-    storage: RecordStorage<EventId, Event>,
-    records: readonly Event[],
-  ): Promise<void> {
-    if (!storage.atomicCompareAndSet) {
-      throw new Error("EventStore requires atomic record compare-and-set.");
-    }
-    for (const record of records) {
-      const id = EventIds.require(record);
-      if (!(await storage.compareAndSet(id, undefined, record))) {
-        throw new Error("EventStore requires unique event IDs.");
-      }
-    }
-  },
-
-  /**
-   * Writes immutable Events or confirms complete equality at the same ID.
-   *
-   * @param storage Supplies atomic single-record insertion and reads.
-   * @param records Supplies ordered Event snapshots.
-   * @returns Completion after each Event is present unchanged.
-   */
-  async insertImmutable(
-    storage: RecordStorage<EventId, Event>,
-    records: readonly Event[],
-  ): Promise<void> {
-    if (!storage.atomicCompareAndSet)
-      throw new Error("EventStore requires atomic record compare-and-set.");
-    for (const record of records) {
-      const id = EventIds.require(record);
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (await storage.compareAndSet(id, undefined, record)) break;
-        const stored = await storage.read(id);
-        if (stored !== undefined) {
-          if (!equals(EventSchema, stored, record))
-            throw new Error("EventStore requires unique event IDs.");
-          break;
-        }
-        if (attempt === 1) throw new Error("EventStore immutable insert could not confirm its ID.");
-      }
-    }
-  },
-
-  /**
-   * Rejects repeated IDs within one append operation.
-   *
-   * @param ids Supplies the IDs in the operation.
-   */
-  rejectDuplicates(ids: readonly EventId[]): void {
-    const seen = new Set<string>();
-    for (const id of ids) {
-      if (seen.has(id.value)) throw new Error("EventStore requires unique event IDs.");
-      seen.add(id.value);
-    }
   },
 };
 
@@ -627,7 +468,9 @@ const EventContexts = {
     if (first === undefined) throw new Error("EventStore batch requires at least one event.");
     const selected = EventContexts.snapshotForEvent(context, first);
     const key = TenantBoundary.of(selected).key;
-    for (const event of events.slice(1)) {
+    for (let i = 1; i < events.length; i++) {
+      const event = events[i];
+      if (!event) throw new TypeError("An Event batch must contain only Events.");
       if (TenantBoundary.of(EventContexts.snapshotForEvent(context, event)).key !== key)
         throw new Error("One EventStore batch cannot contain events from different tenants.");
     }
@@ -643,22 +486,12 @@ const EventContexts = {
   readEventTenant(event: Event): TenantId | undefined {
     switch (event.context?.origin.case) {
       case "importContext":
-        return EventContexts.tenantValue(event.context.origin.value.tenantId);
+        return event.context.origin.value.tenantId;
       case "pastMessage":
-        return EventContexts.tenantValue(event.context.origin.value.actorContext?.tenantId);
+        return event.context.origin.value.actorContext?.tenantId;
       default:
         return undefined;
     }
-  },
-
-  /**
-   * Converts a typed tenant ID to its storage-scope value.
-   *
-   * @param tenantId Supplies the optional tenant ID.
-   * @returns An independent tenant ID when present.
-   */
-  tenantValue(tenantId: TenantId | undefined): TenantId | undefined {
-    return tenantId === undefined ? undefined : clone(TenantIdSchema, tenantId);
   },
 };
 
@@ -690,8 +523,14 @@ export const eventStoreRecordSpec: RecordSpec<EventId, Event, EventStoreColumns>
 /**
  * Searchable metadata from the stored Event envelope.
  */
-interface EventStoreColumns {
+export interface EventStoreColumns {
+  /**
+   * Timestamp from the Event context.
+   */
   readonly created: RecordColumn<Event, Timestamp>;
 
+  /**
+   * Full Protobuf name of the Event message.
+   */
   readonly type: RecordColumn<Event, string | undefined>;
 }

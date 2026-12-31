@@ -12,17 +12,13 @@
  * the License.
  */
 
-import { clone, toBinary, type Message } from "@bufbuild/protobuf";
-import { EventSchema, type Event, type EventId } from "@spine-event-engine/proto";
+import { clone, type Message } from "@bufbuild/protobuf";
 import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
-import type { EntityStateKey } from "@spine-event-engine/proto/generated/spine/server/entity/state_key_pb.js";
 import { EntityRecordSchema } from "@spine-event-engine/proto/generated/spine/server/entity/entity_pb.js";
-import { eventStoreRecordSpec, EventStoreGroups } from "../event/event-store.js";
 import { eventHistorySpec, stateHistorySpec } from "../entity/entity-history-record-spec.js";
 import { AgentHistoryRecords } from "../entity/agent-history-record-spec.js";
 import {
   EntityCommitSnapshots,
-  type AgentCommitInput,
   type AgentCurrentData,
   type EntityCommitInput,
   type EntityCommitStorage,
@@ -38,7 +34,6 @@ import {
   ENTITY_SCOPE_MUTATION_KEY,
   InMemoryEntityHistory,
   MemoryEntityEventHistory,
-  type EntityBackend,
   type EntityStorageInput,
   type InMemoryEntityStorage,
 } from "./in-memory-entity-history.js";
@@ -62,13 +57,12 @@ type OpenRecords = <I, R extends Message>(
 ) => TenantRecords<I, R>;
 
 /**
- * Retained current, history, diagnostic, and delivery handles for a commit.
+ * Retained current, state-history, and Entity event-history handles for a commit.
  */
 type CommitHandles = readonly [
   InMemoryEntityStorage<unknown, Message>,
   InMemoryEntityHistory<unknown, Message> | undefined,
   MemoryEntityEventHistory<unknown> | undefined,
-  InMemoryRecordStorage<EventId, Event> | undefined,
 ];
 
 interface AgentFamilies {
@@ -115,8 +109,6 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   #states: InMemoryEntityHistory<unknown, Message> | undefined;
 
   #diagnostics: MemoryEntityEventHistory<unknown> | undefined;
-
-  #delivery: InMemoryRecordStorage<EventId, Event> | undefined;
 
   /**
    * Creates one source- and tenant-bound commit handle.
@@ -166,7 +158,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Writes history, diagnostics, delivery Events, then current state.
+   * Writes current state, state history, then Entity event history.
    *
    * @typeParam I Entity identifier type.
    * @typeParam S Entity state type.
@@ -210,147 +202,46 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Commits Agent state, final audit, and attributes under shared memory queues.
-   * @param input Captured initial images and prepared transition.
-   * @returns Completion after one conditional group.
-   * @typeParam I Typed Agent identifier.
-   * @typeParam S Generated Agent state.
+   * Replaces one complete active Agent record independently of Entity history.
+   * @param entityId Typed Agent identifier.
+   * @param attributes Complete active Agent record.
+   * @returns Completion after the active record is stored.
    */
-  commitAgent<I, S extends Message>(input: AgentCommitInput<I, S>): Promise<void> {
+  writeAgentAttributes(entityId: unknown, attributes: ActiveAgentRecord): Promise<void> {
     this.requireOpen();
     return this.track(async () => {
-      const entityId = this.input.id.clone(input.entityId);
-      const key = AgentAttributes.id(this.input, entityId);
-      const expected =
-        input.expectedAttributes === undefined
-          ? undefined
-          : AgentAttributes.copy(input.expectedAttributes);
-      const next = AgentAttributes.copy(input.attributes);
+      const id = this.input.id.clone(entityId);
+      const key = AgentAttributes.id(this.input, id);
+      const next = AgentAttributes.copy(attributes);
       AgentAttributes.requireIdentity(next, key);
-      const entityCommit =
-        input.entityCommit &&
-        (EntityCommitSnapshots.capture(input.entityCommit) as EntityCommitInput<unknown, Message>);
-      const history =
-        input.historyEntries?.map((entry) => AgentHistoryRecords.capture(key, entry)) ?? [];
-      this.validateAgentCommit(entityId, input.expectedVersion, entityCommit);
-      const agentKey = this.input.id.key(entityId);
       const slot = await this.attributesSlot(key);
-      return this.agentFamilies().queue.run(agentKey, () =>
-        this.commitAgentLocked(
-          entityId,
-          AgentHistoryRecords.scope(key),
-          slot,
-          input.expectedVersion,
-          expected,
-          next,
-          entityCommit,
-          history,
-        ),
-      );
+      const agentKey = this.input.id.key(id);
+      await this.agentFamilies().queue.run(agentKey, () => {
+        this.agentFamilies().attributes.set(slot, next);
+      });
     });
   }
 
   /**
-   * Validates the fixed Entity identity and one-version transition.
-   * @param entityId Captured Agent identifier.
-   * @param expectedVersion Initial Entity Version.
-   * @param entityCommit Optional prepared current-state mutation.
+   * Writes an Agent history group in one memory mutation.
+   * @param entityId Typed Agent identifier.
+   * @param entries Audit entries to append.
+   * @returns Completion after the group is stored.
    */
-  private validateAgentCommit(
-    entityId: unknown,
-    expectedVersion: number,
-    entityCommit: EntityCommitInput<unknown, Message> | undefined,
-  ): void {
-    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0)
-      throw new TypeError("Agent commit requires a valid initial Entity Version.");
-    if (entityCommit === undefined) return;
-    this.requireCompatible(entityCommit);
-    if (
-      this.input.id.key(entityId) !== this.input.id.key(entityCommit.entityId) ||
-      entityCommit.next.version?.number !== expectedVersion + 1
-    )
-      throw new Error("Agent commit requires the same Entity ID and one new Version.");
-  }
-
-  /**
-   * Records final audit and preference replacements inside the Entity mutation.
-   * @param entityId Captured Agent identifier.
-   * @param historyKey Complete typed Agent identity for history lookup.
-   * @param slot Bounded preference record slot.
-   * @param expectedVersion Initial Entity Version.
-   * @param expected Initial preference image.
-   * @param next Complete next preference record.
-   * @param entityCommit Optional prepared current-state mutation.
-   * @param history Captured final audit rows.
-   * @returns Completion after one conditional group.
-   */
-  private commitAgentLocked(
-    entityId: unknown,
-    historyKey: string,
-    slot: string,
-    expectedVersion: number,
-    expected: ActiveAgentRecord | undefined,
-    next: ActiveAgentRecord,
-    entityCommit: EntityCommitInput<unknown, Message> | undefined,
-    history: readonly AgentHistoryEntry[],
-  ): Promise<void> {
-    const priorIndex = this.agentFamilies().history.get(historyKey);
-    const index = priorIndex ?? new AgentHistoryIndex();
-    const staged = index.withEntries(history);
-    const prior = this.agentFamilies().attributes.get(slot);
-    const extra = this.agentPublication(
-      slot,
-      next,
-      expected,
-      prior,
-      historyKey,
-      index,
-      priorIndex,
-      staged,
-    );
-    return this.runAgentConditional(this.input, entityId, expectedVersion, entityCommit, extra);
-  }
-
-  /**
-   * Replaces preference and final audit rows with rollback for failed Entity work.
-   * @param slot Bounded preference record slot.
-   * @param next Complete next preference record.
-   * @param expected Initial preference image.
-   * @param prior Previously retained preference record.
-   * @param historyKey Complete Agent history scope.
-   * @param index Current or new audit index.
-   * @param priorIndex Previously retained audit index.
-   * @param staged Reversible final audit batch.
-   * @returns Reversible publication callbacks.
-   */
-  private agentPublication(
-    slot: string,
-    next: ActiveAgentRecord,
-    expected: ActiveAgentRecord | undefined,
-    prior: ActiveAgentRecord | undefined,
-    historyKey: string,
-    index: AgentHistoryIndex,
-    priorIndex: AgentHistoryIndex | undefined,
-    staged: ReturnType<AgentHistoryIndex["withEntries"]>,
-  ): { apply(): void; restore(): void } {
-    return {
-      apply: () => {
-        if (next.agent === undefined)
-          throw new TypeError("Agent attributes record requires identity.");
-        if (prior !== undefined) AgentAttributes.requireIdentity(prior, next.agent);
-        if (!AgentAttributes.same(prior, expected))
-          throw new Error("Agent attributes image conflict.");
-        staged.apply();
+  appendAgentHistory(entityId: unknown, entries: readonly AgentHistoryEntry[]): Promise<void> {
+    this.requireOpen();
+    return this.track(async () => {
+      if (entries.length === 0) return;
+      const id = this.input.id.clone(entityId);
+      const key = AgentAttributes.id(this.input, id);
+      const historyKey = AgentHistoryRecords.scope(key);
+      const captured = entries.map((entry) => AgentHistoryRecords.capture(key, entry));
+      await this.agentFamilies().queue.run(this.input.id.key(id), () => {
+        const index = this.agentFamilies().history.get(historyKey) ?? new AgentHistoryIndex();
+        index.withEntries(captured).apply();
         this.agentFamilies().history.set(historyKey, index);
-        this.agentFamilies().attributes.set(slot, next);
-      },
-      restore: () => {
-        staged.restore();
-        if (priorIndex === undefined) this.agentFamilies().history.delete(historyKey);
-        if (prior === undefined) this.agentFamilies().attributes.delete(slot);
-        else this.agentFamilies().attributes.set(slot, prior);
-      },
-    };
+      });
+    });
   }
 
   /**
@@ -366,115 +257,6 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
     const bytes = new runtime.TextEncoder().encode(AgentAttributes.text(key));
     const hash = new Uint8Array(await runtime.crypto.subtle.digest("SHA-256", bytes));
     return `v1:${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-  }
-
-  /**
-   * Performs the captured conditional Agent change.
-   *
-   * @param entity The Entity persistence contract.
-   * @param entityId The captured Entity identifier.
-   * @param expectedVersion The required prior Entity version.
-   * @param extra The additional conditional records.
-   * @param input The captured Entity persistence input.
-   * @returns Completion after the conditional Agent change settles.
-   * @typeParam I Entity identifier or record type.
-   * @typeParam S Generated Entity state message type.
-   */
-  private runAgentConditional<I, S extends Message>(
-    entity: EntityStorageInput<I, S>,
-    entityId: I,
-    expectedVersion: number,
-    input: EntityCommitInput<I, S> | undefined,
-    extra: { apply(): void; restore(): void },
-  ): Promise<void> {
-    const backend = this.entities.backend(entity);
-    const key = entity.id.key(entityId);
-    const snapshot = input === undefined ? undefined : EntityCommitSnapshots.capture(input);
-    if (snapshot !== undefined) {
-      this.requireCompatible(snapshot);
-      this.requireEnabledHistories(snapshot);
-      this.validateRows(snapshot);
-      if (snapshot.diagnostics?.length || snapshot.events?.length)
-        throw new Error(
-          "Agent completion cannot save delivery Events as Entity commit obligations.",
-        );
-    }
-    return backend.mutationQueue.run(ENTITY_SCOPE_MUTATION_KEY, () =>
-      this.applyAgentConditional(entity, backend, key, expectedVersion, snapshot, extra),
-    );
-  }
-
-  /**
-   * Applies one prepared Agent transition and restores affected rows on failure.
-   *
-   * @typeParam I Entity identifier type.
-   * @typeParam S Entity state type.
-   * @param entity Configured Entity storage layout.
-   * @param backend Shared current records for this Entity scope.
-   * @param key Canonical Entity ID key.
-   * @param expectedVersion Version read before handler execution.
-   * @param snapshot Optional captured Entity state transition.
-   * @param extra Applies or restores Agent audit records and model attributes.
-   * @returns Completion after the transition is stored.
-   */
-  private applyAgentConditional<I, S extends Message>(
-    entity: EntityStorageInput<I, S>,
-    backend: EntityBackend,
-    key: string,
-    expectedVersion: number,
-    snapshot: EntityCommitInput<I, S> | undefined,
-    extra: { apply(): void; restore(): void },
-  ): Promise<void> {
-    const prior = backend.current.get(key) as EntityRecord | undefined;
-    if ((prior?.version?.number ?? 0) !== expectedVersion)
-      throw new Error("Agent execution initial Entity Version is no longer current.");
-    const layout = snapshot?.states?.length ? stateHistorySpec(entity.stateSchema) : undefined;
-    const states =
-      layout === undefined
-        ? undefined
-        : this.openRecords(entity.context, layout.spec, layout.group);
-    const prepared =
-      layout === undefined
-        ? []
-        : (snapshot?.states ?? []).map((record) => layout.spec.materialize(record));
-    const priorStates = prepared.map((record) => states?.capture(record.id));
-    try {
-      this.writeAgentStates(states, prepared);
-      if (snapshot !== undefined) backend.current.set(key, snapshot.next);
-      extra.apply();
-    } catch (error) {
-      extra.restore();
-      if (prior === undefined) backend.current.delete(key);
-      else backend.current.set(key, prior);
-      for (const priorState of priorStates) if (priorState !== undefined) states?.apply(priorState);
-      throw error;
-    }
-    return Promise.resolve();
-  }
-
-  /**
-   * Writes immutable Agent state history after checking each Version slot.
-   *
-   * @param states State-history records when that family is configured.
-   * @param prepared Materialized state rows from the captured transition.
-   */
-  private writeAgentStates(
-    states: TenantRecords<EntityStateKey, EntityRecord> | undefined,
-    prepared: readonly ReturnType<RecordSpec<EntityStateKey, EntityRecord>["materialize"]>[],
-  ): void {
-    if (states === undefined) return;
-    for (const record of prepared) {
-      const existing = states.read(record.id);
-      if (
-        existing !== undefined &&
-        !this.sameBytes(
-          toBinary(EntityRecordSchema, existing),
-          toBinary(EntityRecordSchema, record.record),
-        )
-      )
-        throw new Error("Agent state history collides with another Version.");
-      states.write(record);
-    }
   }
 
   /**
@@ -520,15 +302,10 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   private async apply<I, S extends Message>(input: EntityCommitInput<I, S>): Promise<void> {
     this.requireEnabledHistories(input);
     this.validateRows(input);
-    const [entity, states, diagnostics, delivery] = this.openCommit(input);
+    const [entity, states, diagnostics] = this.openCommit(input);
+    await entity.current.write(input.next);
     for (const state of input.states ?? []) await states?.append(state);
     for (const diagnostic of input.diagnostics ?? []) await diagnostics?.append(diagnostic);
-    for (const event of input.events ?? []) {
-      if (event.id === undefined || delivery === undefined)
-        throw new Error("Entity commit requires delivery-event IDs.");
-      await this.appendEvent(delivery, event.id, event);
-    }
-    await entity.current.write(input.next);
   }
 
   /**
@@ -536,7 +313,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    *
    * @typeParam I Entity identifier type.
    * @typeParam S Entity state type.
-   * @param input Supplies requested history and delivery records.
+   * @param input Supplies current state and requested histories.
    * @returns Retained Entity and requested family handles.
    */
   private openCommit<I, S extends Message>(input: EntityCommitInput<I, S>): CommitHandles {
@@ -549,14 +326,10 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       const diagnostics = input.diagnostics?.length
         ? (this.#diagnostics ?? this.openDiagnostics(input, acquired))
         : undefined;
-      const delivery = input.events?.length
-        ? (this.#delivery ?? this.openDelivery(input, acquired))
-        : undefined;
       this.#entity = entity;
       if (states !== undefined) this.#states = states;
       if (diagnostics !== undefined) this.#diagnostics = diagnostics;
-      if (delivery !== undefined) this.#delivery = delivery;
-      return [entity, states, diagnostics, delivery];
+      return [entity, states, diagnostics];
     } catch (error) {
       const failures = this.closeGroup(acquired);
       if (failures.length)
@@ -640,27 +413,6 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Acquires retained delivery Event storage.
-   *
-   * @param acquired Newly acquired handles to close on failure.
-   * @param input The captured Entity persistence input.
-   * @returns The retained delivery Event record handle.
-   * @typeParam I Entity identifier or record type.
-   * @typeParam S Generated Entity state message type.
-   */
-  private openDelivery<I, S extends Message>(
-    input: EntityCommitInput<I, S>,
-    acquired: { close(): void }[],
-  ): InMemoryRecordStorage<EventId, Event> {
-    const group = EventStoreGroups.forContext(input.context.name);
-    const records = new InMemoryRecordStorage(input.context, eventStoreRecordSpec, () =>
-      this.openRecords(input.context, eventStoreRecordSpec, group),
-    );
-    acquired.push(records);
-    return records;
-  }
-
-  /**
    * Registers provider work before invoking the operation.
    *
    * @param action The admitted provider operation.
@@ -706,10 +458,9 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
    */
   private closeRetained(): Error | undefined {
     const ports: { close(): void }[] = [];
-    for (const port of [this.#delivery, this.#diagnostics, this.#states, this.#entity]) {
+    for (const port of [this.#diagnostics, this.#states, this.#entity]) {
       if (port !== undefined) ports.push(port);
     }
-    this.#delivery = undefined;
     this.#diagnostics = undefined;
     this.#states = undefined;
     this.#entity = undefined;
@@ -739,41 +490,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
   }
 
   /**
-   * Writes one immutable delivery Event or accepts an identical retry.
-   *
-   * @param storage Supplies atomic single-record insertion.
-   * @param id Identifies the delivery Event.
-   * @param event Supplies the captured Event.
-   * @returns Completion after an identical Event is stored.
-   */
-  private async appendEvent(
-    storage: InMemoryRecordStorage<EventId, Event>,
-    id: EventId,
-    event: Event,
-  ): Promise<void> {
-    if (await storage.compareAndSet(id, undefined, event)) return;
-    const prior = await storage.read(id);
-    if (
-      prior === undefined ||
-      !this.sameBytes(toBinary(EventSchema, prior), toBinary(EventSchema, event))
-    ) {
-      throw new Error("Entity commit requires unique delivery-event IDs.");
-    }
-  }
-
-  /**
-   * Compares two stored Protobuf byte sequences.
-   *
-   * @param left First byte sequence.
-   * @param right Second byte sequence.
-   * @returns Whether every byte matches.
-   */
-  private sameBytes(left: Uint8Array, right: Uint8Array): boolean {
-    return left.length === right.length && left.every((value, index) => value === right[index]);
-  }
-
-  /**
-   * Validates current identity and duplicate delivery IDs before writes.
+   * Validates current Entity identity before writes.
    *
    * @typeParam I Entity identifier type.
    * @typeParam S Entity state type.
@@ -784,9 +501,6 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
       input.next.entityId === undefined ? undefined : input.entity.id.unpack(input.next.entityId);
     if (nextId === undefined || input.entity.id.key(nextId) !== input.entity.id.key(input.entityId))
       throw new Error("Entity commit current record identifies another Entity.");
-    const ids = (input.events ?? []).map((event) => event.id?.value);
-    if (ids.some((id) => id === undefined || id.trim() === "") || new Set(ids).size !== ids.length)
-      throw new Error("Entity commit requires unique delivery-event IDs.");
   }
 
   /**

@@ -13,9 +13,9 @@
  */
 
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { create, type Message } from "@bufbuild/protobuf";
-import { Validate } from "@spine-event-engine/core";
+import { Validate } from "@spine-event-engine/validation";
 import { AgentIdSchema, type AgentId } from "@spine-event-engine/proto/agent";
 
 import type { EntityStorageInput } from "./entity-history.js";

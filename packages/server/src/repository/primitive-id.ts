@@ -21,7 +21,7 @@ import {
   StringValueSchema,
   type Any,
 } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { UserIdSchema } from "@spine-event-engine/proto";
 
 /**

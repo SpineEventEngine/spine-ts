@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { createPool, type RowDataPacket } from "mysql2/promise";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { TenantIdSchema } from "@spine-event-engine/proto";
 import { AgentHistoryEntrySchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it } from "vitest";
@@ -158,7 +158,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const run = randomUUID();
     const input: AgentHistoryStorageInput<string> = {
@@ -174,7 +174,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     await factory.close();
     const reopened = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -284,7 +284,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = `agent_history_bad_${randomUUID().replaceAll("-", "")}`;
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     try {
@@ -323,7 +323,7 @@ describe.runIf(url !== undefined)("MySQL Agent history", () => {
     const table = "history_" + randomUUID().replaceAll("-", "");
     const factory = await MysqlStorageFactory.newBuilder()
       .setOptions({ url: required(url) })
-      .setTableName(States.SupportReplyAgentStateSchema, AgentHistoryEntrySchema, table)
+      .setTableName(States.SupportReplyDraftSchema, AgentHistoryEntrySchema, table)
       .build();
     const pool = createPool(required(url));
     const history = AgentHistoryStorageFactories.create(factory, {

@@ -37,7 +37,7 @@ import { AppQueryExecution } from "../services/app-query-execution.js";
 import type { AppQueryHandler } from "../handler/app-query-handler.js";
 import { ReadSideFilter } from "../stand/read-side-filter.js";
 import { ReadSideFilterEngine } from "../stand/read-side-filter-engine.js";
-import { KnownTypes } from "@spine-event-engine/core";
+import { KnownTypes } from "@spine-event-engine/base";
 import { ProcessServerCoordinator } from "./process-server-coordinator.js";
 import { CloseErrors, RetryableCloseGroup } from "./retryable-close.js";
 import { managedApplicationCapture } from "./managed-application-capture.js";
@@ -119,7 +119,7 @@ export class Server {
   readonly #appQueries: readonly AppQueryHandler<never, Message>[];
 
   readonly #readFilters: readonly ReadSideFilter<
-    import("@spine-event-engine/core").MessageSchema
+    import("@spine-event-engine/base").MessageSchema
   >[];
 
   readonly #services: Omit<SpineServicesOptions, "application">;
@@ -844,7 +844,7 @@ export interface ServerOptions {
    * Domain policies applied once to this Server's gRPC read results.
    */
   readonly readSideFilters?: readonly ReadSideFilter<
-    import("@spine-event-engine/core").MessageSchema
+    import("@spine-event-engine/base").MessageSchema
   >[];
 
   /**

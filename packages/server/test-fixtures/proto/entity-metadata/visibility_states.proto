@@ -15,9 +15,32 @@ syntax = "proto3";
 
 import "spine/options.proto";
 
-message InvalidColumnState {
-  option (entity).kind = PROJECTION;
+// Records the queue selected by the Process Manager.
+message QueueAssignment {
+  option (entity).kind = PROCESS_MANAGER;
+  option (entity).visibility = SUBSCRIBE;
 
+  // Identifies this Entity.
   string id = 1;
-  repeated string tags = 2 [(column) = true];
+
+  // Names the selected queue.
+  string queue = 2 [(column) = true];
+}
+
+// Exposes both queries and subscriptions using the legacy option.
+message VisibleProject {
+  option (entity).kind = PROJECTION;
+  option (entity).visibility = FULL;
+
+  // Identifies this Entity.
+  string id = 1;
+}
+
+// Declares legacy hidden visibility without an internal access option.
+message HiddenProject {
+  option (entity).kind = PROJECTION;
+  option (entity).visibility = NONE;
+
+  // Identifies this Entity.
+  string id = 1;
 }

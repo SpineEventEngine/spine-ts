@@ -24,14 +24,13 @@ message SupportReplyAgentId {
 }
 
 // Records the Agent's progress drafting a support ticket reply.
-message SupportReplyAgentState {
-  option (entity).kind = ENTITY;
+message SupportReplyDraft {
+  option (entity).kind = AGENT;
 
   // Identifies the Agent for this ticket.
   SupportReplyAgentId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Stores the latest reply proposed for human review.

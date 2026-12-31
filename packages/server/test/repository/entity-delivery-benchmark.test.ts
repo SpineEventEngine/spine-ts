@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   EventContextSchema,
   EventIdSchema,
@@ -36,9 +36,9 @@ import {
   ProjectCreatedSchema,
   type ProjectCreated,
 } from "../../test-fixtures/generated/repository-routing/project_events_pb.js";
-import { ProjectQueueStateSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
+import { ProjectQueueSchema } from "../../test-fixtures/generated/repository-routing/project_states_pb.js";
 
-class RoutedQueue extends ProcessManager<string, typeof ProjectQueueStateSchema> {
+class RoutedQueue extends ProcessManager<string, typeof ProjectQueueSchema> {
   static readonly calls = new Map<string, number>();
 
   react(event: ProjectCreated): undefined {
@@ -118,12 +118,12 @@ async function startCpuProfile(
 async function measure(count: number, label: string): Promise<number> {
   const environment = ServerEnvironment.newBuilder().build();
   const ids = Array.from({ length: count }, (_, index) => `queue-${label}-${String(index)}`);
-  const handlers = EntityHandlers.define(RoutedQueue, ProjectQueueStateSchema, (builder) => [
+  const handlers = EntityHandlers.define(RoutedQueue, ProjectQueueSchema, (builder) => [
     builder.react(ProjectCreatedSchema, "react"),
   ]);
   const repository = new Repository({
     entityType: RoutedQueue,
-    schema: ProjectQueueStateSchema,
+    schema: ProjectQueueSchema,
     handlers,
     eventRouting: EventRouting.create(RoutedQueue).route(ProjectCreatedSchema, () => ids),
   });
@@ -173,7 +173,7 @@ async function measure(count: number, label: string): Promise<number> {
       expect(
         await context
           .stand()
-          .queryVersioned(ProjectQueueStateSchema, { ids: [id] })
+          .queryVersioned(ProjectQueueSchema, { ids: [id] })
           .then((rows) => rows[0]?.state),
       ).toMatchObject({
         id,

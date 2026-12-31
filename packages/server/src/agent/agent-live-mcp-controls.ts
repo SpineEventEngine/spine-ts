@@ -29,7 +29,8 @@ import {
   type ToolRequest,
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
-import { Time, Validate } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
+import { Validate } from "@spine-event-engine/validation";
 import type { AgentLiveAiAudit } from "./agent-live-ai-audit.js";
 import type { AgentPhysicalTicket } from "./agent-live-budget.js";
 import { AgentLiveBudget } from "./agent-live-budget.js";

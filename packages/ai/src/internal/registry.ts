@@ -12,7 +12,7 @@
  * the License.
  */
 
-import type { MessageSchema } from "@spine-event-engine/core";
+import type { MessageSchema } from "@spine-event-engine/base";
 import type { ModelRef } from "@spine-event-engine/proto/agent";
 import type { AiDefaultModels, AiInvocationLimits, AiRegistryOptions } from "./contracts.js";
 import { isAiModel, modelRefKey, ModelRef as ModelRefFactory, positiveInteger } from "./model.js";
