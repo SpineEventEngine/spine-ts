@@ -168,7 +168,7 @@ describe("MySQL Agent history native boundary", () => {
       writeMaterializedRow,
       close: vi.fn(),
     };
-    const commit = vi.fn(async (_tables: unknown, work: (connection: unknown) => Promise<void>) => {
+    const commit = vi.fn(async (work: (connection: unknown) => Promise<void>) => {
       await work({});
       await work({});
     });

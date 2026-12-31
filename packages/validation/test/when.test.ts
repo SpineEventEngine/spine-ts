@@ -95,6 +95,25 @@ describe("(when) time validation", () => {
     ]);
   });
 
+  it.each([
+    { year: 2023, month: 13, nano: 0, violations: 1 },
+    { year: 2024, month: 1, nano: 500_000_000, violations: 1 },
+    { year: 2024, month: 1, nano: 199_999_999, violations: 0 },
+    { year: 2024, month: 1, nano: 200_000_001, violations: 1 },
+  ])(
+    "checks zoned month $month and nanoseconds $nano without rounding",
+    ({ year, month, nano, violations }) => {
+      ValidationClock.set(() => ({ ...now, nanos: 200_000_000 }));
+      const message = temporalMessage({
+        pastZonedDateTime: {
+          dateTime: { date: { year, month, day: 1 }, time: { nano } },
+          zone: { value: "Etc/UTC" },
+        },
+      });
+      expect(validate(TimeValidationSchema, message)).toHaveLength(violations);
+    },
+  );
+
   it("resolves New York 2024 compatible gap and overlap like Java", () => {
     const gap = temporalMessage({
       pastZonedDateTime: {

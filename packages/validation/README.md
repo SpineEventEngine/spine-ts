@@ -88,5 +88,7 @@ child with all fields at their defaults is skipped. An explicit list or map
 entry is checked even when it contains an empty message. A validator failure
 is logged and contributes no violations. The other checks continue.
 In `Validator 2 for X failed with TypeError.`, `2` is the registration number
-for type `X`, counting from one and including framework validators. The log
+for type `X`, counting from one. The number includes every call to
+`ValidatorRegistry.add()` for `X`, including calls from the framework.
+Built-in option checks such as `(required)` do not take a number. The log
 omits the exception message because it can contain field values.

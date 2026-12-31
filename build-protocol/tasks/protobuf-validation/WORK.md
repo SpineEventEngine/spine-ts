@@ -284,3 +284,15 @@ pattern contract and removal of the obsolete descriptor adapter. date_rules
 uses the same explicit profile for invalid input dates. Root checks presence
 and documentation. Rechecks use clean contexts and two passes under the same
 specialist profiles (behavior_final, api_final, text_final).
+
+The final corrections preserve fractional seconds for zoned dates, reject
+invalid components, wait for an outstanding reply write before completing an
+AI operation and exercise the current MySQL history retry signature. A
+registered validator's log number counts registrations for that type. Built-in
+option checks run separately and do not receive a number.
+
+Independent two-pass correction checks use fresh contexts. Dispatch
+history_dates as performance_reliability_reviewer with explicit gpt-6-sol
+medium and reference_final as documentation_reviewer with explicit
+gpt-6-luna medium. Recheck the corrections with local Opus 5.6 high using
+a separate clean process and a source snapshot.

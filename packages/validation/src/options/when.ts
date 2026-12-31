@@ -341,19 +341,28 @@ export const When = {
     const zone = typeof zoneValue === "string" ? zoneValue : "";
     if (zone.length === 0 || !ZONE_IDENTIFIER.test(zone))
       throw new InvalidTemporalValue("Invalid zoned date-time");
+    const year = When.integer(date.year);
+    const month = When.integer(date.month);
+    const day = When.integer(date.day);
+    const hour = When.integer(time.hour);
+    const minute = When.integer(time.minute);
+    const second = When.integer(time.second);
+    const nano = When.integer(time.nano);
+    if (!When.validLocal(year, month, day, hour, minute, second, nano))
+      throw new InvalidTemporalValue("Invalid zoned date-time");
     try {
       return Temporal.ZonedDateTime.from(
         {
           timeZone: zone,
-          year: When.integer(date.year),
-          month: When.integer(date.month),
-          day: When.integer(date.day),
-          hour: When.integer(time.hour),
-          minute: When.integer(time.minute),
-          second: When.integer(time.second),
-          millisecond: 0,
-          microsecond: 0,
-          nanosecond: When.integer(time.nano),
+          year,
+          month,
+          day,
+          hour,
+          minute,
+          second,
+          millisecond: Math.floor(nano / 1_000_000),
+          microsecond: Math.floor(nano / 1_000) % 1_000,
+          nanosecond: nano % 1_000,
         },
         { disambiguation: "compatible" },
       ).epochNanoseconds;

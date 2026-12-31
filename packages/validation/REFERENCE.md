@@ -46,7 +46,9 @@ from the current traversal, including when a rule uses an equivalent field
 descriptor. A failed validator is logged and contributes an
 empty array. Other validators and built-in checks continue.
 In `Validator 2 for X failed with TypeError.`, `2` is the registration number
-for type `X`, counting from one and including framework validators. The log
+for type `X`, counting from one. The number includes every call to
+`ValidatorRegistry.add()` for `X`, including calls from the framework.
+Built-in option checks such as `(required)` do not take a number. The log
 omits the exception message because it can contain field values.
 
 The internal `./spi/schema-rules` entrypoint exports `SchemaRules`. Core calls
@@ -80,7 +82,9 @@ Unknown `Any` types are allowed by the general rule. Field paths use
 Proto names and omit list indexes and map keys. A required list or map with
 one or more invalid members yields one violation at the collection field.
 
-By default, `(pattern)` matches the entire string. For example, `[0-9]{5}`
+For a singular string, `(pattern)` skips the empty value. Use `(required)`
+to reject it. For a list of strings, the pattern also applies to empty elements.
+By default, the pattern matches the entire string. For example, `[0-9]{5}`
 accepts `12345` and rejects `abc12345xyz`. Set `modifier.partial_match` to
 allow a match within a longer string. A malformed expression is a configuration
 error.

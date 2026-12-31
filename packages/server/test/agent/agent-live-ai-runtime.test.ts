@@ -307,7 +307,10 @@ describe("live Agent AI execution", () => {
             expect(error).toBe(storageError);
           }
           if (outcome === "success")
-            return { ok: true as const, value: create(ProposedSupportReplySchema) };
+            return {
+              ok: true as const,
+              value: create(ProposedSupportReplySchema, { replyText: "Ready" }),
+            };
           return {
             ok: false as const,
             failure: await execution.control.recordFailure("UNAVAILABLE", false),
@@ -338,8 +341,8 @@ describe("live Agent AI execution", () => {
     },
   );
 
-  it.each(["start", "finish", "failed write"] as const)(
-    "waits for an in-progress call %s audit before operation outcome",
+  it.each(["start", "finish", "failed write", "early return"] as const)(
+    "waits for pending call history before saving the operation outcome (%s)",
     async (phase) => {
       const gate = deferred();
       const writing = deferred();
@@ -349,11 +352,12 @@ describe("live Agent AI execution", () => {
         async (execution) => {
           const call = await generationCall(execution);
           await execution.control.reserveTransport(call.id, 5, 5);
-          await execution.control.finishModelCall({
+          const finish = execution.control.finishModelCall({
             ticketId: call.id,
             response: create(GenerationResponseSchema, { outcome: AiOutcome.ADMITTED }),
           });
-          return { ok: true, value: create(ProposedSupportReplySchema) };
+          if (phase !== "early return") await finish;
+          return { ok: true, value: create(ProposedSupportReplySchema, { replyText: "Ready" }) };
         },
         {
           onAppend: async (entries) => {
@@ -370,20 +374,20 @@ describe("live Agent AI execution", () => {
             ) {
               writing.release();
               await gate.promise;
-              if (phase === "failed write") throw storageError;
+              if (phase === "failed write" || phase === "early return") throw storageError;
             }
           },
         },
       );
       const invocation = fixture.invoke();
       await writing.promise;
-      fixture.controller.abort();
+      if (phase !== "early return") fixture.controller.abort();
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(
         fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
       ).toBe(false);
       gate.release();
-      if (phase === "failed write") {
+      if (phase === "failed write" || phase === "early return") {
         await expect(invocation).rejects.toBe(storageError);
         return;
       }

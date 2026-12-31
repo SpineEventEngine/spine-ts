@@ -299,6 +299,7 @@ export class AgentLiveAiAudit {
    * @returns Completion after the logical outcome history is saved.
    */
   async outcome(result: AiBackendOutcome): Promise<void> {
+    if (this.#writes.size) await this.waitForWrites();
     if (this.#failedHistoryWrite !== undefined) throw this.#failedHistoryWrite;
     const outcome = result.ok
       ? { case: "result" as const, value: this.acceptedResult(result) }
