@@ -1,10 +1,9 @@
 # Protobuf validation, Entity identity and Event delivery
 
-The maintainer is reviewing the design on `protobuf-validation` from official
-master `3f50975b2`. This is a decision record. Runtime implementation has not
-been authorized. The current edit changes only the protocol and this record.
-Use `verify:task -- --no-tests` for these documentation changes. The proposed
-runtime work affects public APIs and persistence and will require release checks.
+The maintainer authorized implementation on 31 December 2026 in the
+existing `protobuf-validation` worktree, based on official master `3f50975b2`.
+High risk. This work changes public and serialized contracts, identity,
+storage, signal processing and the build. See the [acceptance checklist](CHECKLIST.md).
 
 ## Maintainer decisions through 30 December 2026
 
@@ -162,8 +161,19 @@ and the accompanying chat instructions supersede earlier proposals.
   its type and value under the same name. Generate schemas with ID types
   first, then other outputs inside one Buf plugin. No separate schema module.
 
-## Outstanding design work
+## Final answers on 31 December 2026
 
-Settle the remaining choices in the full proposal, including ID support,
-collection paths and the Buf invocation strategy. No runtime work is
-authorized by this documentation revision.
+- In the review of the questions document the maintainer chose B for ID
+  types, excluding BoolValue, BytesValue, FloatValue and DoubleValue. The
+  final review also excludes Struct as an ID in TS. No JVM change.
+- Answers II–IV require list and map terminology, JVM field paths without
+  indexes or keys, and one Buf invocation with strategy all.
+- The final review accepts typed schema-specific ValidatorRegistry.add,
+  MessageValidator, ValidationContext.unresolvedTypeName and the violation
+  classes. There is no global add(validator). Log a validator exception,
+  use no violations from it, and keep the other validators' results.
+- The implementation request requires performance comparisons under load,
+  independent fresh reviews of code, API and prose, and final accounting
+  against all decisions. The new questions document supersedes section 10
+  of the full single-plugin design. Earlier reviews are sources of decisions,
+  not alternative implementation targets.

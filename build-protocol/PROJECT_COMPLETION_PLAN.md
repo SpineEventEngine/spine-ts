@@ -1,7 +1,8 @@
 # Spine TS Project Completion Plan
 
-Current work is [Protobuf processing and Agent calls](tasks/protobuf-processing/TASK.md).
-The separate validation project follows its merge into master.
+Current work is [Protobuf validation, Entity identity and Event delivery](tasks/protobuf-validation/TASK.md).
+The [implementation checklist](tasks/protobuf-validation/CHECKLIST.md) covers the package split,
+model generation, storage and delivery changes, independent review and load measurements.
 
 The [internal Entity state changes](tasks/entity-internal/TASK.md) on `entity-internal` passed independent review and local release verification. The branch is ready for human review.
 

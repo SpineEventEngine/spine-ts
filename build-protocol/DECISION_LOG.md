@@ -7667,3 +7667,14 @@ The maintainer clarified that [the factory setting](tasks/protobuf-processing/TA
 applies to every record type. Datastore measures a complete entity regardless
 of which repository writes it. The adapter checks the encoded row once and
 allows applications to leave enforcement to Datastore.
+
+## D-0166 — Shared validation and independent Entity IDs
+
+On 31 December 2026 the maintainer authorized the
+[validation and Entity changes](tasks/protobuf-validation/TASK.md).
+The workspace validation package supersedes D-0029. Both standalone and
+framework code use the same schema-specific validators. Additional validators
+contribute violations independently. A failed validator logs its exception and
+contributes none. The Entity ID determines the first field of its state before
+and after handling a signal. Only the EventBus writes emitted Events inside
+the framework. Application developers retain direct Event Store access.
