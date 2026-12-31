@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary, type Message } from "@bufbuild/protobuf";
-import { AnySchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
+import { AnySchema, StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
   ActorContextSchema,
   EmailAddressSchema,
@@ -551,6 +551,29 @@ describe("EventStore", () => {
     expect(await readEvents(store, query)).toEqual([first, later]);
     id.value = new Uint8Array();
     expect(await readEvents(store, query)).toEqual([later]);
+  });
+
+  it("matches scalar leaves and rejects a path that continues past a string", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    const event = createEvent("created", "created", 1n);
+    await store.append(event);
+    const title = create(AnySchema, {
+      typeUrl: "p/google.protobuf.StringValue",
+      value: toBinary(StringValueSchema, create(StringValueSchema, { value: "Task" })),
+    });
+    const readTitle = (fieldPath: string) =>
+      readEvents(
+        store,
+        create(EventStreamQuerySchema, {
+          filter: [{ eventFieldFilter: [{ fieldPath, value: [title] }] }],
+        }),
+      );
+    await expect(readTitle("title")).resolves.toEqual([event]);
+    await expect(readTitle("title.spelling")).rejects.toThrow("title.spelling");
+    await store.close();
   });
 
   it("propagates a failed observer without reporting completion", async () => {

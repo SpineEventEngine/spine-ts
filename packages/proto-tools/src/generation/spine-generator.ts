@@ -175,7 +175,7 @@ const EntitySchemaTyping = Object.freeze({
       /export const ([A-Za-z_$][\w$]*): GenMessage<([A-Za-z_$][\w$]*)> = [^;]*?messageDesc\([^;]*?\);/gu,
     );
     for (const declaration of declarations) {
-      const path = declaration[0].match(/(?:, \d+)+\);$/u)?.[0];
+      const path = /(?:, \d+)+\);$/u.exec(declaration[0])?.[0];
       const schemaName = declaration[1];
       const name = declaration[2];
       if (path !== undefined && schemaName !== undefined && name !== undefined)

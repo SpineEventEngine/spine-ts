@@ -153,7 +153,9 @@ Proto record is still stored in full; a field does not become a physical
 provider column simply because it appears in a message.
 
 You can validate a generated message in a browser or Node.js without starting
-a server:
+a server.
+
+<!-- docs-snippet-path: packages/validation/src/index.ts -->
 
 ```ts
 import { create } from "@bufbuild/protobuf";

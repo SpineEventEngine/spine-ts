@@ -52,13 +52,13 @@ the [browser client and gateway guide](../BROWSER_CLIENT_AUTH_EXTENSION_GUIDE.md
 
 The generated TypeDoc reference contains the curated
 `@spine-event-engine/proto` root API for copied Spine contracts, the `@spine-event-engine/core`
-metadata/type registry and validation facade APIs, the `@spine-event-engine/server`
+signal envelopes and identifiers, the `@spine-event-engine/base` type registry,
+the `@spine-event-engine/time` clock and the `@spine-event-engine/validation` API, the `@spine-event-engine/server`
 descriptor-derived entity metadata, the browser-safe injected-transport
 `@spine-event-engine/client-web` client API (with explicit gRPC-Web and
 Connect factories plus synchronous per-call metadata), the
 `@spine-event-engine/client-node` Node transport factory and descriptor-backed query helpers,
-context `Repository` registration,
-set-once transition validation, explicit handler metadata APIs,
+Bounded Context `Repository` registration, explicit handler metadata APIs,
 command/event bus exports, the server runtime lifecycle and async queue,
 signal-submission results, the Connect/Node
 `SpineServices` route registrar for the raw Spine
@@ -211,16 +211,15 @@ The curated Proto root also exports the integration wire contracts
 Broker channels carry these exact Protobuf messages; they do not use JSON or
 V8 serialization.
 
-Core exports include `Any` packing with the `p/` prefix, registry and metadata
-types, `KnownTypes` for the generated application catalog, the curated Spine
-schema registry, single-message
-validation result/check helpers, `ValidationException`, structured
-`ValidationError` creation, the transition-validation seam,
-`RejectionThrowable`, `RejectionThrowable.create()`, `RejectionThrowable.is()`,
-`Identifiers`, `Stringifiers`, and `StringifierRegistry`. The storage helpers
-pack supported typed IDs and map generated messages reversibly, using compact
-Proto JSON by default. `KnownTypes` expands application `Any` values from the
-generated catalog. Generated rejection companions create validated
+Use `@spine-event-engine/base` for `AnyPacker`, `TypeRegistry`, `KnownTypes`
+and `StringifierRegistry`. Packing uses the `p/` prefix. Unpacking looks up
+the full message name in the generated catalog unless a schema is supplied.
+`@spine-event-engine/time` provides `Time`.
+`@spine-event-engine/validation` provides `validate()`, `Validate`,
+`ValidationException` and `ValidatorRegistry`. The library and the server
+use the same `ConstraintViolation` and `ValidationError` messages.
+Use `@spine-event-engine/core` for `Identifiers`, `SignalEnvelopes` and
+`RejectionThrowable`. Generated rejection companions create validated
 throwables through this factory contract. Repository command execution
 recognizes them only through the guard after rollback and schedules a regular
 rejection event for independent EventBus posting. Build-time analysis
@@ -243,8 +242,7 @@ Core envelope construction exports include
 Server exports include `BoundedContext`, `BoundedContextBuilder`,
 `ContextSpec`, `BoundedContextName`, `TenantMode`, `BoundedContextSnapshot`,
 small immutable snapshot contracts, `CommandEndpoint`, `EventEndpoint`,
-`ReadCatchUpOptions`, `ReadCatchUpResult`, `Stand`, direct stand
-read/version/list/update/subscription/clear contracts, and
+`ReadCatchUpOptions`, `ReadCatchUpResult`, `Stand`, read-only Entity query contracts, and
 `BoundedContextNameError` for bounded-context assembly. `CommandEndpoint`
 also exposes accepted command message full type names so service adapters can
 route without dispatch-probing unrelated contexts.
@@ -315,12 +313,12 @@ normal Delivery; recipient processing and acknowledgement continue separately.
 Aggregate and Process Manager Event rows use
 `REACT_UPON_EVENT`, projection subscriber rows use `UPDATE_SUBSCRIBER`, both
 store the original `Event` envelope, and both deliver only to the stored row target
-before the independent persistence steps and `Stand` update. Before handler code runs, delivery
+for processing by its repository. Before handler code runs, delivery
 validates the row label, pending `TO_DELIVER` status, tenant, payload/schema,
 target state type name, and routed target ID.
 Pending and delivered `InboxMessage` rows are stored directly. Shard ownership
 is the only concurrent-delivery exclusion; there is no per-message claim or
-separate dedup record. Delivered rows are the deduplication fact. Handler
+separate dedup record. Delivery checks delivered rows for duplicates. Handler
 effects and the delivered-row compare-and-set are not one transaction, so a
 lost acknowledgement can redeliver after restart and downstream handling must
 be idempotent. `DeliveryMonitor` is the explicit failure-policy seam: by default
@@ -328,9 +326,8 @@ it marks failed reception delivered and continues independent targets. A custom
 monitor may repeat failed processing; each failed repeat consults it again.
 Any custom reception action that returns normally completes delivery and the
 enclosing stage acknowledges the row. Monitor and selected action errors
-propagate. Managed repository infrastructure
-errors propagate without consulting the reception monitor, and their Inbox rows
-remain `TO_DELIVER`.
+propagate. The monitor also handles failures loading the Entity or saving the result.
+An Inbox write failure is separate from the reception itself.
 Successful processing followed by failed acknowledgement gets finite
 acknowledgement-only retries; exhaustion leaves the row pending.
 Normal local and remote delivery reads every status in a bounded page. It
@@ -351,16 +348,16 @@ A saved `CallModel` request or pending call is not a durable execution queue;
 restart does not automatically resubmit it. An original input still marked
 `TO_DELIVER` may redeliver and create a new call ID. Ordinary Delivery persists
 no quarantine, dead-letter storage, or scheduler policy.
-Process-manager
-repositories with authentic generated metadata do execute through the local
-command/event buses: default command routing reads the first command field,
-process-manager event routing reads the first event message field, state is
-loaded/created and stored through `Stand`, and returned domain commands/events
-are wrapped only after the prepared Entity write sequence succeeds.
+
+A Process Manager accepts a Command addressed by its first field. The default
+Event route uses a compatible producer ID, then a compatible first field.
+The repository loads the Process Manager from its storage. After saving the
+result, it posts returned Commands and emits domain Events.
+
 `BoundedContext.catchUpReadSide(options?)` is a process-local
 whole-read-side reset and dispatch maintenance helper. It is not the framework's
-Projection catch-up boundary. It clears registered projection rows through
-`Stand.clear()`, reads only already-stored events, and dispatches each Event only
+Projection catch-up boundary. Each Projection repository clears its
+stored rows. The helper reads only already-stored events, and dispatches each Event only
 to registered projection subscribers whose dispatcher declares that event
 message schema/full type name. It never re-appends events. Single-tenant contexts
 reject `tenantId`; multitenant contexts require the exact non-blank `tenantId`.
@@ -457,20 +454,11 @@ The worker reads the message in a shard page, checks the recipient and tenant,
 and invokes the registered subscriber. After successful dispatch it marks the
 inbox ID delivered. The Process Manager follows the same sequence when an
 Event arrives for a handler registered with `REACT_UPON_EVENT`.
-State is stored in tenant-scoped `Stand` records with Spine `Version`
-messages, returned commands are wrapped and posted after state storage, and
-returned event messages are wrapped using the invoked handler's declared Event schemas
-and appended through the event store before produced-event dispatch. The repository
-surface still does not expose direct entity lookup/storage APIs, inboxes,
-caches, catch-up, or transport startup. Built bounded contexts use repository
-metadata to register known state types with their direct read-side `Stand`.
-`Stand`, `StandOptions`, `StandRegisterOptions`, `StandReadOptions`,
-`StandReadResult`, `StandUpdateOptions`, `StandSubscribeOptions`,
-`StandUpdate`, `StandObserver`, `StandSubscription`,
-`StandSubscriptionCapacityError`, and `StandStateTypeError` form the
-direct read-side entity-state API. A stand registers known generated state
-schemas, rejects unknown state types on read/update/subscribe, queries current
-states by ID or by column through `queryVersioned()`.
+
+The repository stores the current Entity state and its Spine `Version`.
+The Bounded Context registers a reader for each state type with Stand.
+`Stand.queryVersioned()` delegates to this reader for ID and column queries.
+The repository uses the same storage as it does when processing a signal.
 
 For example, the Orders application exposes a catalog entry as a
 `SkuCatalog` Projection. In a multitenant Stand,
@@ -501,26 +489,14 @@ If A is archived, this query returns no entries. A collection read with
 `readAllVersioned()` applies the same two conditions by default because it
 delegates to `queryVersioned()` with an empty selection.
 
-A Stand can clear one registered state type through
-`clear(schema, options?)`, and delivers direct in-process filtered updates.
-`Stand` reads durable version and lifecycle metadata from the authoritative
-current entity record alongside the latest state. A direct `queryVersioned()`
-call with an empty ID or membership list selects nothing.
-`subscribe(schema, { next, error }, options)` runs read policies and observer
-delivery sequentially per subscriber. `ServerEnvironmentSettings.subscriptionQueueCapacity`
-sets the waiting count for direct and server-served subscriptions before their
-Stand or service adapter is constructed. By default, the waiting count is unlimited.
-Zero permits only the active update.
-Overflow reports `StandSubscriptionCapacityError` only to the affected observer
-and closes that subscription without undoing a committed write. A policy may
-remove the current state, yielding a removal update with original identity;
-it may independently remove the previous state, omitting that field from a
-surviving state update. Subscription cleanup is explicit via `unsubscribe()`, and multitenant stands
-require a `tenantId` on point reads, list reads, updates, and subscriptions
-while single-tenant stands reject tenant options.
-`StandUpdate.previousState` is a detached, filtered prior state, omitted when
-there was no prior state or a policy removed it. Subscribers may retain or
-mutate a delivered prior state without changing storage.
+A direct `queryVersioned()` call with an empty ID or membership list selects
+nothing. Supply a tenant ID only in a multitenant Bounded Context.
+
+For updates, create a Subscription for a Topic through SubscriptionService.
+Stand selects the appropriate Event source. For example, a Subscription for
+`SkuCatalog` receives state changes through System Events. A Subscription
+for a domain Event receives that Event from the domain EventBus.
+
 `SpineServices` receives an already built Application and adapts its Bounded
 Contexts’ Command buses and Stands to the real Connect/Node `CommandService`, `QueryService`, and `SubscriptionService`
 routes. Application query declarations in a `_queries.proto` file generate grouped
@@ -784,13 +760,13 @@ An application can publish the shard identity to a queue. Its consumer calls
 `busy`, `noWork`, or `stopped`. Two local calls for the same shard join one
 active delivery attempt. An observer error is logged after the write succeeds.
 
-`DeliveryMonitor` handles Entity handler failures and post-handler output or
-transition validation failures, including Agent reception. Delivery acknowledges
-an Agent input after its handler and save finish. The default failure action marks
-the row delivered; a custom monitor may repeat failed processing.
-Any selected reception action that completes normally leads to delivered
-acknowledgement; a rejected action leaves the row `TO_DELIVER` and propagates.
-Managed repository infrastructure failures propagate and leave the row pending.
+A `DeliveryMonitor` receives failures during Entity loading, handler execution,
+result validation and required repository writes. This applies to every Entity
+kind, including Agents. The default action marks the signal as delivered with
+an error. A custom monitor may request another attempt. If that action fails,
+the Inbox entry remains `TO_DELIVER`. EventBus persistence and routing take
+place after the sending Entity's transaction has ended. A failure at that
+point cannot undo the Entity write or repeat the handler through this monitor.
 With application-managed storage, a failed acknowledgement can be retried
 without invoking the handler again during that attempt. With remote storage,
 the application worker processes a page and sends changed inbox messages in
@@ -819,20 +795,14 @@ Event import and aggregate importers are removed from the active plan by
 upstream ADR 0001 D1. Aggregate
 `@React` handlers are ordinary generated reactor handlers with
 transaction semantics, not event-sourcing import/applier work.
-Server metadata exports
-include `describeEntityMetadata()`, `isEntitySchema()`,
-`DescriptorMetadataError`, the normalized Entity kind and effective `EntityMetadata.internal` flag, first-field
-routing hints, field metadata, and the descriptor-derived `EntityMetadata`
-contract for handler registration, transaction validation, repository assembly,
-and bounded-context assembly. Column metadata is exposed only for projection/process-manager
-schemas, matching the underlying Spine option contract. Server transition
-validation exports include `validateEntityStateTransition()`,
-`EntityStateTransitionValidationRequest`, and
-`EntityStateTransitionValidationResult` for built-in `(set_once)` checks derived
-from descriptor metadata and shaped through the core transition validation
-facade. Repeated, map-valued, and explicit optional `(set_once)` fields are
-unsupported here and fail closed with field-specific validation
-violations. The transaction API exports `EntityTransaction`,
+`describeEntityMetadata()` exposes the Entity state schema, first field,
+column descriptors and effective `internal` flag. Read the kind from the
+`entity` option in the state schema. The same mechanism covers Aggregates,
+Process Managers, Projections and Agents. A repository restores the first
+field from the Entity ID before and after the handler runs. A change to this
+field alone does not create a version.
+
+The transaction API exports `EntityTransaction`,
 `createEntityTransaction()`, typed draft/commit/rollback result contracts,
 Spine `Version` result contracts, lifecycle flags, status/mutator/helper operation
 types, `EntityTransactionStateError`, and
@@ -1097,17 +1067,12 @@ queues accepted work asynchronously, and routes by the enclosed message’s full
 type name to exactly one registered dispatcher, rejecting duplicate dispatcher registration
 for a command message type. `EventBus` accepts generated Spine `Event`
 envelopes whose schemas are known through a registered repository producer or
-dispatcher. It uses `EventStore.acceptThenAppend()` to precheck event identity,
-run matching dispatcher `accept()` hooks, and append with one captured storage
-context. It then calls `dispatch()` in deterministic registration order. Events
-with no matching dispatcher are stored and resolve when their schema is known.
-If the identity precheck
-or dispatcher acceptance fails, the event is not stored by the bus. If append
-fails, no `dispatch()` method runs, but dispatcher `accept()` hooks may already
-have run. If dispatch rejects, earlier dispatchers may already have run, later
-dispatchers are skipped, and the stored event remains. The bus layer does not
-instantiate entities, invoke entity methods directly, create repositories, map
-`Ack`, or introduce delivery/inbox behavior.
+dispatcher. The bus appends each Event before routing it. A storage error
+prevents that Event from reaching any dispatcher. If a dispatcher rejects
+the Event, the stored copy remains available. A known Event with no
+dispatchers is also stored. Failure to publish one Event does not prevent
+the sender from publishing the remaining signals.
+
 Server runtime exports include `SingleProcessServerRuntime`,
 `ServerRuntimeLifecycle`, `ServerRuntimeState`, `ServerRuntimeWork`,
 `ServerRuntimeStateOperation`, `ServerRuntimeRejectedState`,
@@ -1177,7 +1142,7 @@ Storage exports include `Storage`, `StorageContext`, `StorageFactory`,
 `RecordPredicate`, `RecordFilter`, `RecordIndex`,
 `RecordOrder`, `InMemoryStorageFactory`,
 `InMemoryStorageBackend`, `InMemoryRecordStorage`, `EventStore`,
-`OnEventAccepted`, `EntityStateHistoryStorage`, and `EntityEventStorage`.
+`EventObserver`, `EntityStateHistoryStorage`, and `EntityEventStorage`.
 `StorageFactory` defines one mandatory adapter seam,
 `createRecordStorage(context, spec, group?, options?)`. A handle prepares its
 record family on access by default. Pass `{ prepareOnAccess: false }` in
@@ -1226,12 +1191,11 @@ delete, and `false` means the expected value did not match so no mutation was
 applied. The `atomicCompareAndSet` capability defaults to `false`; a provider
 sets it to `true` only when it supplies this cross-handle atomicity. Code that
 requires the guarantee must reject a handle that does not declare it.
-`EventStore` is a framework delegate over
-`RecordStorage<EventId, Event>` and is storage-only here: it persists
-and reads generated Spine events, rejects missing, blank, or duplicate event
-IDs on the local append path, and can run `OnEventAccepted` between precheck
-and append with one captured storage context. It does not dispatch events,
-manage delivery, or fan out to subscribers.
+`EventStore.append()` and `appendAll()` replace existing Events by ID.
+A direct append does not route the Event. Calling `EventBus.post()` with the
+same ID stores the new value and runs routing again. Recipient Inbox
+deduplication is independent. Use `EventStore.read(query, observer)` to
+consume the selected Events in chronological order.
 
 The transport package exports only the private integration message-channel
 contracts used by each context's integration broker: `MessageChannel`,

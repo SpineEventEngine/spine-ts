@@ -12,9 +12,14 @@
  * the License.
  */
 
-import { equals, type DescMessage, type Message } from "@bufbuild/protobuf";
-import { isReflectMessage, reflect } from "@bufbuild/protobuf/reflect";
-import type { Any } from "@bufbuild/protobuf/wkt";
+import { equals, ScalarType, type DescMessage, type Message } from "@bufbuild/protobuf";
+import {
+  isReflectMessage,
+  reflect,
+  scalarEquals,
+  type ScalarValue,
+} from "@bufbuild/protobuf/reflect";
+import { isWrapper, type Any } from "@bufbuild/protobuf/wkt";
 import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
 import {
   EventContextSchema,
@@ -140,15 +145,21 @@ export class EventSelection {
     const root = reflect(schema, message);
     return filters.every((filter) => {
       let current = root;
-      for (const name of filter.fieldPath.split(".")) {
+      const path = filter.fieldPath.split(".");
+      for (const [index, name] of path.entries()) {
         const field = current.fields.find((candidate) => candidate.name === name);
         if (!field) throw new TypeError("Unknown field " + filter.fieldPath);
+        if (field.fieldKind !== "message" && index !== path.length - 1)
+          throw new TypeError("Unknown field " + filter.fieldPath);
         if (!current.isSet(field)) return !filter.value.length;
         const value = current.get(field);
         if (!isReflectMessage(value)) {
-          return filter.value.some(
-            (expected) => Reflect.get(AnyPacker.unpack(expected), "value") === value,
-          );
+          if (field.fieldKind !== "scalar" && field.fieldKind !== "enum") return false;
+          const scalar = field.fieldKind === "enum" ? ScalarType.INT32 : field.scalar;
+          return filter.value.some((expected) => {
+            const wrapper = AnyPacker.unpack(expected);
+            return isWrapper(wrapper) && scalarEquals(scalar, wrapper.value, value as ScalarValue);
+          });
         }
         current = value;
       }

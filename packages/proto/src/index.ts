@@ -420,11 +420,12 @@ export const EntityOption_Kind: typeof generatedEntityOptionKind = generatedEnti
  */
 export const EntityOption_KindSchema: GenEnum<EntityOption["kind"]> = entityOptionKindSchema;
 
-// eslint-disable-next-line @typescript-eslint/no-deprecated -- Preserve the upstream deprecation on both exports.
+/* eslint-disable @typescript-eslint/no-deprecated -- Preserve the upstream deprecation on both exports. */
 export {
   EntityOption_Visibility,
   EntityOption_VisibilitySchema,
 } from "../generated/spine/options_pb.js";
+/* eslint-enable @typescript-eslint/no-deprecated */
 
 /**
  * Schema for `spine.base.FieldPath`.

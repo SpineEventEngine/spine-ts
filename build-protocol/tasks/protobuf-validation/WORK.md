@@ -79,3 +79,23 @@ compared again after review. The admission checks use no registered
 global validators. The release build uses the same typed ESLint checks
 in two processes to release the root TypeScript program before loading
 the browser and provider projects.
+
+## Independent review assignments
+
+All reviews start with fresh contexts. The first wave covers the full
+branch against 3f50975b2. The selected roles and dispatch settings are
+explicit and serve as the profile record where runtime metadata is absent.
+
+- perf_review, performance_reliability_reviewer, gpt-6-sol medium.
+- api_review, typescript_api_docs_reviewer, gpt-6-sol medium.
+- style_review, style_maintainability_reviewer, gpt-6-sol medium.
+- docs_review, documentation_reviewer, gpt-6-luna medium.
+- reception_review and storage_review, performance_reliability_reviewer,
+  gpt-6-sol medium for the two persistence and delivery paths.
+
+The pre-review pass covered the decision record, public exports, stale
+references to Stand writers and Event Store shortcuts, declared options,
+subscription behavior, ID restoration, and the release and documentation
+checks. The runtime sample passed 4,084 tests. Its branch coverage needs
+comparison with the cross-package suite. The live provider run passed 82
+tests including the Datastore-mode emulator.

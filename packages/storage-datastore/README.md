@@ -133,7 +133,7 @@ Suppose a projection state is declared like this:
 package spine.examples.messageboard;
 
 message MessageView {
-  MessageId id = 1 [(required) = true, (set_once) = true];
+  MessageId id = 1 [(required) = true];
   BoardId board = 2 [(column) = true];
   UserId author = 3 [(column) = true];
   string text = 4;

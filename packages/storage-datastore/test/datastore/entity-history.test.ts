@@ -203,20 +203,10 @@ describe("Datastore generated Entity records", () => {
       await lower.close();
     }
   });
-  it("reads current Agent state and attributes in one native transaction batch", async () => {
+  it("reads current Agent state and attributes with one lookup outside a transaction", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();
-    const reads: unknown[][] = [];
-    const transaction = client.transaction.bind(client);
-    vi.spyOn(client, "transaction").mockImplementation(() => {
-      const tx = transaction();
-      const get = tx.get.bind(tx);
-      vi.spyOn(tx, "get").mockImplementation((keys) => {
-        reads.push(Array.isArray(keys) ? keys : [keys]);
-        return get(keys);
-      });
-      return tx;
-    });
+    const get = vi.spyOn(client, "get");
     const stringifiers = new StringifierRegistry();
     const store = DatastoreStorageFactory.newBuilder()
       .setClient(client as never)
@@ -229,9 +219,10 @@ describe("Datastore generated Entity records", () => {
         current: undefined,
         attributes: undefined,
       });
-      expect(reads).toHaveLength(1);
-      expect(reads[0]).toHaveLength(2);
-      expect(reads[0]?.map((key) => (key as { path: readonly string[] }).path.at(-2))).toEqual([
+      expect(client.transactionCalls).toBe(0);
+      expect(get).toHaveBeenCalledOnce();
+      const keys = get.mock.calls[0]?.[0];
+      expect(Array.isArray(keys) && keys.map((key) => key.path.at(-2))).toEqual([
         "spine.server.testing.SupportReplyDraft",
         "spine_agent_attributes",
       ]);

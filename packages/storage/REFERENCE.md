@@ -340,6 +340,9 @@ this read collects the Events in a stream:
 ```ts
 import { create } from "@bufbuild/protobuf";
 import { EventStreamQuerySchema, type Event } from "@spine-event-engine/proto";
+import type { EventStore } from "@spine-event-engine/storage";
+
+declare const store: EventStore;
 
 const events: Event[] = [];
 await store.read(create(EventStreamQuerySchema), {
