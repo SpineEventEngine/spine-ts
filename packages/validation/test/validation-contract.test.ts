@@ -148,6 +148,54 @@ describe("validation contract kernel", () => {
     expect(anyUnpack(defined(violations[1]?.fieldValue), Int32ValueSchema)?.value).toBe(7);
   });
 
+  it("resolves bracketed list indexes and keeps only Proto field names in diagnostics", () => {
+    const message = create(RequiredFieldsSchema, { tags: ["first", "second"] });
+    const field = RequiredFieldsSchema.field.tags;
+    const legacy = create(ConstraintViolationSchema, {
+      fieldPath: { fieldName: ["tags[1]", "address", "city"] },
+      message: { withPlaceholders: "Invalid nested value." },
+    });
+    const normalized = ValidationOrchestration.normalize(
+      ValidationContext.create(RequiredFieldsSchema),
+      message,
+      field,
+      legacy,
+    );
+
+    expect(normalized.fieldPath?.fieldName).toEqual(["tags"]);
+    expect(anyUnpack(defined(normalized.fieldValue), StringValueSchema)?.value).toBe("second");
+    expect(normalized.message?.withPlaceholders).toBe("Invalid nested value.");
+  });
+
+  it("keeps nested singular field names and does not invent a missing collection element", () => {
+    const message = create(RequiredFieldsSchema, {
+      address: { city: "Lisbon" },
+      scores: { primary: 7 },
+    });
+    const context = ValidationContext.create(RequiredFieldsSchema);
+    const nested = ValidationOrchestration.normalize(
+      context,
+      message,
+      RequiredFieldsSchema.field.address,
+      create(ConstraintViolationSchema, {
+        fieldPath: { fieldName: ["address", "city"] },
+      }),
+    );
+    const absent = ValidationOrchestration.normalize(
+      context,
+      message,
+      RequiredFieldsSchema.field.scores,
+      create(ConstraintViolationSchema, {
+        fieldPath: { fieldName: ["scores", "absent", "nested"] },
+      }),
+    );
+
+    expect(nested.fieldPath?.fieldName).toEqual(["address", "city"]);
+    expect(anyUnpack(defined(nested.fieldValue), AddressSchema)).toEqual(message.address);
+    expect(absent.fieldPath?.fieldName).toEqual(["scores", "nested"]);
+    expect(absent.fieldValue).toBeUndefined();
+  });
+
   it("normalizes legacy message-level diagnostics without inventing a field value", () => {
     const violations = [] as ReturnType<typeof ViolationFactory.create>[];
     ValidationOrchestration.appendMessageViolation(

@@ -50,6 +50,12 @@ import {
   type EntityColumnOperator,
   type EntityColumnValue,
 } from "../entity/entity-column.js";
+import type {
+  AggregateState,
+  AgentState,
+  ProcessManagerState,
+  ProjectionState,
+} from "../codegen/entity-state.js";
 import { EntityFieldClassification } from "./entity-field-classification.js";
 import { PackedIdentity } from "../spi/packed-identity.js";
 
@@ -124,8 +130,13 @@ const queryHost = globalThis as typeof globalThis & {
  *
  * @typeParam Schema Generated state schema with an ID field.
  */
-export type EntityQueryIdentifier<Schema extends GenMessage<Message>> =
-  MessageShape<Schema> extends { readonly id?: infer Identifier } ? NonNullable<Identifier> : never;
+export type EntityQueryIdentifier<Schema extends GenMessage<Message>> = Schema extends
+  | AggregateState<infer Id>
+  | ProcessManagerState<infer Id>
+  | ProjectionState<infer Id>
+  | AgentState<infer Id>
+  ? Id
+  : never;
 
 /**
  * A predicate whose columns belong to one query schema and registered column collection.

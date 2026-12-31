@@ -13,6 +13,7 @@
  */
 
 import { create } from "@bufbuild/protobuf";
+import { TenantIdSchema } from "@spine-event-engine/proto";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { describe, expect, it, onTestFinished } from "vitest";
 
@@ -92,12 +93,72 @@ describe("Stand repository reads", () => {
     ).toBe("Ready");
   });
 
+  it("reads each registered Projection from its repository storage", async () => {
+    const { stand, storage } = await fixture();
+    await seedRepositoryCurrent(
+      storage,
+      ProjectOverviewSchema,
+      "Projects",
+      create(ProjectOverviewSchema, { id: "shared-id", name: "Overview" }),
+    );
+    await seedRepositoryCurrent(
+      storage,
+      ProjectProfileViewSchema,
+      "Projects",
+      create(ProjectProfileViewSchema, { id: "shared-id" }),
+    );
+
+    const overview = await stand.queryVersioned(ProjectOverviewSchema, { ids: ["shared-id"] });
+    const profile = await stand.queryVersioned(ProjectProfileViewSchema, { ids: ["shared-id"] });
+    expect(overview).toHaveLength(1);
+    expect(overview[0]?.state.name).toBe("Overview");
+    expect(profile).toHaveLength(1);
+    expect(profile[0]?.state.$typeName).toBe(ProjectProfileViewSchema.typeName);
+  });
+
+  it("omits version metadata when the stored state has no committed version", async () => {
+    const { stand, storage } = await fixture();
+    await seedRepositoryCurrent(
+      storage,
+      ProjectOverviewSchema,
+      "Projects",
+      create(ProjectOverviewSchema, { id: "unversioned", name: "Draft" }),
+      0n,
+    );
+
+    const rows = await stand.queryVersioned(ProjectOverviewSchema, { ids: ["unversioned"] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.version).toBeUndefined();
+  });
+
   it("returns an empty result for a known type and rejects an unknown type", async () => {
     const { stand } = await fixture();
     await expect(stand.queryVersioned(ProjectOverviewSchema, {})).resolves.toEqual([]);
     const unregistered = { ...ProjectOverviewSchema, typeName: "unknown.State" };
     await expect(stand.queryVersioned(unregistered, {})).rejects.toBeInstanceOf(
       StandStateTypeError,
+    );
+  });
+
+  it("returns no records for an explicitly empty ID selection", async () => {
+    const { stand, storage } = await fixture();
+    await seedRepositoryCurrent(
+      storage,
+      ProjectOverviewSchema,
+      "Projects",
+      create(ProjectOverviewSchema, { id: "project-1", name: "Ready" }),
+    );
+
+    await expect(stand.queryVersioned(ProjectOverviewSchema, { ids: [] })).resolves.toEqual([]);
+    expect(await stand.readAllVersioned(ProjectOverviewSchema)).toHaveLength(1);
+  });
+
+  it("rejects tenant selection on a single-tenant Stand", async () => {
+    const { stand } = await fixture();
+    const tenantId = create(TenantIdSchema, { kind: { case: "value", value: "tenant-a" } });
+
+    await expect(stand.readAllVersioned(ProjectOverviewSchema, { tenantId })).rejects.toThrow(
+      /does not accept tenantId/,
     );
   });
 
@@ -136,5 +197,10 @@ describe("Stand repository reads", () => {
         (row) => row.state.id,
       ),
     ).toEqual(["deleted"]);
+    expect(
+      (await stand.queryVersioned(ProjectOverviewSchema, { ids: ["archived"] })).map(
+        (row) => row.state.id,
+      ),
+    ).toEqual(["archived"]);
   });
 });

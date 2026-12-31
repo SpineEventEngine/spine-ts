@@ -28,8 +28,8 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { AnyPacker } from "@spine-event-engine/base";
-import { EntityColumn, EntityQuery, Ordering } from "../../src/index.js";
-import { GeneratedEntityColumns, GeneratedEntityQueries } from "../../src/codegen/index.js";
+import { EntityColumn, EntityQuery, Ordering } from "@spine-event-engine/core";
+import { GeneratedEntityColumns, GeneratedEntityQueries } from "@spine-event-engine/core/codegen";
 import { EntityQueryDescription } from "../../src/query/entity-query.js";
 import {
   ProjectStatus,

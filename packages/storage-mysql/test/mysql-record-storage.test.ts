@@ -14,7 +14,12 @@
 
 import { create, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
-import { StringValueSchema, TimestampSchema, type StringValue } from "@bufbuild/protobuf/wkt";
+import {
+  Int32ValueSchema,
+  StringValueSchema,
+  TimestampSchema,
+  type StringValue,
+} from "@bufbuild/protobuf/wkt";
 import {
   InboxLabel,
   InboxMessageIdSchema,
@@ -41,6 +46,73 @@ import { resolvedMysqlTableSpec } from "../src/mysql/table-spec.js";
 import { MysqlStorageSchemaError } from "../src/mysql/errors.js";
 
 describe("MysqlRecordStorage", () => {
+  it("reads two independent record families with one joined data statement", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const connection = readyConnection(calls);
+    const execute = connection.execute;
+    let first: Uint8Array | null = null;
+    let second: Uint8Array | null = null;
+    connection.execute = (sql: string, values?: readonly unknown[]) =>
+      sql.includes("FROM (SELECT 1) seed")
+        ? (calls.push(values === undefined ? { sql } : { sql, values }),
+          Promise.resolve([[{ first_bytes: first, second_bytes: second }], []] as never))
+        : execute(sql, values);
+    const current = stringStorage(connection);
+    const active = new MysqlRecordStorage(
+      { name: "records", multitenant: false },
+      new RecordSpec({
+        recordType: Int32ValueSchema,
+        idKind: "string",
+        extractId: (record) => String(record.value),
+      }),
+      new MysqlTableResolver().resolve(Int32ValueSchema.typeName, undefined),
+      lifecycle(connection),
+      () => undefined,
+    );
+    try {
+      await current.readPair("current", active, "active");
+      for (const [savedFirst, savedSecond] of [
+        [null, null],
+        [toBinary(StringValueSchema, create(StringValueSchema, { value: "current" })), null],
+        [null, toBinary(Int32ValueSchema, create(Int32ValueSchema, { value: 42 }))],
+        [
+          toBinary(StringValueSchema, create(StringValueSchema, { value: "current" })),
+          toBinary(Int32ValueSchema, create(Int32ValueSchema, { value: 42 })),
+        ],
+      ] as const) {
+        first = savedFirst;
+        second = savedSecond;
+        calls.length = 0;
+        const found = await current.readPair("current", active, "active");
+        expect(found.first?.value).toBe(savedFirst === null ? undefined : "current");
+        expect(found.second?.value).toBe(savedSecond === null ? undefined : 42);
+        const data = calls.filter(({ sql }) => sql.includes("FROM (SELECT 1) seed"));
+        expect(data).toHaveLength(1);
+        expect(data[0]?.values).toEqual(["current", "active"]);
+      }
+    } finally {
+      current.close();
+      active.close();
+    }
+  });
+
+  it("replaces a record by ID with one statement and no speculative read", async () => {
+    const calls: { sql: string; values?: readonly unknown[] }[] = [];
+    const storage = stringStorage(readyConnection(calls));
+    try {
+      await storage.write(create(StringValueSchema, { value: "slot" }));
+      calls.length = 0;
+      await storage.write(create(StringValueSchema, { value: "slot" }));
+      const data = calls.filter(
+        ({ sql }) => sql.startsWith("SELECT bytes") || sql.startsWith("INSERT INTO"),
+      );
+      expect(data).toHaveLength(1);
+      expect(data[0]?.sql).toContain("ON DUPLICATE KEY UPDATE");
+    } finally {
+      storage.close();
+    }
+  });
+
   it("rejects a wider native fixed-byte column", async () => {
     const table = resolvedMysqlTableSpec({
       tableName: "records",

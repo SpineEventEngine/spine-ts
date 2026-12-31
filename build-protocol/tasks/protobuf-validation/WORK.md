@@ -99,3 +99,34 @@ subscription behavior, ID restoration, and the release and documentation
 checks. The runtime sample passed 4,084 tests. Its branch coverage needs
 comparison with the cross-package suite. The live provider run passed 82
 tests including the Datastore-mode emulator.
+
+Review dispatches used the profiles above with explicit model and reasoning.
+The API, style, documentation, reception and storage review IDs use the
+suffix _pv. A separate runtime model field was unavailable. The technical
+wave identified a first-field type inference defect and an Event Store
+producer ID comparison defect. Both are accepted.
+
+The combined local coverage sample identified missing offline coverage of
+new adapter paths and failure handling. The bounded implementation follow-ups
+sql_tests_pv, datastore_tests_pv and runtime_tests_pv are implementers,
+each explicitly gpt-6-sol medium. Their scopes are disjoint tests for the SQL
+providers, Datastore and server runtime, respectively. Root integrates the
+cross-package corrections in query types, Event Store and Entity transactions.
+
+Further uncovered behavior checks are assigned to validation_tests_pv
+(standalone validators), identity_tests_pv (core and memory ID/query rules)
+and generation_tests_pv (single plugin), all fresh implementers with
+explicit gpt-6-sol medium. Other test follow-ups retain their current
+assignments. These are disjoint test files. Root checks the combined
+evidence and handles production integration.
+
+The section 8 history audit found a second Agent append path via Entity
+commit storage. Use the existing AgentHistoryStorage.appendAll for both.
+The maintainer's ordinary replacement rule applies to history, as in the
+single-plugin design, section 8, "Repeated history writes". Each group
+still commits in its one history table. No lookup or retry on conflicts.
+The SQL and Datastore corrections use the existing sql_tests_pv and
+datastore_tests_pv implementer profiles (gpt-6-sol medium) when available.
+The scope extends to production files and tests only in their respective
+provider packages. Root coordinates the common SPI, memory index, server,
+conformance tests, common reference text and integration.

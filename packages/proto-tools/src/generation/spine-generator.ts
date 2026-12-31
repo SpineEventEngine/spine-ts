@@ -142,7 +142,7 @@ const EntitySchemaTyping = Object.freeze({
    *
    * @param file The containing Proto file.
    * @param message The message descriptor.
-   * @param content The Protobuf-ES output.
+   * @param generatedNames Message and schema exports indexed by descriptor path.
    * @returns The generated message and schema names.
    */
   generatedName(
@@ -162,7 +162,7 @@ const EntitySchemaTyping = Object.freeze({
   },
 
   /**
-   * Indexes Protobuf-ES message exports by their descriptor paths.
+   * Builds a lookup of Protobuf-ES message exports by descriptor path.
    *
    * @param content The Protobuf-ES output.
    * @returns Generated names keyed by descriptor path.

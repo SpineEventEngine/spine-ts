@@ -180,6 +180,62 @@ describe("(when) collection and temporal contract", () => {
     ).toThrow(RangeError);
   });
 
+  it("compares positive and negative offsets against the same instant", () => {
+    ValidationClock.set(() => ({ seconds: 0n, nanos: 0 }));
+    const dateTime = { date: { year: 1970, month: 1, day: 1 } };
+    const violations = validate(
+      TimeValidationSchema,
+      create(TimeValidationSchema, {
+        futureOffsetDateTime: {
+          dateTime,
+          offset: { amountSeconds: 3600 },
+        },
+        pastOffsetDateTime: {
+          dateTime,
+          offset: { amountSeconds: -3600 },
+        },
+      }),
+    );
+
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["future_offset_date_time"],
+      ["past_offset_date_time"],
+    ]);
+    expect(
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, {
+          futureOffsetDateTime: { dateTime, offset: { amountSeconds: -3600 } },
+          pastOffsetDateTime: { dateTime, offset: { amountSeconds: 3600 } },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("rejects invalid month lengths and timestamp nanoseconds", () => {
+    for (const date of [
+      { year: 2024, month: 4, day: 31 },
+      { year: 1900, month: 2, day: 29 },
+    ]) {
+      expect(() =>
+        validate(TimeValidationSchema, create(TimeValidationSchema, { futureDate: date })),
+      ).toThrow(RangeError);
+    }
+    ValidationClock.set(() => ({ seconds: 0n, nanos: 0 }));
+    expect(
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, { futureDate: { year: 2000, month: 2, day: 29 } }),
+      ),
+    ).toEqual([]);
+    expect(() =>
+      validate(
+        TimeValidationSchema,
+        create(TimeValidationSchema, { whenPastTimestamp: { seconds: 1n, nanos: 1_000_000_000 } }),
+      ),
+    ).toThrow(RangeError);
+  });
+
   it("uses Euclidean pre-epoch system clock division", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(-1);
     try {

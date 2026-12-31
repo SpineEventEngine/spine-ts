@@ -956,6 +956,37 @@ describe("Datastore generated Entity records", () => {
     expect(backend.entities).toHaveLength(3);
   });
 
+  it("keeps current state when state history fails and skips later diagnostic history", async () => {
+    const backend = new HistoryDatastoreBackend();
+    const client = backend.client();
+    const store = factory(backend, client);
+    const entity = input();
+    const commit = EntityCommitStorageFactories.create(store, entity);
+    const next = record("saved-current", 1);
+    backend.failTransactionCommit = new Error("history write failed");
+    try {
+      await expect(
+        commit.commit({
+          context: entity.context,
+          entity,
+          entityId: taskId("task"),
+          next,
+          states: [next],
+          diagnostics: [event("not-written", 1)],
+        }),
+      ).rejects.toThrow("Datastore transaction failed.");
+      expect(client.saveCalls).toBe(1);
+      expect(client.transactionCalls).toBe(1);
+      const current = store.createEntityStorage(entity);
+      await expect(current.current.read(taskId("task"))).resolves.toEqual(next);
+      await expect(current.states.backward(taskId("task"), 1)).resolves.toEqual([]);
+      await expect(current.events.backward(taskId("task"), 1)).resolves.toEqual([]);
+    } finally {
+      await commit.close();
+      await store.close();
+    }
+  });
+
   it("retains current state and Task state history when a later write fails", async () => {
     const backend = new HistoryDatastoreBackend();
     const client = backend.client();

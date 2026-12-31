@@ -185,7 +185,7 @@ export interface EntityTransactionAcceptedCommit<Schema extends DescriptorMessag
   readonly lifecycle: EntityTransactionLifecycleFlags;
 
   /**
-   * Successful transition validation result.
+   * Successful state validation result.
    */
   readonly validation: MessageValidationResult & { readonly valid: true };
 }
@@ -224,7 +224,7 @@ export interface EntityTransactionRejectedCommit<Schema extends DescriptorMessag
   readonly lifecycle: EntityTransactionLifecycleFlags;
 
   /**
-   * Failed transition validation result with validator violations.
+   * Failed state validation result with validator violations.
    */
   readonly validation: MessageValidationResult & { readonly valid: false };
 }

@@ -140,8 +140,8 @@ class TestTransactionalEntity extends TransactionalEntity<string, typeof Project
     this.restoreDraft();
   }
 
-  commitForTest(): ReturnType<TestTransactionalEntity["commitTransaction"]> {
-    return this.commitTransaction();
+  commitForTest(producedEvents = false): ReturnType<TestTransactionalEntity["commitTransaction"]> {
+    return this.commitTransaction(producedEvents);
   }
 
   rollbackForTest(): ReturnType<TestTransactionalEntity["rollbackTransaction"]> {
@@ -155,6 +155,12 @@ class TestTransactionalEntity extends TransactionalEntity<string, typeof Project
 
 class GetterCountingTransactionalEntity extends TestTransactionalEntity {
   stateReads = 0;
+  versionReads = 0;
+
+  override get version(): Version {
+    this.versionReads += 1;
+    return super.version;
+  }
 
   override get state(): ProjectOverview {
     this.stateReads += 1;
@@ -393,7 +399,7 @@ describe("entities", () => {
     }).toThrow(/already has an active transaction/);
   });
 
-  it("starts transactions from the public state snapshot boundary", () => {
+  it("starts a transaction without copying public state and version snapshots", () => {
     const entity = new GetterCountingTransactionalEntity({
       id: "task-1",
       schema: ProjectOverviewSchema,
@@ -403,8 +409,27 @@ describe("entities", () => {
 
     entity.start();
 
-    expect(entity.stateReads).toBe(1);
+    expect(entity.stateReads).toBe(0);
+    expect(entity.versionReads).toBe(0);
     expect(entity.draft()).toEqual(createProjectOverviewState());
+  });
+
+  it("advances the version for an emitted Event without reporting a field change", () => {
+    const entity = new TestTransactionalEntity({
+      id: "task-1",
+      schema: ProjectOverviewSchema,
+      state: createProjectOverviewState(),
+      version: create(VersionSchema, { number: 1 }),
+    });
+    entity.start();
+    expect(entity.commitForTest(true).status).toBe("accepted");
+    expect(entity.version.number).toBe(2);
+    expect(entity.changed).toBe(false);
+    entity.start();
+    entity.renameDraft("Updated");
+    expect(entity.commitForTest(true).status).toBe("accepted");
+    expect(entity.version.number).toBe(3);
+    expect(entity.changed).toBe(true);
   });
 
   it("keeps the routed ID during trial updates", () => {

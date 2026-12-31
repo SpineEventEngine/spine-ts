@@ -27,7 +27,7 @@ import {
 import type { AgentHistoryEntry } from "@spine-event-engine/proto/agent";
 import type { AgentHistoryStorage } from "@spine-event-engine/storage/provider";
 import { describe, expect, it, vi } from "vitest";
-import { AgentLiveAudit } from "../../src/agent/agent-live-audit.js";
+import { AgentHistoryWriteErrors, AgentLiveAudit } from "../../src/agent/agent-live-audit.js";
 import { AgentLiveInteractionEvents } from "../../src/agent/agent-live-interaction-events.js";
 import { SignalMetadata } from "../../src/runtime/signal-metadata.js";
 import { DraftSupportReplySchema } from "../../test-fixtures/generated/entity-metadata/support_agent_commands_pb.js";
@@ -129,6 +129,74 @@ describe("live Agent audit", () => {
       "history failed",
     );
     expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("identifies the original history write error without classifying publication errors", async () => {
+    const failure = new Error("history unavailable");
+    const history = {
+      appendAll: () => Promise.reject(failure),
+    } as unknown as AgentHistoryStorage<string>;
+    const audit = new AgentLiveAudit(
+      invocation,
+      SupportReplyDraftSchema,
+      "T-audit",
+      history,
+      metadata,
+      () => undefined,
+      () => Promise.resolve(),
+    );
+
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).rejects.toBe(failure);
+    expect(AgentHistoryWriteErrors.is(failure)).toBe(true);
+    expect(AgentHistoryWriteErrors.is(new Error("publication failed"))).toBe(false);
+  });
+
+  it("retains a non-Error history rejection as the cause of a classified write error", async () => {
+    const history = {
+      appendAll: vi.fn().mockRejectedValue("storage unavailable"),
+    } as unknown as AgentHistoryStorage<string>;
+    const publish = vi.fn(() => Promise.resolve());
+    const audit = new AgentLiveAudit(
+      invocation,
+      SupportReplyDraftSchema,
+      "T-audit",
+      history,
+      metadata,
+      () => undefined,
+      publish,
+    );
+
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).rejects.toMatchObject({
+      message: "Agent history write failed.",
+      cause: "storage unavailable",
+    });
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("reports synchronous registration failure after the history group commits", async () => {
+    const appendAll = vi.fn(() => Promise.resolve());
+    const history = { appendAll } as unknown as AgentHistoryStorage<string>;
+    const failure = new Error("schema registration failed");
+    const onFailure = vi.fn();
+    const publish = vi.fn(() => Promise.resolve());
+    const audit = new AgentLiveAudit(
+      invocation,
+      SupportReplyDraftSchema,
+      "T-audit",
+      history,
+      metadata,
+      () => {
+        throw failure;
+      },
+      publish,
+      onFailure,
+    );
+
+    await expect(audit.save(ModelSelectionChangedSchema, payload)).resolves.toBeUndefined();
+    expect(appendAll).toHaveBeenCalledOnce();
+    expect(publish).not.toHaveBeenCalled();
+    expect(onFailure).toHaveBeenCalledWith(expect.objectContaining({}), failure);
+    expect(AgentHistoryWriteErrors.is(failure)).toBe(false);
   });
 
   it("retains the committed audit fact when System publication fails", async () => {

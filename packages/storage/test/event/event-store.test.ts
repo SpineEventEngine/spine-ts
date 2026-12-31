@@ -27,6 +27,8 @@ import {
   type Event,
   type TenantId,
 } from "@spine-event-engine/proto";
+import { AnyPacker } from "@spine-event-engine/base";
+import { AgentIdSchema } from "@spine-event-engine/proto/agent";
 import { describe, expect, it, vi } from "vitest";
 import {
   TaskIdSchema,
@@ -551,6 +553,31 @@ describe("EventStore", () => {
     expect(await readEvents(store, query)).toEqual([first, later]);
     id.value = new Uint8Array();
     expect(await readEvents(store, query)).toEqual([later]);
+  });
+
+  it("matches a producer ID when its nested Any uses another prefix", async () => {
+    const store = new EventStore(
+      { name: "Tasks", multitenant: false },
+      new InMemoryStorageFactory(),
+    );
+    const event = createEvent("created", "created", 1n);
+    const taskId = AnyPacker.pack(TaskIdSchema, create(TaskIdSchema, { value: "task-1" }));
+    const agent = (prefix: string) =>
+      AnyPacker.pack(
+        AgentIdSchema,
+        create(AgentIdSchema, {
+          stateTypeName: "example.TaskPlanner",
+          entityId: { ...taskId, typeUrl: prefix + "/" + TaskIdSchema.typeName },
+        }),
+      );
+    if (!event.context) throw new Error("Missing test Event context.");
+    event.context.producerId = agent("type.spine.io");
+    await store.append(event);
+    const query = create(EventStreamQuerySchema, {
+      filter: [{ aggregateId: [agent("p")] }],
+    });
+    await expect(readEvents(store, query)).resolves.toEqual([event]);
+    await store.close();
   });
 
   it("matches scalar leaves and rejects a path that continues past a string", async () => {

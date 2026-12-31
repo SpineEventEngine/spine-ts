@@ -26,6 +26,8 @@ import {
 import { SchemaRules } from "../src/spi/schema-rules.js";
 import {
   AddressSchema,
+  CompanyStructureSchema,
+  ManagerSchema,
   NestedValidationContainersSchema,
   PersonWithAddressSchema,
   PersonWithoutValidationSchema,
@@ -33,6 +35,43 @@ import {
 } from "../test-fixtures/generated/test_validate_types_pb.js";
 
 describe("schema-specific validators", () => {
+  it("applies an additive nested rule with root-relative field and message paths", () => {
+    ValidatorRegistry.add(ManagerSchema, {
+      validate(manager) {
+        if (manager.name !== "Restricted") return [];
+        return [
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Manager name rejected." }),
+            create(FieldPathSchema, { fieldName: ["name"] }),
+            manager.name,
+          ),
+          new MessageViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Manager rejected." }),
+          ),
+        ];
+      },
+    });
+    const message = create(CompanyStructureSchema, {
+      companyName: "Acme",
+      department: {
+        deptName: "Research",
+        manager: { name: "Restricted", email: "manager@example.com" },
+      },
+    });
+
+    const violations = validate(CompanyStructureSchema, message);
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["department", "manager", "name"],
+      ["department", "manager"],
+    ]);
+    expect(violations.map((violation) => violation.typeName)).toEqual([
+      CompanyStructureSchema.typeName,
+      CompanyStructureSchema.typeName,
+    ]);
+    expect(violations[0]?.fieldValue?.typeUrl).toContain("google.protobuf.StringValue");
+    expect(violations[1]?.fieldValue).toBeUndefined();
+  });
+
   it("runs additive rules on a nested message and preserves the root field path", () => {
     ValidatorRegistry.add(AddressSchema, {
       validate(address) {

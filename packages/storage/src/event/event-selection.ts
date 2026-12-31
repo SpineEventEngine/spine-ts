@@ -19,7 +19,8 @@ import {
   scalarEquals,
   type ScalarValue,
 } from "@bufbuild/protobuf/reflect";
-import { isWrapper, type Any } from "@bufbuild/protobuf/wkt";
+import { isWrapper } from "@bufbuild/protobuf/wkt";
+import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import { AnyPacker, KnownTypes } from "@spine-event-engine/base";
 import {
   EventContextSchema,
@@ -95,7 +96,7 @@ export class EventSelection {
     const producer = event.context?.producerId;
     if (
       filter.aggregateId.length &&
-      (!producer || !filter.aggregateId.some((id) => EventSelection.sameIdentifier(id, producer)))
+      (!producer || !filter.aggregateId.some((id) => PackedIdentity.equal(id, producer)))
     )
       return false;
     if (
@@ -111,21 +112,6 @@ export class EventSelection {
     if (!schema) throw new TypeError("Unknown Event message type: " + typeName);
     const message = AnyPacker.unpack(event.message, schema);
     return EventSelection.matchesFields(schema, message, filter.eventFieldFilter);
-  }
-
-  /**
-   * Compares a packed producer ID by type name and bytes, ignoring the URL prefix.
-   *
-   * @param id Identifier requested by the caller.
-   * @param producer Identifier in the Event context.
-   * @returns Whether the two packed identifiers match.
-   */
-  private static sameIdentifier(id: Any, producer: Any): boolean {
-    return (
-      AnyPacker.typeName(id) === AnyPacker.typeName(producer) &&
-      id.value.length === producer.value.length &&
-      id.value.every((byte, i) => byte === producer.value[i])
-    );
   }
 
   /**
