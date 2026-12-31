@@ -11,6 +11,7 @@ export const releaseManifestPaths = [
   "packages/ai/package.json",
   "packages/ai-vercel-ax/package.json",
   "packages/auth/package.json",
+  "packages/base/package.json",
   "packages/client-node/package.json",
   "packages/client-react/package.json",
   "packages/client-web/package.json",
@@ -28,6 +29,8 @@ export const releaseManifestPaths = [
   "packages/storage-postgres/package.json",
   "packages/storage-mysql/package.json",
   "packages/testing/package.json",
+  "packages/time/package.json",
+  "packages/validation/package.json",
   "packages/transport/package.json",
   "examples/distributed-message-board/package.json",
   "examples/message-board/app/package.json",
@@ -78,10 +81,10 @@ export function readReleaseManifests(root) {
  */
 export function validateReleasePolicy(entries) {
   if (entries.length !== releaseManifestPaths.length)
-    throw new Error("Release manifests do not match the exact 29-path inventory");
+    throw new Error("Release manifests do not match the exact 32-path inventory");
   for (const [index, entry] of entries.entries())
     if (entry.path !== releaseManifestPaths[index])
-      throw new Error("Release manifests do not match the exact 29-path inventory");
+      throw new Error("Release manifests do not match the exact 32-path inventory");
   const root = entries[0].manifest;
   const release = classifyReleaseVersion(root.version);
   const publicEntries = entries.filter(({ path }) => path.startsWith("packages/"));

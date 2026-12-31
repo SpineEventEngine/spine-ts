@@ -21,7 +21,7 @@ import { create } from "@bufbuild/protobuf";
 import { EmptySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import type { HandlerContext } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { AckSchema } from "@spine-event-engine/proto";
 import { ResponseSchema, StatusSchema } from "@spine-event-engine/proto";
 import { type Query, QueryResponseSchema } from "@spine-event-engine/proto/client";

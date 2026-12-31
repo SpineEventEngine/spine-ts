@@ -14,7 +14,8 @@
 
 import { clone, create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import { Client } from "@spine-event-engine/client-node";
 import {
   CommandSchema,

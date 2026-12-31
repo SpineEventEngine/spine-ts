@@ -18,7 +18,7 @@ import {
   BoardMessageViewSchema,
   type BoardMessageView,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   CompositeFilterSchema,

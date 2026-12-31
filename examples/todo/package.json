@@ -53,10 +53,13 @@
     "@spine-event-engine/storage-datastore": "workspace:*",
     "@spine-event-engine/storage-postgres": "workspace:*",
     "@spine-event-engine/storage-mysql": "workspace:*",
-    "@google-cloud/datastore": "10.1.1"
+    "@google-cloud/datastore": "10.1.1",
+    "@spine-event-engine/base": "2.0.0-snapshot.39",
+    "@spine-event-engine/time": "2.0.0-snapshot.39"
   },
   "devDependencies": {
     "@spine-event-engine/proto-tools": "2.0.0-snapshot.39",
-    "@spine-event-engine/testing": "workspace:*"
+    "@spine-event-engine/testing": "workspace:*",
+    "@spine-event-engine/validation": "2.0.0-snapshot.39"
   }
 }

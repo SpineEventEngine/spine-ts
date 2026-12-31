@@ -29,7 +29,7 @@ import {
   PostMessageSchema,
   type PostMessage,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/commands_pb.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   ConstraintViolationSchema,
   ErrorSchema,

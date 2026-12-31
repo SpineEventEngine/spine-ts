@@ -10,10 +10,13 @@ import {
 } from "./package-artifacts.mjs";
 
 describe("package artifacts", () => {
-  it("keeps both approved AI packages in the exact public artifact inventory", () => {
-    expect(frameworkPackageNames).toHaveLength(21);
+  it("keeps the approved AI and split foundation packages in the public inventory", () => {
+    expect(frameworkPackageNames).toHaveLength(24);
     expect(frameworkPackageNames).toContain("@spine-event-engine/ai");
     expect(frameworkPackageNames).toContain("@spine-event-engine/ai-vercel-ax");
+    expect(frameworkPackageNames).toContain("@spine-event-engine/base");
+    expect(frameworkPackageNames).toContain("@spine-event-engine/time");
+    expect(frameworkPackageNames).toContain("@spine-event-engine/validation");
   });
 
   it("rejects a packed manifest with a workspace dependency", () => {

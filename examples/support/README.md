@@ -39,7 +39,7 @@ The Agent is a stateful Entity, separate from the ticket Aggregate. Both use the
 
 ```proto
 // Current reply request and its validated result for one support ticket.
-message SupportDraftState {
+message SupportDraft {
     option (entity).kind = ENTITY;
 
     // Ticket for which this reply was drafted.
@@ -104,7 +104,7 @@ The [Agent handler](src/support-domain.ts) imports the definition from [model.ts
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import { Agent, Command } from "@spine-event-engine/server";
 import type { DraftSupportReply } from "../generated/spine/examples/support/commands_pb.js";
-import { SupportDraftStateSchema } from "../generated/spine/examples/support/states_pb.js";
+import { SupportDraftSchema } from "../generated/spine/examples/support/states_pb.js";
 import { type SupportTicketId } from
     "../generated/spine/examples/support/types_pb.js";
 import { draftSupportReply } from "./model.js";
@@ -112,7 +112,7 @@ import { draftSupportReply } from "./model.js";
 /**
  * Prepares reviewable support replies for a ticket.
  */
-class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
+class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
     /**
      * Prepares a model Command from the latest support request.
      *
@@ -189,7 +189,7 @@ The application posts `DraftSupportReply` with the ticket ID, the support reques
 
 ```ts
 import { create, equals } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import { BlackBox } from "@spine-event-engine/testing";
 import {

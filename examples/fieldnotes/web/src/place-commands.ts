@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { ClientRequest, PostAndSubscribeResult } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   AddPlaceSchema,
   RenamePlaceSchema,

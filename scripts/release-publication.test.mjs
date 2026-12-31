@@ -205,6 +205,29 @@ describe("npm publication recovery", () => {
     expect(calls.filter((call) => call.startsWith("tags:"))).toHaveLength(4);
   });
 
+  it("accepts first publication of base and time when npm has no package or tags", async () => {
+    const newPackages = ["base", "time"].map((name) => ({
+      ...base,
+      name: `@spine-event-engine/${name}`,
+      tarball: `${name}.tgz`,
+    }));
+    const calls = [];
+    const report = await publishPrepared({
+      release: { ...release, packages: newPackages },
+      registry: async (kind) => (kind === "tags" ? {} : undefined),
+      save: async () => {},
+      invoke: async (archive) => {
+        calls.push(archive);
+        return { status: 0, stdout: "{}" };
+      },
+    });
+    expect(calls).toEqual(["base.tgz", "time.tgz"]);
+    expect(report.packages.map(({ status }) => status)).toEqual(["published", "published"]);
+    expect(report.packages.every(({ initialTags }) => initialTags?.selected === undefined)).toBe(
+      true,
+    );
+  });
+
   it("skips invisible accepted uploads on an immediate rerun", async () => {
     const prior = createPublicationReport(release);
     prior.packages[0].status = "published";
@@ -875,7 +898,7 @@ describe("npm publication recovery", () => {
     expect(reads.every(({ limit }) => limit <= 3)).toBe(true);
   });
 
-  it("publishes and confirms all 21 public packages in dependency order", async () => {
+  it("publishes and confirms all 24 public packages in dependency order", async () => {
     const root = new URL("..", import.meta.url).pathname;
     const model = expectedReleaseModel(readReleaseManifests(root));
     const entries = model.packages.map((entry) => ({
@@ -908,9 +931,13 @@ describe("npm publication recovery", () => {
       windowMs: 1_000,
     });
     expect(calls).toEqual(entries.map(({ name }) => name));
-    expect(report.packages).toHaveLength(21);
+    expect(report.packages).toHaveLength(24);
     expect(report.packages.map(({ name }) => name)).toContain("@spine-event-engine/ai");
     expect(report.packages.map(({ name }) => name)).toContain("@spine-event-engine/ai-vercel-ax");
+    for (const name of ["base", "time", "validation"])
+      expect(report.packages.map(({ name: packageName }) => packageName)).toContain(
+        `@spine-event-engine/${name}`,
+      );
     expect(report.packages.every(({ status }) => status === "published")).toBe(true);
     for (const entry of entries)
       for (const dependency of entry.dependencies)

@@ -169,7 +169,7 @@ is small:
 
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
-message ReleaseNotesAgentState {
+message ReleaseNotesProgress {
     option (entity).kind = ENTITY;
 
     // Identifies the draft for which this Agent prepares notes.
@@ -267,7 +267,7 @@ import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/
 import { Agent, Command } from "@spine-event-engine/server";
 import type { ReleaseGenerationRequested } from
     "../../generated/spine/examples/releasenotes/events_pb.js";
-import { ReleaseNotesAgentStateSchema } from
+import { ReleaseNotesProgressSchema } from
     "../../generated/spine/examples/releasenotes/states_pb.js";
 import type { ReleaseDraftId } from
     "../../generated/spine/examples/releasenotes/types_pb.js";
@@ -276,7 +276,7 @@ import { draftReleaseNotes } from "./model.js";
 /**
  * Prepares evidence-backed release proposals for one draft.
  */
-class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesAgentStateSchema> {
+class ReleaseNotesAgent extends Agent<ReleaseDraftId, typeof ReleaseNotesProgressSchema> {
     /**
      * Prepares a model Command for an accepted generation.
      *

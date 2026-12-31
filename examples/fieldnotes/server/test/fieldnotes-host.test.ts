@@ -19,7 +19,7 @@ import { create } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport, createGrpcTransport } from "@connectrpc/connect-node";
 import { Client } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   QueryService,

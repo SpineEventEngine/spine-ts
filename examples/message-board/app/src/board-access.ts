@@ -34,7 +34,7 @@ import {
   BoardStatisticsViewSchema,
   AnnouncementBoardViewSchema,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { CompositeFilter, Filter, Target } from "@spine-event-engine/proto/client";
 import {
   CompositeFilter_CompositeOperator,

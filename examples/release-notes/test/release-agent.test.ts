@@ -20,7 +20,7 @@ import { join, resolve } from "node:path";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
 import { VercelAx } from "@spine-event-engine/ai-vercel-ax";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import {
   AiOutcome,
   ConversationIdSchema,
@@ -42,7 +42,7 @@ import {
   ReleaseNotesProposedSchema,
   type ReleaseNotesStaged,
 } from "../generated/spine/examples/releasenotes/events_pb.js";
-import { ReleaseDraftStateSchema } from "../generated/spine/examples/releasenotes/states_pb.js";
+import { ReleaseDraftSchema } from "../generated/spine/examples/releasenotes/states_pb.js";
 import {
   GitCommitIdSchema,
   ReleaseComparisonPolicy,
@@ -300,7 +300,7 @@ it("uses the real Agent, plan Responses, and local Git tool before staging evide
     );
     const opened = await context
       .stand()
-      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .queryVersioned(ReleaseDraftSchema, { ids: [id] })
       .then((rows) => rows[0]);
     if (!opened?.version) throw new Error("Opened draft has no Entity Version.");
     const firstRequest = create(RequestReleaseGenerationSchema, {
@@ -418,7 +418,7 @@ it("uses the real Agent, plan Responses, and local Git tool before staging evide
     const report = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const current = await context
       .stand()
-      .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+      .queryVersioned(ReleaseDraftSchema, { ids: [id] })
       .then((rows) => rows[0]);
     if (!current?.version) throw new Error("Staged draft has no Entity Version.");
     expect(

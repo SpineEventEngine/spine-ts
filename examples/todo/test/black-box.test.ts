@@ -12,13 +12,15 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core/time";
+import { seedRepositoryCurrent } from "../../../packages/server/test-fixtures/seed-repository-current.js";
+import { Time } from "@spine-event-engine/time";
 import { create, type MessageShape } from "@bufbuild/protobuf";
 import { type Any } from "@bufbuild/protobuf/wkt";
 import { EmptySchema } from "@bufbuild/protobuf/wkt";
 import { createClient, type Client } from "@connectrpc/connect";
 import { createGrpcTransport, Http2SessionManager } from "@connectrpc/connect-node";
-import { AnyPacker, SignalEnvelopes } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { SignalEnvelopes } from "@spine-event-engine/core";
 import {
   ErrorSchema,
   CommandIdSchema,
@@ -1871,7 +1873,8 @@ describe("@spine-event-engine/example-todo", () => {
   });
 
   it("rebuilds the task list from stored events during read-side catch-up", async () => {
-    const fixture = await createTodoBlackBox();
+    const storageFactory = new InMemoryStorageFactory();
+    const fixture = await TodoTestSession.open(createTodoContext(), { storageFactory });
     const context = fixture.context;
     const scope = fixture.asGuest();
 
@@ -1885,8 +1888,10 @@ describe("@spine-event-engine/example-todo", () => {
         (candidate) => taskCompleted(candidate, "task-catch-up") === true,
       );
 
-      await context.stand().update(
+      await seedRepositoryCurrent(
+        storageFactory,
         TaskListSchema,
+        context.name.value,
         create(TaskListSchema, {
           id: create(TaskListIdSchema, { value: "task-catch-up" }),
           tasks: [

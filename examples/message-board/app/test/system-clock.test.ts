@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core/time";
+import { Time } from "@spine-event-engine/time";
 import { expect, it } from "vitest";
 
 import { SystemClock } from "../src/system-clock.js";

@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { Any } from "@bufbuild/protobuf/wkt";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { CommandSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { Application, SignalMetadata } from "@spine-event-engine/server";
 import { InMemoryStorageBackend, InMemoryStorageFactory } from "@spine-event-engine/storage";

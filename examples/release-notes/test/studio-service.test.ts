@@ -28,7 +28,7 @@ import {
   type CreateSubscriptionOptions,
   type Subscription,
 } from "@spine-event-engine/client-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { Topic } from "@spine-event-engine/proto/client";
 import { Application, BoundedContext, SpineServices } from "@spine-event-engine/server";
 

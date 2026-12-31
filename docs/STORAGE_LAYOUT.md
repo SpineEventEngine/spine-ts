@@ -3227,10 +3227,10 @@ Bounded Context preparation API. The separately constructed gateway/node
 components still issue creation SQL on first use, even for existing tables;
 retain the required privileges for those components.
 
-- [ ] **3. Use InnoDB for this example.** New tables default to InnoDB. Agent
-      commits require its transaction support. The adapter also accepts compatible
-      MyISAM/Aria ordinary record tables, but those engines are unsuitable for this
-      Agent application. Their ID index/collation restrictions also differ; see the
+- [ ] **3. Use InnoDB for Agent history.** New tables default to InnoDB.
+      `AgentHistory.appendAll()` must be atomic within its one history table,
+      so preparation checks that table's engine. Other ordinary record writes
+      do not require a cross-table transaction. See the
       [provider reference](../packages/storage-mysql/REFERENCE.md).
 - [ ] **4. Check field and identifier conversions.** MySQL does not support
       `float`/`double` as separate materialized record columns here. They can still
@@ -4475,7 +4475,7 @@ Use the path emitted by your own model build when adapting this example.
 ```ts
 import { TicketIdSchema, type TicketId } from "../generated/example/support/storage_layout_pb.js";
 import { create } from "@bufbuild/protobuf";
-import { defaultStringifierRegistry } from "@spine-event-engine/core";
+import { defaultStringifierRegistry } from "@spine-event-engine/base";
 
 defaultStringifierRegistry.register(TicketIdSchema, {
   toString(id) {
@@ -4517,7 +4517,7 @@ configuration, not a required part of constructing a storage factory.
 <!-- docs-snippet-path: packages/server-blackbox-tests/test/native-public-preparation.integration.test.ts -->
 
 ```ts
-import { StringifierRegistry } from "@spine-event-engine/core";
+import { StringifierRegistry } from "@spine-event-engine/base";
 import { PostgresStorageFactory } from "@spine-event-engine/storage-postgres";
 
 const separateStringifiers = new StringifierRegistry();
@@ -4836,9 +4836,10 @@ and version fields for this record.
 
 ### Audit trail for a reply
 
-The Agent commit records the complete `CallModel` Command and the input
-envelope that caused it. The framework then posts that same Command. The detached model handler records provider exchanges as they
-happen. The later Agent handler saves a handled-outcome entry with its reply or
+The required Agent history write records the complete `CallModel` Command
+and the input envelope that caused it. The framework then posts that same
+Command after all required writes succeed. The detached model handler records
+provider exchanges as they happen. The later Agent handler saves a handled-outcome entry with its reply or
 rejection, and application code may explicitly save an abandonment entry.
 
 These entries go into the Agent audit records:
@@ -4897,9 +4898,9 @@ The record contains the AgentId, explicit model selections, and pending model
 calls. It has a physical identity key and `bytes`, with no extra query columns.
 The pending list is read together with current state and grows with outstanding
 calls. The selection names a configured model; it saves no model weights or
-provider credentials. PostgreSQL and MySQL/MariaDB load current state and
-attributes in one SQL data statement; Datastore uses one transactional batched
-get; memory reads both under one coordinated snapshot.
+provider credentials. PostgreSQL and MySQL/MariaDB can load current state
+and attributes in one SQL data statement; Datastore can fetch known keys in one multi-get. These
+reads do not promise a coordinated snapshot across record families.
 The detached model handler later performs an indexed exact request-history read
 to recover the triggering Command or Event for authorization. That read is outside the ordinary Agent current-data
 load. An ordinary handler does not read history unless application code asks.
@@ -4940,8 +4941,11 @@ SELECT bytes FROM spine.support_reply_history WHERE "ID" = $1;
 The SQL record specification supplies the digest and the six query columns.
 RecordStorage serializes the complete `AgentHistoryEntry` and inserts it with
 those values. MySQL and MariaDB bind the serialized entry as a binary parameter.
-When a handler saves state and final history together, the insert runs on the
-same database connection and in the same transaction as the state update.
+When a handler saves state and final history, it writes current state first,
+then state history, Entity Event history, active Agent data when changed, and
+Agent history as applicable. A later failure leaves completed writes in place;
+the failed reception reaches `DeliveryMonitor`, and saved-result signals are not
+emitted. The default monitor marks the failed Inbox input delivered.
 
 Datastore uses the full Protobuf state name.
 For example, `example.support.ReplyAssistant` uses the kind
@@ -4964,8 +4968,8 @@ another current-state table.
 ### Restart and history reads
 
 A saved Agent request and pending call do not create a durable execution queue.
-After the Agent commit the framework posts the prepared Command. If the
-process stops after acknowledgement while model work is pending, the saved
+After all required Agent writes succeed, the framework posts the prepared
+Command. If the process stops after acknowledgement while model work is pending, the saved
 call is not automatically replayed.
 
 If the original Agent input is still `TO_DELIVER`, ordinary Inbox redelivery can

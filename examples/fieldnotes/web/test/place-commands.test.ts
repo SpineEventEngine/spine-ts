@@ -19,7 +19,7 @@ import type {
   Subscription,
   SubscriptionDelivery,
 } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { PlaceViewSchema } from "@spine-event-engine/example-fieldnotes-model/generated/spine/examples/fieldnotes/entities_pb.js";
 import {
   PlaceAddedSchema,

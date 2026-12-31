@@ -13,7 +13,7 @@
  */
 
 import { create, toBinary } from "@bufbuild/protobuf";
-import { validateEntityStateTransition } from "@spine-event-engine/server";
+import { Validate } from "@spine-event-engine/validation";
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
@@ -75,17 +75,16 @@ describe("To-Do interface-routing contract", () => {
     );
   });
 
-  it("allows the first Task transition to establish its task-list identity", () => {
+  it("validates a new Task with a task-list identifier", () => {
     const id = create(TaskIdSchema, { value: "task-1" });
-    const result = validateEntityStateTransition({
-      schema: TaskSchema,
-      previous: create(TaskSchema, { id }),
-      next: create(TaskSchema, {
+    const result = Validate.message(
+      TaskSchema,
+      create(TaskSchema, {
         id,
         taskListId: create(TaskListIdSchema, { value: "list-1" }),
         title: "First",
       }),
-    });
+    );
 
     expect(result.valid).toBe(true);
   });

@@ -15,7 +15,7 @@
 // @vitest-environment jsdom
 import { create } from "@bufbuild/protobuf";
 import type { ClientRequest, SubscriptionDelivery } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ReadBoardStats } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/board_queries_app_query.js";
 import {
   BoardIdSchema,

@@ -22,10 +22,7 @@ message OrderCard {
   option (entity).kind = PROJECTION;
 
   // Identifies the order represented by this card.
-  string id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  string id = 1 [(required) = true];
 
   // Identifies the SKU in this order and supports routing catalog updates.
   string sku_id = 2 [(column) = true];

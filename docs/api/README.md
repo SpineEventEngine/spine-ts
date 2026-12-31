@@ -962,13 +962,13 @@ import {
   type ScheduleProject,
 } from "../generated/spine/server/testing/project_commands_pb.js";
 import {
-  CoordinationStateSchema,
+  CoordinationSchema,
   OrganizationIdSchema,
   ProjectIdSchema,
   type ProjectId,
 } from "../generated/spine/server/testing/project_workflow_pb.js";
 
-class ApprovalCoordinator extends ProcessManager<ProjectId, typeof CoordinationStateSchema> {
+class ApprovalCoordinator extends ProcessManager<ProjectId, typeof CoordinationSchema> {
   @Command
   approve(command: ApproveProject, context: CommandContext): ScheduleProject {
     this.update((draft) => Object.assign(draft, { id: this.id, projectName: command.status }));
@@ -985,7 +985,7 @@ const registry: GeneratedHandlerRegistry = {
     {
       receiverKind: "entity",
       receiverType: ApprovalCoordinator,
-      stateSchema: CoordinationStateSchema,
+      stateSchema: CoordinationSchema,
       handlers: [
         {
           kind: "command-substitution",
@@ -1007,8 +1007,8 @@ const [handlers] = new HandlerRegistryIngestor().ingest(registry);
 if (handlers === undefined) throw new Error("Generated Process Manager metadata is missing.");
 const repository = new Repository({
   entityType: ApprovalCoordinator,
-  schema: CoordinationStateSchema,
-  handlers: handlers as EntityHandlersMetadata<ApprovalCoordinator, typeof CoordinationStateSchema>,
+  schema: CoordinationSchema,
+  handlers: handlers as EntityHandlersMetadata<ApprovalCoordinator, typeof CoordinationSchema>,
 });
 const application = await Application.newBuilder()
   .setServerEnvironment(ServerEnvironment.newBuilder().build())

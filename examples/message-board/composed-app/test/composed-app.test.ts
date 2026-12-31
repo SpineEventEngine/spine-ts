@@ -12,11 +12,13 @@
  * the License.
  */
 
+import { seedRepositoryCurrent } from "../../../../packages/server/test-fixtures/seed-repository-current.js";
 import { create } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Client } from "@spine-event-engine/client-node";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -92,11 +94,13 @@ describe("multi-package Message Board", () => {
   });
 
   let environment: ServerEnvironment;
+  let storageFactory: InMemoryStorageFactory;
   beforeEach(() => {
+    storageFactory = new InMemoryStorageFactory();
     environment = ServerEnvironment.newBuilder()
       .under(EnvironmentType.Local, (setting) => {
         setting.use({
-          storageFactory: new InMemoryStorageFactory(),
+          storageFactory,
         });
       })
       .build();
@@ -300,8 +304,10 @@ describe("multi-package Message Board", () => {
     const client = Client.connectTo(running.baseUrl);
     try {
       const id = create(MessageIdSchema, { value: "message-1" });
-      await application.messages.stand().update(
+      await seedRepositoryCurrent(
+        storageFactory,
         BoardMessageViewSchema,
+        application.messages.name.value,
         create(BoardMessageViewSchema, {
           id,
           board: create(BoardIdSchema, { value: "general" }),
@@ -311,8 +317,10 @@ describe("multi-package Message Board", () => {
           whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
-      await application.messages.stand().update(
+      await seedRepositoryCurrent(
+        storageFactory,
         BoardMessageSchema,
+        application.messages.name.value,
         create(BoardMessageSchema, {
           id,
           board: create(BoardIdSchema, { value: "general" }),
@@ -445,8 +453,10 @@ describe("multi-package Message Board", () => {
     const client = Client.connectTo(running.baseUrl);
     try {
       const id = create(MessageIdSchema, { value: "restricted-message" });
-      await application.messages.stand().update(
+      await seedRepositoryCurrent(
+        storageFactory,
         BoardMessageViewSchema,
+        application.messages.name.value,
         create(BoardMessageViewSchema, {
           id,
           board: create(BoardIdSchema, { value: "restricted" }),
@@ -456,8 +466,10 @@ describe("multi-package Message Board", () => {
           whenPosted: create(TimestampSchema, { seconds: 1n }),
         }),
       );
-      await application.messages.stand().update(
+      await seedRepositoryCurrent(
+        storageFactory,
         BoardMessageSchema,
+        application.messages.name.value,
         create(BoardMessageSchema, {
           id,
           board: create(BoardIdSchema, { value: "restricted" }),

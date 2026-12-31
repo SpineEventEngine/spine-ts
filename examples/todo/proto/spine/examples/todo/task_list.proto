@@ -24,10 +24,7 @@ message TaskList {
   option (entity).kind = PROJECTION;
 
   // Identifies this task list.
-  TaskListId id = 1 [
-    (required) = true,
-    (set_once) = true
-  ];
+  TaskListId id = 1 [(required) = true];
 
   // The tasks in this list.
   repeated Task tasks = 2 [(validate) = true];

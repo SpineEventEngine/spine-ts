@@ -14,7 +14,7 @@
 
 import { create, equals } from "@bufbuild/protobuf";
 import type { AiRegistry } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { AiOperationId } from "@spine-event-engine/proto/agent";
 import type { CallModel } from "@spine-event-engine/proto/generated/spine/agent/commands_pb.js";
 import type { ModelCallSucceeded } from "@spine-event-engine/proto/generated/spine/agent/events_pb.js";
@@ -45,9 +45,9 @@ import {
   type SupportTicketOpened,
 } from "../generated/spine/examples/support/events_pb.js";
 import {
-  SupportTicketStateSchema,
-  SupportDraftStateSchema,
-  SupportReviewStateSchema,
+  SupportTicketSchema,
+  SupportDraftSchema,
+  SupportReviewSchema,
 } from "../generated/spine/examples/support/states_pb.js";
 import {
   SupportRequestSchema,
@@ -61,7 +61,7 @@ export { draftSupportReply } from "./model.js";
 /**
  * Records the reported incident in a support ticket.
  */
-export class SupportTicket extends Aggregate<SupportTicketId, typeof SupportTicketStateSchema> {
+export class SupportTicket extends Aggregate<SupportTicketId, typeof SupportTicketSchema> {
   // prettier-ignore
 
   /**
@@ -82,7 +82,7 @@ export class SupportTicket extends Aggregate<SupportTicketId, typeof SupportTick
 /**
  * Drafts one reply per accepted request and retains the latest validated proposal.
  */
-export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftStateSchema> {
+export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraftSchema> {
   // prettier-ignore
 
   /**
@@ -174,7 +174,7 @@ export class SupportDraftAgent extends Agent<SupportTicketId, typeof SupportDraf
 /**
  * Exposes the latest draft outcome for a support person's review.
  */
-export class SupportReview extends Projection<SupportTicketId, typeof SupportReviewStateSchema> {
+export class SupportReview extends Projection<SupportTicketId, typeof SupportReviewSchema> {
   // prettier-ignore
 
   /**

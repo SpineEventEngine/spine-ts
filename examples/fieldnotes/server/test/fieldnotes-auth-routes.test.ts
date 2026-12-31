@@ -13,7 +13,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { InMemoryStorageFactory } from "@spine-event-engine/storage";
 import { AuthErrorCode, FirebaseAuthError } from "firebase-admin/auth";
 import { afterEach, describe, expect, it, vi } from "vitest";

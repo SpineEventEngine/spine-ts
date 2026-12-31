@@ -20,7 +20,7 @@ import {
   PersistentOpaqueSessionStore,
   type ConfiguredOidcProvider,
 } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import {
   Application,
   Environment,

@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { QueryResponse } from "@spine-event-engine/proto/client";
 
 import { TaskListSchema, type TaskList } from "../generated/spine/examples/todo/task_list_pb.js";

@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import { applicationDefault, deleteApp, initializeApp, type App } from "firebase-admin/app";
 import { AuthErrorCode, FirebaseAuthError, getAuth } from "firebase-admin/auth";
 import type { AuthenticatedPrincipal } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 
 /**
  * Verified Firebase claim fields needed by the Fieldnotes exchange.

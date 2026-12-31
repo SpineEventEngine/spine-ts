@@ -62,13 +62,10 @@ describe("MessageBoard PostMessage contract", () => {
       "utf8",
     );
 
+    expect(entities).not.toContain("(set_once)");
     expect(commands).toContain("MessageId id = 1 [(validate) = true];");
     expect(commands).not.toMatch(/MessageId id = 1 \[[^\]]*\(required\)/u);
-    expect(
-      entities.match(/MessageId id = 1 \[\s*\(validate\) = true,\s*\(set_once\) = true\s*\];/gu),
-    ).toHaveLength(2);
-    expect(entities).toMatch(
-      /BoardId id = 1 \[\s*\(validate\) = true,\s*\(set_once\) = true\s*\];/u,
-    );
+    expect(entities.match(/MessageId id = 1 \[\s*\(validate\) = true\s*\];/gu)).toHaveLength(2);
+    expect(entities).toMatch(/BoardId id = 1 \[\s*\(validate\) = true\s*\];/u);
   });
 });

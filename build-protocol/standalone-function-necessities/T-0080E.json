@@ -73,15 +73,6 @@
   },
   {
     "rule": "standalone-function",
-    "file": "packages/storage-datastore/src/datastore/entity-history.ts",
-    "kind": "function-declaration",
-    "identity": "validateEvents()#1",
-    "name": "validateEvents",
-    "disposition": "necessity",
-    "reason": "TypeScript Datastore commit boundary: validateEvents remains standalone because current, state-history, and event-history writes share the exact validate events invariant."
-  },
-  {
-    "rule": "standalone-function",
     "file": "packages/storage-datastore/src/datastore/record-storage.ts",
     "kind": "function-declaration",
     "identity": "datastoreKey()#1",
@@ -223,15 +214,6 @@
     "name": "sameDefault",
     "disposition": "necessity",
     "reason": "TypeScript MySQL schema boundary: sameDefault remains standalone because table inspection, query, and mutation paths share the exact same default rule."
-  },
-  {
-    "rule": "standalone-function",
-    "file": "packages/storage-mysql/src/mysql/storage-factory.ts",
-    "kind": "function-declaration",
-    "identity": "sameEntity()#1",
-    "name": "sameEntity",
-    "disposition": "necessity",
-    "reason": "TypeScript MySQL factory boundary: sameEntity remains standalone because reopened Entity families share this exact identity comparison."
   },
   {
     "rule": "standalone-function",

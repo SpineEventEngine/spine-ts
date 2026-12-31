@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { create } from "@bufbuild/protobuf";
 import { EmptySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { AckSchema } from "@spine-event-engine/proto";
 import { ResponseSchema, StatusSchema } from "@spine-event-engine/proto";
 import {

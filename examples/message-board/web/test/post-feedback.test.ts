@@ -20,7 +20,7 @@ import {
   TemplateStringSchema,
   ValidationErrorSchema,
 } from "@spine-event-engine/proto";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { describe, expect, it } from "vitest";
 
 import { PostFeedback } from "../src/post-feedback.js";

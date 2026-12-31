@@ -106,6 +106,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/core
@@ -125,6 +128,9 @@ importers:
       '@spine-event-engine/auth':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/auth
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/core
@@ -143,6 +149,9 @@ importers:
       '@spine-event-engine/storage-postgres':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/storage-postgres
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/time
       firebase-admin:
         specifier: 14.5.0
         version: 14.5.0(@firebase/app-compat@0.5.19)(@firebase/app@0.16.3)
@@ -189,6 +198,9 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/client-web':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/client-web
@@ -307,6 +319,9 @@ importers:
       '@spine-event-engine/auth':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/auth
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/client-node':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/client-node
@@ -340,6 +355,9 @@ importers:
       '@spine-event-engine/storage-datastore':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/storage-datastore
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/time
       loglayer:
         specifier: 9.4.0
         version: 9.4.0
@@ -356,6 +374,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/example-message-board-model':
         specifier: 2.0.0-snapshot.39
         version: link:../model
@@ -378,6 +399,9 @@ importers:
       '@connectrpc/connect':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/client-node':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/client-node
@@ -402,6 +426,9 @@ importers:
       '@spine-event-engine/storage':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/storage
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/time
     devDependencies:
       '@spine-event-engine/proto-tools':
         specifier: 2.0.0-snapshot.39
@@ -412,6 +439,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../../../packages/core
@@ -428,6 +458,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/example-message-board-model':
         specifier: 2.0.0-snapshot.39
         version: link:../model
@@ -453,6 +486,9 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../../packages/base
       '@spine-event-engine/client-react':
         specifier: workspace:*
         version: link:../../../packages/client-react
@@ -529,6 +565,9 @@ importers:
       '@google-cloud/datastore':
         specifier: 10.1.1
         version: 10.1.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../../packages/client-node
@@ -550,6 +589,9 @@ importers:
       '@spine-event-engine/storage-postgres':
         specifier: workspace:*
         version: link:../../packages/storage-postgres
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/time
     devDependencies:
       '@spine-event-engine/proto-tools':
         specifier: 2.0.0-snapshot.39
@@ -566,6 +608,9 @@ importers:
       '@connectrpc/connect-node':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../../packages/client-node
@@ -612,6 +657,9 @@ importers:
       '@spine-event-engine/ai-vercel-ax':
         specifier: workspace:*
         version: link:../../packages/ai-vercel-ax
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../../packages/client-node
@@ -627,6 +675,12 @@ importers:
       '@spine-event-engine/storage':
         specifier: workspace:*
         version: link:../../packages/storage
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/time
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/validation
       lucide-react:
         specifier: 1.28.0
         version: 1.28.0(react@19.2.8)
@@ -686,6 +740,9 @@ importers:
       '@spine-event-engine/ai':
         specifier: workspace:*
         version: link:../../packages/ai
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/base
       '@spine-event-engine/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -720,6 +777,9 @@ importers:
       '@google-cloud/datastore':
         specifier: 10.1.1
         version: 10.1.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../../packages/client-node
@@ -747,6 +807,9 @@ importers:
       '@spine-event-engine/storage-postgres':
         specifier: workspace:*
         version: link:../../packages/storage-postgres
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/time
     devDependencies:
       '@spine-event-engine/proto-tools':
         specifier: 2.0.0-snapshot.39
@@ -754,18 +817,27 @@ importers:
       '@spine-event-engine/testing':
         specifier: workspace:*
         version: link:../../packages/testing
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../packages/validation
 
   packages/ai:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../validation
 
   packages/ai-vercel-ax:
     dependencies:
@@ -787,12 +859,18 @@ importers:
       '@spine-event-engine/ai':
         specifier: 2.0.0-snapshot.39
         version: link:../ai
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       '@types/json-schema':
         specifier: 7.0.15
         version: 7.0.15
@@ -824,6 +902,9 @@ importers:
       '@connectrpc/connect':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
@@ -836,6 +917,9 @@ importers:
       '@spine-event-engine/storage':
         specifier: 2.0.0-snapshot.39
         version: link:../storage
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       cookie:
         specifier: 2.0.1
         version: 2.0.1
@@ -877,6 +961,15 @@ importers:
         specifier: 8.23.0
         version: 8.23.0
 
+  packages/base:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.12.1
+        version: 2.12.1
+      '@spine-event-engine/proto':
+        specifier: 2.0.0-snapshot.39
+        version: link:../proto
+
   packages/client-node:
     dependencies:
       '@bufbuild/protobuf':
@@ -891,6 +984,9 @@ importers:
       '@connectrpc/connect-node':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/client-web':
         specifier: 2.0.0-snapshot.39
         version: link:../client-web
@@ -907,6 +1003,9 @@ importers:
 
   packages/client-react:
     dependencies:
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/client-web':
         specifier: workspace:*
         version: link:../client-web
@@ -938,30 +1037,51 @@ importers:
       '@connectrpc/connect-web':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../validation
 
   packages/core:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       '@spine-event-engine/validation':
-        specifier: 2.0.0-snapshot.7
-        version: 2.0.0-snapshot.7(@bufbuild/protobuf@2.12.1)
+        specifier: 2.0.0-snapshot.39
+        version: link:../validation
 
   packages/core/test-fixtures:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../base
+      '@spine-event-engine/core':
+        specifier: 2.0.0-snapshot.39
+        version: link:..
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../../proto
@@ -977,6 +1097,9 @@ importers:
       '@connectrpc/connect-node':
         specifier: 2.1.2
         version: 2.1.2(@bufbuild/protobuf@2.12.1)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.1))
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
@@ -986,6 +1109,9 @@ importers:
       '@spine-event-engine/server':
         specifier: 2.0.0-snapshot.39
         version: link:../server
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
     devDependencies:
       '@spine-event-engine/delivery-server':
         specifier: workspace:*
@@ -1011,12 +1137,18 @@ importers:
       '@js-sdsl/ordered-map':
         specifier: 4.4.2
         version: 4.4.2
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       loglayer:
         specifier: 9.4.0
         version: 9.4.0
@@ -1054,6 +1186,9 @@ importers:
       '@spine-event-engine/deployment':
         specifier: workspace:*
         version: link:../deployment
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       loglayer:
         specifier: 9.4.0
         version: 9.4.0
@@ -1082,6 +1217,9 @@ importers:
       '@spine-event-engine/deployment':
         specifier: workspace:*
         version: link:../deployment
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       loglayer:
         specifier: 9.4.0
         version: 9.4.0
@@ -1156,6 +1294,9 @@ importers:
       '@spine-event-engine/auth':
         specifier: 2.0.0-snapshot.39
         version: link:../auth
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
@@ -1168,9 +1309,15 @@ importers:
       '@spine-event-engine/storage':
         specifier: 2.0.0-snapshot.39
         version: link:../storage
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
       '@spine-event-engine/transport':
         specifier: 2.0.0-snapshot.39
         version: link:../transport
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../validation
       loglayer:
         specifier: 9.4.0
         version: 9.4.0
@@ -1223,6 +1370,9 @@ importers:
       '@spine-event-engine/ai':
         specifier: workspace:*
         version: link:../ai
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../client-node
@@ -1293,6 +1443,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../../core
@@ -1305,12 +1458,18 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: workspace:*
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+      '@spine-event-engine/validation':
+        specifier: 2.0.0-snapshot.39
+        version: link:../validation
 
   packages/storage-datastore:
     dependencies:
@@ -1320,6 +1479,9 @@ importers:
       '@google-cloud/datastore':
         specifier: 10.1.1
         version: 10.1.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
@@ -1335,6 +1497,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: workspace:*
         version: link:../core
@@ -1353,6 +1518,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: workspace:*
         version: link:../core
@@ -1377,6 +1545,9 @@ importers:
       '@spine-event-engine/ai':
         specifier: workspace:*
         version: link:../ai
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/client-node':
         specifier: workspace:*
         version: link:../client-node
@@ -1392,12 +1563,18 @@ importers:
       '@spine-event-engine/storage':
         specifier: workspace:*
         version: link:../storage
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
 
   packages/testing/test-fixtures:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../../core
@@ -1405,17 +1582,56 @@ importers:
         specifier: 2.0.0-snapshot.39
         version: link:../../proto
 
+  packages/time:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.12.1
+        version: 2.12.1
+
   packages/transport:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.12.1
         version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
       '@spine-event-engine/core':
         specifier: 2.0.0-snapshot.39
         version: link:../core
       '@spine-event-engine/proto':
         specifier: 2.0.0-snapshot.39
         version: link:../proto
+
+  packages/validation:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.12.1
+        version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../base
+      '@spine-event-engine/proto':
+        specifier: 2.0.0-snapshot.39
+        version: link:../proto
+      '@spine-event-engine/time':
+        specifier: 2.0.0-snapshot.39
+        version: link:../time
+      temporal-polyfill:
+        specifier: 1.0.1
+        version: 1.0.1
+
+  packages/validation/test-fixtures:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.12.1
+        version: 2.12.1
+      '@spine-event-engine/base':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../base
+      '@spine-event-engine/proto':
+        specifier: 2.0.0-snapshot.39
+        version: link:../../proto
 
 packages:
 
@@ -3596,12 +3812,6 @@ packages:
 
   '@shikijs/vscode-textmate@10.0.2':
     resolution: {integrity: sha512-83yeghZ2xxin3Nj8z1NMd/NCuca+gsYXswywDy5bHvwlWL8tpTQmzGeUuHd9FC3E/SBEMvzJRwWEOz5gGes9Qg==}
-
-  '@spine-event-engine/validation@2.0.0-snapshot.7':
-    resolution: {integrity: sha512-axp84tc+rE3c0Z3lbC6sHBt5irGiBAdix9rbrSMZrogNVJCuePtMqxlbRR5NDK1jRGzXMwm2MWcwwOLRQSJ3tg==}
-    engines: {node: '>=24.0.0'}
-    peerDependencies:
-      '@bufbuild/protobuf': ^2.10.2
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -8238,11 +8448,6 @@ snapshots:
       '@types/hast': 3.0.4
 
   '@shikijs/vscode-textmate@10.0.2': {}
-
-  '@spine-event-engine/validation@2.0.0-snapshot.7(@bufbuild/protobuf@2.12.1)':
-    dependencies:
-      '@bufbuild/protobuf': 2.12.1
-      temporal-polyfill: 1.0.1
 
   '@standard-schema/spec@1.1.0': {}
 

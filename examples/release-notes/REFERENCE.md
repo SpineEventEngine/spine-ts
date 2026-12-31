@@ -40,7 +40,7 @@ implicit; those options are not repeated on the field.
 
 ```proto
 // Per-draft Agent progress, separate from its audited interaction history.
-message ReleaseNotesAgentState {
+message ReleaseNotesProgress {
     option (entity).kind = ENTITY;
 
     // Identifies the draft for which this Agent prepares notes.

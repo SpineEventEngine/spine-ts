@@ -24,7 +24,8 @@ import type {
   IncomingRequest,
 } from "@spine-event-engine/auth";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
-import { AnyPacker, Time } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Time } from "@spine-event-engine/time";
 import { UserIdSchema } from "@spine-event-engine/proto";
 import type { Target } from "@spine-event-engine/proto/client";
 import { TargetSchema } from "@spine-event-engine/proto/client";

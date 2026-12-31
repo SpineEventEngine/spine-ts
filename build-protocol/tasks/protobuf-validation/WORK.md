@@ -26,3 +26,56 @@ lockfile and cross-package wiring. Package boundaries do not overlap.
 - validation: port the validation-ts implementation, tests and docs, unify
   registry and general validation. Build against base, time and proto.
 - generation: unify the model plugin, typed schema and build checks.
+- persistence: gpt-6-sol medium, implementer for W2 across storage and its
+  providers, including operation counts and provider-specific tests.
+- identity: gpt-6-sol medium, implementer for I1 in core, typed identifier
+  codecs and value representation within record storage.
+- reception: gpt-6-sol medium, implementer for I2, W3, R1 and R2 repository
+  paths in server, including all four Entity kinds.
+
+The W2 implementation assignment ran under the name persistence_writes.
+Before integration, the storage packages passed source checks and 112
+focused tests. Two live-provider suites require their external services.
+The registered validation and core slice passed 367 focused tests.
+The next implementer assignment (stand_tests, explicit gpt-6-sol medium)
+covers the R1/R2 Stand and subscription service tests, using real Topics
+and repositories. All these dispatches specify model and effort explicitly.
+
+Stand test integration passed 702 tests with seven provider-dependent skips.
+The follow-up implementer assignment validation_quality, explicitly gpt-6-sol
+medium, covers validation tests, diagnostics and package documentation. The
+identity_quality assignment under the same explicit profile covers common
+identifier codecs, typed queries, lint and declaration documentation.
+
+The test and measurement assignment load_measurements uses explicit
+gpt-6-luna medium for cross-version analysis of PostgreSQL and Agent work.
+The functional checks cover 318 validation tests, including independently
+loaded descriptors of the same Protobuf type, and live adapters on isolated
+PostgreSQL 18, MySQL 8.4 and the Datastore-mode emulator.
+
+The technical update to server prose and architecture documentation is
+assigned to server_prose (implementer, explicitly gpt-6-sol medium). It
+precedes the independent human-facing documentation review.
+
+The standalone package assignment (standalone, implementer, explicitly
+gpt-6-sol medium) checks the published validation API in both browser
+and Node.js outside core and server. All assignments use fresh contexts.
+
+Generator integration corrections (plugin_integration, implementer,
+explicitly gpt-6-sol medium) cover typed descriptor output for nested
+messages and the isolated installed consumer. The original implementation
+session is unavailable in the current team.
+
+Release inventory integration (release_inventory, implementer, explicitly
+gpt-6-sol medium) covers package metadata, publication and policy scripts
+and their tests. Root coordinates manifest versions and production changes.
+
+The generator and installed consumer passed 114 checks. The release
+inventory passed 121 checks, including previously unpublished packages.
+The standalone consumer loaded packed validation dependencies in Node.js
+and Chromium, without core or server. The first 120-command run completed
+every handler and projection on both versions. Performance will be
+compared again after review. The admission checks use no registered
+global validators. The release build uses the same typed ESLint checks
+in two processes to release the root TypeScript program before loading
+the browser and provider projects.

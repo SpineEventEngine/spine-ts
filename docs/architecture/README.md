@@ -126,16 +126,15 @@ repeated declarations fail closed. It is not another routing mechanism. The
 [server reference](../../packages/server/REFERENCE.md) contains the complete
 handler and routing contract.
 
-## Core Metadata Registry
+## Base Metadata Registry
 
-`@spine-event-engine/core` provides runtime lookup over generated schemas.
+`@spine-event-engine/base` provides runtime lookup over generated schemas.
 `KnownTypes.instance()` reads the generated application catalog. It uses full
 Protobuf names and exposes immutable metadata by name and schema identity.
 
-The shared `spineCoreRegistry` export is a read-only lookup view over the
-curated schemas, including the core signal envelope/context closure. Mutable
-registration stays on `TypeRegistry` instances created by the caller, including those
-returned by `TypeRegistry.spineCore()`, to avoid process-wide state mutation.
+Core exports `spineCoreRegistry` as a read-only lookup over curated Spine
+schemas. Base holds caller-created mutable `TypeRegistry` instances and the
+application catalog lookup.
 
 The registry fails fast on duplicate full names and conflicting descriptor
 identities. This intentionally differs from the JVM
@@ -151,7 +150,7 @@ Descriptor-backed metadata includes:
 - file option helpers for validation and runtime code.
 
 The copied Proto set defines the Spine `(is)` and `(every_is)` options as wire
-metadata. Core `TypeRegistry` and descriptor-derived entity metadata do not
+metadata. Base `TypeRegistry` and descriptor-derived entity metadata do not
 register or expose those tags, and repository routing and runtime topics do not
 consume them.
 
@@ -159,7 +158,7 @@ consume them.
 generated Proto catalog in every runtime profile. The catalog includes local and
 transitive Proto files before server startup. `TypeRegistry.from(...modules)`
 still composes a separate registry when a caller needs one, and
-`TypeRegistry.spineCore()` supplies the curated Spine closure. Integration
+the application catalog supplies the Spine closure. Integration
 boundaries use `KnownTypes` to validate and encode generated third-party Events.
 
 ## External-event integration boundary
@@ -214,39 +213,27 @@ creates a hidden context, validates actor tenancy, encodes the generated event
 using the environment schema registry, publishes through that context's broker,
 and closes the private context and broker resources.
 
-## Core Validation Facade
+## Validation
 
-`@spine-event-engine/core` provides the validation interface exposed to framework users.
-Single-message validation is delegated to
-`@spine-event-engine/validation@2.0.0-snapshot.7`, but
-callers use `Validate.message()` and `Validate.check()` from core. This keeps the
-experimental upstream API and generated upstream validation error types behind a
-framework seam.
+`@spine-event-engine/validation` checks Protobuf messages without requiring core
+or server. `validate(schema, message)` traverses the root message and nested
+messages, including values inside a known `Any`. `Validate.message()` returns
+a sanitized result, and `Validate.check()` throws a `ValidationException` for
+invalid input. `ValidationException.asMessage()` exposes the structured
+`spine.validation.ValidationError`.
 
-The facade converts upstream violations into repo-local
-`spine.validation.ConstraintViolation` messages and builds
-`spine.validation.ValidationError` data through `Validate.createError()`.
-`ValidationException.asMessage()` returns that structured message data for
-throwing validation paths. The public contract is the repo-local
-`spine.validation.*` namespace.
+`ValidatorRegistry.add(schema, validator)` adds a typed rule for one message
+schema. The validator returns zero or more `FieldViolation` or
+`MessageViolation` values. Later validation calls see newly registered rules.
+If a rule throws, validation logs its failure, ignores that rule's result, and
+continues with the other rules. A rule failure is not an input violation.
+Public validation results omit field values and redact placeholder values.
+Core registers Command and Entity conventions; server registers the Event
+message rule. There is no state-transition rule API.
 
-Validation details are safe by default. The adapter omits raw invalid
-`fieldValue` payloads, redacts every upstream or transition-rule placeholder
-value while preserving placeholder keys, and translates upstream validator
-exceptions into structured `spine.validation.ConstraintViolation` data instead
-of leaking raw exception objects or messages.
+## Envelope Construction
 
-State-transition validation is a separate framework seam because rules
-such as `(set_once)` need both previous and proposed state. The
-`Validate.transition()` API aggregates transition rule violations into the same
-structured result shape and remains the sanitizer for built-in server
-entity rules. Rule-returned violations are sanitized before aggregation, and
-throwing transition rules are isolated into structured transition-rule failures
-so remaining rules still run deterministically.
-
-## Core Envelope Construction
-
-`@spine-event-engine/core` provides `Any` packing. `AnyPacker.pack()`
+`@spine-event-engine/base` provides `Any` packing. `AnyPacker.pack()`
 writes `p/` followed by the schema’s full Protobuf name and serializes the
 payload with Protobuf-ES `toBinary()`. Input `Any` values may
 use another prefix; routing reads their full type name after the final slash.
@@ -263,7 +250,7 @@ Callers should not parse or concatenate type URL strings directly.
 `spine.core.Command` and `spine.core.Event` messages from generated contexts,
 schemas, and already-built domain messages. Each call assigns a fresh ID from a
 secure UUID generator. The helpers validate the enclosed domain message through
-the core validation facade by default, then pack it as Spine-aware `Any`.
+the validation package by default, then pack it as Spine-aware `Any`.
 Supplied contexts are cloned before embedding so later caller-side mutation does
 not mutate returned envelopes.
 
@@ -282,13 +269,13 @@ that run the workflow.
 
 `@spine-event-engine/server` provides descriptor-derived entity metadata,
 passive generated handler metadata registered by the application's bootstrap,
-a standard decorator adapter, and built-in set-once transition validation. The
+a standard decorator adapter, and Entity schema conventions. The
 application selects concrete classes for each Bounded Context and App Query
 handler instances for its Server. The package also provides Aggregate,
 Projection, Process Manager, and Agent base classes with
-transactional state and family-specific helpers. The package consumes curated
-option exports from `@spine-event-engine/proto` and delegates transition result shaping
-to `@spine-event-engine/core`.
+transactional state and family-specific helpers. It consumes curated
+option exports from `@spine-event-engine/proto` and validates final saved
+states through `@spine-event-engine/validation`.
 
 Server metadata is pure and deterministic:
 
@@ -298,8 +285,7 @@ Server metadata is pure and deterministic:
 - the first declared field becomes both the canonical entity ID field and the
   first-field routing hint for handler and repository code;
 - fields marked `(column) = true` are surfaced in descriptor order only for
-  projections and process managers, and `(set_once) = true` fields are surfaced
-  for every entity kind.
+  projections and process managers.
 
 Copied `(is)` and `(every_is)` options remain Proto wire metadata. They are not
 entity metadata or inputs to repository routing or runtime topics.
@@ -308,13 +294,6 @@ The entity extractor throws typed `DescriptorMetadataError` failures for non-ent
 schemas, unknown entity kinds, repeated/map column declarations, and other
 unsupported combinations in this implementation. Aggregate and generic entity
 column declarations are ignored to match the source option contract.
-
-Server transition validation currently compares descriptor-derived
-`(set_once)` fields through the core transition facade and Protobuf-ES
-canonicalization for scalar, enum, bytes, and singular message values. Repeated,
-map-valued, and explicit optional `(set_once)` fields are intentionally
-unsupported here, matching the JVM generation boundary; they fail
-closed with field-specific violations and no raw previous/next value leakage.
 
 `EntityHandlers.define()` is the low-level explicit metadata constructor that
 remains public for framework tests and generated-registry ingestion. Ordinary application code should use bare
@@ -351,17 +330,6 @@ schema metadata from handler parameter and return types. It keeps decorated clas
 for framework tests and generated-registry ingestion. The adapter does not use
 `Symbol.metadata`, `emitDecoratorMetadata`,
 `reflect-metadata`, parameter decorators, or a process-wide handler registry.
-
-`validateEntityStateTransition()` is the high-level server validation API
-over previous and proposed entity state. It calls `describeEntityMetadata()` to
-derive the schema's descriptor-ordered `(set_once)` fields, allows creation
-transitions where `previous === undefined` to initialize supported set-once
-fields, and rejects existing-state transitions when a supported set-once field
-value changes. Repeated, map-valued, and explicit optional set-once fields are
-unsupported and fail closed even on creation transitions. The low-level
-set-once rule remains private; callers receive the core
-`TransitionValidationResult` shape with repo-local `spine.validation.*`
-messages, field paths, and no raw previous/next values.
 
 `Entity` is the common OOP entity base. It binds an
 ID to one descriptor-backed Protobuf-ES state schema, derives and caches
@@ -432,7 +400,7 @@ registration, rejects duplicate entity or state identities, opens state record
 storage through the context `StorageFactory`, and exposes registered
 repositories as frozen snapshot-backed `RepositoryView` values. Direct
 repository registration is not public API. Built contexts also register
-repository state schemas with the context's direct `Stand`, so the read side can
+repository state schemas with the context's `Stand`, so the read side can
 reject unknown state types before service adapters execute queries or
 subscriptions.
 This follows the JVM `Repository` identity surface (`entityClass()`,
@@ -441,9 +409,9 @@ When authentic explicit handler metadata is supplied, repositories
 calculate command/event routes and bounded-context assembly registers internal
 dispatcher adapters for those routes. Aggregate repositories can then load or
 create one aggregate, invoke one assignee in a framework transaction,
-persist the latest current state, optional state history and diagnostic event
-journal, store returned domain events, and queue already-stored events for
-event-bus delivery without a second append. The TypeScript seam still omits public `create`,
+persist the latest current state, optional state history and diagnostic Entity
+Event journal, then post returned domain Events through EventBus. EventBus
+performs the Event Store append before routing. The TypeScript seam still omits public `create`,
 `find`, `store`, record conversion APIs,
 entity storage/cache/catch-up, inbox/delivery, lifecycle monitors, gRPC server
 lifecycle, and transport.
@@ -464,30 +432,24 @@ mutate the transaction's stored previous state by accident. `archive()`, `unarch
 `markDeleted()`, and `restore()` replace only buffered lifecycle flags.
 Application code cannot replace the version. The framework advances it once
 when successful handling produces Events or changes state or lifecycle flags.
-A true no-op leaves it unchanged. These draft helpers do not emit lifecycle
+A true no-op leaves it unchanged. The repository restores the route-selected ID
+in the draft before handler comparison and persistence. These draft helpers do not emit lifecycle
 events, write storage, or filter read-side queries. `requireActive()`
 is the local active-state guard: it rejects committed/rolled-back transactions
 and active drafts already marked archived or deleted with deterministic errors
-that do not include entity state payloads. `commit()` validates the
-previous-to-draft transition through `validateEntityStateTransition()` before
-returning an accepted result. Ordinary validation failures return a rejected
-result with validator violations and leave the transaction active for caller
-policy to decide; rollback closes the transaction and returns discarded draft
-evidence.
+that do not include entity state payloads. `commit()` validates a changed final draft with `Validate.message()` before
+returning an accepted result. Validation failures return a rejected result and
+leave the transaction active for caller policy; rollback discards the draft.
 
-The server metadata and validation layer still does not execute routes, invoke
-handlers, instantiate entities, deserialize `Any` payloads, assemble
-repositories, mutate storage, register buses, mutate a global registry, provide
-async-local transaction state, or start transport.
+The metadata and validation classes do not execute routes or write storage.
+Repository and Bounded Context assembly connect them to handlers, buses, and
+providers.
 
-## Server Bounded-Context Shell
+## Server Bounded Context assembly
 
-`@spine-event-engine/server` exposes a bounded-context assembly shell for
-server metadata. It follows the Spine JVM entry points closely while keeping
-the implementation boundary deliberately small.
-
-Bounded-context scope is intentionally limited to a small assembly
-surface:
+`@spine-event-engine/server` assembles repositories, buses, Stand reads,
+subscriptions, and delivery for each Bounded Context. The public builder
+selects these services:
 
 - `BoundedContext.singleTenant(name)` and
   `BoundedContext.multiTenant(name)` are the only public entry points for
@@ -511,23 +473,17 @@ surface:
   endpoint, an event listing/posting `eventBus()` endpoint backed by the
   context's internal buses, plus a direct `stand()` for the context.
 
-This keeps the TypeScript API JVM-familiar without pretending that broader
-runtime collaborators already exist. Application code does not subclass
-`BoundedContext` or directly instantiate shell classes. Runtime constructor
+Application code does not subclass `BoundedContext` or directly instantiate
+its runtime classes. Runtime constructor
 guards also reject direct JavaScript escape hatches so callers cannot bypass
 name validation or the builder-only build path by passing ad hoc objects.
 
-`Stand` is intentionally direct and storage-backed. It manages
-known generated state schemas, latest-state `RecordStorage`, direct
-updates, queries by ID and by column through
+`Stand` delegates reads to registered repositories. It manages
+registered repository access, queries by ID and by column through
 `Stand.queryVersioned()`, storage-order list reads through
-`Stand.readAllVersioned()`, and deterministic in-process subscription handles
-with explicit `unsubscribe()`. Its authoritative durable current records persist
-latest state, version metadata, and lifecycle flags. It preserves read-side/write-side segregation by
-remaining the query/subscription facade over read-side state. Built bounded
-contexts may update it internally when repository event dispatch invokes
-projection subscribers, but application code still does not receive a
-repository read/write-side storage API. It does not run catch-up from events or
+`Stand.readAllVersioned()`. Repository lifecycle and subscription routing read
+current state through registered repositories; Stand has no direct write or
+subscription-handle API. It does not run catch-up from events or
 provide a client query DSL. `SpineServices` adapts this direct read side and
 the context command bus to the Connect/Node `CommandService`,
 `QueryService`, and `SubscriptionService` routes. Projection-state
@@ -546,7 +502,7 @@ and no depth limit on nested groups.
 An absent or zero wire limit requests every match.
 A positive limit requires ordering and selects at most the requested number of rows. Normalized Entity plans do not support storage offsets or record continuations. Undeclared columns, wrong value types, unsupported operators,
 invalid ordering or limits, missing criteria, and `include_all = false` reject
-with structured `INVALID_ARGUMENT` and `INVALID_QUERY` before Stand storage reads. The
+with structured `INVALID_ARGUMENT` and `INVALID_QUERY` before repository storage reads. The
 imported `ResponseFormat.field_mask` is ignored, so reads return complete states.
 Direct list reads and `QueryService.Read` include-all calls follow the same
 tenant rules as point reads: single-tenant contexts reject tenant options, and
@@ -566,11 +522,11 @@ active definitions have no framework TTL, and `Cancel` physically deletes the
 definition. Every node reconciles a bounded complete snapshot every 10 seconds
 and attaches only its local listener. Active streams and slow-consumer queues
 remain process-local. State
-include-all topics deliver each activated Stand update. Filtered state topics
+include-all topics deliver each activated repository state update. Filtered state topics
 support optional ID filters plus
 `ALL`/`EITHER` composite `EQUAL` field filters over generated entity state
 fields, including nested message fields. Missing ID filters match all IDs.
-Filtered delivery compares previous and new Stand state: matching new states
+Filtered delivery compares previously stored and newly saved state: matching new states
 are delivered, and matched-to-unmatched transitions emit `no_longer_matching`.
 Incoming `Topic.field_mask` is ignored; delivered states contain every saved
 field. Event Topics can request all Events of the selected type, select
@@ -628,8 +584,8 @@ rejection asynchronously; an inactive, saturated, or closed stream may not
 observe it. When posting fails, the internal signal publisher logs and contains
 the failure, the command client is not notified, and no retry is currently
 promised. Managed aggregate command handlers use
-`EntityTransaction.commit()` for transition validation. When
-that transaction is rejected, repository execution raises a transition error
+`EntityTransaction.commit()` to validate a changed final state. When
+that transaction is rejected, repository execution raises a validation error
 before traceability events or latest state are stored. If it escapes command
 service processing, the service maps it to
 `COMMAND_STATE_TRANSITION_VALIDATION_FAILED` with packed `ValidationError`
@@ -639,27 +595,11 @@ validation failures remain internal and are sanitized as `COMMAND_POST_ERROR`;
 ordinary generated-registry aggregate loading uses the latest persisted state.
 Unexpected command-bus failures remain sanitized as `COMMAND_POST_ERROR`.
 
-The following runtime pieces are not available in the verified local/example configuration:
-
-- visibility/type-supplier registration and lifecycle callbacks over the
-  repository identity seam;
-- query/subscription execution over repository routes. A legacy-named local
-  whole-read-side reset/replay helper exists on
-  `BoundedContext.catchUpReadSide(options?)`: it clears every registered
-  Projection state for one tenant scope and replays the whole stored event
-  history to matching Projection subscribers through the same process-local
-  EventBus queue as live intake. It cannot select a Projection repository,
-  entity IDs, or a starting time and has no durable operation identity,
-  progress, Inbox catch-up lifecycle, restart, resumption, or cross-process
-  historical/live coordination. It is not Projection catch-up;
-- production catch-up orchestration, Entity storage/cache catch-up, and
-  production tenant-index policy;
-- richer query filtering, retained subscription update replay, and
-  cross-process subscription stream coordination;
-- full system-context runtime, command-log repositories, system event taxonomy,
-  tracing/monitors/debug UI, deployment/authentication/tracing/health
-  hardening, and broader production server verification; and
-- deployment-specific broker topology and process supervision for external brokers.
+`BoundedContext.catchUpReadSide(options?)` resets registered Projection state
+for one tenant and replays stored Events to matching Projection subscribers.
+It cannot select a Projection repository, Entity IDs, or a starting time. It
+has no durable progress or coordination between historical and live intake.
+Subscription streams also have no replay, gap repair, or cross-process position.
 
 For remote shard delivery, each application node connects to the Delivery
 server's work stream. For example, a subscriber can start after a Command
@@ -689,7 +629,7 @@ tests around "context metadata plus lifecycle plus readiness." It is not an
 equivalent of Spine JVM `Server` or a running JVM-style `BoundedContext`.
 The readiness views remain metadata-only and do not dispatch or invoke
 handlers. The package root exports a small
-executable bus layer, direct Stand, repository-backed handler invocation through
+executable bus layer, repository-backed Stand, handler invocation through
 built contexts, command payload validation and rejection/Ack mapping through
 `SpineServices`, the `SpineServices` route registrar, and this local runtime
 lifecycle/queue capability. The package also exports `Server` as a small HTTP/2
@@ -715,12 +655,9 @@ policy through `SignalMetadata`. Repository-produced commands/events
 share one policy for command/event IDs, timestamps, actor/tenant command
 context, event origin chains, primitive producer IDs, and validated int32
 version metadata. IDs are generated through Node secure UUIDs; tests use fixed
-source envelopes and a `TimeProvider` rather than mutating process-global state. This seam is still metadata-only: end-user
-handlers continue to accept generated domain messages instead of framework
-`Event` envelopes, manual transaction controls are
-not introduced, and the seam does not discover handlers, load generated
-registries, materialize application handlers, or widen into transport,
-storage, tracing, or application handler APIs.
+source envelopes and a `TimeProvider` from `@spine-event-engine/time` rather than mutating process-global state. End-user handlers accept generated domain messages instead of framework
+`Event` envelopes. Generated registry assembly discovers handlers, and
+repository execution supplies their storage and delivery boundaries.
 
 The integration broker consumes its private typed message channels while normal
 command and event work stays in the existing buses and generated services.
@@ -730,9 +667,7 @@ command and event work stays in the existing buses and generated services.
 `@spine-event-engine/storage` defines a record-storage seam. The package exports
 `StorageFactory` with one mandatory adapter method,
 `createRecordStorage(context, spec, group?)`, plus `RecordStorage`, `RecordSpec`,
-`RecordColumn`, query contracts, and an in-memory implementation. It does
-not implement repositories, transactions, buses, delivery workers, service
-APIs or delivery workers. The Datastore adapter and the MySQL and PostgreSQL
+`RecordColumn`, query contracts, and an in-memory implementation. It does not implement repositories, buses, delivery workers, or service APIs. The Datastore adapter and the MySQL and PostgreSQL
 RDBMS adapters implement this contract in their packages. Choosing and operating
 any durable adapter remains application deployment work, not a production
 deployment guarantee.
@@ -759,7 +694,7 @@ Provider values follow the declared Proto types in both directions. Generated
 message IDs and ordinary message columns use a reversible `Stringifier`
 (compact Proto JSON by default); primitive values use their provider-native
 form. The same mapping converts stored values, Query operands, and continuation
-values. When compact Proto JSON expands an `Any`, Core reads the generated
+values. When compact Proto JSON expands an `Any`, base reads the generated
 application catalog through `KnownTypes`. MySQL
 materializes these values in `ID` and declared columns; Datastore materializes
 them in the key name and declared properties. Authoritative Protobuf `bytes`
@@ -770,11 +705,11 @@ remain the source of the returned state.
 framework code rather than by `StorageFactory`, so the foundational storage
 package stays independent of the event layer. Here `EventStore`
 remains storage-only: it persists and reads generated Spine events, and
-`EventBus` calls `EventStore.acceptThenAppend()` so event identity fails closed
-before custom dispatcher code sees the event and append uses the same captured
-storage context. `EventStore` rejects missing, blank, or duplicate event IDs on
-the local append path, but still does not dispatch automatically, manage delivery
-attempts, fan out to subscribers, or implement retry/bus behavior.
+`EventBus` appends before selecting dispatchers or recipients. Direct
+`EventStore.append()` and `appendAll()` store without routing, and a later write
+with the same Event ID replaces the previous record. `read(query, observer)`
+uses `EventStreamQuery` time bounds, filters, and optional limit; successful
+reads call `onCompleted()`. The store does not dispatch or retry Events.
 
 `InMemoryStorageFactory` and `InMemoryRecordStorage` are
 test/development adapter. They are process-local, share backing records by

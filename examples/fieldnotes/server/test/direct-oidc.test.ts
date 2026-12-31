@@ -14,7 +14,7 @@
 
 import { randomBytes } from "node:crypto";
 import { OpaqueSessions, type OpaqueSessionCreateResult } from "@spine-event-engine/auth";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { expect, it, vi } from "vitest";
 import { FieldnotesGoogleIdentity, FieldnotesSessionIssuer } from "../src/direct-oidc.js";
 

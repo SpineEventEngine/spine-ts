@@ -14,7 +14,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema } from "@spine-event-engine/proto";
 import { ConversationIdSchema } from "@spine-event-engine/proto/agent";
 import {
@@ -35,8 +35,8 @@ import {
   SupportReplyFailedSchema,
   SupportReplySuggestedSchema,
 } from "../generated/spine/examples/support/events_pb.js";
-import { SupportReviewStateSchema } from "../generated/spine/examples/support/states_pb.js";
-import { SupportReviewStateQuery } from "../generated/spine/examples/support/states_query.js";
+import { SupportReviewSchema } from "../generated/spine/examples/support/states_pb.js";
+import { SupportReviewQuery } from "../generated/spine/examples/support/states_query.js";
 import {
   SupportReplySchema,
   SupportRequestSchema,
@@ -93,7 +93,7 @@ async function started(backend: AiTestBackend) {
 }
 
 function reviewQuery() {
-  const query = SupportReviewStateQuery.create().byId(ticketId).build().build();
+  const query = SupportReviewQuery.create().byId(ticketId).build().build();
   query.id = create(QueryIdSchema, { value: "support-review" });
   query.context = create(ActorContextSchema);
   return query;
@@ -118,7 +118,7 @@ describe("warehouse support draft through BlackBox", () => {
           id: create(TopicIdSchema, { value: "support-review-updates" }),
           target: [
             create(TargetSchema, {
-              type: SupportReviewStateSchema.typeName,
+              type: SupportReviewSchema.typeName,
               criterion: { case: "includeAll", value: true },
             }),
           ],
@@ -143,7 +143,7 @@ describe("warehouse support draft through BlackBox", () => {
       expect(suggested[0]?.reply).toEqual(reply);
       const review = (await scope.send(reviewQuery())).message
         .flatMap(({ state }) =>
-          state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
+          state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewSchema)],
         )
         .filter((row) => row !== undefined);
       expect(review).toHaveLength(1);
@@ -185,7 +185,7 @@ describe("warehouse support draft through BlackBox", () => {
         async () =>
           (await scope.send(reviewQuery())).message
             .flatMap(({ state }) =>
-              state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
+              state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewSchema)],
             )
             .filter((row) => row !== undefined),
         (rows) => rows.length === 1,
@@ -255,7 +255,7 @@ describe("warehouse support draft through BlackBox", () => {
         async () =>
           (await scope.send(reviewQuery())).message
             .flatMap(({ state }) =>
-              state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
+              state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewSchema)],
             )
             .filter((row) => row !== undefined),
         (rows) => rows.length === 1 && rows[0]?.latestRequestFailed === true,
@@ -352,7 +352,7 @@ describe("warehouse support draft through BlackBox", () => {
       );
       const review = (await scope.send(reviewQuery())).message
         .flatMap(({ state }) =>
-          state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewStateSchema)],
+          state === undefined ? [] : [AnyPacker.tryUnpack(state, SupportReviewSchema)],
         )
         .find((value) => value !== undefined);
       expect(review?.reply).toEqual(latest);

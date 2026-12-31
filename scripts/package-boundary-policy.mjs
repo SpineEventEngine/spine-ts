@@ -85,16 +85,19 @@ function expandWorkspacePattern(root, pattern) {
 
 const finalPublicSurfaces = new Map([
   ["@spine-event-engine/ai", ["./spi/adapter", "./spi/runtime"]],
+  ["@spine-event-engine/base", ["./spi/packed-type-prefix"]],
   ["@spine-event-engine/server", ["./spi/handler-registry", "./spi/delivery", "./browser"]],
   ["@spine-event-engine/core", ["./spi/subscription-lifecycle"]],
   ["@spine-event-engine/deployment", ["./spi/backend-membership"]],
   ["@spine-event-engine/storage", ["./provider"]],
+  ["@spine-event-engine/validation", ["./spi/schema-rules"]],
 ]);
 
 const exactFrameworkPackages = [
   "ai",
   "ai-vercel-ax",
   "auth",
+  "base",
   "client-node",
   "client-react",
   "client-web",
@@ -112,7 +115,9 @@ const exactFrameworkPackages = [
   "storage-postgres",
   "storage-mysql",
   "testing",
+  "time",
   "transport",
+  "validation",
 ].map((directory) => `@spine-event-engine/${directory}`);
 
 /**

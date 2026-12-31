@@ -1,6 +1,6 @@
 {
   "formatVersion": 2,
-  "generationId": "3eedf89de3e37855508049a709a6186242fc7ee223237004453fa1cdad845518",
+  "generationId": "628f9b9f-b8e5-4fa9-a11b-13b6f8c12ad5",
   "packageName": "@spine-event-engine/example-datastore-orders",
   "packageVersion": "2.0.0-snapshot.39",
   "protoFiles": [

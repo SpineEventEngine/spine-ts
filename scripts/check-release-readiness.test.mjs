@@ -388,6 +388,8 @@ describe("check-release-readiness", () => {
           "`onFailure` was another retired observer hook.",
           "`onCompleted` with a summary is retired.",
           "`DeliveryPage` and `DeliveryInboxWork` are removed types.",
+          "Event Store calls `observer.onCompleted()` after reading the last Event.",
+          "The old `onCompleted(summary)` hook has been removed.",
         ].join("\n"),
       );
       execFileSync("git", ["add", "README.md"], { cwd: repoRoot });
@@ -401,6 +403,7 @@ describe("check-release-readiness", () => {
         "README.md:6: retired delivery completed hook: onCompleted",
         "README.md:7: retired delivery inbox-work type: DeliveryInboxWork",
         "README.md:7: retired delivery page type: DeliveryPage",
+        "README.md:9: retired delivery completed hook: onCompleted",
       ]);
     });
   });

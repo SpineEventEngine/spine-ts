@@ -13,7 +13,7 @@
  */
 
 import type { CommandAcknowledgement } from "@spine-event-engine/client-web";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ErrorSchema, ValidationErrorSchema } from "@spine-event-engine/proto";
 
 /**

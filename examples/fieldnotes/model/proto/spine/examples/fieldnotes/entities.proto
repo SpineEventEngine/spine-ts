@@ -27,8 +27,7 @@ message Place {
   // Identifies the place across later edits.
   PlaceId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Names the place while it is active.
@@ -63,8 +62,7 @@ message PlaceView {
   // Identifies the represented place.
   PlaceId id = 1 [
     (required) = true,
-    (validate) = true,
-    (set_once) = true
+    (validate) = true
   ];
 
   // Names an active place.

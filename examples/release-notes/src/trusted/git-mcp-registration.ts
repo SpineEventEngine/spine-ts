@@ -18,7 +18,7 @@ import {
   type AiScope,
   type McpServerRegistration,
 } from "@spine-event-engine/ai";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 
 import { GitReleaseComparison } from "./git-release.js";
 

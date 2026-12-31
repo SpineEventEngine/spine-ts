@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { AiRegistry, ModelRef } from "@spine-event-engine/ai";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   QueryIdSchema,
@@ -48,7 +48,7 @@ import {
 } from "../generated/spine/examples/releasenotes/events_pb.js";
 import { ReleaseGenerationInputsConflictSchema } from "../generated/spine/examples/releasenotes/rejections_pb.js";
 import {
-  ReleaseDraftStateSchema,
+  ReleaseDraftSchema,
   ReleaseDraftViewSchema,
 } from "../generated/spine/examples/releasenotes/states_pb.js";
 import { ReleaseDraftViewQuery } from "../generated/spine/examples/releasenotes/states_query.js";
@@ -78,7 +78,7 @@ const comparison = create(ReleaseComparisonSchema, {
 async function currentVersion(context: BoundedContext) {
   const result = await context
     .stand()
-    .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+    .queryVersioned(ReleaseDraftSchema, { ids: [id] })
     .then((rows) => rows[0]);
   if (!result?.version) throw new Error("The draft has no Entity Version.");
   return result.version;
@@ -187,7 +187,7 @@ describe("release notes through BlackBox", () => {
       }
       const retained = await context
         .stand()
-        .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+        .queryVersioned(ReleaseDraftSchema, { ids: [id] })
         .then((rows) => rows[0]?.state);
       expect(retained?.receipts).toHaveLength(0);
       expect(
@@ -305,7 +305,7 @@ describe("release notes through BlackBox", () => {
       );
       const retained = await context
         .stand()
-        .queryVersioned(ReleaseDraftStateSchema, { ids: [id] })
+        .queryVersioned(ReleaseDraftSchema, { ids: [id] })
         .then((rows) => rows[0]?.state);
       expect(retained?.comparison?.repository).toEqual(comparison.repository);
       expect(retained?.title?.value).toBe("October release");

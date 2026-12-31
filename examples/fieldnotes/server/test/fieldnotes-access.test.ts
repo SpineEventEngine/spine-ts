@@ -16,7 +16,7 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { StringValueSchema, TimestampSchema } from "@bufbuild/protobuf/wkt";
 import type { IncomingRequest } from "@spine-event-engine/auth";
 import { IncomingRequests, TransportFacts } from "../../../../packages/auth/src/index.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { ActorContextSchema, UserIdSchema } from "@spine-event-engine/proto";
 import {
   QuerySchema,

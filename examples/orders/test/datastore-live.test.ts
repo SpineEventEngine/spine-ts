@@ -15,7 +15,7 @@
 import { randomUUID } from "node:crypto";
 
 import { create } from "@bufbuild/protobuf";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import { CommandSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { Application, SignalMetadata } from "@spine-event-engine/server";
 import { ApplicationTests } from "@spine-event-engine/server/testing";

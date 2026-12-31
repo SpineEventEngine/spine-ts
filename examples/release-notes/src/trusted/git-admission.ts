@@ -12,7 +12,7 @@
  * the License.
  */
 
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { GitCommand } from "./git-command.js";
 
 /**

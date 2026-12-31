@@ -37,10 +37,12 @@ describe("release policy", () => {
   });
 
   it("keeps the complete workspace and public-package inventories explicit", () => {
-    expect(releaseManifestPaths).toHaveLength(29);
-    expect(releaseManifestPaths.filter((path) => path.startsWith("packages/"))).toHaveLength(21);
+    expect(releaseManifestPaths).toHaveLength(32);
+    expect(releaseManifestPaths.filter((path) => path.startsWith("packages/"))).toHaveLength(24);
     expect(releaseManifestPaths).toContain("packages/ai/package.json");
     expect(releaseManifestPaths).toContain("packages/ai-vercel-ax/package.json");
+    for (const name of ["base", "time", "validation"])
+      expect(releaseManifestPaths).toContain(`packages/${name}/package.json`);
   });
 
   it("requires a common version, exact public inventory, tag-free metadata, and concrete pins", () => {
@@ -91,10 +93,10 @@ describe("release policy", () => {
 
   it("fails closed for each repository policy boundary", () => {
     const entries = readReleaseManifests(new URL("..", import.meta.url).pathname);
-    expect(() => validateReleasePolicy(entries.slice(1))).toThrow("29-path inventory");
+    expect(() => validateReleasePolicy(entries.slice(1))).toThrow("32-path inventory");
     const wrongPath = globalThis.structuredClone(entries);
     wrongPath[1].path = "packages/not-auth/package.json";
-    expect(() => validateReleasePolicy(wrongPath)).toThrow("29-path inventory");
+    expect(() => validateReleasePolicy(wrongPath)).toThrow("32-path inventory");
     const wrongBoundary = globalThis.structuredClone(entries);
     wrongBoundary[1].manifest.name = "@other/auth";
     expect(() => validateReleasePolicy(wrongBoundary)).toThrow("public-name inventory");

@@ -17,7 +17,7 @@ import {
   MessageIdSchema,
   type BoardMessageView,
 } from "@spine-event-engine/example-message-board-model/generated/spine/examples/messageboard/message_board_pb.js";
-import { AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
 import type { Any } from "@bufbuild/protobuf/wkt";
 import type { EntityStateUpdate, SubscriptionUpdate } from "@spine-event-engine/proto/client";
 

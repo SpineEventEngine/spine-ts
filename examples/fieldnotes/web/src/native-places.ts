@@ -14,7 +14,8 @@
 
 import { create } from "@bufbuild/protobuf";
 import { Client, type ClientRequest, type Subscription } from "@spine-event-engine/client-web";
-import { Ordering, AnyPacker } from "@spine-event-engine/core";
+import { AnyPacker } from "@spine-event-engine/base";
+import { Ordering } from "@spine-event-engine/core";
 import {
   PlaceViewSchema,
   type PlaceView,

@@ -14,7 +14,7 @@
 
 import { clone, create, equals } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { Time } from "@spine-event-engine/core";
+import { Time } from "@spine-event-engine/time";
 import { UserIdSchema, type CommandContext, type UserId } from "@spine-event-engine/proto";
 import {
   Aggregate,

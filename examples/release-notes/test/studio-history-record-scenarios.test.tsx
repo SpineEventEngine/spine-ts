@@ -15,7 +15,7 @@
 // @vitest-environment jsdom
 import { create, createRegistry, toJson, type MessageShape } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
-import { AnyPacker, type MessageSchema } from "@spine-event-engine/core";
+import { AnyPacker, type MessageSchema } from "@spine-event-engine/base";
 import { CommandSchema, EventSchema, VersionSchema } from "@spine-event-engine/proto";
 import {
   AgentHistoryEntrySchema,
