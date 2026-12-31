@@ -476,23 +476,23 @@ describe("build-time handler analyzer", () => {
         "src/support-agent.ts": `
           import { Agent, Assign, Command, React, Subscribe } from "@spine-event-engine/server";
           import {
-            SupportReplyAgentStateSchema, type SupportReplyAgentState,
+            SupportReplyDraftSchema, type SupportReplyDraft,
           } from "../generated/support_agent_states_pb.js";
           import { type DraftSupportReply, type ReviewSupportReply } from "../generated/support_agent_commands_pb.js";
           import { type SupportReplyDrafted, type SupportTicketUpdated } from "../generated/support_agent_events_pb.js";
-          export class SupportReplyAgent extends Agent<string, typeof SupportReplyAgentStateSchema> {
+          export class SupportReplyAgent extends Agent<string, typeof SupportReplyDraftSchema> {
             @Assign draft(command: DraftSupportReply): SupportReplyDrafted { throw Error(String(command)); }
             @React react(event: SupportTicketUpdated): SupportReplyDrafted | undefined {
               throw Error(String(event));
             }
             @Command command(event: SupportTicketUpdated): ReviewSupportReply { throw Error(String(event)); }
             @Subscribe observe(event: SupportTicketUpdated): void { void event; }
-            @Subscribe apply(state: SupportReplyAgentState): void { void state; }
+            @Subscribe apply(state: SupportReplyDraft): void { void state; }
           }
         `,
         "generated/support_agent_states_pb.ts": generatedTypedModule(
           "spine/server/testing/support_agent_states.proto",
-          "SupportReplyAgentState",
+          "SupportReplyDraft",
         ),
         "generated/support_agent_commands_pb.ts": generatedTypedModule(
           "spine/server/testing/support_agent_commands.proto",
@@ -662,10 +662,10 @@ describe("build-time handler analyzer", () => {
       {
         "src/access-approvals.ts": `
         import { ProcessManager, Command } from "@spine-event-engine/server";
-        import { AccessRequestStateSchema } from "../generated/access_state_pb.js";
+        import { AccessRequestSchema } from "../generated/access_state_pb.js";
         import { type AccessRequestApproved } from "../generated/access_events_pb.js";
         import { type CreateAccessGrant, type ExtendAccessGrant } from "../generated/access_commands_pb.js";
-        export class AccessRequests extends ProcessManager<string, typeof AccessRequestStateSchema> {
+        export class AccessRequests extends ProcessManager<string, typeof AccessRequestSchema> {
           @Command
           issueOnApproval(event: AccessRequestApproved): CreateAccessGrant | ExtendAccessGrant {
             throw new Error(String(event));
@@ -674,7 +674,7 @@ describe("build-time handler analyzer", () => {
       `,
         "generated/access_state_pb.ts": generatedTypedModule(
           "spine/examples/access/access_requests.proto",
-          "AccessRequestState",
+          "AccessRequest",
         ),
         "generated/access_events_pb.ts": generatedTypedModule(
           "spine/examples/access/access_request_events.proto",
@@ -708,10 +708,10 @@ describe("build-time handler analyzer", () => {
       {
         "src/native-returns.ts": `
         import { ProcessManager, Command } from "@spine-event-engine/server";
-        import { TaskSchema } from "../generated/task_pb.js";
+        import { TaskWorkflowSchema } from "../generated/task_pb.js";
         import { type CreateTask } from "../generated/commands_pb.js";
         import { type CommandChoices, type OptionalCommands } from "./return-aliases.js";
-        export class NativeReturns extends ProcessManager<string, typeof TaskSchema> {
+        export class NativeReturns extends ProcessManager<string, typeof TaskWorkflowSchema> {
           @Command
           choose(command: CreateTask): Promise<CommandChoices> { throw new Error(String(command)); }
           @Command
@@ -724,7 +724,10 @@ describe("build-time handler analyzer", () => {
         export type CommandChoices = Either<CreateTask, RenameTask>;
         export type OptionalCommands = readonly [first: CreateTask, second?: RenameTask];
       `,
-        "generated/task_pb.ts": generatedTypedModule("spine/examples/todo/tasks.proto", "Task"),
+        "generated/task_pb.ts": generatedTypedModule(
+          "spine/examples/todo/tasks.proto",
+          "TaskWorkflow",
+        ),
         "generated/commands_pb.ts": generatedTypedModule(
           "spine/examples/todo/task_commands.proto",
           "CreateTask",
@@ -763,7 +766,7 @@ describe("build-time handler analyzer", () => {
         "src/generated-alias-returns.ts": `
         import { type Message } from "@bufbuild/protobuf";
         import { ProcessManager, Assign } from "@spine-event-engine/server";
-        import { TaskSchema } from "../generated/task_pb.js";
+        import { TaskWorkflowSchema } from "../generated/task_pb.js";
         import { type CreateTask } from "../generated/commands_pb.js";
         import { type TaskCreated, type TaskRenamed } from "../generated/events_pb.js";
         import { type TaskAlreadyDone } from "../generated/rejections_pb.js";
@@ -771,7 +774,7 @@ describe("build-time handler analyzer", () => {
         type Choice<T> = T | TaskRenamed;
         type Pair<T> = readonly [TaskCreated, T];
         type Async<T> = Promise<T>;
-        export class GeneratedAliasReturns extends ProcessManager<string, typeof TaskSchema> {
+        export class GeneratedAliasReturns extends ProcessManager<string, typeof TaskWorkflowSchema> {
           @Assign array(command: CreateTask): Many<TaskCreated> { throw Error(String(command)); }
           @Assign union(command: CreateTask): Choice<TaskCreated> { throw Error(String(command)); }
           @Assign tuple(command: CreateTask): Pair<TaskRenamed> { throw Error(String(command)); }
@@ -781,7 +784,10 @@ describe("build-time handler analyzer", () => {
           @Assign rejection(command: CreateTask): Many<TaskAlreadyDone> { throw Error(String(command)); }
         }
       `,
-        "generated/task_pb.ts": generatedTypedModule("spine/examples/todo/tasks.proto", "Task"),
+        "generated/task_pb.ts": generatedTypedModule(
+          "spine/examples/todo/tasks.proto",
+          "TaskWorkflow",
+        ),
         "generated/commands_pb.ts": generatedTypedModule(
           "spine/examples/todo/task_commands.proto",
           "CreateTask",
@@ -825,10 +831,10 @@ describe("build-time handler analyzer", () => {
       {
         "src/imported-generated-alias.ts": `
         import { ProcessManager, Assign } from "@spine-event-engine/server";
-        import { TaskSchema } from "../generated/task_pb.js";
+        import { TaskWorkflowSchema } from "../generated/task_pb.js";
         import { type CreateTask } from "../generated/commands_pb.js";
         import { type Results } from "./result-alias.js";
-        export class ImportedAlias extends ProcessManager<string, typeof TaskSchema> {
+        export class ImportedAlias extends ProcessManager<string, typeof TaskWorkflowSchema> {
           @Assign rename(command: CreateTask): Results { throw Error(String(command)); }
         }
       `,
@@ -836,7 +842,10 @@ describe("build-time handler analyzer", () => {
         import { type TaskRenamed } from "../generated/events_pb.js";
         export type Results = readonly TaskRenamed[];
       `,
-        "generated/task_pb.ts": generatedTypedModule("spine/examples/todo/tasks.proto", "Task"),
+        "generated/task_pb.ts": generatedTypedModule(
+          "spine/examples/todo/tasks.proto",
+          "TaskWorkflow",
+        ),
         "generated/commands_pb.ts": generatedTypedModule(
           "spine/examples/todo/task_commands.proto",
           "CreateTask",
@@ -3124,6 +3133,9 @@ function programWithSources(
     ...(compilerChecked
       ? {
           paths: {
+            "@spine-event-engine/core/codegen/entity-state.js": [
+              resolve("packages/core/dist/codegen/entity-state.d.ts"),
+            ],
             "@spine-event-engine/server": [resolve("packages/server/dist/index.d.ts")],
             "@bufbuild/protobuf": [
               resolve("packages/proto-tools/node_modules/@bufbuild/protobuf/dist/esm/index.d.ts"),
@@ -3253,10 +3265,20 @@ function generatedTypedModule(protoSource: string, ...names: string[]): string {
       : "spine.examples.todo";
   const file = "file_spine_examples_v1_test";
   const declarations = names.map((name, index) => {
-    const fields = name === "TaskCreated" ? "title: string;" : "";
+    const kind =
+      name === "Task"
+        ? "AggregateState"
+        : name === "AccessRequest" || name === "TaskWorkflow"
+          ? "ProcessManagerState"
+          : undefined;
+    const fields = kind ? "id: string;" : name === "TaskCreated" ? "title: string;" : "";
+    const contract = kind
+      ? ` & import("@spine-event-engine/core/codegen/entity-state.js").${kind}<string>`
+      : "";
     return [
       `export type ${name} = Message<"${protoPackage}.${name}"> & { ${fields} };`,
-      `export const ${name}Schema: GenMessage<${name}> = messageDesc(${file}, ${String(index)});`,
+      `export type ${name}Schema = GenMessage<${name}>${contract};`,
+      `export const ${name}Schema: ${name}Schema = messageDesc(${file}, ${String(index)}) as ${name}Schema;`,
     ].join("\n");
   });
   return [

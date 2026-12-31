@@ -64,6 +64,11 @@ export const modelAtomicTargets = [
     moduleName: "CoreTestFixtures",
   },
   {
+    displayPath: "packages/validation/test-fixtures/generated",
+    packagePath: "packages/validation/test-fixtures",
+    moduleName: "ValidationTestFixtures",
+  },
+  {
     displayPath: "packages/testing/test-fixtures/generated",
     packagePath: "packages/testing/test-fixtures",
     moduleName: "TestingTestFixtures",
@@ -280,6 +285,7 @@ const workspaceProtoRoots = [
 const externalProtoRoots = [
   "packages/server/test-fixtures/proto",
   "packages/core/test-fixtures/proto",
+  "packages/validation/test-fixtures/proto",
   "packages/testing/test-fixtures/proto",
   "packages/server-blackbox-tests/proto",
   "examples/message-board/model/proto",

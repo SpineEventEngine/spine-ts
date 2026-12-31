@@ -14,6 +14,9 @@ import {
 
 const root = resolve(import.meta.dirname, "..");
 const documentedPackageReadmes = [
+  "packages/base/README.md",
+  "packages/time/README.md",
+  "packages/validation/README.md",
   "packages/core/README.md",
   "packages/proto/README.md",
   "packages/storage/README.md",
@@ -32,6 +35,9 @@ const documentedPackageReadmes = [
 ];
 const beginnerPackageReadmes = [
   "packages/proto/README.md",
+  "packages/base/README.md",
+  "packages/time/README.md",
+  "packages/validation/README.md",
   "packages/core/README.md",
   "packages/transport/README.md",
   "packages/storage/README.md",
@@ -52,6 +58,12 @@ describe("TypeScript documentation snippets", () => {
       "packages/ai/REFERENCE.md",
       "packages/ai-vercel-ax/README.md",
       "packages/ai-vercel-ax/REFERENCE.md",
+      "packages/base/README.md",
+      "packages/base/REFERENCE.md",
+      "packages/time/README.md",
+      "packages/time/REFERENCE.md",
+      "packages/validation/README.md",
+      "packages/validation/REFERENCE.md",
       "packages/core/README.md",
       "packages/core/REFERENCE.md",
       "packages/proto/README.md",
@@ -184,6 +196,9 @@ describe("TypeScript documentation snippets", () => {
     for (const document of [
       "packages/ai/README.md",
       "packages/ai-vercel-ax/README.md",
+      "packages/base/README.md",
+      "packages/time/README.md",
+      "packages/validation/README.md",
       "packages/core/README.md",
       "packages/proto/README.md",
       "packages/storage/README.md",

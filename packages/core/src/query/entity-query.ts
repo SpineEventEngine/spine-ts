@@ -12,8 +12,8 @@
  * the License.
  */
 
-import { Time } from "../time/index.js";
-import { AnyPacker } from "../index.js";
+import { Time } from "@spine-event-engine/time";
+import { AnyPacker } from "@spine-event-engine/base";
 import { clone, create, ScalarType, type Message, type MessageShape } from "@bufbuild/protobuf";
 import type { GenMessage } from "@bufbuild/protobuf/codegenv2";
 import {
@@ -51,6 +51,7 @@ import {
   type EntityColumnValue,
 } from "../entity/entity-column.js";
 import { EntityFieldClassification } from "./entity-field-classification.js";
+import { PackedIdentity } from "../spi/packed-identity.js";
 
 /**
  * Provides named directions for ordering Entity query results.
@@ -124,7 +125,7 @@ const queryHost = globalThis as typeof globalThis & {
  * @typeParam Schema Generated state schema with an ID field.
  */
 export type EntityQueryIdentifier<Schema extends GenMessage<Message>> =
-  MessageShape<Schema> extends { readonly id: infer Identifier } ? Identifier : never;
+  MessageShape<Schema> extends { readonly id?: infer Identifier } ? NonNullable<Identifier> : never;
 
 /**
  * A predicate whose columns belong to one query schema and registered column collection.
@@ -340,7 +341,7 @@ export class EntityQueryBuilder<
    * @returns This builder.
    */
   byId(...ids: readonly EntityQueryIdentifier<Schema>[]): this {
-    if (ids.length === 0 || ids.some((id) => id === undefined)) {
+    if (ids.length === 0 || (ids as readonly unknown[]).includes(undefined)) {
       throw new TypeError("Entity query ID filter must not be empty.");
     }
     for (const id of ids) this.#ids.push(id);
@@ -507,7 +508,7 @@ export class EntityQueryBuilder<
         ? {}
         : {
             idFilter: create(IdFilterSchema, {
-              id: this.#ids.map((id) => EntityQueryWire.packField(idField, id)),
+              id: this.#ids.map((id) => EntityQueryWire.packIdField(idField, id)),
             }),
           }),
       filter: [...predicates],
@@ -1538,6 +1539,18 @@ const EntityQueryWire = Object.freeze({
       throw new TypeError("Entity query field kind is unsupported.");
     const schema = EntityQueryWire.scalarSchema(field.scalar);
     return EntityQueryWire.packMessage(schema, create(schema, { value } as never));
+  },
+
+  /**
+   * Packs an Entity ID according to its declared field, including scalar wrappers.
+   *
+   * @param field First field of the Entity state.
+   * @param value Typed identifier supplied to byId().
+   * @returns Wire identifier with the declared scalar or enum representation.
+   */
+  packIdField(field: EntityColumn["descriptor"], value: unknown) {
+    if (field === undefined) throw new TypeError("Entity query target has no ID field.");
+    return PackedIdentity.packField(field, value);
   },
 
   /**

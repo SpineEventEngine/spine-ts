@@ -18,79 +18,104 @@ package spine_ts.client.test;
 import "google/protobuf/timestamp.proto";
 import "spine/options.proto";
 
+// Lists the project status values used in column predicates.
 enum ProjectStatus {
   FIXTURE_STATUS_UNSPECIFIED = 0;
   OPEN = 1;
   CLOSED = 2;
 }
 
+// Identifies the person responsible for a project.
 message ProjectLead {
+  // Contains the lead’s account name.
   string value = 1;
 }
 
-message ProjectOverviewState {
+// Exposes a project summary for column and query tests.
+message ProjectOverview {
   option (entity).kind = PROJECTION;
 
+  // Identifies the project.
   string id = 1;
+
+  // Names the project.
   string title = 2 [(column) = true];
+
+  // Ranks the project within a work queue.
   int32 priority = 3 [(column) = true];
+
+  // Records whether the project is open.
   ProjectStatus status = 4 [(column) = true];
-  google.protobuf.Timestamp due_at = 5 [(column) = true];
+
+  // Specifies the project deadline.
+  google.protobuf.Timestamp when_due = 5 [(column) = true];
+
+  // Identifies the project lead.
   ProjectLead owner = 6 [(column) = true];
+
+  // Distinguishes the content of this project.
   bytes fingerprint = 7 [(column) = true];
+
+  // Indicates whether work is in progress.
   bool active = 8 [(column) = true];
+
+  // Orders projects in the queue.
   int64 sequence = 9 [(column) = true];
+
+  // Contains a note excluded from indexed columns.
   string note = 10;
 }
 
-message ProjectOverviewWithTagsState {
-  option (entity).kind = PROJECTION;
-
-  string id = 1;
-  repeated string tags = 2 [(column) = true];
-}
-
-message ProjectOverviewWithLabelCatalogState {
-  option (entity).kind = PROJECTION;
-
-  string id = 1;
-  map<string, string> labels = 2 [(column) = true];
-}
-
-message ProjectOverviewWithDisplayLabelState {
-  option (entity).kind = PROJECTION;
-
-  string id = 1;
-
-  oneof choice {
-    string label = 2 [(column) = true];
-  }
-}
-
-message ProjectState {
+// Represents a project Aggregate with a searchable title.
+message Project {
   option (entity).kind = AGGREGATE;
 
+  // Identifies the project.
   string id = 1;
+
+  // Names the project.
   string title = 2 [(column) = true];
 }
 
-message ProjectWorkflowState {
+// Tracks a project in a Process Manager.
+message ProjectWorkflow {
   option (entity).kind = PROCESS_MANAGER;
 
+  // Identifies the project.
   string id = 1;
+
+  // Names the project.
   string title = 2 [(column) = true];
 }
 
-message ProjectOverviewWithMetricsState {
+// Exposes project measurements using different numeric field types.
+message ProjectOverviewWithMetrics {
   option (entity).kind = PROJECTION;
 
+  // Identifies the project.
   string id = 1;
+
+  // Stores the measurement as double.
   double double_value = 2 [(column) = true];
+
+  // Stores the measurement as float.
   float float_value = 3 [(column) = true];
+
+  // Stores the measurement as uint64.
   uint64 uint64_value = 4 [(column) = true];
+
+  // Stores the measurement as fixed64.
   fixed64 fixed64_value = 5 [(column) = true];
+
+  // Stores the measurement as uint32.
   uint32 uint32_value = 6 [(column) = true];
+
+  // Stores the measurement as fixed32.
   fixed32 fixed32_value = 7 [(column) = true];
+
+  // Stores the measurement as sfixed64.
   sfixed64 sfixed64_value = 8 [(column) = true];
+
+  // Stores the measurement as sint64.
   sint64 sint64_value = 9 [(column) = true];
 }

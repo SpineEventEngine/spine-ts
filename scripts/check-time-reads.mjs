@@ -189,11 +189,9 @@ export function timeReadPolicy(path) {
 export function findTimeImports(source, fileName = "fixture.ts") {
   const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
   const findings = [];
-  const coreNamespaces = new Set();
-  const isCore = (specifier) =>
-    /(?:^@spine-event-engine\/core(?:\/time)?$|\/core\/(?:src|dist)\/time\/index\.[cm]?[jt]s$)/u.test(
-      specifier,
-    );
+  const clockNamespaces = new Set();
+  const isTimeModule = (specifier) =>
+    /(?:^@spine-event-engine\/time$|\/time\/(?:src|dist)\/index\.[cm]?[jt]s$)/u.test(specifier);
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const specifier = node.moduleSpecifier.text;
@@ -202,19 +200,16 @@ export function findTimeImports(source, fileName = "fixture.ts") {
         imports &&
         ts.isNamedImports(imports) &&
         imports.elements.some((item) => (item.propertyName ?? item.name).text === "Time");
-      if (imports && ts.isNamespaceImport(imports) && isCore(specifier))
-        coreNamespaces.add(imports.name.text);
-      if (
-        !node.importClause?.isTypeOnly &&
-        ((namedTime && isCore(specifier)) || specifier === "@spine-event-engine/core/time")
-      ) {
+      if (imports && ts.isNamespaceImport(imports) && isTimeModule(specifier))
+        clockNamespaces.add(imports.name.text);
+      if (!node.importClause?.isTypeOnly && namedTime && isTimeModule(specifier)) {
         const at = file.getLineAndCharacterOfPosition(node.getStart(file));
         findings.push(`${String(at.line + 1)}:${String(at.character + 1)} ${node.getText(file)}`);
       }
     } else if (
       ts.isPropertyAccessExpression(node) &&
       ts.isIdentifier(node.expression) &&
-      coreNamespaces.has(node.expression.text) &&
+      clockNamespaces.has(node.expression.text) &&
       node.name.text === "Time"
     ) {
       const at = file.getLineAndCharacterOfPosition(node.getStart(file));
@@ -225,8 +220,7 @@ export function findTimeImports(source, fileName = "fixture.ts") {
         (ts.isIdentifier(node.expression) && node.expression.text === "require")) &&
       node.arguments.length === 1 &&
       ts.isStringLiteral(node.arguments[0]) &&
-      node.arguments[0].text.endsWith("/time") &&
-      isCore(node.arguments[0].text)
+      isTimeModule(node.arguments[0].text)
     ) {
       const at = file.getLineAndCharacterOfPosition(node.getStart(file));
       findings.push(`${String(at.line + 1)}:${String(at.character + 1)} ${node.getText(file)}`);
@@ -267,7 +261,7 @@ if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
     if (
       !/\.(?:[cm]?[jt]s|tsx|jsx)$/.test(path) ||
       /(?:^|\/)(?:generated|dist|node_modules)(?:\/|$)/.test(path) ||
-      path === "packages/core/src/time/index.ts"
+      path === "packages/time/src/index.ts"
     )
       continue;
     const policy = timeReadPolicy(path);

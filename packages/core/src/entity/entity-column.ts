@@ -47,6 +47,8 @@ export type EntityColumnValueKind =
 
 /**
  * Represents one generated column declaration paired with its descriptor.
+ *
+ * @typeParam Comparison Comparisons supported by the field.
  */
 export interface EntityColumnDefinitionEntry<
   Comparison extends EntityComparison = EntityComparison,
@@ -64,12 +66,22 @@ export interface EntityColumnDefinitionEntry<
   readonly comparison: Comparison;
 }
 
+/**
+ * Names of state fields available as TypeScript properties.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ */
 type StateFieldName<Schema extends GenMessage<Message>> = Exclude<
   keyof MessageShape<Schema>,
   "$typeName" | "$unknown"
 > &
   string;
 
+/**
+ * Names of list and map fields excluded from comparisons.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ */
 type CollectionFieldName<Schema extends GenMessage<Message>> = {
   [Name in StateFieldName<Schema>]: NonNullable<
     MessageShape<Schema>[Name]
@@ -82,12 +94,24 @@ type CollectionFieldName<Schema extends GenMessage<Message>> = {
       : never;
 }[StateFieldName<Schema>];
 
+/**
+ * Names of singular fields with descriptors.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ */
 type SupportedStateFieldName<Schema extends GenMessage<Message>> = Exclude<
   StateFieldName<Schema> & keyof Schema["field"],
   CollectionFieldName<Schema>
 >;
 
 type EntityColumnEntries = Readonly<Record<string, EntityColumnDefinitionEntry>>;
+
+/**
+ * Restricts generated entries to supported field names.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ * @typeParam Entries Declared columns indexed by local field name.
+ */
 type SupportedEntryConstraint<
   Schema extends GenMessage<Message>,
   Entries extends EntityColumnEntries,
@@ -103,6 +127,9 @@ declare const generatedDefinitionBrand: unique symbol;
  *
  * The package root exports this type, but not its value constructor. Application
  * code therefore consumes generated metadata instead of authoring string keys.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ * @typeParam Entries Declared columns indexed by local field name.
  */
 export interface EntityColumnDefinition<
   Schema extends GenMessage<Message>,
@@ -131,6 +158,8 @@ export const GeneratedEntityColumns: Readonly<{
   /**
    * Creates immutable metadata for one generated Entity schema.
    *
+   * @typeParam Schema Generated Entity state schema.
+   * @typeParam Entries Declared columns indexed by local field name.
    * @param schema Generated Protobuf schema that owns the declared fields.
    * @param entries Generated field descriptors and their comparison families.
    * @returns Metadata accepted by {@link EntityColumn.register}.
@@ -140,6 +169,12 @@ export const GeneratedEntityColumns: Readonly<{
     entries: Entries & SupportedEntryConstraint<NoInfer<Schema>, Entries>,
   ): EntityColumnDefinition<Schema, Entries>;
 }> = Object.freeze({
+  /**
+   * Creates immutable metadata for one generated Entity schema.
+   *
+   * @typeParam Schema Generated Entity state schema.
+   * @typeParam Entries Declared columns indexed by local field name.
+   */
   define<Schema extends GenMessage<Message>, const Entries extends EntityColumnEntries>(
     schema: Schema,
     entries: Entries & SupportedEntryConstraint<NoInfer<Schema>, Entries>,
@@ -159,6 +194,11 @@ export const GeneratedEntityColumns: Readonly<{
   },
 });
 
+/**
+ * Operators allowed by the declared comparison family.
+ *
+ * @typeParam Entry Generated definition of one column.
+ */
 type OperatorsFor<Entry> =
   Entry extends EntityColumnDefinitionEntry<"ordering">
     ? EntityOrderingOperator
@@ -166,6 +206,9 @@ type OperatorsFor<Entry> =
 
 /**
  * Represents the typed column collection returned for one generated Entity definition.
+ *
+ * @typeParam Schema Generated Entity state schema.
+ * @typeParam Entries Declared columns indexed by local field name.
  */
 export type EntityColumns<
   Schema extends GenMessage<Message>,
@@ -200,12 +243,16 @@ export type EntityColumns<
 
 /**
  * Extracts the value type carried by an Entity column.
+ *
+ * @typeParam Column Column whose type is being inspected.
  */
 export type EntityColumnValue<Column extends EntityColumn> =
   Column extends EntityColumn<GenMessage<Message>, string, infer Value> ? Value : never;
 
 /**
  * Extracts the legal operator union carried by an Entity column.
+ *
+ * @typeParam Column Column whose type is being inspected.
  */
 export type EntityColumnOperator<Column extends EntityColumn> =
   Column extends EntityColumn<GenMessage<Message>, string, unknown, infer Operator>
@@ -246,11 +293,12 @@ interface CapturedDefinitionFacts {
 const capturedDefinitions = new WeakMap<object, CapturedDefinitionFacts>();
 
 /**
- * An immutable, nominal, descriptor-backed Entity column.
+ * A typed column of an Entity state or its lifecycle metadata.
  *
- * Instances can only be obtained by registering generated metadata for a
- * Entity schema. This prevents consumers from constructing arbitrary
- * string columns that have no corresponding Protobuf declaration.
+ * @typeParam Schema Generated Entity state schema.
+ * @typeParam Name Local property name on the state.
+ * @typeParam Value Type accepted by comparisons.
+ * @typeParam Operator Operators available for this column.
  */
 export class EntityColumn<
   Schema extends GenMessage<Message> = GenMessage<Message>,
@@ -305,6 +353,12 @@ export class EntityColumn<
    */
   readonly operators: readonly Operator[];
 
+  /**
+   * Creates a column during registration.
+   *
+   * @param input Descriptor and comparison metadata.
+   * @param token Registration token.
+   */
   private constructor(
     input: {
       schema: Schema;
@@ -337,6 +391,8 @@ export class EntityColumn<
   /**
    * Registers generated Entity-column metadata for a schema.
    *
+   * @typeParam Schema Generated Entity state schema.
+   * @typeParam Entries Declared columns indexed by local field name.
    * @param schema Generated Entity schema that owns the metadata.
    * @param definition Immutable generated field metadata.
    * @returns Stable immutable columns for the Entity schema.
@@ -424,6 +480,9 @@ const EntityColumnFacts = Object.freeze({
 
   /**
    * Validates that a schema declares one supported Entity kind.
+   *
+   * @param schema State type being registered.
+   * @param captured Metadata captured during generation.
    */
   validateSchema(schema: GenMessage<Message>, captured: CapturedDefinitionFacts | undefined): void {
     const entityKind =
@@ -435,7 +494,8 @@ const EntityColumnFacts = Object.freeze({
     if (
       entityKind !== EntityOption_Kind.AGGREGATE &&
       entityKind !== EntityOption_Kind.PROJECTION &&
-      entityKind !== EntityOption_Kind.PROCESS_MANAGER
+      entityKind !== EntityOption_Kind.PROCESS_MANAGER &&
+      entityKind !== EntityOption_Kind.AGENT
     ) {
       throw new TypeError(`Entity column schema "${schema.typeName}" must declare Entity kind.`);
     }
@@ -443,6 +503,11 @@ const EntityColumnFacts = Object.freeze({
 
   /**
    * Validates and describes every declared generated column.
+   *
+   * @param schema State type being registered.
+   * @param definition Generated column definitions.
+   * @param captured Metadata recorded when defining the columns.
+   * @returns Local names, descriptors, Protobuf names and comparison metadata.
    */
   validateDefinition(
     schema: GenMessage<Message>,
@@ -494,7 +559,10 @@ const EntityColumnFacts = Object.freeze({
   },
 
   /**
-   * Derives runtime metadata from one validated descriptor.
+   * Builds comparison metadata for a column.
+   *
+   * @param field Snapshot of the descriptor.
+   * @returns Value kind and allowed comparisons.
    */
   describeField(field: CapturedFieldFacts): RuntimeMetadata {
     const metadata = field.classification;
@@ -510,7 +578,11 @@ const EntityColumnFacts = Object.freeze({
   },
 
   /**
-   * Captures immutable facts from one generated definition.
+   * Creates a snapshot of a generated column definition.
+   *
+   * @param schema Generated state type.
+   * @param entries Declared columns.
+   * @returns Descriptor information used during registration.
    */
   captureDefinition(
     schema: GenMessage<Message>,
@@ -534,7 +606,10 @@ const EntityColumnFacts = Object.freeze({
   },
 
   /**
-   * Captures immutable facts from one generated field descriptor.
+   * Creates a snapshot of a field descriptor.
+   *
+   * @param field Declared field.
+   * @returns Descriptor information needed for comparisons.
    */
   captureField(field: DescField): CapturedFieldFacts {
     return Object.freeze({
@@ -548,7 +623,9 @@ const EntityColumnFacts = Object.freeze({
   },
 
   /**
-   * Deeply freezes a descriptor graph without freezing typed-array views.
+   * Marks descriptors and their nested objects immutable, excluding typed arrays.
+   *
+   * @param root Root of the descriptor graph.
    */
   deepFreeze(root: object): void {
     const pending: object[] = [root];
@@ -574,6 +651,9 @@ const EntityColumnFacts = Object.freeze({
 
   /**
    * Checks whether a value can participate in a descriptor graph.
+   *
+   * @param value Candidate object.
+   * @returns Whether the value is a non-null object.
    */
   isObject(value: unknown): value is object {
     return (typeof value === "object" && value !== null) || typeof value === "function";
@@ -581,6 +661,9 @@ const EntityColumnFacts = Object.freeze({
 
   /**
    * Returns the supported operator set for a comparison family.
+   *
+   * @param comparison Comparison family.
+   * @returns The operators for this family.
    */
   operatorsFor(comparison: EntityComparison): typeof equalityOperators | typeof orderingOperators {
     return comparison === "ordering" ? orderingOperators : equalityOperators;

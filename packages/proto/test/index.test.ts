@@ -88,9 +88,14 @@ describe("@spine-event-engine/proto", () => {
       expect(source.rawUrl).toContain(source.commit);
       expect(actual).toBe(source.localAdaptation?.sha256 ?? source.sha256);
       if (source.localAdaptation !== undefined) {
-        expect(source.localAdaptation.kind).toMatch(
-          /^(agent-kind|target-filters-require|query-service-execute|delivery-observation|type-name-contract|prefix-removal)$/u,
-        );
+        expect([
+          "agent-kind",
+          "target-filters-require",
+          "query-service-execute",
+          "delivery-observation",
+          "type-name-contract",
+          "prefix-removal",
+        ]).toContain(source.localAdaptation.kind);
         expect(source.localAdaptation.sha256).not.toBe(source.sha256);
       }
     }
@@ -165,8 +170,10 @@ describe("@spine-event-engine/proto", () => {
     expect(EveryIsOptionSchema.typeName).toBe("EveryIsOption");
     expect(IsOptionSchema.typeName).toBe("IsOption");
     expect(EntityOption_Kind.PROJECTION).toBe(2);
-    expect(EntityOption_Visibility.FULL).toBe(4);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Verify the deprecated JVM schema export.
+    expect(EntityOption_Visibility).toMatchObject({ FULL: 4 });
     expect(EntityOption_KindSchema.typeName).toBe("EntityOption.Kind");
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Verify the deprecated JVM schema export.
     expect(EntityOption_VisibilitySchema.typeName).toBe("EntityOption.Visibility");
     expect(hasOption(CommandSchema, is)).toBe(true);
     expect(getOption(CommandSchema, is).javaType).toBe("CommandMixin");

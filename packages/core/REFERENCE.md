@@ -1,101 +1,19 @@
-# @spine-event-engine/core reference
+# Core package reference
 
-This reference is for agents integrating the public core package.
+This reference is for agents integrating `@spine-event-engine/core`. The
+[README](README.md) provides the first example for application developers.
 
-## Message interfaces
+## Entry point
 
-`MessageInterfaces.define()` creates the nominal runtime token corresponding to
-a structural TypeScript interface and its member schemas. A route accepts that token
-as well as an exact schema. Tokens are checked at declaration time; matching is
-ordered after exact schemas and before replacement/default routing. They are not
-transport semantic tags.
+The package root exports `RejectionThrowable`, `SignalEnvelopes`, `Identifiers`,
+`PrimitiveIdentifierType`, `spineCoreRegistry`, Entity query builders and
+columns, and the signal input types. Message schemas, Any packing, converters,
+and registries come from [base](../base/REFERENCE.md). Validation comes from
+[validation](../validation/REFERENCE.md). Clock operations come from
+[time](../time/REFERENCE.md). Core installs first-field ID validation for
+Command and Entity state schemas when it is loaded.
 
-## Public entry point
-
-Import from `@spine-event-engine/core`. The package exports `Validate`,
-`ValidationException`, `RejectionThrowable`, `AnyPacker`, `SignalEnvelopes`,
-`TypeRegistry`, `KnownTypes`, `spineCoreRegistry`, `Identifiers`, `Stringifiers`,
-`StringifierRegistry`, the `Stringifier` contract, `Time`, and their exported input,
-result, and metadata types.
-
-## Time
-
-Import `Time` from `@spine-event-engine/core/time` or the core root. Both entry
-points expose the same object and configured provider. The dedicated entry
-point needs no generated Spine model modules and works in browsers and Node.
-All operations are synchronous. Framework and application runtime sources use
-Time, except TSX files. TSX and non-runtime build, release, generation and
-test-runner scripts use platform clocks and must not import Time. Tests may use
-Time to exercise or control framework runtime behavior.
-
-| Operation                  | Result and purpose                                                                                          |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `Time.currentTime()`       | Configured provider's Protobuf `Timestamp`, including seconds and nanoseconds.                              |
-| `Time.systemTime()`        | System provider's timestamp, bypassing provider replacement.                                                |
-| `Time.currentTimeZone()`   | Configured provider's IANA zone identifier, or the runtime's zone when the provider omits it.               |
-| `Time.currentTimeMillis()` | Configured current time as integer epoch milliseconds; discards submillisecond precision.                   |
-| `Time.monotonicTime()`     | Elapsed milliseconds from an arbitrary local origin; the system provider uses the platform monotonic clock. |
-
-Use complete timestamps for occurrence order and storage boundaries. Use epoch
-milliseconds for APIs that require that representation, and monotonic readings
-for elapsed durations. Timer scheduling still uses ordinary platform timers.
-Storage providers retain their existing date ranges: SQL timestamp indexes use
-signed 64-bit epoch nanoseconds, approximately years 1677–2262. The Protobuf
-Timestamp range does not expand those database columns.
-
-The system clock uses the Spine JVM microsecond counter. Within one
-millisecond the counter runs from 0 to 999 and wraps to 0. A change of
-millisecond resets it, even when the clock moves backward. Each reading
-also adds a random integer from 0 through 999 nanoseconds. Two successive
-readings in the same millisecond could end in `.123000999` and `.123001000`.
-
-The random suffix reduces the chance that independent processes report
-the same time. It cannot guarantee uniqueness or establish order across
-processes. `Time.systemTime()` and the default `Time.currentTime()` share
-the counter. A replacement provider's `currentTime()` result is returned
-unchanged. Preserve the supplied timestamp when copying a message.
-
-### Controlled time in tests
-
-The `TimeProvider` contract requires `currentTime(): Timestamp`. It can also
-supply `currentZone(): string` and `monotonicTime(): number`; omitted operations
-use the system provider. Provider controls are internal test support.
-
-`Time.setProvider(provider)` returns the previous provider. Restore it in
-`finally`; `Time.resetProvider()` restores the system provider. Replacement
-affects every consumer of that module instance, so tests that share the
-instance must not replace its provider concurrently. Separate workers have
-separate module state. Install the provider before starting work, and await all
-work that uses it before replacing or restoring it. Monotonic readings from
-different providers may use different origins and must not be compared.
-Supply separate `TimeProvider` values through component configuration when
-independent consumers need different timestamps within one runtime.
-
-```ts
-import { create } from "@bufbuild/protobuf";
-import { TimestampSchema, type Timestamp } from "@bufbuild/protobuf/wkt";
-import { Time, type TimeProvider } from "@spine-event-engine/core/time";
-
-const provider: TimeProvider = {
-  /**
-   * Returns the instant used by this test.
-   * @returns A timestamp with the test's seconds and nanoseconds.
-   */
-  currentTime(): Timestamp {
-    return create(TimestampSchema, { seconds: 1_800_000_000n, nanos: 123_456_000 });
-  },
-};
-const previous = Time.setProvider(provider);
-try {
-  const occurredAt = Time.currentTime();
-  console.log(occurredAt.nanos); // 123456000
-} finally {
-  Time.setProvider(previous);
-}
-```
-
-Freezing `currentTime()` does not freeze the default monotonic clock. Supply
-`monotonicTime()` as well when a duration test needs controlled readings.
+## Entity queries
 
 Descriptor-backed `EntityColumn` and `EntityQuery` behavior is canonical in
 core. The generated `GeneratedEntityColumns` helper is intentionally excluded
@@ -148,38 +66,12 @@ export these symbols.
   no further timer. Calling `close()` cancels a pending retry and prevents
   another retry if a running pass fails later.
 
-## Storage value helpers
+## Identifiers
 
-`Identifiers` packs and unpacks the generated-message and supported primitive
-identifier kinds used by storage contracts. `Stringifiers.forMessage()` maps a
-generated message reversibly to compact Proto JSON by default.
-`defaultStringifierRegistry` supplies the shared provider default. The
-generated application catalog supplies descriptors for Proto JSON `Any`
-conversion before a factory is built.
-Register a custom converter before that schema is first used by the shared
-registry; its choice is fixed after use. A `StringifierRegistry` can
-instead register reversible mappings. Use the same mapping for stored IDs or
-columns and their query operands.
-
-## Validation
-
-`Validate.message(schema, message)` returns a `MessageValidationResult` whose
-`valid` discriminator controls access to either an empty violation list or a
-non-empty list and a `ValidationError`. Annotated `Any` fields use the generated
-application catalog. Invalid type URLs, malformed bytes for known types and missing-valued members of required
-collections produce sanitized violations. Unknown `Any` types retain the
-model's allowance, and unannotated fields remain opaque. Validator or
-configuration failures throw a sanitized technical `Error`.
-Selected oneof members receive their declared constraints on recursive
-`(validate)` edges, including members inside known annotated `Any` payloads;
-default singular nested messages retain the validator's skip semantics.
-
-`Validate.check(schema, message)` returns the supplied message when valid and
-throws `ValidationException` otherwise. `ValidationException.asMessage()`
-returns the structured validation message. `Validate.transition(request,
-rules)` applies only the supplied state-transition rules; it does not perform
-single-message validation. A throwing transition rule contributes a sanitized
-violation and does not stop later rules.
+`Identifiers` packs and unpacks generated-message, string, `int32`, and
+`int64` identifiers in typed `Any` envelopes. A schema argument selects a
+message ID; a primitive kind selects the other forms. A packed message ID
+must have the expected full name when unpacked.
 
 ## Rejections
 
@@ -189,18 +81,7 @@ generated rejection companion. It validates the input and snapshots it.
 message clones. Rejection throwables are ordinary `Error` values; they do not
 route, persist, or publish themselves.
 
-## Any and envelopes
-
-`AnyPacker.pack(schema, message)` writes `p/<full Protobuf name>` and preserves
-unknown fields without validating domain constraints. `pack(any)` returns the
-same envelope unchanged. `AnyPacker.typeName(packed)` reads the full name after
-the final slash in an Any URL and returns an empty string for invalid syntax.
-`typeNameFrom(value)` also accepts a plain name for fields that are not Any.
-`unpack(packed, schema)` checks the full name, accepting any URL prefix.
-`unpack(packed)` resolves the name through `KnownTypes.instance()`. Both throw
-on mismatch or malformed bytes. `tryUnpack()` returns `undefined` for mismatch,
-unregistered names, or malformed bytes. Signal entry points
-continue to validate inputs unless explicitly configured otherwise.
+## Signal envelopes
 
 `SignalEnvelopes.command()` and `.event()` generate fresh secure UUID v4 IDs,
 clone caller-supplied contexts, and pack the supplied domain message. They use
@@ -216,21 +97,14 @@ It does not create or post another Command. Normal application code uses
 `postAndSubscribe` through its client request rather than constructing Origins
 or envelopes itself.
 
-## Registry
+## Framework schema catalog
 
-`TypeRegistry` maintains registrations by full Protobuf name and
-schema identity. Duplicate full names or conflicting schema identities
-throw during `register()`. `getBy*()` throws for a missing registration;
-`findBy*()` returns `undefined`; `list()` preserves registration order.
-`TypeRegistry.from(...modules)` composes `ProtoModule` dependencies in
-dependency order. `KnownTypes.instance()` reads the generated application
-catalog, including transitive Proto dependencies. `spineCoreRegistry` is lookup-only; callers needing a mutable
-copy use `TypeRegistry.spineCore()`. Copied Proto `(is)` and `(every_is)` options
-are wire metadata, not TypeRegistry data or repository-routing/runtime-topic
-input.
+`spineCoreRegistry` exposes a read-only lookup for curated framework schemas.
+Call `list()` to build a separate mutable `TypeRegistry` from base. Application
+schemas are resolved through `KnownTypes` in base.
 
 ## Boundaries
 
 This package has no buses, repository lifecycle, storage implementation,
-handlers, decorators, transport, or authentication policy. Those belong to
+handlers, decorators, transport, or authentication policy. Those are implemented by
 other Spine TS packages.

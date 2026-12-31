@@ -299,14 +299,12 @@ const BufTemplate = Object.freeze({
    * Writes the normal Buf template with query generation for model packages.
    *
    * @param moduleRoot Staged Buf module directory.
-   * @param protocGenEs Protobuf-ES generator executable.
    */
-  write(moduleRoot: string, protocGenEs: string): void {
+  write(moduleRoot: string): void {
     writeFileSync(join(moduleRoot, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n", "utf8");
     const plugins = [
-      ...BufTemplate.plugin(protocGenEs, false),
-      ...BufTemplate.plugin(BufTemplate.pluginPath("rejection-generator"), true),
-      ...BufTemplate.plugin(BufTemplate.pluginPath("entity-query-generator"), true),
+      ...BufTemplate.plugin(BufTemplate.pluginPath("spine-generator"), true),
+      "    strategy: all",
     ];
     writeFileSync(
       join(moduleRoot, "buf.gen.yaml"),
@@ -626,13 +624,7 @@ const protoGeneration = Object.freeze({
    */
   emitModel(stage: ModelGenerationStage, manifest: ProtoManifest): string[] {
     const { packageRoot, config, operations, graph, moduleRoot, output } = stage;
-    protoGeneration.copyOwnedSources(
-      packageRoot,
-      config.protoRoot,
-      moduleRoot,
-      manifest.protoFiles,
-    );
-    for (const model of graph.models) protoGeneration.copyDependencySources(model, moduleRoot);
+    protoGeneration.prepareModel(stage, manifest);
     (operations.runBuf ?? protoGeneration.runBuf)(
       moduleRoot,
       output,
@@ -660,6 +652,29 @@ const protoGeneration = Object.freeze({
   },
 
   /**
+   * Copies Proto sources and passes the compiler view to the Buf plugin.
+   *
+   * @param stage The model generation stage.
+   * @param manifest The selected model Proto paths.
+   */
+  prepareModel(stage: ModelGenerationStage, manifest: ProtoManifest): void {
+    const { packageRoot, config, operations, graph, moduleRoot } = stage;
+    protoGeneration.copyOwnedSources(
+      packageRoot,
+      config.protoRoot,
+      moduleRoot,
+      manifest.protoFiles,
+    );
+    for (const model of graph.models) protoGeneration.copyDependencySources(model, moduleRoot);
+    if (operations.runBuf === undefined)
+      writeFileSync(
+        join(moduleRoot, ".spine-source-view.json"),
+        `${JSON.stringify(stage.sourceView)}\n`,
+        "utf8",
+      );
+  },
+
+  /**
    * Reads authored Entity visibility warnings from the staged Buf descriptor.
    *
    * @param stage Staged generation state.
@@ -684,9 +699,8 @@ const protoGeneration = Object.freeze({
    */
   emitCompanions(stage: ModelGenerationStage, manifest: ProtoManifest): void {
     const { config, operations, moduleRoot, output, sourceView } = stage;
-    const runInterfacePhase =
-      operations.runInterfacePhase ??
-      (operations.runBuf === undefined ? protoGeneration.runInterfacePhase : () => undefined);
+    const runInterfacePhase = operations.runInterfacePhase;
+    if (runInterfacePhase === undefined) return;
     runInterfacePhase(
       moduleRoot,
       output,
@@ -923,7 +937,7 @@ const protoGeneration = Object.freeze({
     const sources = imports.flatMap((model) => ProtoManifest.read(model.root).protoFiles);
     return generatedSource(
       [
-        'import { TypeRegistry } from "@spine-event-engine/core";',
+        'import { TypeRegistry } from "@spine-event-engine/base";',
         ...imports.map(
           (model, index) =>
             `import { ${model.moduleExport} as ${aliases[index] ?? "model"} } from ${JSON.stringify(model.name)};`,
@@ -1095,8 +1109,7 @@ const protoGeneration = Object.freeze({
     runner: SubprocessRunner = (command, arguments_, options) =>
       spawnSync(command, arguments_, options),
   ): void {
-    const protocGenEs = protoGeneration.resolveTool("@bufbuild/protoc-gen-es/bin/protoc-gen-es");
-    BufTemplate.write(moduleRoot, protocGenEs);
+    BufTemplate.write(moduleRoot);
     const buf = protoGeneration.resolveTool("@bufbuild/buf/bin/buf");
     const generated = runner(
       buf,

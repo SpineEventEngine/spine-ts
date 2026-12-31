@@ -159,7 +159,7 @@ class EntityQueryGeneratorRuntime {
   static #eligible(message: DescMessage, entity: DescExtension, column: DescExtension): boolean {
     if (!hasOption(message, entity)) return false;
     const kind = (getOption(message, entity) as { readonly kind?: unknown }).kind;
-    if (kind !== 1 && kind !== 2 && kind !== 3) return false;
+    if (kind !== 1 && kind !== 2 && kind !== 3 && kind !== 5) return false;
     for (const field of message.fields) {
       if (!hasOption(field, column) || getOption(field, column) !== true) continue;
       const reserved = ["version", "archived", "deleted"].includes(field.localName);

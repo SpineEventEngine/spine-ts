@@ -17,13 +17,13 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Version } from "@spine-event-engine/proto";
 
 import {
-  ProjectStateSchema,
+  ProjectSchema,
   ProjectStatus,
-  ProjectOverviewWithLabelCatalogStateSchema,
-  ProjectOverviewWithDisplayLabelStateSchema,
-  ProjectOverviewWithTagsStateSchema,
-  ProjectWorkflowStateSchema,
-  ProjectOverviewStateSchema,
+  ProjectOverviewWithLabelCatalogSchema,
+  ProjectOverviewWithDisplayLabelSchema,
+  ProjectOverviewWithTagsSchema,
+  ProjectWorkflowSchema,
+  ProjectOverviewSchema,
   type ProjectLead,
 } from "../../test-fixtures/entity-column-fixtures.js";
 import {
@@ -38,23 +38,23 @@ import { EntityFieldClassification } from "../../src/query/entity-field-classifi
 
 const { classify: classifyEntityField } = EntityFieldClassification;
 
-const definition = GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
-  title: { field: ProjectOverviewStateSchema.field.title, comparison: "ordering" as const },
-  priority: { field: ProjectOverviewStateSchema.field.priority, comparison: "ordering" as const },
-  status: { field: ProjectOverviewStateSchema.field.status, comparison: "equality" as const },
-  dueAt: { field: ProjectOverviewStateSchema.field.dueAt, comparison: "ordering" as const },
-  owner: { field: ProjectOverviewStateSchema.field.owner, comparison: "equality" as const },
+const definition = GeneratedEntityColumns.define(ProjectOverviewSchema, {
+  title: { field: ProjectOverviewSchema.field.title, comparison: "ordering" as const },
+  priority: { field: ProjectOverviewSchema.field.priority, comparison: "ordering" as const },
+  status: { field: ProjectOverviewSchema.field.status, comparison: "equality" as const },
+  whenDue: { field: ProjectOverviewSchema.field.whenDue, comparison: "ordering" as const },
+  owner: { field: ProjectOverviewSchema.field.owner, comparison: "equality" as const },
   fingerprint: {
-    field: ProjectOverviewStateSchema.field.fingerprint,
+    field: ProjectOverviewSchema.field.fingerprint,
     comparison: "ordering" as const,
   },
-  active: { field: ProjectOverviewStateSchema.field.active, comparison: "equality" as const },
-  sequence: { field: ProjectOverviewStateSchema.field.sequence, comparison: "ordering" as const },
+  active: { field: ProjectOverviewSchema.field.active, comparison: "equality" as const },
+  sequence: { field: ProjectOverviewSchema.field.sequence, comparison: "ordering" as const },
 });
 
 describe("EntityColumn", () => {
   it("classifies byte columns for unsigned ordered comparisons", () => {
-    expect(classifyEntityField(ProjectOverviewStateSchema.field.fingerprint)).toMatchObject({
+    expect(classifyEntityField(ProjectOverviewSchema.field.fingerprint)).toMatchObject({
       supported: true,
       valueKind: "bytes",
       comparison: "ordering",
@@ -70,7 +70,7 @@ describe("EntityColumn", () => {
     expect(changedBeforeRegistration).toBe(false);
     expect(Object.isFrozen(field)).toBe(true);
 
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
     const originalName = field.name;
     const changedAfterRegistration = Reflect.set(field, "name", "tampered");
     if (changedAfterRegistration) Reflect.set(field, "name", originalName);
@@ -90,7 +90,7 @@ describe("EntityColumn", () => {
     expect(changedBeforeRegistration).toBe(false);
     expect(Object.isFrozen(ownerMessage)).toBe(true);
 
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
     const options = definition.entries.title.field.proto.options;
     if (options === undefined) throw new Error("Title fixture must declare field options.");
     const originalDeprecated = options.deprecated;
@@ -107,10 +107,10 @@ describe("EntityColumn", () => {
 
   it("copies and deeply freezes generated definition entries", () => {
     const title = {
-      field: ProjectOverviewStateSchema.field.title,
+      field: ProjectOverviewSchema.field.title,
       comparison: "ordering" as const,
     };
-    const generated = GeneratedEntityColumns.define(ProjectOverviewStateSchema, { title });
+    const generated = GeneratedEntityColumns.define(ProjectOverviewSchema, { title });
 
     expect(generated.entries.title).not.toBe(title);
     expect(Object.isFrozen(generated.entries)).toBe(true);
@@ -123,13 +123,13 @@ describe("EntityColumn", () => {
   });
 
   it("registers declared and system columns with matching runtime metadata", () => {
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
 
     expect(Object.keys(columns)).toEqual([
       "title",
       "priority",
       "status",
-      "dueAt",
+      "whenDue",
       "owner",
       "fingerprint",
       "active",
@@ -152,9 +152,9 @@ describe("EntityColumn", () => {
       comparison: "equality",
       operators: ["equal"],
     });
-    expect(columns.dueAt).toMatchObject({
-      name: "due_at",
-      localName: "dueAt",
+    expect(columns.whenDue).toMatchObject({
+      name: "when_due",
+      localName: "whenDue",
       valueKind: "message",
       messageType: "google.protobuf.Timestamp",
       comparison: "ordering",
@@ -190,17 +190,17 @@ describe("EntityColumn", () => {
       valueKind: "boolean",
       comparison: "equality",
     });
-    expect(columns.title.schema).toBe(ProjectOverviewStateSchema);
-    expect(columns.title.descriptor).toBe(ProjectOverviewStateSchema.field.title);
+    expect(columns.title.schema).toBe(ProjectOverviewSchema);
+    expect(columns.title.descriptor).toBe(ProjectOverviewSchema.field.title);
     expect(columns.version.descriptor).toBeUndefined();
   });
 
   it("keeps metadata immutable and column identities stable by schema", () => {
-    const first = EntityColumn.register(ProjectOverviewStateSchema, definition);
-    const second = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const first = EntityColumn.register(ProjectOverviewSchema, definition);
+    const second = EntityColumn.register(ProjectOverviewSchema, definition);
     const equivalent = EntityColumn.register(
-      ProjectOverviewStateSchema,
-      GeneratedEntityColumns.define(ProjectOverviewStateSchema, { ...definition.entries }),
+      ProjectOverviewSchema,
+      GeneratedEntityColumns.define(ProjectOverviewSchema, { ...definition.entries }),
     );
 
     expect(first).toBe(second);
@@ -217,9 +217,9 @@ describe("EntityColumn", () => {
       Reflect.construct(EntityColumn, []);
     }).toThrow("Entity columns can only be constructed during registration.");
 
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
     const uncaptured = { entries: definition.entries } as never;
-    expect(EntityColumn.register(ProjectOverviewStateSchema, uncaptured)).toBe(columns);
+    expect(EntityColumn.register(ProjectOverviewSchema, uncaptured)).toBe(columns);
 
     expect(() => EntityColumn.register(StringValueSchema, { entries: {} } as never)).toThrow(
       'Entity column schema "google.protobuf.StringValue" must declare Entity kind.',
@@ -227,11 +227,11 @@ describe("EntityColumn", () => {
   });
 
   it("preserves declared value and operator types for generated metadata", () => {
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
     type TitleValue = EntityColumnValue<typeof columns.title>;
     type PriorityValue = EntityColumnValue<typeof columns.priority>;
     type StatusValue = EntityColumnValue<typeof columns.status>;
-    type DueValue = EntityColumnValue<typeof columns.dueAt>;
+    type DueValue = EntityColumnValue<typeof columns.whenDue>;
     type ProjectLeadValue = EntityColumnValue<typeof columns.owner>;
     type SequenceValue = EntityColumnValue<typeof columns.sequence>;
 
@@ -268,17 +268,17 @@ describe("EntityColumn", () => {
     // @ts-expect-error unannotated schema fields are not generated columns.
     void columns.note;
     const compileTimeAssertions = (): void => {
-      EntityColumn.register(ProjectOverviewStateSchema, {
+      EntityColumn.register(ProjectOverviewSchema, {
         // @ts-expect-error application-authored unannotated fields are not generated definitions.
-        note: { field: ProjectOverviewStateSchema.field.note, comparison: "ordering" },
+        note: { field: ProjectOverviewSchema.field.note, comparison: "ordering" },
       });
-      EntityColumn.register(ProjectOverviewStateSchema, {
+      EntityColumn.register(ProjectOverviewSchema, {
         // @ts-expect-error application-authored unknown fields are not generated definitions.
-        unknown: { field: ProjectOverviewStateSchema.field.title, comparison: "ordering" },
+        unknown: { field: ProjectOverviewSchema.field.title, comparison: "ordering" },
       });
-      EntityColumn.register(ProjectOverviewStateSchema, {
+      EntityColumn.register(ProjectOverviewSchema, {
         // @ts-expect-error application-authored mismatched field metadata is not a generated definition.
-        title: { field: ProjectOverviewStateSchema.field.note, comparison: "ordering" },
+        title: { field: ProjectOverviewSchema.field.note, comparison: "ordering" },
       });
       // @ts-expect-error arbitrary columns cannot be constructed by consumers.
       void new EntityColumn();
@@ -287,7 +287,7 @@ describe("EntityColumn", () => {
   });
 
   it("uses the shared descriptor classifier for runtime column metadata", () => {
-    const columns = EntityColumn.register(ProjectOverviewStateSchema, definition);
+    const columns = EntityColumn.register(ProjectOverviewSchema, definition);
     for (const [localName, entry] of Object.entries(definition.entries)) {
       const classified = classifyEntityField(entry.field);
       expect(classified.supported).toBe(true);
@@ -302,7 +302,7 @@ describe("EntityColumn", () => {
 
   it("recognizes 64-bit fields configured for string representation", () => {
     const stringLong = {
-      ...ProjectOverviewStateSchema.field.sequence,
+      ...ProjectOverviewSchema.field.sequence,
       longAsString: true,
     };
 
@@ -316,19 +316,19 @@ describe("EntityColumn", () => {
   it("rejects incomplete, mismatched, and incorrectly classified definitions", () => {
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewStateSchema,
-        GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
+        ProjectOverviewSchema,
+        GeneratedEntityColumns.define(ProjectOverviewSchema, {
           ...definition.entries,
-          title: { field: ProjectOverviewStateSchema.field.note, comparison: "ordering" },
+          title: { field: ProjectOverviewSchema.field.note, comparison: "ordering" },
         }),
       ),
     ).toThrow(/definition key "title" must reference field "title"/);
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewStateSchema,
-        GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
+        ProjectOverviewSchema,
+        GeneratedEntityColumns.define(ProjectOverviewSchema, {
           ...definition.entries,
-          status: { field: ProjectOverviewStateSchema.field.status, comparison: "ordering" },
+          status: { field: ProjectOverviewSchema.field.status, comparison: "ordering" },
         }),
       ),
     ).toThrow(/column "status" requires equality comparison metadata/);
@@ -336,25 +336,25 @@ describe("EntityColumn", () => {
     void _owner;
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewStateSchema,
-        GeneratedEntityColumns.define(ProjectOverviewStateSchema, missingProjectLead),
+        ProjectOverviewSchema,
+        GeneratedEntityColumns.define(ProjectOverviewSchema, missingProjectLead),
       ),
     ).toThrow(/missing annotated field "owner"/);
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewStateSchema,
-        GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
+        ProjectOverviewSchema,
+        GeneratedEntityColumns.define(ProjectOverviewSchema, {
           ...definition.entries,
-          note: { field: ProjectOverviewStateSchema.field.note, comparison: "ordering" },
+          note: { field: ProjectOverviewSchema.field.note, comparison: "ordering" },
         }),
       ),
     ).toThrow(/field "note" is not marked \(column\)/);
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewStateSchema,
-        GeneratedEntityColumns.define(ProjectOverviewStateSchema, {
+        ProjectOverviewSchema,
+        GeneratedEntityColumns.define(ProjectOverviewSchema, {
           ...definition.entries,
-          version: { field: ProjectOverviewStateSchema.field.title, comparison: "ordering" },
+          version: { field: ProjectOverviewSchema.field.title, comparison: "ordering" },
         } as never),
       ),
     ).toThrow(/cannot replace system column "version"/);
@@ -363,20 +363,20 @@ describe("EntityColumn", () => {
   it("rejects repeated, map, and oneof columns before query or storage work", () => {
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewWithTagsStateSchema,
+        ProjectOverviewWithTagsSchema,
         // @ts-expect-error repeated descriptors cannot be generated Entity columns.
-        GeneratedEntityColumns.define(ProjectOverviewWithTagsStateSchema, {
-          tags: { field: ProjectOverviewWithTagsStateSchema.field.tags, comparison: "equality" },
+        GeneratedEntityColumns.define(ProjectOverviewWithTagsSchema, {
+          tags: { field: ProjectOverviewWithTagsSchema.field.tags, comparison: "equality" },
         }),
       ),
     ).toThrow(/column "tags" must be singular; repeated and map fields are unsupported/);
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewWithLabelCatalogStateSchema,
+        ProjectOverviewWithLabelCatalogSchema,
         // @ts-expect-error map descriptors cannot be generated Entity columns.
-        GeneratedEntityColumns.define(ProjectOverviewWithLabelCatalogStateSchema, {
+        GeneratedEntityColumns.define(ProjectOverviewWithLabelCatalogSchema, {
           labels: {
-            field: ProjectOverviewWithLabelCatalogStateSchema.field.labels,
+            field: ProjectOverviewWithLabelCatalogSchema.field.labels,
             comparison: "equality",
           },
         }),
@@ -384,11 +384,11 @@ describe("EntityColumn", () => {
     ).toThrow(/column "labels" must be singular; repeated and map fields are unsupported/);
     expect(() =>
       EntityColumn.register(
-        ProjectOverviewWithDisplayLabelStateSchema,
+        ProjectOverviewWithDisplayLabelSchema,
         // @ts-expect-error oneof descriptors cannot be generated Entity columns.
-        GeneratedEntityColumns.define(ProjectOverviewWithDisplayLabelStateSchema, {
+        GeneratedEntityColumns.define(ProjectOverviewWithDisplayLabelSchema, {
           label: {
-            field: ProjectOverviewWithDisplayLabelStateSchema.field.label,
+            field: ProjectOverviewWithDisplayLabelSchema.field.label,
             comparison: "ordering",
           },
         }),
@@ -398,15 +398,15 @@ describe("EntityColumn", () => {
 
   it("registers declared columns for Aggregate and Process Manager schemas", () => {
     const aggregate = EntityColumn.register(
-      ProjectStateSchema,
-      GeneratedEntityColumns.define(ProjectStateSchema, {
-        title: { field: ProjectStateSchema.field.title, comparison: "ordering" },
+      ProjectSchema,
+      GeneratedEntityColumns.define(ProjectSchema, {
+        title: { field: ProjectSchema.field.title, comparison: "ordering" },
       }),
     );
     const processManager = EntityColumn.register(
-      ProjectWorkflowStateSchema,
-      GeneratedEntityColumns.define(ProjectWorkflowStateSchema, {
-        title: { field: ProjectWorkflowStateSchema.field.title, comparison: "ordering" },
+      ProjectWorkflowSchema,
+      GeneratedEntityColumns.define(ProjectWorkflowSchema, {
+        title: { field: ProjectWorkflowSchema.field.title, comparison: "ordering" },
       }),
     );
     expect(aggregate.title.name).toBe("title");

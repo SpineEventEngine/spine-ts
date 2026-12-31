@@ -1,0 +1,40 @@
+{
+  "formatVersion": 2,
+  "generationId": "2bbdc87a-08d2-4ae8-9fba-89dd92d232f5",
+  "packageName": "@spine-event-engine/validation-test-fixtures",
+  "packageVersion": "2.0.0-snapshot.39",
+  "protoFiles": [
+    "integration_account_types.proto",
+    "integration_product_types.proto",
+    "integration_user_types.proto",
+    "test_choice_types.proto",
+    "test_distinct_types.proto",
+    "test_goes_types.proto",
+    "test_min_max_types.proto",
+    "test_pattern_types.proto",
+    "test_range_types.proto",
+    "test_required_field_types.proto",
+    "test_required_types.proto",
+    "test_validate_types.proto",
+    "test_when_types.proto"
+  ],
+  "generatedExports": {
+    "integration_account_types.proto": "generated/integration_account_types_pb.js",
+    "integration_product_types.proto": "generated/integration_product_types_pb.js",
+    "integration_user_types.proto": "generated/integration_user_types_pb.js",
+    "test_choice_types.proto": "generated/test_choice_types_pb.js",
+    "test_distinct_types.proto": "generated/test_distinct_types_pb.js",
+    "test_goes_types.proto": "generated/test_goes_types_pb.js",
+    "test_min_max_types.proto": "generated/test_min_max_types_pb.js",
+    "test_pattern_types.proto": "generated/test_pattern_types_pb.js",
+    "test_range_types.proto": "generated/test_range_types_pb.js",
+    "test_required_field_types.proto": "generated/test_required_field_types_pb.js",
+    "test_required_types.proto": "generated/test_required_types_pb.js",
+    "test_validate_types.proto": "generated/test_validate_types_pb.js",
+    "test_when_types.proto": "generated/test_when_types_pb.js"
+  },
+  "dependencies": [
+    "@spine-event-engine/proto"
+  ],
+  "moduleExport": "validationTestFixturesProtoModule"
+}

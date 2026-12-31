@@ -1,0 +1,108 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+syntax = "proto3";
+
+package tests;
+
+import "google/protobuf/timestamp.proto";
+import "spine/options.proto";
+import "spine/time/time.proto";
+import "spine/time_options.proto";
+
+// Fixture `TimeValidation` exercises `(when)`.
+message TimeValidation {
+  // Validates `when_past_timestamp` with `(when).in = PAST`.
+  google.protobuf.Timestamp when_past_timestamp = 1 [(when).in = PAST];
+
+  // Validates `when_future_timestamp` with `(when).in = FUTURE`.
+  google.protobuf.Timestamp when_future_timestamp = 2 [(when).in = FUTURE];
+
+  // Validates `past_year_month` with `(when).in = PAST`.
+  spine.time.YearMonth past_year_month = 3 [(when).in = PAST];
+
+  // Validates `future_date` with `(when).in = FUTURE`.
+  spine.time.LocalDate future_date = 4 [(when).in = FUTURE];
+
+  // Validates `past_date_time` with `(when).in = PAST`.
+  spine.time.LocalDateTime past_date_time = 5 [(when).in = PAST];
+
+  // Validates `future_offset_date_time` with `(when).in = FUTURE`.
+  spine.time.OffsetDateTime future_offset_date_time = 6 [(when).in = FUTURE];
+
+  // Validates `past_zoned_date_time` with `(when).in = PAST`.
+  spine.time.ZonedDateTime past_zoned_date_time = 7 [(when).in = PAST];
+
+  // Validates `when_future_timestamps` with `(when).in = FUTURE`.
+  repeated google.protobuf.Timestamp when_future_timestamps = 8 [(when).in = FUTURE];
+
+  // Validates `when_past_timestamp_by_name` with `(when).in = PAST`.
+  map<string, google.protobuf.Timestamp> when_past_timestamp_by_name = 9 [(when).in = PAST];
+
+  // Validates `when_disabled` with `(when).in = TIME_UNDEFINED`.
+  google.protobuf.Timestamp when_disabled = 10 [(when).in = TIME_UNDEFINED];
+
+  // Validates `when_custom_message` with `(when).in = PAST`, `(when).error_msg = "custom ${when.in} ${field.path}"`.
+  google.protobuf.Timestamp when_custom_message = 11 [
+    (when).in = PAST,
+    (when).error_msg = "custom ${when.in} ${field.path}"
+  ];
+
+  // Validates `when_legacy_message` with `(when).in = PAST`, `(when).msg_format = "ignored"`.
+  google.protobuf.Timestamp when_legacy_message = 12 [
+    (when).in = PAST,
+    (when).msg_format = "ignored"
+  ];
+
+  // Validates `past_offset_date_time` with `(when).in = PAST`.
+  spine.time.OffsetDateTime past_offset_date_time = 13 [(when).in = PAST];
+}
+
+// Deliberately tests invalid configuration `(when).in = PAST`.
+message UnsupportedWhenTarget {
+  // Validates `unsupported` with `(when).in = PAST`.
+  string unsupported = 1 [(when).in = PAST];
+}
+
+// Deliberately tests invalid configuration `(when).in = PAST`, `(when).error_msg = "${bad}"`.
+message InvalidWhenPlaceholder {
+  // Validates `when_value` with `(when).in = PAST`, `(when).error_msg = "${bad}"`.
+  google.protobuf.Timestamp when_value = 1 [
+    (when).in = PAST,
+    (when).error_msg = "${bad}"
+  ];
+}
+
+// Deliberately tests invalid configuration `(when).in = 99`.
+message InvalidWhenValue {
+  // Validates `when_value` with `(when).in = 99`.
+  google.protobuf.Timestamp when_value = 1 [(when).in = 99];
+}
+
+// Fixture `NestedWhenValue` exercises `(when)`, `(required)`.
+message NestedWhenValue {
+  // Validates `when_future` with `(when).in = FUTURE`.
+  google.protobuf.Timestamp when_future = 1 [(when).in = FUTURE];
+
+  // Validates `label` with `(required) = true`.
+  string label = 2 [(required) = true];
+}
+
+// Fixture `NestedWhenEnvelope` exercises `(when)`, `(validate)`.
+message NestedWhenEnvelope {
+  // Validates `when_first_future` with `(when).in = FUTURE`.
+  google.protobuf.Timestamp when_first_future = 1 [(when).in = FUTURE];
+
+  // Validates `nested` with `(validate) = true`.
+  NestedWhenValue nested = 2 [(validate) = true];
+}

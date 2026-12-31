@@ -1,0 +1,113 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+/*
+ * Copyright 2026, TeamDev. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Redistribution and use in source and/or binary forms, with or without
+ * modification, must retain the above copyright notice and the following
+ * disclaimer.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+syntax = "proto3";
+
+package test;
+
+import "spine/options.proto";
+
+// Requires one checkout payment instrument.
+message PaymentMethod {
+  // Requires exactly one supported payment instrument.
+  oneof method {
+    option (choice).required = true;
+
+    // Supplies a credit-card payment reference.
+    string credit_card = 1;
+
+    // Supplies a bank-account payment reference.
+    string bank_account = 2;
+
+    // Supplies a PayPal payment reference.
+    string paypal = 3;
+  }
+}
+
+// Requires a contact channel and verifies its custom missing-choice message.
+message ContactMethod {
+  // Requires either an email address or a phone number.
+  oneof contact {
+    option (choice).required = true;
+    option (choice).error_msg = "You must provide a contact method (email or phone).";
+
+    // Supplies the email contact channel.
+    string email = 1;
+
+    // Supplies the phone contact channel.
+    string phone = 2;
+  }
+}
+
+// Exercises a delivery-method choice that may be omitted.
+message ShippingOption {
+  // Allows at most one delivery speed without requiring a selection.
+  oneof delivery {
+    option (choice).required = false;
+
+    // Selects standard delivery.
+    bool standard = 1;
+
+    // Selects express delivery.
+    bool express = 2;
+
+    // Selects overnight delivery.
+    bool overnight = 3;
+  }
+}
+
+// Exercises two independently required oneof groups in one message.
+message MultipleRequiredChoices {
+  // Requires the first choice group to receive a value.
+  oneof first {
+    option (choice).required = true;
+
+    // Supplies the required count for the first group.
+    int32 count = 1;
+  }
+
+  // Requires the second choice group to receive a value.
+  oneof second {
+    option (choice).required = true;
+
+    // Supplies the required enabled flag for the second group.
+    bool enabled = 2;
+  }
+}

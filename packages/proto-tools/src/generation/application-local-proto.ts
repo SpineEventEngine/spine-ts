@@ -26,6 +26,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { StandaloneModelGeneration } from "./generator.js";
 import { ProtoManifest } from "../index.js";
@@ -255,15 +256,18 @@ const LocalProtoGeneration = Object.freeze({
       copyFileSync(source.path, target);
     }
     writeFileSync(join(staging, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n");
-    const request = createRequire(import.meta.url);
-    const protocGenEs = request.resolve("@bufbuild/protoc-gen-es/bin/protoc-gen-es");
+    const plugin = import.meta.url.endsWith(".ts") ? "spine-generator.ts" : "spine-generator.js";
+    const spineGenerator = join(dirname(fileURLToPath(import.meta.url)), plugin);
     writeFileSync(
       join(staging, "buf.gen.yaml"),
       [
         "version: v2",
         "plugins:",
-        `  - local: ${protocGenEs}`,
+        "  - local:",
+        `      - ${process.execPath}`,
+        `      - ${spineGenerator}`,
         "    out: output",
+        "    strategy: all",
         "    opt:",
         "      - target=ts",
         "      - import_extension=js",
@@ -284,7 +288,11 @@ const LocalProtoGeneration = Object.freeze({
     const result = spawnSync(
       buf,
       ["generate", "--template", "buf.gen.yaml", ...local.flatMap((proto) => ["--path", proto])],
-      { cwd: staging, encoding: "utf8" },
+      {
+        cwd: staging,
+        encoding: "utf8",
+        env: { ...process.env, SPINE_PROTO_LOCAL_SCHEMA_ONLY: "1" },
+      },
     );
     if (result.error !== undefined) throw result.error;
     if (result.status !== 0)

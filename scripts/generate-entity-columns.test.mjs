@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { EntityColumnGenerator } from "../packages/client-node/codegen/generate-entity-columns.mjs";
 import { column, entity } from "../packages/proto/src/index.ts";
 import {
-  ProjectStateSchema,
-  ProjectOverviewStateSchema,
+  ProjectSchema,
+  ProjectOverviewSchema,
   projectionFieldWithRawColumnOption,
   projectionSchemaWithRawEntityOption,
-  ProjectWorkflowStateSchema,
+  ProjectWorkflowSchema,
 } from "../packages/core/test-fixtures/entity-column-fixtures.ts";
 
 const columnOption = {
@@ -22,27 +22,22 @@ const scalarString = 9;
 
 describe("Entity column companion generator", () => {
   it("selects top-level Aggregate, Projection, and Process Manager messages with annotated fields", () => {
-    const nested = { ...ProjectOverviewStateSchema, parent: ProjectOverviewStateSchema };
+    const nested = { ...ProjectOverviewSchema, parent: ProjectOverviewSchema };
 
     expect(
       EntityColumnGenerator.entities(
         {
-          messages: [
-            ProjectOverviewStateSchema,
-            ProjectStateSchema,
-            ProjectWorkflowStateSchema,
-            nested,
-          ],
+          messages: [ProjectOverviewSchema, ProjectSchema, ProjectWorkflowSchema, nested],
         },
         spineOptions,
       ),
-    ).toEqual([ProjectOverviewStateSchema, ProjectStateSchema, ProjectWorkflowStateSchema]);
-    expect(
-      EntityColumnGenerator.isColumn(ProjectOverviewStateSchema.field.title, spineOptions),
-    ).toBe(true);
-    expect(
-      EntityColumnGenerator.isColumn(ProjectOverviewStateSchema.field.note, spineOptions),
-    ).toBe(false);
+    ).toEqual([ProjectOverviewSchema, ProjectSchema, ProjectWorkflowSchema]);
+    expect(EntityColumnGenerator.isColumn(ProjectOverviewSchema.field.title, spineOptions)).toBe(
+      true,
+    );
+    expect(EntityColumnGenerator.isColumn(ProjectOverviewSchema.field.note, spineOptions)).toBe(
+      false,
+    );
   });
 
   it("resolves Spine option descriptors from the plugin request", () => {
@@ -145,7 +140,7 @@ describe("Entity column companion generator", () => {
             name: "spine/examples/todo/task_list.proto",
             dependency: ["spine/options.proto"],
           },
-          messages: [ProjectStateSchema, ProjectOverviewStateSchema, ProjectWorkflowStateSchema],
+          messages: [ProjectSchema, ProjectOverviewSchema, ProjectWorkflowSchema],
         },
       ],
       generateFile(name) {
@@ -160,9 +155,9 @@ describe("Entity column companion generator", () => {
       name: "GeneratedEntityColumns",
     });
     const source = output.printed.flat().join("");
-    expect(source).toContain("ProjectOverviewStateColumnDefinition");
-    expect(source).toContain("ProjectStateColumnDefinition");
-    expect(source).toContain("ProjectWorkflowStateColumnDefinition");
+    expect(source).toContain("ProjectOverviewColumnDefinition");
+    expect(source).toContain("ProjectColumnDefinition");
+    expect(source).toContain("ProjectWorkflowColumnDefinition");
     expect(source).toContain("GeneratedEntityColumns.define");
     expect(source).toContain('"title"');
     expect(source).not.toContain('"note"');

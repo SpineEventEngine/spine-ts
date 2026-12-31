@@ -296,11 +296,10 @@ it.each([
     };
     generateModel(model, { runProcess });
 
-    expect(template).toMatch(/rejection-generator\.(?:ts|js)/u);
-    expect(template).toMatch(/entity-query-generator\.(?:ts|js)/u);
+    expect(template).toMatch(/spine-generator\.(?:ts|js)/u);
+    expect(template).toContain("strategy: all");
     expect(template).not.toContain("fixture_invalid_columns");
-    expect(template).toContain("@bufbuild/protoc-gen-es");
-    expect(commands).toHaveLength(3);
+    expect(commands).toHaveLength(2);
   } finally {
     rmSync(model, { force: true, recursive: true });
   }
@@ -454,6 +453,9 @@ function packHandlerFrameworkPackages(destination: string): void {
     "packages/ai",
     "packages/deployment",
     "packages/proto",
+    "packages/base",
+    "packages/time",
+    "packages/validation",
     "packages/core",
     "packages/storage",
     "packages/transport",
@@ -540,7 +542,7 @@ function createHandlerModelTarball(destination: string): void {
       'import "spine/options.proto";',
       "message ChatState {",
       "  option (entity).kind = AGGREGATE;",
-      "  string id = 1 [(required) = true, (set_once) = true];",
+      "  string id = 1 [(required) = true];",
       "  string latest_text = 2;",
       "}",
       "message ChatView {",
@@ -568,6 +570,7 @@ function createHandlerModelTarball(destination: string): void {
     join(modules, "@bufbuild/protobuf"),
   );
   symlinkSync(join(process.cwd(), "packages/proto"), join(modules, "@spine-event-engine/proto"));
+  symlinkSync(join(process.cwd(), "packages/base"), join(modules, "@spine-event-engine/base"));
   symlinkSync(join(process.cwd(), "packages/core"), join(modules, "@spine-event-engine/core"));
   generateModel(model);
   execFileSync(
@@ -695,10 +698,6 @@ function linkThirdParty(app: string): void {
     ["semver", join(process.cwd(), "packages/proto-tools/node_modules/semver")],
     ["file-entry-cache", join(process.cwd(), "packages/proto-tools/node_modules/file-entry-cache")],
     ["loglayer", join(process.cwd(), "packages/server/node_modules/loglayer")],
-    [
-      "@spine-event-engine/validation",
-      join(process.cwd(), "packages/core/node_modules/@spine-event-engine/validation"),
-    ],
     [
       "temporal-polyfill",
       join(
@@ -3322,7 +3321,7 @@ describe("spine proto model tooling", () => {
         " * Source Proto: example-chat-model.proto\n" +
         " * Source Proto: example-users-model.proto\n" +
         " */\n\n" +
-        'import { TypeRegistry } from "@spine-event-engine/core";\n' +
+        'import { TypeRegistry } from "@spine-event-engine/base";\n' +
         'import { modelProtoModule as model0 } from "@example/chat-model";\n' +
         'import { modelProtoModule as model1 } from "@example/users-model";\n\n' +
         "/**\n" +

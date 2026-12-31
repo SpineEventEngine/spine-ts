@@ -246,6 +246,7 @@ describe("check-generated-clean", () => {
       "packages/server/test-fixtures/generated",
       "packages/server-blackbox-tests/generated",
       "packages/core/test-fixtures/generated",
+      "packages/validation/test-fixtures/generated",
       "packages/testing/test-fixtures/generated",
       "examples/todo/generated",
       "examples/projects/generated",

@@ -1,0 +1,141 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+syntax = "proto3";
+
+package spine_ts.client.identity_test;
+
+import "google/protobuf/wrappers.proto";
+import "spine/options.proto";
+
+// Lists meaningful project phases for enum identity tests.
+enum ProjectPhase {
+  // Represents an absent project phase.
+  PROJECT_PHASE_UNSPECIFIED = 0;
+
+  // Identifies a project in its preparation phase.
+  PREPARING = 1;
+
+  // Identifies a project in its review phase.
+  REVIEWING = 2;
+}
+
+// Defines a Projection addressed by an unsigned 32-bit integer.
+message UInt32Project {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  uint32 id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a fixed-width unsigned 32-bit integer.
+message Fixed32Project {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  fixed32 id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by an unsigned 64-bit integer.
+message UInt64Project {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  uint64 id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a fixed-width unsigned 64-bit integer.
+message Fixed64Project {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  fixed64 id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a declared phase.
+message PhaseProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project by its phase.
+  ProjectPhase id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a string wrapper value.
+message StringWrappedProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  google.protobuf.StringValue id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a signed 32-bit wrapper value.
+message Int32WrappedProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  google.protobuf.Int32Value id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by an unsigned 32-bit wrapper value.
+message UInt32WrappedProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  google.protobuf.UInt32Value id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by a signed 64-bit wrapper value.
+message Int64WrappedProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  google.protobuf.Int64Value id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}
+
+// Defines a Projection addressed by an unsigned 64-bit wrapper value.
+message UInt64WrappedProject {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  google.protobuf.UInt64Value id = 1;
+
+  // Names the project.
+  string title = 2 [(column) = true];
+}

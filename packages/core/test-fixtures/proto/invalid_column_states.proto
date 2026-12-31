@@ -1,0 +1,54 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+syntax = "proto3";
+
+package spine_ts.client.test;
+
+import "spine/options.proto";
+
+// Exercises an invalid repeated column.
+message ProjectOverviewWithTags {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  string id = 1;
+
+  // Lists project tags.
+  repeated string tags = 2 [(column) = true];
+}
+
+// Exercises an invalid map column.
+message ProjectOverviewWithLabelCatalog {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  string id = 1;
+
+  // Maps language codes to display labels.
+  map<string, string> labels = 2 [(column) = true];
+}
+
+// Exercises an invalid oneof column.
+message ProjectOverviewWithDisplayLabel {
+  option (entity).kind = PROJECTION;
+
+  // Identifies the project.
+  string id = 1;
+
+  // Selects a display format.
+  oneof choice {
+    // Holds the selected display label.
+    string label = 2 [(column) = true];
+  }
+}

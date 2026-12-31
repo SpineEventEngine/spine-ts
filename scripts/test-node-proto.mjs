@@ -16,13 +16,13 @@ import { createRequire, registerHooks } from "node:module";
 import { pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 
-const core = new URL("../packages/core/", import.meta.url).href;
+const base = new URL("../packages/base/", import.meta.url).href;
 let catalog;
 
 // Native subprocess fixtures use the same test model as their parent Vitest project.
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === "#spine-application-proto" && context.parentURL?.startsWith(core)) {
+    if (specifier === "#spine-application-proto" && context.parentURL?.startsWith(base)) {
       catalog ??= pathToFileURL(
         require("./test-application-proto.mjs").testApplicationProto(
           process.env.SPINE_CORE_FIXTURES === "1",

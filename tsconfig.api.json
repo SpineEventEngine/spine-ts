@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "decorators"],
+    "jsx": "react-jsx",
+    "types": ["node"]
+  },
+  "include": ["packages/*/src/**/*.ts", "packages/*/src/**/*.tsx", "examples/todo/src/index.ts"],
+  "exclude": ["**/*.test.ts", "packages/ai-vercel-ax/**"]
+}

@@ -103,6 +103,25 @@ same-directory `_query.ts` companion. Either companion imports core at runtime,
 so the model must declare `@spine-event-engine/core` in its direct runtime
 `package.json` dependencies when either is generated. Models with neither
 companion do not need this dependency for generation.
+
+Entity schemas retain their original export name and additionally export a
+type under that name. The type checks the identifier and Entity kind in class
+generic arguments. The first declared state field supplies the identifier
+type, regardless of its field name. Query names preserve the complete message
+name supplied by the model author. Aggregate, Projection, Process Manager, and
+Agent states receive distinct schema types. `AGENT = 5` is a Spine TS addition
+to the JVM Entity-kind options. `ENTITY = 4` remains in the Proto contract and
+does not identify a concrete TS Entity class.
+
+Model generation uses one Buf plugin request with `strategy: all`, so authored
+interfaces can cover messages from different Proto directories. The plugin
+checks the fresh Protobuf-ES output in memory and returns one response with
+unique output paths. It rejects a Command or Entity state whose first field is
+a real `oneof` member, a list, a map, a prohibited scalar, or one of
+`BoolValue`, `BytesValue`, `FloatValue`, `DoubleValue`, and `Struct` from
+`google.protobuf`. An optional field's synthetic `oneof` is allowed. A
+separate identifier message may contain a `oneof`.
+
 The generated Entity query companion exposes equality, range, and order accessors for annotated
 scalar `bytes` columns. Their values are `Uint8Array` and use unsigned lexicographic byte order;
 `bool`, enum, and ordinary message columns remain equality-only.

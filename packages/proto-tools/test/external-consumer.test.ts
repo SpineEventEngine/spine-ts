@@ -43,7 +43,10 @@ const frameworkPackageRoots = [
   "@spine-event-engine/client-node",
   "@spine-event-engine/client-react",
   "@spine-event-engine/client-web",
+  "@spine-event-engine/base",
   "@spine-event-engine/core",
+  "@spine-event-engine/time",
+  "@spine-event-engine/validation",
   "@spine-event-engine/delivery-client",
   "@spine-event-engine/delivery-server",
   "@spine-event-engine/deployment",
@@ -256,10 +259,6 @@ function linkRuntimeDependencies(directory: string, declared: ReadonlySet<string
     ["typescript", join(repositoryRoot, "node_modules/typescript")],
     ["semver", join(repositoryRoot, "packages/proto-tools/node_modules/semver")],
     [
-      "@spine-event-engine/validation",
-      join(repositoryRoot, "packages/core/node_modules/@spine-event-engine/validation"),
-    ],
-    [
       "temporal-polyfill",
       join(
         repositoryRoot,
@@ -441,6 +440,9 @@ describe("packed external model consumer", () => {
       const tarballs = join(root, "tarballs");
       mkdirSync(tarballs);
       const packages = [
+        "base",
+        "time",
+        "validation",
         "core",
         "proto",
         "proto-tools",
@@ -476,7 +478,7 @@ describe("packed external model consumer", () => {
         `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
         `import { type GetProjectOverview_Response } from "${routing}/project_queries_pb.js";`,
         `import { ProjectIdSchema } from "${routing}/project_identifiers_pb.js";`,
-        `import { ProjectOverviewStateSchema } from "${routing}/project_states_pb.js";`,
+        `import { ProjectOverviewSchema } from "${routing}/project_states_pb.js";`,
       ];
       for (const [name, entry] of [
         ["client-web", "browser.ts"],
@@ -498,7 +500,7 @@ describe("packed external model consumer", () => {
             "  // @ts-expect-error The decoded result array is readonly.",
             "  result.message[0] = paired;",
             "  // @ts-expect-error An Entity state has no App Query result association.",
-            "  void client.asGuest().query(create(ProjectOverviewStateSchema));",
+            "  void client.asGuest().query(create(ProjectOverviewSchema));",
             "}",
             "void check;",
           ].join("\n"),
@@ -533,7 +535,7 @@ describe("packed external model consumer", () => {
         join(consumer, "verify-model.mjs"),
         [
           `import { serverTestFixturesProtoModule } from "${model}/generated/proto-module.js";`,
-          'import { TypeRegistry } from "@spine-event-engine/core";',
+          'import { TypeRegistry } from "@spine-event-engine/base";',
           `import { GetProjectOverview } from "${routing}/project_queries_app_query.js";`,
           "const registry = TypeRegistry.from(serverTestFixturesProtoModule);",
           "if (!registry.findByFullName(GetProjectOverview.querySchema.typeName))",
@@ -875,6 +877,14 @@ describe("packed external model consumer", () => {
       mkdirSync(chatTarballs);
       const chatPacked = generateBuildAndPack(chat, chatTarballs);
       assertPortableModel(chat);
+      const generatedSchema = readFileSync(
+        join(chat, "generated/external/chat/v1/message_board_pb.ts"),
+        "utf8",
+      );
+      expect(generatedSchema).toContain("export type ChatView_SegmentSchema =");
+      expect(generatedSchema).toContain("export const ChatView_SegmentSchema:");
+      expect(generatedSchema).toContain("export type ChatView_SegmentSchema$ =");
+      expect(generatedSchema).toContain("export const ChatView_SegmentSchema$:");
       const queryCompanion = join(chat, "generated/external/chat/v1/message_board_query.ts");
       expect(readFileSync(queryCompanion, "utf8")).toContain('"priority": "priority"');
       expect(readFileSync(queryCompanion, "utf8")).toContain("export const ChatView_SegmentQuery");
@@ -963,9 +973,9 @@ describe("packed external model consumer", () => {
         join(app, "src/index.ts"),
         [
           'import { create } from "@bufbuild/protobuf";',
-          'import { AnyPacker } from "@spine-event-engine/core";',
-          'import { KnownTypes } from "@spine-event-engine/core";',
-          'import { MessageInterfaces } from "@spine-event-engine/core";',
+          'import { AnyPacker } from "@spine-event-engine/base";',
+          'import { KnownTypes } from "@spine-event-engine/base";',
+          'import { MessageInterfaces } from "@spine-event-engine/base";',
           'import { CommandIdSchema } from "@spine-event-engine/proto";',
           'import { UserIdSchema } from "@external/users-model/generated/external/users/v1/user_pb.js";',
           'import { ChatSchema } from "@external/chat-model/generated/external/chat/v1/message_board_pb.js";',

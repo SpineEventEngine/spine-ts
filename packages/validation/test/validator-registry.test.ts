@@ -1,0 +1,183 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+import { create } from "@bufbuild/protobuf";
+import { AnySchema } from "@bufbuild/protobuf/wkt";
+import { describe, expect, it, vi } from "vitest";
+import { FieldPathSchema, TemplateStringSchema } from "@spine-event-engine/proto";
+import {
+  FieldViolation,
+  MessageViolation,
+  Validate,
+  ValidatorRegistry,
+  validate,
+} from "../src/index.js";
+import { SchemaRules } from "../src/spi/schema-rules.js";
+import {
+  AddressSchema,
+  NestedValidationContainersSchema,
+  PersonWithAddressSchema,
+  PersonWithoutValidationSchema,
+  TeamWithMembersSchema,
+} from "../test-fixtures/generated/test_validate_types_pb.js";
+
+describe("schema-specific validators", () => {
+  it("runs additive rules on a nested message and preserves the root field path", () => {
+    ValidatorRegistry.add(AddressSchema, {
+      validate(address) {
+        return address.city === "Paris"
+          ? [
+              new FieldViolation(
+                create(TemplateStringSchema, {
+                  withPlaceholders: "City ${raw} is unavailable.",
+                  placeholderValue: { raw: "secret" },
+                }),
+                create(FieldPathSchema, { fieldName: ["city"] }),
+                address.city,
+              ),
+            ]
+          : [];
+      },
+    });
+    const message = create(PersonWithAddressSchema, {
+      name: "Pat",
+      address: { street: "Rue", city: "Paris", zipCode: "75001" },
+    });
+    const violations = validate(PersonWithAddressSchema, message);
+    expect(violations.map((violation) => violation.fieldPath?.fieldName)).toEqual([
+      ["address", "city"],
+    ]);
+    expect(violations[0]?.fieldValue).toBeDefined();
+    const publicResult = Validate.message(PersonWithAddressSchema, message);
+    expect(publicResult.violations[0]?.fieldValue).toBeUndefined();
+    expect(publicResult.violations[0]?.message?.placeholderValue).toEqual({ raw: "[redacted]" });
+  });
+
+  it("applies rules through equivalent descriptors and resolves an unknown Any field", () => {
+    const equivalentSchema = { ...NestedValidationContainersSchema };
+    const equivalentField = { ...NestedValidationContainersSchema.field.packed };
+    const unknownType = "validation.tests.UnknownPackedMessage";
+    ValidatorRegistry.add(NestedValidationContainersSchema, {
+      validate(message, context) {
+        if (message.packed?.typeUrl !== `type.googleapis.com/${unknownType}`) return [];
+        return context.unresolvedTypeName(equivalentField) === unknownType
+          ? [
+              new MessageViolation(
+                create(TemplateStringSchema, { withPlaceholders: "Unknown packed type noted." }),
+              ),
+            ]
+          : [];
+      },
+    });
+    const candidate = create(NestedValidationContainersSchema, {
+      packed: create(AnySchema, { typeUrl: `type.googleapis.com/${unknownType}` }),
+    });
+
+    const violations = validate(equivalentSchema, candidate);
+    expect(violations.map((violation) => violation.message?.withPlaceholders)).toContain(
+      "Unknown packed type noted.",
+    );
+  });
+
+  it("logs a faulty validator and keeps another validator's results", () => {
+    const logger = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      ValidatorRegistry.add(TeamWithMembersSchema, {
+        validate(message) {
+          if (message.teamName === "Rule fault") throw new Error("fault");
+          return [];
+        },
+      });
+      ValidatorRegistry.add(TeamWithMembersSchema, {
+        validate(message) {
+          return message.teamName === "Rule fault"
+            ? [
+                new MessageViolation(
+                  create(TemplateStringSchema, { withPlaceholders: "Team rejected." }),
+                ),
+              ]
+            : [];
+        },
+      });
+      const violations = validate(
+        TeamWithMembersSchema,
+        create(TeamWithMembersSchema, { teamName: "Rule fault" }),
+      );
+      expect(violations).toHaveLength(1);
+      expect(violations[0]?.message?.withPlaceholders).toBe("Team rejected.");
+      expect(logger).toHaveBeenCalledOnce();
+    } finally {
+      logger.mockRestore();
+    }
+  });
+
+  it("uses the required value check for invalid list members", () => {
+    const field = TeamWithMembersSchema.fields.find((item) => item.name === "members");
+    expect(field).toBeDefined();
+    if (field === undefined) return;
+    const message = create(TeamWithMembersSchema, { teamName: "A", members: [{}] });
+    expect(SchemaRules.checkRequiredValue(message, field)).toHaveLength(1);
+  });
+
+  it("discards partial results from a validator that fails during conversion", () => {
+    const logger = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      ValidatorRegistry.add(PersonWithoutValidationSchema, {
+        validate(message) {
+          if (message.name !== "Partial-check") return [];
+          const first = new MessageViolation(
+            create(TemplateStringSchema, { withPlaceholders: "Partial." }),
+          );
+          const results = [first, first];
+          Object.defineProperty(results, 1, {
+            get() {
+              throw new Error("fault");
+            },
+          });
+          return results;
+        },
+      });
+      expect(
+        validate(
+          PersonWithoutValidationSchema,
+          create(PersonWithoutValidationSchema, { name: "Partial-check" }),
+        ),
+      ).toEqual([]);
+      expect(logger).toHaveBeenCalledOnce();
+    } finally {
+      logger.mockRestore();
+    }
+  });
+
+  it("packs a supplied value at a nested relative field path", () => {
+    ValidatorRegistry.add(PersonWithAddressSchema, {
+      validate() {
+        return [
+          new FieldViolation(
+            create(TemplateStringSchema, { withPlaceholders: "City rejected." }),
+            create(FieldPathSchema, { fieldName: ["address", "city"] }),
+            "Paris",
+          ),
+        ];
+      },
+    });
+    const message = create(PersonWithAddressSchema, {
+      name: "Pat",
+      address: { street: "Rue", city: "Lyon", zipCode: "69001" },
+    });
+    const result = validate(PersonWithAddressSchema, message);
+    expect(result[0]?.fieldPath?.fieldName).toEqual(["address", "city"]);
+    expect(result[0]?.fieldValue?.typeUrl).toContain("google.protobuf.StringValue");
+  });
+});

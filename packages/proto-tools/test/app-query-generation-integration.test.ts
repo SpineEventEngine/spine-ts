@@ -276,7 +276,7 @@ describe("real App Query generation", () => {
       expect(names).toContain(name);
     expect(names.filter((name: string) => name.endsWith("Summary.Query"))).toHaveLength(2);
     const { TypeRegistry } = (await import(
-      pathToFileURL(join(root, "packages/core/dist/index.js")).href
+      pathToFileURL(join(root, "packages/base/dist/index.js")).href
     )) as unknown as {
       readonly TypeRegistry: {
         from(module: unknown): {

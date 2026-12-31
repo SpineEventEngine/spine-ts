@@ -12,6 +12,6 @@
   "files": [
     "src/cli/spine-proto-bootstrap.ts",
     "src/generation/authored-interface-provider.ts",
-    "src/generation/entity-query-generator.ts"
+    "src/generation/spine-generator.ts"
   ]
 }

@@ -28,11 +28,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   AnyPacker,
-  Identifiers,
   StringifierRegistry,
   Stringifiers,
   type Stringifier,
-} from "../src/index.js";
+} from "@spine-event-engine/base";
+import { Identifiers } from "../src/index.js";
 
 type FieldMessage = Message<"example.stringifiers.FieldMessage"> & {
   value: string;
@@ -212,6 +212,16 @@ describe("JVM-compatible identifier and stringifier contracts", () => {
     expect(() => Identifiers.pack("int64", 1n << 63n)).toThrow(
       "Identifier is outside the int64 range.",
     );
+  });
+
+  it("round-trips the unsigned boundaries without narrowing to signed integers", () => {
+    expect(Identifiers.unpack("uint32", Identifiers.pack("uint32", 0xffff_ffff))).toBe(0xffff_ffff);
+    expect(Identifiers.unpack("uint64", Identifiers.pack("uint64", (1n << 64n) - 1n))).toBe(
+      (1n << 64n) - 1n,
+    );
+    expect(() => Identifiers.pack("uint32", 1n as never)).toThrow();
+    expect(() => Identifiers.pack("uint32", 2 ** 32)).toThrow();
+    expect(() => Identifiers.pack("uint64", 1n << 64n)).toThrow();
   });
 
   it("uses an explicitly registered schema stringifier in both directions", () => {

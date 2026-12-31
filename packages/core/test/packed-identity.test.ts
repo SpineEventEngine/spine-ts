@@ -12,8 +12,13 @@
  * the License.
  */
 
-import { create } from "@bufbuild/protobuf";
-import { AnySchema } from "@bufbuild/protobuf/wkt";
+import { create, ScalarType, type DescField } from "@bufbuild/protobuf";
+import {
+  AnySchema,
+  EnumValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+} from "@bufbuild/protobuf/wkt";
 import { describe, expect, it } from "vitest";
 import { MessageIdSchema, UserIdSchema } from "@spine-event-engine/proto";
 import { EntityIdSchema } from "@spine-event-engine/proto/client";
@@ -22,10 +27,29 @@ import {
   FindProjectsSchema,
   ProjectSearchTermSchema,
 } from "../test-fixtures/generated/project_types_pb.js";
-import { AnyPacker, StringifierRegistry } from "../src/index.js";
+import { AnyPacker, StringifierRegistry } from "@spine-event-engine/base";
 import { PackedIdentity } from "../src/spi/packed-identity.js";
 
 describe("PackedIdentity", () => {
+  it("packs declared ID fields with the same representation at every boundary", () => {
+    const field = { fieldKind: "scalar", scalar: ScalarType.FIXED32 } as DescField;
+    const unsigned = PackedIdentity.packField(field, 0xffff_ffff);
+    expect(AnyPacker.tryUnpack(unsigned, UInt32ValueSchema)?.value).toBe(0xffff_ffff);
+    expect(() => PackedIdentity.packField(field, -1)).toThrow();
+    const wrapped = { fieldKind: "message", message: UInt64ValueSchema } as unknown as DescField;
+    const maximum = (1n << 64n) - 1n;
+    expect(
+      AnyPacker.tryUnpack(PackedIdentity.packField(wrapped, maximum), UInt64ValueSchema)?.value,
+    ).toBe(maximum);
+    const enumeration = {
+      fieldKind: "enum",
+      enum: { values: [{ name: "READY", number: 2 }] },
+    } as unknown as DescField;
+    expect(
+      AnyPacker.tryUnpack(PackedIdentity.packField(enumeration, 2), EnumValueSchema)?.name,
+    ).toBe("READY");
+  });
+
   it("equates packed IDs with different Any prefixes", () => {
     const first = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
     const second = create(AnySchema, { ...first, typeUrl: `other/${UserIdSchema.typeName}` });

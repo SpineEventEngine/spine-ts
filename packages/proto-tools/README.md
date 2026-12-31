@@ -100,6 +100,20 @@ Do not edit generated output by hand: change the Proto source or configuration,
 then run generation again. A model's published schema modules provide the
 descriptors used by the application catalog.
 
+For an Entity state, the original generated schema export is both a value and
+a type. The type carries the first declared state field as the identifier type.
+For example, `TaskSchema` from `tasks_pb.js` can be passed as a value to
+`create(TaskSchema)` and as a type to `Aggregate<TaskId, TaskSchema>`. The
+generator preserves the state message's full name, including a `State` ending,
+when it names a query companion. It also generates queries for Agents.
+
+One Buf plugin generates Protobuf-ES schemas first, then rejection, Entity
+query, App Query, and interface companions from the same request. Authored
+interface checks see the fresh generated schemas before the output directory
+is published. Generation fails for a Command or Entity state whose first field
+cannot represent an identifier or is directly in a `oneof`. An identifier
+message may contain its own `oneof`.
+
 If an authored Entity still sets `(entity).visibility`, generation prints a
 warning with the Proto filename and line. The setting has no effect at runtime.
 For example, to keep a `Sku` state inside Catalog, put

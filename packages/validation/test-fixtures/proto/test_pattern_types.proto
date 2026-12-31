@@ -1,0 +1,135 @@
+/*
+ * Copyright 2026, CodeMatters. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except
+ * in compliance with the License. You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License
+ * is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+ * or implied. See the License for the specific language governing permissions and limitations under
+ * the License.
+ */
+
+/*
+ * Copyright 2026, TeamDev. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Redistribution and use in source and/or binary forms, with or without
+ * modification, must retain the above copyright notice and the following
+ * disclaimer.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+syntax = "proto3";
+
+package spine.validation.testing.pattern_suite;
+
+// Test messages for the `(pattern)` validation option.
+//
+// This file contains test cases for regex pattern validation on string fields,
+// including single fields, repeated fields, optional fields, and various pattern
+// modifiers like case-insensitive matching.
+
+import "spine/options.proto";
+
+// Tests basic pattern validation on various string field types.
+message PatternValidation {
+  // Must contain only letters (A-Z, a-z).
+  string alpha_field = 1 [
+    (pattern).regex = "^[A-Za-z]+$",
+    (pattern).error_msg = "Field must contain only letters. Got: `{value}`."
+  ];
+
+  // Must contain only letters and numbers.
+  string alphanumeric_field = 2 [
+    (pattern).regex = "^[A-Za-z0-9]+$",
+    (pattern).error_msg = "Field must be alphanumeric. Got: `{value}`."
+  ];
+
+  // Must be a valid email address (basic format validation).
+  string email = 3 [
+    (pattern).regex = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+    (pattern).error_msg = "Invalid email format: `{value}`."
+  ];
+
+  // Must be a US phone number in XXX-XXX-XXXX format.
+  string phone = 4 [
+    (pattern).regex = "^\\d{3}-\\d{3}-\\d{4}$",
+    (pattern).error_msg = "Phone must be in format XXX-XXX-XXXX. Got: `{value}`."
+  ];
+
+  // Must be a valid HTTP or HTTPS URL.
+  string website = 5 [
+    (pattern).regex = "^https?://[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$",
+    (pattern).error_msg = "Invalid URL format: `{value}`."
+  ];
+
+  // Must be a hexadecimal color code in #RRGGBB format.
+  string color_hex = 6 [
+    (pattern).regex = "^#[0-9A-Fa-f]{6}$",
+    (pattern).error_msg = "Color must be a valid hex code (#RRGGBB). Got: `{value}`."
+  ];
+
+  // Must be 3-20 characters containing only letters, numbers, underscores, or hyphens.
+  string username = 7 [
+    (pattern).regex = "^[A-Za-z0-9_-]{3,20}$",
+    (pattern).error_msg = "Username must be 3-20 characters (letters, numbers, _, -). Got: `{value}`."
+  ];
+}
+
+// Tests pattern validation on repeated string fields.
+message RepeatedPatternValidation {
+  // Each email must be a valid email address (basic format validation).
+  repeated string emails = 1 [
+    (pattern).regex = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+    (pattern).error_msg = "Invalid email in list: `{value}`."
+  ];
+
+  // Each tag must contain only letters and numbers.
+  repeated string tags = 2 [
+    (pattern).regex = "^[A-Za-z0-9]+$",
+    (pattern).error_msg = "Tag must be alphanumeric: `{value}`."
+  ];
+}
+
+// Tests pattern validation with case-insensitive modifier.
+message CaseInsensitivePattern {
+  // Must be either "yes" or "no" (case-insensitive).
+  string yes_or_no = 1 [
+    (pattern).regex = "^(yes|no)$",
+    (pattern).modifier.case_insensitive = true,
+    (pattern).error_msg = "Must be 'yes' or 'no' (case-insensitive). Got: `{value}`."
+  ];
+}
+
+// Tests pattern validation on optional fields (validated only when set).
+message OptionalPattern {
+  // If provided, must be a valid email address (basic format validation).
+  string optional_email = 1 [
+    (pattern).regex = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+    (pattern).error_msg = "If provided, email must be valid: `{value}`."
+  ];
+
+  // If provided, must be a US phone number in XXX-XXX-XXXX format.
+  string optional_phone = 2 [
+    (pattern).regex = "^\\d{3}-\\d{3}-\\d{4}$",
+    (pattern).error_msg = "If provided, phone must be XXX-XXX-XXXX: `{value}`."
+  ];
+}

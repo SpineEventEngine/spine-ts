@@ -129,22 +129,22 @@ describe("time read bypass check", () => {
       "packages/server/test/repository/entity-delivery-benchmark.test.ts",
     ])
       expect(timeReadPolicy(path)).toBe("platform");
-    expect(timeReadPolicy("packages/core/test/time.test.ts")).toBe("test");
+    expect(timeReadPolicy("packages/time/test/time.test.ts")).toBe("test");
     expect(timeReadPolicy("examples/orders/test/postgres-interruption-child.mjs")).toBe("test");
     expect(timeReadPolicy("examples/orders/test/other-tool.mjs")).toBe("platform");
   });
 
   it("rejects Time imports in tooling and TSX without flagging fixture text", () => {
     const source = `
-      // import { Time } from "@spine-event-engine/core/time";
-      const fixture = 'import { Time } from "@spine-event-engine/core/time"';
-      import { Time as SharedClock } from "@spine-event-engine/core/time";
-      import { Time } from "@spine-event-engine/core";
-      import { Time as SourceClock } from "../packages/core/src/time/index.ts";
-      import * as Core from "@spine-event-engine/core";
-      Core.Time.currentTime();
-      import("@spine-event-engine/core/time");
-      require("@spine-event-engine/core/time");
+      // import { Time } from "@spine-event-engine/time";
+      const fixture = 'import { Time } from "@spine-event-engine/time"';
+      import { Time as SharedClock } from "@spine-event-engine/time";
+      import { Time } from "@spine-event-engine/time";
+      import { Time as SourceClock } from "../packages/time/src/index.ts";
+      import * as Clock from "@spine-event-engine/time";
+      Clock.Time.currentTime();
+      import("@spine-event-engine/time");
+      require("@spine-event-engine/time");
     `;
     expect(findTimeImports(source)).toHaveLength(6);
   });

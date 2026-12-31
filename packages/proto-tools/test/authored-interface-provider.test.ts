@@ -22,6 +22,51 @@ import { AuthoredInterfaceProvider } from "../src/generation/authored-interface-
 import type { DescMessage } from "@bufbuild/protobuf";
 
 describe("AuthoredInterfaceProvider", () => {
+  it("checks fresh generated text before Buf writes output", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-authored-interface-memory-"));
+    const stagedGeneratedRoot = join(root, ".generated.stage-1/output");
+    const liveGeneratedRoot = join(root, "src/generated");
+    const authored = join(root, "src/signal-family.ts");
+    const generated = join(stagedGeneratedRoot, "example/signals_pb.ts");
+    const member = {
+      file: { proto: { name: "example/signals.proto", package: "example" } },
+      name: "Signal",
+      typeName: "example.Signal",
+    } as DescMessage;
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { strict: true } }),
+      );
+      writeFileSync(authored, "export interface SignalFamily { readonly text: string }\n");
+      const sourceView = {
+        authoredFiles: [authored],
+        liveGeneratedRoot,
+        packageRoot: root,
+        stagedGeneratedRoot,
+      };
+      expect(
+        new AuthoredInterfaceProvider().resolve("SignalFamily", [member], {
+          ...sourceView,
+          generatedFiles: new Map([
+            [generated, "export type Signal = { readonly text: string };\n"],
+          ]),
+        }),
+      ).toBeDefined();
+      expect(() =>
+        new AuthoredInterfaceProvider().resolve("SignalFamily", [member], {
+          ...sourceView,
+          generatedFiles: new Map([
+            [generated, "export type Signal = { readonly text: boolean };\n"],
+          ]),
+        }),
+      ).toThrow("incompatible message example.Signal");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("resolves a compatible same-module top-level interface through the staged Program", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-authored-interface-"));
     const stagedGeneratedRoot = join(root, ".generated.stage-1/output");

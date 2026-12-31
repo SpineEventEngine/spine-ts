@@ -21,8 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Time } from "../src/time/index.js";
-import { Time as BarrelTime } from "../src/index.js";
+import { Time } from "../src/index.js";
 
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -34,10 +33,6 @@ afterEach(() => {
 });
 
 describe("Time", () => {
-  it("exposes one shared provider through the core barrel", () => {
-    expect(BarrelTime).toBe(Time);
-  });
-
   it("returns a provider timestamp and restores the previous provider", () => {
     const first = create(TimestampSchema, { seconds: 1n, nanos: 123_456_789 });
     const second = create(TimestampSchema, { seconds: 2n, nanos: 987_654_321 });
@@ -101,7 +96,7 @@ describe("Time", () => {
   it("imports in a dependency-free release checkout", () => {
     const directory = mkdtempSync(join(tmpdir(), "spine-time-"));
     try {
-      copyFileSync(new URL("../src/time/index.ts", import.meta.url), join(directory, "time.ts"));
+      copyFileSync(new URL("../src/index.ts", import.meta.url), join(directory, "time.ts"));
       const result = spawnSync(
         process.execPath,
         [

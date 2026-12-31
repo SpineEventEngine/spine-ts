@@ -1,5 +1,6 @@
 {
   "$schema": "https://typedoc.org/schema.json",
+  "tsconfig": "./tsconfig.typedoc.json",
   "entryPoints": [
     "packages/proto-tools/src/index.ts",
     "packages/proto-tools/src/testing/index.ts",
@@ -21,6 +22,11 @@
     "packages/delivery-client/src/index.ts",
     "packages/delivery-server/src/index.ts",
     "packages/delivery-server/src/testing/index.ts",
+    "packages/base/src/index.ts",
+    "packages/time/src/index.ts",
+    "packages/validation/src/index.ts",
+    "packages/validation/src/spi/schema-rules.ts",
+    "packages/core/src/codegen/entity-state.ts",
     "packages/core/src/index.ts",
     "packages/core/src/codegen/index.ts",
     "packages/core/src/spi/subscription-lifecycle.ts",

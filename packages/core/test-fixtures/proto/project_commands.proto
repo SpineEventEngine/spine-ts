@@ -15,6 +15,11 @@ syntax = "proto3";
 
 package example.project;
 
+// Creates a project with an assigned identifier and initial members.
 message CreateProject {
-  repeated string member_id = 1;
+  // Identifies the project to create.
+  string id = 1;
+
+  // Lists the members to add when creating the project.
+  repeated string member_id = 2;
 }

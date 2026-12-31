@@ -2562,11 +2562,11 @@ const HandlerSources = Object.freeze({
     }
     if (ts.isTypeReferenceNode(typeNode) && ts.isIdentifier(typeNode.typeName)) {
       const alias = imports.localTypeAliases.get(typeNode.typeName.text);
-      return alias === undefined
-        ? undefined
-        : HandlerSources.resolveAlias(typeNode.typeName.text, alias, walk, (resolved) =>
-            HandlerSources.schemaFromTypeQuery(resolved, imports, walk),
-          );
+      if (alias !== undefined)
+        return HandlerSources.resolveAlias(typeNode.typeName.text, alias, walk, (resolved) =>
+          HandlerSources.schemaFromTypeQuery(resolved, imports, walk),
+        );
+      return HandlerSources.schemaFromEntityName(typeNode.typeName, imports);
     }
     if (!ts.isTypeQueryNode(typeNode)) {
       return undefined;

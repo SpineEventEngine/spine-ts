@@ -86,6 +86,10 @@ export const SourceViewInputs: Readonly<{
  * Stable compiler input view for authored sources and staged generated output.
  */
 export interface ModelSourceView {
+  /**
+   * Fresh generated TypeScript visible to the interface compiler before Buf writes files.
+   */
+  readonly generatedFiles?: ReadonlyMap<string, string>;
   // prettier-ignore
 
   /**
