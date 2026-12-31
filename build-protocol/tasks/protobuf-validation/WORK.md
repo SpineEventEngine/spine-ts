@@ -227,3 +227,22 @@ a large nested result. Recheck the corrected areas in fresh contexts with
 explicit profiles: final_api (typescript_api_docs_reviewer, gpt-6-sol medium),
 final_runtime (performance_reliability_reviewer, gpt-6-sol medium) and
 final_docs (documentation_reviewer, gpt-6-luna medium).
+
+## Anthropic review and correction assignments
+
+The local Max-authenticated Opus 5.6 high process reviewed runtime and
+prose. Its context did not fit the entire branch. Complete the remaining
+review in fresh, isolated processes covering disjoint areas. Use independent
+implementers (explicit gpt-6-sol medium) for the initial findings:
+presence_checks covers required fields and integer wrapper IDs,
+violation_values covers wrapper field values in violations, and
+reference_fixes covers subscription, validation, MySQL and TSDoc claims.
+The root orchestrator coordinates descriptor reuse and logging.
+
+The additional Opus checks cover generation, persistence, runtime delivery,
+Stand, clients and their documentation. The bounded follow-ups use explicit
+gpt-6-sol medium implementers. generator_inputs covers in-memory interface
+generation and model dependencies. handler_types covers schema forms and
+the Entity column generator. storage_cleanup covers redundant Agent copies,
+engine checks and obsolete helpers. Root handles recovery, MySQL ID selection,
+remaining generation and documentation, protocol verification and integration.

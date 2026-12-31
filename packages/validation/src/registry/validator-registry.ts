@@ -125,19 +125,21 @@ export class ValidatorRegistry {
     context: ValidationContext,
   ): ConstraintViolation[] {
     const result: ConstraintViolation[] = [];
-    for (const validator of validators.get(schema.typeName) ?? []) {
+    const registered = validators.get(schema.typeName);
+    if (!registered) return result;
+    for (const [index, validator] of registered.entries()) {
       const start = result.length;
       try {
         for (const violation of validator.validate(message, context)) {
           result.push(ValidatorRegistry.convert(schema, context, violation));
         }
-      } catch {
+      } catch (error) {
         result.length = start;
         const logger = (globalThis as { console?: { error: (...args: unknown[]) => void } })
           .console;
-        logger?.error(
-          `Validation rule failed for ${schema.typeName}: ${validator.constructor.name}`,
-        );
+        // Errors can include raw field values. Identify the rule and exception without logging them.
+        const kind = error instanceof Error ? error.constructor.name : typeof error;
+        logger?.error(`Validator ${String(index + 1)} for ${schema.typeName} failed with ${kind}.`);
       }
     }
     return result;

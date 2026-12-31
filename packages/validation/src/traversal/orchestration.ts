@@ -71,7 +71,7 @@ export interface FieldValidator {
     message: MessageShape<S>,
     field: DescField,
     violations: ConstraintViolation[],
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
   ): void;
 }
 

@@ -137,10 +137,10 @@ The adapter performs record CRUD, payload-based compare-and-set, named-column
 queries, sort order, and explicit limits. Batches and
 Entity commits write current state, state history, then diagnostic Entity Events
 as independent ordered records on InnoDB, MyISAM, and Aria.
-A failed operation can leave its completed prefix; a repeated Entity write
-reuses prepared versions and Event IDs. It supports primitive and structured
-storage IDs. Declared columns support strings, booleans, integral Protobuf
-numbers, enums, bytes, messages, `Timestamp`, and `Version`. The provider-only
+A failed operation can leave its completed prefix. The adapter does not retry
+the Entity write sequence. It supports primitive and structured storage IDs.
+Declared columns support strings, booleans, integral Protobuf numbers, enums,
+bytes, messages, `Timestamp`, and `Version`. The provider-only
 live Agent path writes changed state, complete active attributes, then an audit
 group as separate operations. A later failure can leave earlier writes in place.
 The audit group uses one InnoDB transaction. Spine JVM JDBC does

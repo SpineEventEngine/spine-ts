@@ -27,7 +27,8 @@ const prepared = new Set<string>();
  */
 export const SchemaRules = {
   /**
-   * Adds a callback without replacing previously registered conventions.
+   * Registers the first convention callback and ignores later registrations.
+   * This internal hook is separate from additive validator registration.
    *
    * @param callback Registers validators for an eligible descriptor.
    */

@@ -19,6 +19,14 @@ import { expect, it } from "vitest";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { validate } from "@spine-event-engine/validation";
 import { ProjectSchema } from "../../test-fixtures/generated/project_states_pb.js";
+import {
+  Int32WrappedProjectSchema,
+  UInt32WrappedProjectSchema,
+  Int64WrappedProjectSchema,
+  UInt64WrappedProjectSchema,
+  PhaseProjectSchema,
+  ProjectPhase,
+} from "../../test-fixtures/generated/identity_states_pb.js";
 import "../../src/index.js";
 
 type CreateReviewProject = Message<"example.review.CreateReviewProject"> & {
@@ -71,4 +79,35 @@ it("applies the same inferred ID rule to Entity states", () => {
     ["id"],
   ]);
   expect(validate(ProjectSchema, valid)).toEqual([]);
+});
+
+it("accepts zero integer wrapper Entity IDs but still rejects missing wrappers", () => {
+  const cases = [
+    [Int32WrappedProjectSchema, { id: 0 }],
+    [UInt32WrappedProjectSchema, { id: 0 }],
+    [Int64WrappedProjectSchema, { id: 0n }],
+    [UInt64WrappedProjectSchema, { projectKey: 0n }],
+  ] as const;
+  for (const [schema, fields] of cases) {
+    expect(validate(schema, create(schema, fields as never))).toEqual([]);
+    expect(validate(schema, create(schema)).map((item) => item.fieldPath?.fieldName)).toEqual([
+      [schema.fields[0]?.name],
+    ]);
+  }
+});
+
+it("continues to reject the unspecified enum Entity ID", () => {
+  expect(
+    validate(PhaseProjectSchema, create(PhaseProjectSchema)).map(
+      (item) => item.fieldPath?.fieldName,
+    ),
+  ).toEqual([["id"]]);
+  expect(
+    validate(
+      PhaseProjectSchema,
+      create(PhaseProjectSchema, {
+        id: ProjectPhase.PREPARING,
+      }),
+    ),
+  ).toEqual([]);
 });

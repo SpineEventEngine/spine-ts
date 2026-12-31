@@ -187,7 +187,7 @@ const fieldValidators: readonly FieldValidator[] = [
   },
 ];
 
-const rootRegistries = new WeakMap<DescMessage, Registry>();
+const rootRegistries = new WeakMap<DescFile, Pick<Registry, "getMessage">>();
 
 export type { ConstraintViolation, ValidationError } from "@spine-event-engine/proto";
 export type { TemplateString } from "@spine-event-engine/proto";
@@ -269,7 +269,7 @@ const ValidationEngine = {
     schema: S,
     message: MessageShape<S>,
     context: ValidationContext,
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
   ): ConstraintViolation[] {
     const violations: ConstraintViolation[] = [];
     SchemaRules.apply(schema);
@@ -302,26 +302,44 @@ const ValidationEngine = {
   },
 
   /**
-   * Builds a descriptor registry containing the root file and its dependencies.
+   * Returns the application catalog for registered types. A standalone file
+   * adds only its own dependency closure to the available message lookups.
    *
    * @param schema Root message descriptor.
-   * @returns A registry usable for nested-message lookup.
+   * @returns A shared lookup for nested message descriptors.
    */
-  createRootRegistry(schema: DescMessage): Registry {
-    const earlier = rootRegistries.get(schema);
+  createRootRegistry(schema: DescMessage): Pick<Registry, "getMessage"> {
+    const earlier = rootRegistries.get(schema.file);
     if (earlier !== undefined) return earlier;
-    const files = new Map<string, DescFile>();
-    for (const file of ValidationEngine.dependencyClosure(schema.file)) files.set(file.name, file);
+    let catalog: Registry | undefined;
     try {
-      for (const file of KnownTypes.files()) files.set(file.name, file);
+      catalog = KnownTypes.descriptors();
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes("catalog is unavailable"))
         throw error;
       // Direct validation of a generated schema does not need an application catalog.
     }
-    const registry = createRegistry(...files.values());
-    rootRegistries.set(schema, registry);
-    return registry;
+    if (catalog?.getMessage(schema.typeName)?.file === schema.file) {
+      rootRegistries.set(schema.file, catalog);
+      return catalog;
+    }
+    const local = createRegistry(...ValidationEngine.dependencyClosure(schema.file));
+    const lookup =
+      catalog === undefined
+        ? local
+        : {
+            /**
+             * Resolves the canonical application schema before a local descriptor.
+             *
+             * @param name Full Protobuf message name.
+             * @returns The matching descriptor, if available.
+             */
+            getMessage(name: string) {
+              return catalog.getMessage(name) ?? local.getMessage(name);
+            },
+          };
+    rootRegistries.set(schema.file, lookup);
+    return lookup;
   },
 
   /**

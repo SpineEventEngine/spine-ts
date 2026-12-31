@@ -39,6 +39,7 @@ import {
   FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
+  isWrapperDesc,
   StringValueSchema,
   UInt32ValueSchema,
   UInt64ValueSchema,
@@ -238,7 +239,11 @@ export const ViolationFactory = {
    * @returns The packed field value.
    */
   packFieldValue(field: DescField, value: unknown): Any | undefined {
-    if (field.fieldKind === "message") return ViolationFactory.packMessage(field.message, value);
+    if (field.fieldKind === "message") {
+      if (!field.oneof && isWrapperDesc(field.message))
+        return ViolationFactory.packWrapper(field.message, value);
+      return ViolationFactory.packMessage(field.message, value);
+    }
     if (field.fieldKind === "enum") return ViolationFactory.packWrapper(Int32ValueSchema, value);
     if (field.fieldKind === "scalar") return ViolationFactory.packScalar(field.scalar, value);
     if (field.fieldKind === "list") {

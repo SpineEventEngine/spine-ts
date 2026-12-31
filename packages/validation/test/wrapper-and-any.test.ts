@@ -17,9 +17,12 @@ import { fileDesc, messageDesc, type GenMessage } from "@bufbuild/protobuf/codeg
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import {
   AnySchema,
+  Int32ValueSchema,
+  type Int32Value,
   type StringValue,
   StringValueSchema,
   anyPack,
+  anyUnpack,
   type Any,
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
@@ -34,8 +37,9 @@ import {
   required,
   validate as validateOption,
 } from "@spine-event-engine/proto/generated/spine/options_pb.js";
-import { FieldViolation, ValidatorRegistry, validate } from "../src/index.js";
+import { FieldViolation, Validate, ValidatorRegistry, validate } from "../src/index.js";
 import { SchemaRules } from "../src/spi/schema-rules.js";
+import { ViolationFactory } from "../src/violation/contract.js";
 import {
   LeafSchema,
   file_test_validate_types,
@@ -45,6 +49,8 @@ type WrapperCarrier = Message<"validation.review.WrapperCarrier"> & {
   text?: string;
   count?: number;
   texts: StringValue[];
+  selection: { case: "selectedText"; value: StringValue } | { case: undefined; value?: never };
+  mappedCounts: Record<string, Int32Value>;
 };
 
 type PackedChild = Message<"validation.review.PackedChild"> & {
@@ -65,6 +71,22 @@ const wrapperRequired = create(FileDescriptorProtoSchema, {
   messageType: [
     {
       name: "WrapperCarrier",
+      oneofDecl: [{ name: "selection" }],
+      nestedType: [
+        {
+          name: "MappedCountsEntry",
+          options: { mapEntry: true },
+          field: [
+            { name: "key", number: 1, type: FieldDescriptorProto_Type.STRING },
+            {
+              name: "value",
+              number: 2,
+              type: FieldDescriptorProto_Type.MESSAGE,
+              typeName: ".google.protobuf.Int32Value",
+            },
+          ],
+        },
+      ],
       field: [
         {
           name: "text",
@@ -88,13 +110,29 @@ const wrapperRequired = create(FileDescriptorProtoSchema, {
           typeName: ".google.protobuf.StringValue",
           options: {},
         },
+        {
+          name: "selected_text",
+          number: 4,
+          type: FieldDescriptorProto_Type.MESSAGE,
+          typeName: ".google.protobuf.StringValue",
+          oneofIndex: 0,
+          options: {},
+        },
+        {
+          name: "mapped_counts",
+          number: 5,
+          label: FieldDescriptorProto_Label.REPEATED,
+          type: FieldDescriptorProto_Type.MESSAGE,
+          typeName: ".validation.review.WrapperCarrier.MappedCountsEntry",
+          options: {},
+        },
       ],
     },
   ],
 });
 for (const field of wrapperRequired.messageType[0]?.field ?? []) {
   if (field.options === undefined) throw new Error("Missing wrapper field options.");
-  setExtension(field.options, required, true);
+  if (["text", "count", "texts"].includes(field.name)) setExtension(field.options, required, true);
   if (field.name === "text") setExtension(field.options, validateOption, true);
 }
 const wrapperFile = fileDesc(base64Encode(toBinary(FileDescriptorProtoSchema, wrapperRequired)), [
@@ -184,6 +222,53 @@ const PackedChildSchema = messageDesc(nestedFile, 0) as GenMessage<PackedChild>;
 const PackedParentSchema = messageDesc(nestedFile, 1) as GenMessage<PackedParent>;
 
 describe("wrapper presence", () => {
+  it("packs original wrapper messages from a oneof, list, and map", () => {
+    const text = create(StringValueSchema, { value: "selected" });
+    const count = create(Int32ValueSchema, { value: 9 });
+    const oneof = ViolationFactory.packFieldValue(WrapperCarrierSchema.field.selectedText, text);
+    const list = ViolationFactory.packFieldValue(WrapperCarrierSchema.field.texts, text);
+    const map = ViolationFactory.packFieldValue(WrapperCarrierSchema.field.mappedCounts, count);
+    expect(oneof && anyUnpack(oneof, StringValueSchema)).toEqual(text);
+    expect(list && anyUnpack(list, StringValueSchema)).toEqual(text);
+    expect(map && anyUnpack(map, Int32ValueSchema)).toEqual(count);
+  });
+
+  it("packs a custom violation for an unwrapped singular integer and sanitizes it", () => {
+    ValidatorRegistry.add(WrapperCarrierSchema, {
+      validate(message) {
+        return message.count === 7
+          ? [
+              new FieldViolation(
+                create(TemplateStringSchema, {
+                  withPlaceholders: "Count ${raw} rejected.",
+                  placeholderValue: { raw: "private" },
+                }),
+                create(FieldPathSchema, { fieldName: ["count"] }),
+                message.count,
+              ),
+            ]
+          : [];
+      },
+    });
+    const candidate = create(WrapperCarrierSchema, {
+      text: "ready",
+      count: 7,
+      texts: [{ value: "ready" }],
+    });
+    const raw = validate(WrapperCarrierSchema, candidate).find(
+      (violation) => violation.message?.withPlaceholders === "Count ${raw} rejected.",
+    );
+    expect(raw?.fieldPath?.fieldName).toEqual(["count"]);
+    expect(raw?.fieldValue?.typeUrl).toContain("google.protobuf.Int32Value");
+    expect(raw?.fieldValue && anyUnpack(raw.fieldValue, Int32ValueSchema)?.value).toBe(7);
+
+    const sanitized = Validate.message(WrapperCarrierSchema, candidate).violations.find(
+      (violation) => violation.message?.withPlaceholders === "Count ${raw} rejected.",
+    );
+    expect(sanitized?.fieldValue).toBeUndefined();
+    expect(sanitized?.message?.placeholderValue).toEqual({ raw: "[redacted]" });
+  });
+
   it("passes the message to a registered validator of a singular wrapper", () => {
     const checked: string[] = [];
     ValidatorRegistry.add(StringValueSchema, {

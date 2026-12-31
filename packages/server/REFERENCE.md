@@ -973,21 +973,22 @@ Attaching such a context to a production `ServerEnvironment` emits one
 context-name-only warning without failing startup; Local environments do not
 warn.
 
-Creation writes the pending record only when that ID is absent. Activation
-replaces that pending record only when it remains unchanged. Cancellation and
-expiry cleanup delete the observed record only when it remains unchanged. Each
-node reconciles its local snapshot immediately after context assembly and then
-every ten seconds. Physical deletion detaches the local observer after its next
-completed cycle. This is best-effort per-node convergence, not a
-cluster-completeness, replay, ordering, gap-repair, or exactly-once guarantee.
+Creation writes a pending record under the supplied ID, replacing an existing
+record with that ID. Activation replaces that pending record only when it remains
+unchanged. Cancellation and expiry cleanup delete the observed record only when
+it remains unchanged. Each node reconciles its local snapshot after context
+assembly and then every ten seconds. Physical deletion detaches the local
+observer after its next completed cycle. This is best-effort per-node
+convergence, not a cluster-completeness, replay, ordering, gap-repair, or
+exactly-once guarantee.
 
 The registry accepts only a generated `SubscriptionId` for activate, get, and
-delete. `create(subscription, reader?)` returns `{ kind: "created", entry }` or
-`{ kind: "existing", entry }`; the latter requires byte-equivalent canonical
-content and the same reader binding. A different definition or binding with the
-same ID throws `StandConflictError`. `activate(id, reader?)` returns `activated`,
-`active`, `missing`, `expired`, or `denied`. `delete(id, reader?)` returns `deleted`,
-`missing`, or `denied`. Blank IDs or topics and malformed durable records fail closed.
+delete. `create(subscription, reader?)` writes a pending definition and returns
+`{ kind: "created", entry }`. If the ID already exists, the write replaces its
+definition, resets its phase to pending, and sets its reader binding from this
+call. `activate(id, reader?)` returns `activated`, `active`, `missing`, `expired`,
+or `denied`. `delete(id, reader?)` returns `deleted`, `missing`, or `denied`.
+Blank IDs or topics and malformed durable records fail closed.
 
 Service requests always supply the admitted principal ID or an explicit anonymous
 binding. When supplied, the registry checks the binding again after every failed

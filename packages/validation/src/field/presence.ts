@@ -28,8 +28,8 @@
  * limitations under the License.
  */
 
-import { ScalarType, toBinary } from "@bufbuild/protobuf";
-import type { DescField, DescOneof, Message } from "@bufbuild/protobuf";
+import { isFieldSet, ScalarType } from "@bufbuild/protobuf";
+import type { DescField, DescMessage, DescOneof, Message } from "@bufbuild/protobuf";
 import { isScalarZeroValue } from "@bufbuild/protobuf/reflect";
 import { isWrapperDesc } from "@bufbuild/protobuf/wkt";
 import { MessageFields } from "../violation/contract.js";
@@ -38,6 +38,22 @@ import { MessageFields } from "../violation/contract.js";
  * Determines whether descriptor values count as present for validation options.
  */
 export const Presence = {
+  /**
+   * Checks declared and unknown fields without serializing a nested message.
+   *
+   * @param schema Descriptor of the nested message.
+   * @param value Candidate nested message.
+   * @returns Whether it would encode at least one field.
+   */
+  hasMessageValue(schema: DescMessage, value: unknown): boolean {
+    if (value === undefined || value === null) return false;
+    const message = value as Message;
+    return (
+      schema.fields.some((field) => isFieldSet(message, field)) ||
+      (message.$unknown?.length ?? 0) > 0
+    );
+  },
+
   /**
    * Checks whether `(require)` can evaluate this field kind.
    *
@@ -68,9 +84,7 @@ export const Presence = {
         const scalar = field.message.fields[0];
         return value != null && !isScalarZeroValue(scalar.scalar, value);
       }
-      return (
-        value !== undefined && value !== null && toBinary(field.message, value as never).length > 0
-      );
+      return Presence.hasMessageValue(field.message, value);
     }
     if (field.fieldKind === "enum") return typeof value === "number" && value !== 0;
     if (field.fieldKind === "list") return Array.isArray(value) && value.length > 0;
@@ -92,7 +106,7 @@ export const Presence = {
     if (value === undefined || value === null) return false;
     const kind = field.fieldKind === "list" ? field.listKind : field.mapKind;
     if (kind === "message" && field.message !== undefined)
-      return toBinary(field.message, value as never).length > 0;
+      return Presence.hasMessageValue(field.message, value);
     if (kind === "enum") return typeof value === "number" && value !== 0;
     if (field.scalar === ScalarType.STRING) return typeof value === "string" && value.length > 0;
     if (field.scalar === ScalarType.BYTES) return value instanceof Uint8Array && value.length > 0;

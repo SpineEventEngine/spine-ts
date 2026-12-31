@@ -134,7 +134,7 @@ describe("schema-specific validators", () => {
     try {
       ValidatorRegistry.add(TeamWithMembersSchema, {
         validate(message) {
-          if (message.teamName === "Rule fault") throw new Error("fault");
+          if (message.teamName === "Rule fault") throw new RangeError("secret field value");
           return [];
         },
       });
@@ -156,6 +156,10 @@ describe("schema-specific validators", () => {
       expect(violations).toHaveLength(1);
       expect(violations[0]?.message?.withPlaceholders).toBe("Team rejected.");
       expect(logger).toHaveBeenCalledOnce();
+      const entry = String(logger.mock.calls[0]?.[0]);
+      expect(entry).toContain(TeamWithMembersSchema.typeName);
+      expect(entry).toContain("RangeError");
+      expect(entry).not.toContain("secret field value");
     } finally {
       logger.mockRestore();
     }

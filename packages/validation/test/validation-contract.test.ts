@@ -31,11 +31,12 @@
 import { defined } from "./defined.js";
 import { describe, it, expect } from "vitest";
 
-import { create } from "@bufbuild/protobuf";
+import { create, fromBinary } from "@bufbuild/protobuf";
 import {
   anyUnpack,
   BytesValueSchema,
   Int32ValueSchema,
+  FileDescriptorProtoSchema,
   StringValueSchema,
 } from "@bufbuild/protobuf/wkt";
 import { validate, ValidationConfigurationError, Violations } from "../src/index.js";
@@ -49,6 +50,11 @@ import {
   Status,
 } from "../test-fixtures/generated/test_required_types_pb.js";
 import { PaymentMethodSchema } from "../test-fixtures/generated/test_choice_types_pb.js";
+import {
+  LeafSchema,
+  NestedValidationContainersSchema,
+} from "../test-fixtures/generated/test_validate_types_pb.js";
+import { Presence } from "../src/field/presence.js";
 
 // `validate()` must keep a generated descriptor paired with only its own message shape.
 function invalidSchemaMessagePair(): void {
@@ -79,6 +85,28 @@ describe("ValidationConfigurationError", () => {
 });
 
 describe("validation contract kernel", () => {
+  it("detects unknown message fields in singular, list, and map requirements", () => {
+    const field = NestedValidationContainersSchema.field.singular;
+    const unknown = fromBinary(LeafSchema, new Uint8Array([0x98, 0x06, 0x01]));
+    const empty = create(LeafSchema);
+
+    expect(Presence.is(field, empty)).toBe(false);
+    expect(Presence.is(field, unknown)).toBe(true);
+    expect(Presence.isMember(NestedValidationContainersSchema.field.repeated, empty)).toBe(false);
+    expect(Presence.isMember(NestedValidationContainersSchema.field.repeated, unknown)).toBe(true);
+    expect(Presence.isMember(NestedValidationContainersSchema.field.mapped, empty)).toBe(false);
+    expect(Presence.isMember(NestedValidationContainersSchema.field.mapped, unknown)).toBe(true);
+  });
+
+  it("counts explicit default fields and selected oneof defaults inside messages", () => {
+    const file = create(FileDescriptorProtoSchema, { name: "" });
+    const payment = create(PaymentMethodSchema, {
+      method: { case: "creditCard", value: "" },
+    });
+    expect(Presence.hasMessageValue(FileDescriptorProtoSchema, file)).toBe(true);
+    expect(Presence.hasMessageValue(PaymentMethodSchema, payment)).toBe(true);
+  });
+
   it("formats only literal placeholder tokens and preserves dollar-valued replacements", () => {
     expect(
       Violations.formatMessage({

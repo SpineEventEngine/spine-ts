@@ -7668,7 +7668,7 @@ applies to every record type. Datastore measures a complete entity regardless
 of which repository writes it. The adapter checks the encoded row once and
 allows applications to leave enforcement to Datastore.
 
-## D-0166 — Shared validation and independent Entity IDs
+## D-0167 — Shared validation and independent Entity IDs
 
 On 31 December 2026 the maintainer authorized the
 [validation and Entity changes](tasks/protobuf-validation/TASK.md).

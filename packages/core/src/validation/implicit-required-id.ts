@@ -12,11 +12,27 @@
  * the License.
  */
 
-import { hasOption, type DescMessage } from "@bufbuild/protobuf";
+import { hasOption, isFieldSet, type DescMessage } from "@bufbuild/protobuf";
+import {
+  Int32ValueSchema,
+  Int64ValueSchema,
+  UInt32ValueSchema,
+  UInt64ValueSchema,
+} from "@bufbuild/protobuf/wkt";
 import { entity } from "@spine-event-engine/proto";
 import { required } from "@spine-event-engine/proto/generated/spine/options_pb.js";
 import { ValidatorRegistry } from "@spine-event-engine/validation";
 import { SchemaRules } from "@spine-event-engine/validation/spi/schema-rules";
+
+/**
+ * Integer wrappers can identify an Entity even when their value is zero.
+ */
+const integerWrappers = new Set<string>([
+  Int32ValueSchema.typeName,
+  UInt32ValueSchema.typeName,
+  Int64ValueSchema.typeName,
+  UInt64ValueSchema.typeName,
+]);
 
 /**
  * Adds the first-field ID convention when a Command or Entity schema is first checked.
@@ -35,6 +51,8 @@ const IdRules = {
     const file = schema.file.proto.name.split("/").at(-1);
     const command = file === "commands.proto" || file?.endsWith("_commands.proto") === true;
     if (!command && !hasOption(schema, entity)) return;
+    const integerWrapper =
+      first.fieldKind === "message" && integerWrappers.has(first.message.typeName);
 
     ValidatorRegistry.add(schema, {
       /**
@@ -44,6 +62,7 @@ const IdRules = {
        * @returns A violation for an absent ID, otherwise no violations.
        */
       validate(message) {
+        if (integerWrapper && isFieldSet(message, first)) return [];
         return SchemaRules.checkRequiredValue(message, first);
       },
     });

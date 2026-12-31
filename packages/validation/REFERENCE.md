@@ -17,7 +17,15 @@ The [README](README.md) starts with the smallest application example.
 - `Validate.createError(violations)` creates a `ValidationError` from supplied
   violations.
 - `Violations.formatAll`, `formatMessage`, and `failurePath` render diagnostics.
-- `ValidationConfigurationError` reports invalid option declarations.
+- A direct `validate()` call raises `ValidationConfigurationError` for invalid
+  option declarations. `Validate.message()` catches that error and throws
+  `Error("Validation runtime failed.")`; `Validate.check()` uses the same facade.
+
+## Set-once option
+
+The `(set_once)` option remains in the Protobuf schema but has no runtime
+enforcement. Validation does not reject a later change to a field marked
+`(set_once)`.
 
 ## Additional rules
 
@@ -65,6 +73,5 @@ Proto names and omit list indexes and map keys. A required list or map with
 one or more invalid members yields one violation at the collection field.
 
 `(when)` uses the shared `@spine-event-engine/time` provider and compares
-timestamps with nanosecond precision. Invalid option declarations raise
-`ValidationConfigurationError`. Registry validator exceptions are logged and
-do not become input violations.
+timestamps with nanosecond precision. Registry validator exceptions are logged
+and do not become input violations.

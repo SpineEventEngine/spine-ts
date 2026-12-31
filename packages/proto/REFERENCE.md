@@ -21,6 +21,9 @@ extensions. It includes command/event envelopes and contexts, actor/tenant/user
 identities, validation messages, time/network/UI support types, and options
 such as `entity`, `column`, and `set_once`.
 
+`(set_once)` remains a schema option, but Spine TS does not enforce it at
+runtime. Setting it on a field does not prevent later changes to that field.
+
 The root exports `Tenant`, `TenantSchema`, and `tenantFile` for
 `spine.server.tenant.Tenant`. The message contains a complete `TenantId` and
 the first registration `Timestamp`. `PersistentTenantIndex` in the server

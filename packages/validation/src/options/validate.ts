@@ -66,7 +66,7 @@ export type NestedValidator = <S extends DescMessage>(
   schema: S,
   message: MessageShape<S>,
   context: ValidationContext,
-  registry: Registry,
+  registry: Pick<Registry, "getMessage">,
 ) => ConstraintViolation[];
 
 /**
@@ -90,7 +90,7 @@ export const NestedValidation = {
     message: Message,
     field: DescField,
     violations: ConstraintViolation[],
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
     validateNested: NestedValidator,
   ): void {
     const option = ValidationOptions.get("validate");
@@ -133,7 +133,7 @@ export const NestedValidation = {
     schema: DescMessage,
     value: unknown,
     parent: ValidationContext,
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
     errors: ConstraintViolation[],
     visit: NestedValidator,
   ): void {
@@ -190,7 +190,7 @@ export const NestedValidation = {
     schema: DescMessage,
     value: unknown,
     context: ValidationContext,
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
     violations: ConstraintViolation[],
     validateNested: NestedValidator,
     unresolvedContext?: ValidationContext,
@@ -227,7 +227,7 @@ export const NestedValidation = {
   appendPackedAny(
     value: unknown,
     context: ValidationContext,
-    registry: Registry,
+    registry: Pick<Registry, "getMessage">,
     violations: ConstraintViolation[],
     validateNested: NestedValidator,
     unresolvedContext?: ValidationContext,

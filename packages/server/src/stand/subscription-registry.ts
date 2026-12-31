@@ -241,11 +241,11 @@ export interface StandSubscriptionRegistry {
   readonly persistent: boolean;
 
   /**
-   * Registers a new pending subscription.
+   * Writes a pending subscription under its ID, replacing an existing entry.
    *
    * @param subscription Provides the definition to create.
-   * @returns Resolves to the creation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the creation outcome.
    */
   create(subscription: Subscription, reader?: ReaderIdentity): Promise<StandCreateResult>;
 
@@ -253,8 +253,8 @@ export interface StandSubscriptionRegistry {
    * Activates the definition identified by an explicit subscription ID.
    *
    * @param id Identifies the definition to activate.
-   * @returns Resolves to the activation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the activation outcome.
    */
   activate(id: SubscriptionId, reader?: ReaderIdentity): Promise<StandActivateResult>;
 
@@ -262,8 +262,8 @@ export interface StandSubscriptionRegistry {
    * Deletes the definition identified by an explicit subscription ID.
    *
    * @param id Identifies the definition to delete.
-   * @returns Resolves to the deletion outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the deletion outcome.
    */
   delete(id: SubscriptionId, reader?: ReaderIdentity): Promise<StandDeleteResult>;
 
@@ -313,11 +313,11 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
   #closed = false;
 
   /**
-   * Stores a pending definition under the newly assigned subscription ID.
+   * Stores a pending definition under its ID, replacing an existing entry.
    *
    * @param subscription Provides the definition to create.
-   * @returns Resolves to the creation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the creation outcome.
    */
   async create(subscription: Subscription, reader?: ReaderIdentity): Promise<StandCreateResult> {
     this.#open();
@@ -338,8 +338,8 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
    * Activates an unexpired in-memory pending definition.
    *
    * @param value Identifies the definition to activate.
-   * @returns Resolves to the activation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the activation outcome.
    */
   async activate(value: SubscriptionId, reader?: ReaderIdentity): Promise<StandActivateResult> {
     await Promise.resolve();
@@ -368,8 +368,8 @@ export class InMemorySubscriptionRegistry implements StandSubscriptionRegistry {
    * Deletes an in-memory definition, when present.
    *
    * @param value Identifies the definition to delete.
-   * @returns Resolves to the deletion outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the deletion outcome.
    */
   async delete(value: SubscriptionId, reader?: ReaderIdentity): Promise<StandDeleteResult> {
     await Promise.resolve();
@@ -507,11 +507,11 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
   }
 
   /**
-   * Writes the pending subscription without looking up its new ID.
+   * Writes the pending subscription without looking up an existing entry.
    *
    * @param subscription Provides the definition to create.
-   * @returns Resolves to the creation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the creation outcome.
    */
   async create(subscription: Subscription, reader?: ReaderIdentity): Promise<StandCreateResult> {
     this.#open();
@@ -533,8 +533,8 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
    * Activates an unexpired durable pending definition.
    *
    * @param value Identifies the definition to activate.
-   * @returns Resolves to the activation outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the activation outcome.
    */
   async activate(value: SubscriptionId, reader?: ReaderIdentity): Promise<StandActivateResult> {
     this.#open();
@@ -566,8 +566,8 @@ export class StorageSubscriptionRegistry implements StandSubscriptionRegistry {
    * Deletes a durable definition after observing its current record.
    *
    * @param value Identifies the definition to delete.
-   * @returns Resolves to the deletion outcome.
    * @param reader The verified reader facts for this operation.
+   * @returns Resolves to the deletion outcome.
    */
   async delete(value: SubscriptionId, reader?: ReaderIdentity): Promise<StandDeleteResult> {
     this.#open();
