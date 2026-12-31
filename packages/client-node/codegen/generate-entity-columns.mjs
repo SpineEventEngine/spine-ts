@@ -69,7 +69,7 @@ export const EntityColumnGenerator = Object.freeze({
       (message) =>
         message.parent === undefined &&
         hasOption(message, options.entity) &&
-        ["AGGREGATE", "PROJECTION", "PROCESS_MANAGER"].includes(
+        ["AGGREGATE", "PROJECTION", "PROCESS_MANAGER", "AGENT"].includes(
           options.entity.message.fields
             .find((field) => field.name === "kind")
             ?.enum?.values.find((value) => value.number === getOption(message, options.entity).kind)

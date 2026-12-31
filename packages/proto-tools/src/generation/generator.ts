@@ -280,14 +280,14 @@ const BufTemplate = Object.freeze({
   /**
    * Describes one TypeScript plugin for Buf's generation template.
    *
-   * @param executable Direct executable or Node plugin module.
-   * @param node Whether Node must launch the module.
+   * @param executable Node plugin module.
    * @returns YAML lines for the plugin.
    */
-  plugin(executable: string, node: boolean): readonly string[] {
+  plugin(executable: string): readonly string[] {
     return [
-      node ? "  - local:" : `  - local: ${executable}`,
-      ...(node ? [`      - ${process.execPath}`, `      - ${executable}`] : []),
+      "  - local:",
+      `      - ${process.execPath}`,
+      `      - ${executable}`,
       "    out: output",
       "    opt:",
       "      - target=ts",
@@ -303,7 +303,7 @@ const BufTemplate = Object.freeze({
   write(moduleRoot: string): void {
     writeFileSync(join(moduleRoot, "buf.yaml"), "version: v2\nmodules:\n  - path: .\n", "utf8");
     const plugins = [
-      ...BufTemplate.plugin(BufTemplate.pluginPath("spine-generator"), true),
+      ...BufTemplate.plugin(BufTemplate.pluginPath("spine-generator")),
       "    strategy: all",
     ];
     writeFileSync(
@@ -634,7 +634,7 @@ const protoGeneration = Object.freeze({
     );
     const warnings = protoGeneration.modelWarnings(stage, manifest);
     protoGeneration.emitCompanions(stage, manifest);
-    protoGeneration.assertRejectionRuntimeDependency(packageRoot, config.packageName, output);
+    protoGeneration.assertCompanionRuntimeDependencies(packageRoot, config.packageName, output);
     (operations.rewriteImports ?? protoGeneration.rewriteDependencyImports)(
       output,
       graph.protoOwners,
@@ -977,19 +977,13 @@ const protoGeneration = Object.freeze({
   },
 
   /**
-   * Checks for a direct core runtime dependency when query or rejection code was generated.
+   * Reads direct dependencies from the model package manifest.
    *
-   * @param packageRoot Model package directory containing package.json.
+   * @param packageRoot Directory containing package.json.
    * @param packageName Package named in dependency errors.
-   * @param output Staged generated files inspected for query or rejection companions.
+   * @returns Dependencies declared for runtime use.
    */
-  assertRejectionRuntimeDependency(packageRoot: string, packageName: string, output: string): void {
-    const files = protoGeneration.files(output);
-    const rejections = files.some((file) => file.endsWith("rejections.ts"));
-    const queries = files.some(
-      (file) => file.endsWith("_query.ts") || file.endsWith("_app_query.ts"),
-    );
-    if (!rejections && !queries) return;
+  runtimeDependencies(packageRoot: string, packageName: string): Record<string, unknown> {
     let dependencies: unknown;
     try {
       const packageJson: unknown = JSON.parse(
@@ -1002,17 +996,44 @@ const protoGeneration = Object.freeze({
     } catch {
       ProtoGenerationErrors.fail(packageName, "cannot read package runtime dependencies");
     }
+    return dependencies !== null && typeof dependencies === "object"
+      ? (dependencies as Record<string, unknown>)
+      : {};
+  },
+
+  /**
+   * Checks direct runtime dependencies required by generated companions.
+   *
+   * @param packageRoot Model package directory containing package.json.
+   * @param packageName Package named in dependency errors.
+   * @param output Staged generated files inspected for companions.
+   */
+  assertCompanionRuntimeDependencies(
+    packageRoot: string,
+    packageName: string,
+    output: string,
+  ): void {
+    const files = protoGeneration.files(output);
+    const interfaces = files.some((file) => file.includes("/interfaces/") && file.endsWith(".ts"));
+    const rejections = files.some((file) => file.endsWith("rejections.ts"));
+    const queries = files.some(
+      (file) => file.endsWith("_query.ts") || file.endsWith("_app_query.ts"),
+    );
+    if (!interfaces && !rejections && !queries) return;
+    const runtimeDependencies = protoGeneration.runtimeDependencies(packageRoot, packageName);
+    if (interfaces && typeof runtimeDependencies["@spine-event-engine/base"] !== "string")
+      ProtoGenerationErrors.fail(
+        packageName,
+        "interface generation requires direct runtime dependency @spine-event-engine/base",
+      );
+    if (!rejections && !queries) return;
     const requirement =
       rejections && queries
         ? "rejection and Entity query generation require"
         : rejections
           ? "rejection generation requires"
           : "Entity query generation requires";
-    if (
-      dependencies === null ||
-      typeof dependencies !== "object" ||
-      typeof (dependencies as Record<string, unknown>)["@spine-event-engine/core"] !== "string"
-    )
+    if (typeof runtimeDependencies["@spine-event-engine/core"] !== "string")
       ProtoGenerationErrors.fail(
         packageName,
         `${requirement} direct runtime dependency @spine-event-engine/core`,
@@ -1131,66 +1152,6 @@ const protoGeneration = Object.freeze({
     protoGeneration.assertBufResult(packageName, "validation", built);
     if (!existsSync(output))
       ProtoGenerationErrors.fail(packageName, "Buf generated no owned output");
-  },
-
-  /**
-   * Creates interface companions after primary Proto generation.
-   *
-   * @param moduleRoot Staged Buf module directory.
-   * @param output Staged generated-output directory.
-   * @param owned Proto paths belonging to the model.
-   * @param packageName Package named in interface generation failures.
-   * @param sourceView Authored-source view passed to the companion plugin.
-   * @param runner Subprocess seam used for Buf invocation.
-   */
-  runInterfacePhase(
-    moduleRoot: string,
-    output: string,
-    owned: readonly string[],
-    packageName: string,
-    sourceView: ModelSourceView,
-    runner: SubprocessRunner = (command, arguments_, options) =>
-      spawnSync(command, arguments_, options),
-  ): void {
-    writeFileSync(
-      join(moduleRoot, ".spine-source-view.json"),
-      `${JSON.stringify(sourceView)}\n`,
-      "utf8",
-    );
-    const interfaceGenerator = fileURLToPath(
-      new URL(
-        import.meta.url.endsWith(".ts") ? "./interface-generator.ts" : "./interface-generator.js",
-        import.meta.url,
-      ),
-    );
-    writeFileSync(
-      join(moduleRoot, "buf.interfaces.gen.yaml"),
-      [
-        "version: v2",
-        "plugins:",
-        "  - local:",
-        `      - ${process.execPath}`,
-        `      - ${interfaceGenerator}`,
-        "    out: output",
-        "    opt:",
-        "      - target=ts",
-        "      - import_extension=js",
-        "",
-      ].join("\n"),
-      "utf8",
-    );
-    const buf = protoGeneration.resolveTool("@bufbuild/buf/bin/buf");
-    const generated = runner(
-      buf,
-      [
-        "generate",
-        "--template",
-        "buf.interfaces.gen.yaml",
-        ...owned.flatMap((file) => ["--path", file]),
-      ],
-      { cwd: moduleRoot, encoding: "utf8", timeout: bufTimeoutMs, maxBuffer: bufMaxBuffer },
-    );
-    protoGeneration.assertBufResult(packageName, "interface generation", generated);
   },
 
   /**

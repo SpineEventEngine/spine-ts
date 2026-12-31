@@ -2,14 +2,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const scratch = process.argv[2];
-if (scratch === undefined) {
-  throw new Error("Pass a scratch directory outside the repository.");
-}
+const scratch = process.argv[2] ?? tmpdir();
 const destination = mkdtempSync(join(resolve(scratch), "validation-probe-"));
 const packages = ["proto", "base", "time", "validation"];
 const require = createRequire(join(root, "examples/message-board/web/package.json"));
@@ -173,19 +171,18 @@ try {
   await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
   let browser;
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({
+      headless: true,
+      ...(process.argv[3] === "chrome" ? { channel: "chrome" } : {}),
+    });
     const page = await browser.newPage();
-    const browserError = new Promise((_, reject) => page.on("pageerror", reject));
     const address = server.address();
     if (address === null || typeof address === "string")
       throw new Error("Probe server has no port.");
     await page.goto(`http://127.0.0.1:${address.port}/`);
-    await Promise.race([
-      page.waitForFunction("globalThis.__validationProbePassed === true", undefined, {
-        timeout: 0,
-      }),
-      browserError,
-    ]);
+    if (!(await page.evaluate("globalThis.__validationProbePassed === true"))) {
+      throw new Error("The browser failed to load or execute the validation module.");
+    }
     process.stdout.write(
       `Packed validation passed Node and Chromium ${browser.version()} probes.\n`,
     );

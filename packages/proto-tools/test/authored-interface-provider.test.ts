@@ -354,6 +354,44 @@ describe("AuthoredInterfaceProvider", () => {
     }
   });
 
+  it("checks an authored ID import against in-memory staged generated types", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-authored-interface-memory-import-"));
+    const stagedGeneratedRoot = join(root, ".generated.stage-1/output");
+    const liveGeneratedRoot = join(root, "src/generated");
+    const authored = join(root, "src/interface.ts");
+    const generated = join(stagedGeneratedRoot, "example/signals_pb.ts");
+    const member = {
+      file: { proto: { name: "example/signals.proto", package: "example" } },
+      name: "Signal",
+      typeName: "example.Signal",
+    } as DescMessage;
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "tsconfig.json"),
+        JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+      );
+      writeFileSync(
+        authored,
+        'import type { SignalId } from "./generated/example/signals_pb.js";\n' +
+          "export interface SignalFamily { readonly id: SignalId }\n",
+      );
+      expect(() =>
+        new AuthoredInterfaceProvider().resolve("SignalFamily", [member], {
+          authoredFiles: [authored],
+          generatedFiles: new Map([
+            [generated, "export type SignalId = string; export type Signal = { id: boolean };\n"],
+          ]),
+          liveGeneratedRoot,
+          packageRoot: root,
+          stagedGeneratedRoot,
+        }),
+      ).toThrow("incompatible message example.Signal");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("reports stable declaration-shape diagnostics before compatibility analysis", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-authored-interface-diagnostics-"));
     const stagedGeneratedRoot = join(root, ".generated.stage-1/output");

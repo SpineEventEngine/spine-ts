@@ -761,7 +761,7 @@ describe("EventBus", () => {
     ]);
   });
 
-  it("notifies direct event subscribers after stored-event dispatch", async () => {
+  it("notifies direct event subscribers after Event dispatch", async () => {
     const store = new EventStore(
       { name: "Tasks", multitenant: false },
       new InMemoryStorageFactory(),

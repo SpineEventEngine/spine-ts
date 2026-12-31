@@ -246,3 +246,32 @@ generation and model dependencies. handler_types covers schema forms and
 the Entity column generator. storage_cleanup covers redundant Agent copies,
 engine checks and obsolete helpers. Root handles recovery, MySQL ID selection,
 remaining generation and documentation, protocol verification and integration.
+
+Generator and analyzer corrections passed focused tests. Explicit gpt-6-sol
+medium implementers handle the remaining independent corrections.
+subscription_fixes covers subscription and Stand implementation and tests.
+audit_failure covers combined audit and model errors and their tests.
+
+The explicit gpt-6-sol medium implementer reference_alignment corrects the
+storage, Stand and runtime reference text and stale code comments.
+
+The supplemental reviews confirmed issues in generated import resolution,
+subscription ID handling, MySQL comparisons, interrupted Agent execution and
+the reference documentation. Focused generator, browser subscription, Agent,
+provider and recovery tests cover the corrections. The test for repeated
+interface generation now declares the runtime dependency it exercises.
+
+## Final review assignments
+
+All dispatches use fresh isolated contexts, explicit model and reasoning
+settings, and two passes. The configured profile is the evidence where runtime
+metadata is unavailable. Recheck the latest corrections against both the
+approved decisions and the implementation.
+
+- Opus 5.6 high through local Claude Max covers remaining foundation and build
+  changes, disputed recommendations and corrections in separate clean processes.
+- runtime_close, performance_reliability_reviewer, gpt-6-sol medium.
+- api_close, typescript_api_docs_reviewer, gpt-6-sol medium.
+- prose_close, documentation_reviewer, gpt-6-luna medium.
+- style_close, style_maintainability_reviewer, gpt-6-sol medium.
+- release_security, security_reviewer, gpt-6-sol high, at release readiness.

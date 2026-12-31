@@ -120,7 +120,7 @@ const LocalProtoGeneration = Object.freeze({
     const staging = mkdtempSync(join(tmpdir(), "spine-application-proto-"));
     try {
       LocalProtoGeneration.stage(staging, sources);
-      LocalProtoGeneration.compile(staging, local);
+      LocalProtoGeneration.compile(staging, local, "application");
       LocalProtoGeneration.warnLegacyVisibility(staging, protoRoot, local);
       LocalProtoGeneration.publish(root, staging, generatedRoot, local, sources);
     } finally {
@@ -155,7 +155,7 @@ const LocalProtoGeneration = Object.freeze({
       const staging = mkdtempSync(join(tmpdir(), "spine-raw-dependency-proto-"));
       try {
         LocalProtoGeneration.stage(staging, sources);
-        LocalProtoGeneration.compile(staging, [proto]);
+        LocalProtoGeneration.compile(staging, [proto], "dependency");
         LocalProtoGeneration.publish(root, staging, generatedRoot, [proto], sources);
       } finally {
         rmSync(staging, { recursive: true, force: true });
@@ -281,8 +281,9 @@ const LocalProtoGeneration = Object.freeze({
    *
    * @param staging Temporary Buf module directory.
    * @param local Canonical Proto paths to compile.
+   * @param source Distinguishes application models from third-party Proto dependencies.
    */
-  compile(staging: string, local: readonly string[]): void {
+  compile(staging: string, local: readonly string[], source: "dependency" | "application"): void {
     const request = createRequire(import.meta.url);
     const buf = request.resolve("@bufbuild/buf/bin/buf");
     const result = spawnSync(
@@ -291,7 +292,7 @@ const LocalProtoGeneration = Object.freeze({
       {
         cwd: staging,
         encoding: "utf8",
-        env: { ...process.env, SPINE_PROTO_LOCAL_SCHEMA_ONLY: "1" },
+        env: { ...process.env, SPINE_PROTO_SCHEMA_SOURCE: source },
       },
     );
     if (result.error !== undefined) throw result.error;

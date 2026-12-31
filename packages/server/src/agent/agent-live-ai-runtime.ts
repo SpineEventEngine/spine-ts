@@ -382,7 +382,6 @@ export class AgentLiveAiRuntime implements AgentAi {
         deadline,
       );
     } catch (error) {
-      if (AgentHistoryWriteErrors.is(error)) throw error;
       await this.auditError(audit, error, deadline);
       throw error;
     }
@@ -403,6 +402,9 @@ export class AgentLiveAiRuntime implements AgentAi {
     error: unknown,
     deadline: number | undefined,
   ): Promise<void> {
+    const historyFailure = audit.failedHistoryWrite();
+    if (historyFailure !== undefined) throw historyFailure;
+    if (AgentHistoryWriteErrors.is(error)) throw error;
     this.#operationFailure ??= this.classify(error, deadline);
     await audit.outcome({ ok: false, failure: this.#operationFailure });
   }

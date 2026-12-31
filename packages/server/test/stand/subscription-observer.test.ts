@@ -15,11 +15,8 @@
 import { create, type Message } from "@bufbuild/protobuf";
 import {
   AnySchema,
-  BoolValueSchema,
   BytesValueSchema,
-  DoubleValueSchema,
   EnumValueSchema,
-  FloatValueSchema,
   Int32ValueSchema,
   Int64ValueSchema,
   StringValueSchema,
@@ -50,12 +47,17 @@ import { eventBusAccess, EventBus } from "../../src/bus/event-bus.js";
 import { SubscriptionObservers } from "../../src/stand/subscription-observer.js";
 import { PackedIdentity } from "@spine-event-engine/core/spi/packed-identity";
 import {
+  UInt32ProjectSchema,
+  UInt64ProjectSchema,
   PhaseProjectSchema,
   ProjectPhase,
   UInt64WrappedProjectSchema,
 } from "../../../core/test-fixtures/generated/identity_states_pb.js";
 import * as EntityLog from "@spine-event-engine/proto/generated/spine/system/server/entity_log_events_pb.js";
 import {
+  NativeNumberedProjectViewSchema,
+  ProjectWorkflowSchema,
+  ProjectProfileViewSchema,
   type ProjectOverview,
   ProjectOverviewSchema,
   ProjectDraftSchema,
@@ -81,7 +83,7 @@ describe("SubscriptionObservers", () => {
       const observer = observeSubscription(
         subscription,
         bus,
-        (name) => (name === schema.typeName ? { schema, idField: field.name } : undefined),
+        (name) => (name === schema.typeName ? { schema } : undefined),
         (update) => received.push(update),
       );
       const mismatched: SubscriptionUpdate[] = [];
@@ -96,7 +98,7 @@ describe("SubscriptionObservers", () => {
                 ),
               ),
               bus,
-              (name) => (name === schema.typeName ? { schema, idField: field.name } : undefined),
+              (name) => (name === schema.typeName ? { schema } : undefined),
               (update) => mismatched.push(update),
             )
           : undefined;
@@ -139,7 +141,7 @@ describe("SubscriptionObservers", () => {
       bus,
       (typeName) =>
         typeName === ProjectPortfolioSchema.typeName
-          ? { schema: ProjectPortfolioSchema, idField: "id" }
+          ? { schema: ProjectPortfolioSchema }
           : undefined,
       (update) => received.push(update),
     );
@@ -242,7 +244,7 @@ describe("SubscriptionObservers", () => {
         ],
       },
     });
-    const state = { schema: ProjectOverviewSchema, idField: "id" };
+    const state = { schema: ProjectOverviewSchema };
     const first = SubscriptionObservers.observeState(
       subscription,
       state,
@@ -310,7 +312,7 @@ describe("SubscriptionObservers", () => {
     });
     const observer = SubscriptionObservers.observeState(
       subscription,
-      { schema: ProjectDraftSchema, idField: "explicitId" },
+      { schema: ProjectDraftSchema },
       bus,
       (update) => received.push(update),
     );
@@ -352,7 +354,7 @@ describe("SubscriptionObservers", () => {
   });
 
   it("does not attach incomplete, state, or event targets without a local EventBus", () => {
-    const state = { schema: ProjectOverviewSchema, idField: "id" };
+    const state = { schema: ProjectOverviewSchema };
     const missingTarget = observeSubscription(
       create(SubscriptionSchema),
       undefined,
@@ -425,9 +427,7 @@ describe("SubscriptionObservers", () => {
       subscription,
       bus,
       (typeName) =>
-        typeName === ProjectOverviewSchema.typeName
-          ? { schema: ProjectOverviewSchema, idField: "id" }
-          : undefined,
+        typeName === ProjectOverviewSchema.typeName ? { schema: ProjectOverviewSchema } : undefined,
       (update) => received.push(update),
     );
 
@@ -496,7 +496,7 @@ describe("SubscriptionObservers", () => {
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
 
@@ -557,7 +557,7 @@ describe("SubscriptionObservers", () => {
           },
         }),
         bus,
-        () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+        () => ({ schema: ProjectOverviewSchema }),
         (update) => received.push(update),
       ),
     );
@@ -571,15 +571,11 @@ describe("SubscriptionObservers", () => {
 
   it("round-trips supported scalar entity IDs through state subscription updates", async () => {
     const cases = [
-      { schema: StringValueSchema, value: "text", rendered: StringValueSchema },
-      { schema: BoolValueSchema, value: true, rendered: BoolValueSchema },
-      { schema: Int32ValueSchema, value: 7, rendered: Int32ValueSchema },
-      { schema: UInt32ValueSchema, value: 8, rendered: UInt32ValueSchema },
-      { schema: Int64ValueSchema, value: 9n, rendered: Int64ValueSchema },
-      { schema: UInt64ValueSchema, value: 10n, rendered: UInt64ValueSchema },
-      { schema: FloatValueSchema, value: 1.5, rendered: FloatValueSchema },
-      { schema: DoubleValueSchema, value: 2.5, rendered: DoubleValueSchema },
-      { schema: BytesValueSchema, value: new Uint8Array([1, 2]), rendered: BytesValueSchema },
+      { schema: ProjectOverviewSchema, value: "text", rendered: StringValueSchema },
+      { schema: NativeNumberedProjectViewSchema, value: 7, rendered: Int32ValueSchema },
+      { schema: UInt32ProjectSchema, value: 8, rendered: UInt32ValueSchema },
+      { schema: ProjectWorkflowSchema, value: 9n, rendered: Int64ValueSchema },
+      { schema: UInt64ProjectSchema, value: 10n, rendered: UInt64ValueSchema },
     ] as const;
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
@@ -587,14 +583,15 @@ describe("SubscriptionObservers", () => {
       observeSubscription(
         subscriptionFor(schema),
         bus,
-        (typeName) => (typeName === schema.typeName ? { schema, idField: "value" } : undefined),
+        (typeName) => (typeName === schema.typeName ? { schema } : undefined),
         (update) => received.push(update),
       ),
     );
 
-    for (const { schema, value } of cases) {
-      const state = create(schema, { value } as never);
-      await postObservedStateChange(bus, schema, state, AnyPacker.pack(schema, state));
+    for (const { schema, value, rendered } of cases) {
+      const state = create(schema, { id: value } as never);
+      const packed = AnyPacker.pack(rendered, create(rendered, { value } as never));
+      await postObservedStateChange(bus, schema, state, packed);
     }
 
     expect(received).toHaveLength(cases.length);
@@ -605,7 +602,7 @@ describe("SubscriptionObservers", () => {
     await bus.close();
   });
 
-  it("matches raw Any and byte entity IDs by exact bytes while rejecting unequal values", async () => {
+  it("matches packed Entity IDs by exact bytes while rejecting unequal values", async () => {
     const bus = createSystemBus();
     const received: SubscriptionUpdate[] = [];
     const anyId = create(AnySchema, {
@@ -627,13 +624,13 @@ describe("SubscriptionObservers", () => {
     const observers = [
       { schema: ProjectEnvelopeSchema, id: anyId },
       { schema: ProjectEnvelopeSchema, id: otherAnyId },
-      { schema: BytesValueSchema, id: bytesId },
-      { schema: BytesValueSchema, id: otherBytesId },
+      { schema: ProjectEnvelopeSchema, id: bytesId },
+      { schema: ProjectEnvelopeSchema, id: otherBytesId },
     ].map(({ schema, id }) =>
       observeSubscription(
         filteredSubscription(schema, id),
         bus,
-        (typeName) => (typeName === schema.typeName ? { schema, idField: "value" } : undefined),
+        (typeName) => (typeName === schema.typeName ? { schema } : undefined),
         (update) => received.push(update),
       ),
     );
@@ -646,8 +643,8 @@ describe("SubscriptionObservers", () => {
     );
     await postObservedStateChange(
       bus,
-      BytesValueSchema,
-      create(BytesValueSchema, { value: new Uint8Array([4, 5]) }),
+      ProjectEnvelopeSchema,
+      create(ProjectEnvelopeSchema, { id: bytesId, name: "Packed ID" }),
       bytesId,
     );
 
@@ -673,8 +670,8 @@ describe("SubscriptionObservers", () => {
     const filters = [
       { schema: ProjectEnvelopeSchema, field: "id", value: selectedAny },
       {
-        schema: BytesValueSchema,
-        field: "value",
+        schema: ProjectProfileViewSchema,
+        field: "fingerprint",
         value: AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: selectedBytes })),
       },
     ];
@@ -706,7 +703,7 @@ describe("SubscriptionObservers", () => {
             ],
           },
         }),
-        { schema, idField: field },
+        { schema },
         bus,
         (update) => received.push(update),
       ),
@@ -725,15 +722,15 @@ describe("SubscriptionObservers", () => {
     );
     await postObservedStateChange(
       bus,
-      BytesValueSchema,
-      create(BytesValueSchema, { value: new Uint8Array([4, 6]) }),
-      AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: new Uint8Array([4, 6]) })),
+      ProjectProfileViewSchema,
+      create(ProjectProfileViewSchema, { id: "profile", fingerprint: new Uint8Array([4, 6]) }),
+      packString("profile"),
     );
     await postObservedStateChange(
       bus,
-      BytesValueSchema,
-      create(BytesValueSchema, { value: selectedBytes }),
-      AnyPacker.pack(BytesValueSchema, create(BytesValueSchema, { value: selectedBytes })),
+      ProjectProfileViewSchema,
+      create(ProjectProfileViewSchema, { id: "profile", fingerprint: selectedBytes }),
+      packString("profile"),
     );
     expect(received).toHaveLength(2);
     observers.forEach((observer) => observer?.unsubscribe());
@@ -756,7 +753,7 @@ describe("SubscriptionObservers", () => {
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
 
@@ -799,7 +796,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
 
@@ -865,7 +862,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     const entity = {
@@ -915,7 +912,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscription,
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     for (const tenantId of ["tenant-b", "tenant-a"]) {
@@ -954,7 +951,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       subscriptionFor(ProjectOverviewSchema),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     for (const [schema, id] of [
@@ -1004,7 +1001,7 @@ describe("SubscriptionObservers", () => {
         },
       }),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     for (const tenant of ["tenant-b", "tenant-a"]) {
@@ -1041,7 +1038,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       filteredSubscription(ProjectOverviewSchema, packString("other-id")),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     await bus.post(
@@ -1076,7 +1073,7 @@ describe("SubscriptionObservers", () => {
     const observer = observeSubscription(
       filteredSubscription(ProjectOverviewSchema, packString("match")),
       bus,
-      () => ({ schema: ProjectOverviewSchema, idField: "id" }),
+      () => ({ schema: ProjectOverviewSchema }),
       (update) => received.push(update),
     );
     for (const [schema, id] of [
@@ -1229,9 +1226,7 @@ describe("SubscriptionObservers", () => {
 function observeSubscription(
   subscription: Subscription,
   bus: EventBus | undefined,
-  findState: (
-    typeName: string,
-  ) => { readonly schema: MessageSchema; readonly idField: string } | undefined,
+  findState: (typeName: string) => { readonly schema: MessageSchema } | undefined,
   onUpdate: (update: SubscriptionUpdate) => void,
 ) {
   const typeName = subscription.topic?.target[0]?.type;

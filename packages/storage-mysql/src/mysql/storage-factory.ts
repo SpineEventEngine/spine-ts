@@ -1919,7 +1919,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       if (found.second !== undefined) AgentAttributes.requireIdentity(found.second, key);
       return {
         current: found.first,
-        attributes: found.second === undefined ? undefined : AgentAttributes.copy(found.second),
+        attributes: found.second === undefined ? undefined : AgentAttributes.checked(found.second),
       };
     });
   }
@@ -1935,7 +1935,7 @@ class MysqlEntityCommitStorage<I, S extends Message> implements EntityCommitStor
       return Promise.reject(new MysqlStorageOperationError("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.entity, entityId as I);
-      const next = AgentAttributes.copy(attributes);
+      const next = AgentAttributes.snapshot(attributes);
       AgentAttributes.requireIdentity(next, key);
       const storage = this.#attributes ?? this.openAttributes();
       this.#attributes ??= storage;

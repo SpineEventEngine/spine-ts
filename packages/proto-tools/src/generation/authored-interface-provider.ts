@@ -191,17 +191,18 @@ export class AuthoredInterfaceProvider implements InterfaceDeclarationProvider {
     const readFile = host.readFile.bind(host);
     const fileExists = host.fileExists.bind(host);
     const generated = sourceView.generatedFiles;
+    const stagedPath = (path: string) => resolve(redirect(path));
     host.readFile = (path) =>
       capturedAuthored.get(resolve(path)) ??
-      generated?.get(resolve(path)) ??
+      generated?.get(stagedPath(path)) ??
       readFile(redirect(path));
     host.fileExists = (path) =>
       capturedAuthored.has(resolve(path)) ||
-      generated?.has(resolve(path)) === true ||
+      generated?.has(stagedPath(path)) === true ||
       fileExists(redirect(path));
     const directoryExists = host.directoryExists?.bind(host);
     host.directoryExists = (path) =>
-      [...(generated?.keys() ?? [])].some((file) => file.startsWith(`${resolve(path)}/`)) ||
+      [...(generated?.keys() ?? [])].some((file) => file.startsWith(`${stagedPath(path)}/`)) ||
       (directoryExists?.(redirect(path)) ?? false);
     return host;
   }

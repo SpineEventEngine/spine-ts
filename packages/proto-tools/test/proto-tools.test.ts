@@ -333,6 +333,33 @@ it("rejects a rejection-owning model that does not declare the throwable runtime
   ).toBe(false);
 });
 
+it("requires base directly when interface companions import it at runtime", () => {
+  const model = packageDirectory("@example/missing-base");
+  try {
+    writeJson(model, "spine-proto.json", modelConfig("@example/missing-base"));
+    mkdirSync(join(model, "proto"));
+    writeFileSync(join(model, "proto/task.proto"), 'syntax = "proto3"; message Task {}\n');
+    const runBuf: NonNullable<GenerationOperations["runBuf"]> = (_root, output) => {
+      mkdirSync(join(output, "interfaces"), { recursive: true });
+      writeFileSync(join(output, "task_pb.ts"), "export {};\n");
+      writeFileSync(join(output, "interfaces/task.ts"), "export {};\n");
+    };
+    expect(() => {
+      generateModel(model, { runBuf });
+    }).toThrow("interface generation requires direct runtime dependency @spine-event-engine/base");
+    expect(existsSync(join(model, "src/generated/interfaces/task.ts"))).toBe(false);
+    writeJson(model, "package.json", {
+      name: "@example/missing-base",
+      version: "1.2.3",
+      dependencies: { "@spine-event-engine/base": "1.2.3" },
+    });
+    generateModel(model, { runBuf });
+    expect(existsSync(join(model, "src/generated/interfaces/task.ts"))).toBe(true);
+  } finally {
+    rmSync(model, { recursive: true, force: true });
+  }
+});
+
 it.each([
   ["malformed package JSON", "{", "cannot read package runtime dependencies"],
   ["a null package JSON value", "null", "rejection generation requires direct runtime dependency"],
@@ -2745,6 +2772,11 @@ describe("spine proto model tooling", () => {
   it("publishes byte-identical output across repeated staged interface phases", () => {
     const model = packageDirectory("@example/interface-repeat-model");
     try {
+      writeJson(model, "package.json", {
+        name: "@example/interface-repeat-model",
+        version: "1.2.3",
+        dependencies: { "@spine-event-engine/base": "1.2.3" },
+      });
       writeJson(model, "spine-proto.json", modelConfig("@example/interface-repeat-model"));
       mkdirSync(join(model, "proto"), { recursive: true });
       writeFileSync(join(model, "proto/model.proto"), 'syntax = "proto3"; message Model {}\n');

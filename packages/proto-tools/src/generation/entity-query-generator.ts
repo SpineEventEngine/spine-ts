@@ -21,13 +21,7 @@ import {
   type DescFile,
   type DescMessage,
 } from "@bufbuild/protobuf";
-import { createEcmaScriptPlugin, runNodeJs, type Schema } from "@bufbuild/protoplugin";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
-const appQueryExtension = import.meta.url.endsWith(".ts") ? "ts" : "js";
-const { AppQueryGenerator } = (await import(
-  `./app-query-generator.${appQueryExtension}`
-)) as typeof import("./app-query-generator.js");
+import type { Schema } from "@bufbuild/protoplugin";
 
 /**
  * Generated source writer for one Entity query companion.
@@ -409,17 +403,3 @@ class EntityQueryGeneratorRuntime {
  */
 export const EntityQueryGenerator: Readonly<Pick<EntityQueryGeneratorRuntime, "generate">> =
   Object.freeze(new EntityQueryGeneratorRuntime());
-
-const plugin = createEcmaScriptPlugin({
-  name: "protoc-gen-spine-entity-query",
-  version: "1.0.0",
-
-  generateTs: (schema) => {
-    EntityQueryGenerator.generate(schema);
-    AppQueryGenerator.generate(schema);
-  },
-});
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runNodeJs(plugin);
-}

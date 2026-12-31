@@ -116,7 +116,10 @@ does not identify a concrete TS Entity class.
 Model generation uses one Buf plugin request with `strategy: all`, so authored
 interfaces can cover messages from different Proto directories. The plugin
 checks the fresh Protobuf-ES output in memory and returns one response with
-unique output paths. It rejects a Command or Entity state whose first field is
+unique output paths. Every message in `commands.proto` or `*_commands.proto`
+in the application or model counts as a Command, including nested messages.
+A Command or Entity state without fields fails generation. Generation also
+rejects a Command or Entity state whose first field is
 a real `oneof` member, a list, a map, `bool`, `bytes`, `float`, `double`, or one of
 `BoolValue`, `BytesValue`, `FloatValue`, `DoubleValue`, and `Struct` from
 `google.protobuf`. An optional field's synthetic `oneof` is allowed. A
@@ -142,7 +145,8 @@ generated output.
 
 Model generation and application-local Proto builds warn about each explicit
 `(entity).visibility` in authored source, including `DEFAULT`. For example, a
-message named `Sku` with `option (entity).visibility = NONE;` can produce
+message named `Sku` with `option (entity).kind = PROJECTION;` and
+`option (entity).visibility = NONE;` can produce
 this warning (the path and position depend on the source).
 
 ```text

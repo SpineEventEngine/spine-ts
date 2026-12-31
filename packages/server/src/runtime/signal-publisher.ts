@@ -24,7 +24,7 @@ import { emitServerError } from "../server/server-log.js";
 /**
  * Categories of produced-signal publication attempts.
  */
-type PublicationKind = "command" | "event" | "rejection-event" | "system-event" | "stored-event";
+type PublicationKind = "command" | "event" | "rejection-event" | "system-event";
 
 /**
  * Lifecycle phases for admitted publication work.
@@ -61,7 +61,7 @@ export class SignalPublisher {
   readonly #commandBus: CommandBus;
 
   /**
-   * Bus for produced and stored Events.
+   * Bus for produced Events.
    */
   readonly #eventBus: EventBus;
 

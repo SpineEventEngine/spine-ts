@@ -137,15 +137,6 @@ interface NativeTransactionChecks {
    * @returns Complete entity size after the masked update.
    */
   inboxDeliverySize(key: NativeRow["key"], data: Readonly<Record<string, unknown>>): number;
-
-  /**
-   * Compares a stored binary payload with a prepared row without encoding again.
-   *
-   * @param stored Native entity read from Datastore.
-   * @param row Prepared provider row.
-   * @returns Whether payload bytes match.
-   */
-  matchesPayload(stored: Record<string | symbol, unknown>, row: NativeRow): boolean;
 }
 
 /**
@@ -195,18 +186,5 @@ export const NativeTransactions: NativeTransactionChecks = Object.freeze({
       ...data,
       when_keep_until: { timestampValue: { seconds: "0" } },
     });
-  },
-
-  /**
-   * Compares a stored payload to prepared bytes.
-   */
-  matchesPayload(stored: Record<string | symbol, unknown>, row: NativeRow): boolean {
-    const expected = row.data.bytes;
-    const actual = stored.bytes;
-    return (
-      expected instanceof Uint8Array &&
-      actual instanceof Uint8Array &&
-      Buffer.from(expected).equals(actual)
-    );
   },
 });

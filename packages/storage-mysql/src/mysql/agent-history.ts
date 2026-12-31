@@ -125,7 +125,7 @@ export class MysqlAgentHistory<Id> implements AgentHistoryStorage<Id> {
         spec.materialize(AgentHistoryRecords.capture(agent, entry)),
       );
       await this.ready();
-      await transaction.commit([this.records.tableName], async (connection) => {
+      await transaction.commit(async (connection) => {
         for (const row of rows) await this.records.writeMaterializedRow(connection, row);
       });
     });

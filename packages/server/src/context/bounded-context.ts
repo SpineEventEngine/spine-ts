@@ -242,7 +242,7 @@ interface RepositoryRegistration {
   readonly publishAgentSystemEvent: (event: Event) => Promise<void>;
 
   /**
-   * Stand that stores read-side state for this context.
+   * Stand that reads state through registered repositories for this Bounded Context.
    */
   readonly stand: Stand;
 
@@ -1192,9 +1192,7 @@ export class BoundedContext {
         await TenantAdmissions.withAccepted(this.tenantIndex, tenantId, route);
       });
     }
-    standAccess.setAdmission(this.#stand, (tenantId, independent) =>
-      this.#admitTenant(tenantId, independent),
-    );
+    standAccess.setAdmission(this.#stand, (tenantId) => this.#admitTenant(tenantId));
     standAccess.setPublicAdmission(this.#stand, () => {
       if (closingContexts.has(this) && !runtimeAccess.isRunningAdmittedWork(this.#environment))
         throw new Error("Bounded Context is closing.");
@@ -1793,9 +1791,9 @@ export class BoundedContext {
   }
 
   /**
-   * Returns the Stand that stores this context's read-side state.
+   * Returns the Stand that reads state through this Bounded Context's registered repositories.
    *
-   * @returns Returns the read-side state store.
+   * @returns The Stand for repository reads.
    */
   stand(): Stand {
     return this.#stand;

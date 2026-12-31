@@ -771,6 +771,7 @@ describe("packed external model consumer", () => {
         "package.json",
         modelPackage("@external/chat-model", {
           "@bufbuild/protobuf": "2.12.1",
+          "@spine-event-engine/base": spineVersion,
           "@spine-event-engine/core": spineVersion,
           "@spine-event-engine/proto": spineVersion,
           "@spine-event-engine/proto-tools": spineVersion,

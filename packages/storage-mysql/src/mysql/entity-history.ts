@@ -241,52 +241,6 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
   }
 
   /**
-   * Returns physical Entity-family tables for an Agent transaction.
-   *
-   * @returns Current and configured history table names.
-   */
-  tableNames(): readonly string[] {
-    return [
-      this.#current.tableName(),
-      ...(this.#states ? [this.#states.tableName()] : []),
-      ...(this.#events ? [this.#events.tableName()] : []),
-    ];
-  }
-
-  /**
-   * Binds Entity-family work to the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Entity work to run on that connection.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.#current.withConnection(connection, () =>
-      this.#states === undefined
-        ? this.#events === undefined
-          ? work()
-          : this.#events.withConnection(connection, work)
-        : this.#states.withConnection(connection, () =>
-            this.#events === undefined ? work() : this.#events.withConnection(connection, work),
-          ),
-    );
-  }
-
-  /**
-   * Reads current Entity state with the Agent transaction lock.
-   *
-   * @param id Typed Entity ID.
-   * @returns Current record when present.
-   */
-  readCurrentLocked(id: I): Promise<EntityRecord | undefined> {
-    return this.#current.readLocked(id);
-  }
-
-  /**
    * Reads current state and one other record family in one data statement.
    *
    * @typeParam J Other family identifier.
@@ -302,33 +256,6 @@ export class MysqlEntityStorage<I, S extends Message> implements MysqlEntityStor
     otherId: J,
   ): Promise<{ readonly first: EntityRecord | undefined; readonly second: T | undefined }> {
     return this.#current.readWith(id, other, otherId);
-  }
-
-  /**
-   * Writes current state inside an already admitted Agent transaction.
-   *
-   * @param record Committed current Entity state.
-   * @returns Completion after the record write.
-   */
-  writeCurrentAdmitted(record: EntityRecord): Promise<void> {
-    return this.#current.writeAdmitted(record);
-  }
-
-  /**
-   * Returns configured Entity history writers for the Agent transaction.
-   *
-   * @returns Transaction-bound history writers.
-   */
-  commitCapability(): {
-    appendStateImmutable(record: EntityRecord): Promise<void>;
-    appendDiagnosticImmutable(record: Event): Promise<void>;
-  } {
-    return {
-      appendStateImmutable: (record: EntityRecord) =>
-        this.#states?.appendAdmitted(record) ?? Promise.resolve(),
-      appendDiagnosticImmutable: (record: Event) =>
-        this.#events?.appendAdmitted(record) ?? Promise.resolve(),
-    };
   }
 }
 
@@ -355,15 +282,6 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
   }
 
   /**
-   * Returns the current-record table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
    * Reads current state with another prepared record family in one statement.
    *
    * @typeParam J Other family identifier.
@@ -379,31 +297,6 @@ class CurrentStorage<I, S extends Message> extends EntityRecordStorage<I> {
     otherId: J,
   ): Promise<{ readonly first: EntityRecord | undefined; readonly second: T | undefined }> {
     return this.records.readPair(id, other, otherId);
-  }
-
-  /**
-   * Executes current-record work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Current-record work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
-
-  /**
-   * Reads and locks one current Entity record.
-   *
-   * @param id Typed Entity ID.
-   * @returns Current record when present.
-   */
-  readLocked(id: I): Promise<EntityRecord | undefined> {
-    return this.records.readLocked(id);
   }
 
   /**
@@ -510,30 +403,6 @@ class States<I, S extends Message> implements EntityStateHistoryPort<I, S> {
     private readonly spec: ReturnType<typeof stateHistorySpec>["spec"],
     private readonly onAdmit: OnPublicOperation,
   ) {}
-
-  /**
-   * Returns the state-history table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
-   * Executes state-history work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work State-history work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
 
   /**
    * Writes one state record.
@@ -733,30 +602,6 @@ class Events<I, S extends Message> implements EntityEventHistoryPort<I> {
     private readonly records: MysqlRecordStorage<EventId, Event>,
     private readonly onAdmit: OnPublicOperation,
   ) {}
-
-  /**
-   * Returns the diagnostic Event-history table name.
-   *
-   * @returns Physical table name.
-   */
-  tableName(): string {
-    return this.records.tableName;
-  }
-
-  /**
-   * Executes Event-history work on the Agent transaction connection.
-   *
-   * @typeParam T Result of the bound work.
-   * @param connection Active Agent transaction connection.
-   * @param work Event-history work to run.
-   * @returns Result of the work.
-   */
-  withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    return this.records.withConnection(connection, work);
-  }
 
   /**
    * Replaces one diagnostic Event by ID.

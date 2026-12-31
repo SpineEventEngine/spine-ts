@@ -13,9 +13,8 @@
  */
 
 import { getOption, type DescExtension, type DescFile, type DescMessage } from "@bufbuild/protobuf";
-import { createEcmaScriptPlugin, runNodeJs, type Schema } from "@bufbuild/protoplugin";
+import { type Schema } from "@bufbuild/protoplugin";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { existsSync, readFileSync } from "node:fs";
 
 import type { InterfaceDeclarationProvider } from "./interface-provider.js";
@@ -448,12 +447,3 @@ export const InterfaceGenerator: Readonly<{
     for (const candidate of resolved) InterfacePhases.authored(schema, candidate);
   },
 });
-
-const interfacePlugin = createEcmaScriptPlugin({
-  name: "protoc-gen-spine-interfaces",
-  version: "1.0.0",
-  generateTs: InterfaceGenerator.generateCompanions,
-});
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  runNodeJs(interfacePlugin);

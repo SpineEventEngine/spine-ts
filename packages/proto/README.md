@@ -161,6 +161,8 @@ See [source verification](proto/README.md) for how both checksums are verified.
 An Agent declares its Entity kind on its state message. For example, a support Agent prepares a reply for one ticket.
 
 ```proto
+import "spine/options.proto";
+
 // Holds the proposed reply for a support ticket.
 message SupportDraft {
     option (entity).kind = AGENT;
@@ -173,4 +175,4 @@ message SupportDraft {
 }
 ```
 
-The value `AGENT = 5` extends the JVM definition of `EntityOption.Kind` in Spine TS. The number `4` still means `ENTITY`. An application declares a concrete kind so the generator can determine the state interface and query columns.
+The value `AGENT = 5` extends the JVM definition of `EntityOption.Kind` in Spine TS. The number `4` still means `ENTITY`. An application declares a concrete kind so the generator can determine the typed schema and query columns.

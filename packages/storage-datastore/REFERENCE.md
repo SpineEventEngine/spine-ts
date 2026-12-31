@@ -125,8 +125,8 @@ converter installed in both TS and JVM. Catalog admission rejects empty,
 non-round-tripping, or colliding converter results before provider work. The
 key contains only the resolved kind and mapped record ID. Message IDs use
 compact Proto JSON or their
-registered custom stringifier; `string`, `int32`, and `int64` IDs use their
-direct text form as the key name. `bytes` and `__key__` are reserved. Blank
+registered custom stringifier; `string`, `int32`, `int64`, `uint32`, `uint64`, and
+enum IDs use their direct text form as the key name. `bytes` and `__key__` are reserved. Blank
 kinds, kinds or key names over 1,500 UTF-8 bytes, unsupported values, non-finite
 numbers, and integers outside their declared/provider range fail before an
 RPC. Stored `bytes` remain authoritative; declared properties are rematerialized

@@ -109,6 +109,7 @@ import {
 import { CreateProjectSchema } from "../../server/test-fixtures/generated/repository-routing/project_commands_pb.js";
 import "../../server/test-fixtures/generated/proto-module.js";
 import {
+  DecimalProjectSchema,
   PhaseProjectSchema,
   ProjectPhase,
   UInt32WrappedProjectSchema,
@@ -869,9 +870,9 @@ describe("Client", () => {
     await client.close();
   });
 
-  it("decodes wrapper and enum removals to generated state ID values", async () => {
+  it("decodes wrapper, decimal, and enum removals to generated state ID values", async () => {
     let wire: Subscription | undefined;
-    const pending = Array.from({ length: 3 }, () => Promise.withResolvers<SubscriptionUpdate>());
+    const pending = Array.from({ length: 4 }, () => Promise.withResolvers<SubscriptionUpdate>());
     const removed: unknown[] = [];
     const client = Client.usingTransport({
       transport: unaryTransport(
@@ -906,6 +907,12 @@ describe("Client", () => {
         .whenNoLongerMatching((id) => {
           removed.push(id);
         }),
+      state(DecimalProjectSchema)
+        .byId(String(high64))
+        .observe(() => undefined)
+        .whenNoLongerMatching((id) => {
+          removed.push(id);
+        }),
       state(PhaseProjectSchema)
         .byId(ProjectPhase.REVIEWING)
         .observe(() => undefined)
@@ -916,6 +923,7 @@ describe("Client", () => {
     await handle.activate();
     const ids = [
       AnyPacker.pack(UInt32ValueSchema, create(UInt32ValueSchema, { value: high32 })),
+      AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: high64 })),
       AnyPacker.pack(UInt64ValueSchema, create(UInt64ValueSchema, { value: high64 })),
       AnyPacker.pack(EnumValueSchema, create(EnumValueSchema, { name: "REVIEWING", number: 2 })),
     ];
@@ -934,7 +942,7 @@ describe("Client", () => {
       );
     }
     await vi.waitFor(() => {
-      expect(removed).toEqual([high32, high64, ProjectPhase.REVIEWING]);
+      expect(removed).toEqual([high32, high64, String(high64), ProjectPhase.REVIEWING]);
     });
     await handle.cancel();
     await client.close();

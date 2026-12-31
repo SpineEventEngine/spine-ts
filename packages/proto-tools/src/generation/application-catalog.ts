@@ -105,7 +105,7 @@ export function applicationProtoPath(
  *
  * @param packageRoot Root of the application package.
  * @param options Optional catalog path configuration.
- * @returns Alias record for Core's catalog import.
+ * @returns Alias record for the base package's catalog import.
  */
 export function applicationProtoAlias(
   packageRoot: string,
@@ -115,7 +115,7 @@ export function applicationProtoAlias(
 }
 
 /**
- * Creates a Vite plugin that resolves Core's application catalog import.
+ * Creates a Vite plugin that resolves the base package's application catalog import.
  *
  * @param packageRoot Root of the application package.
  * @param options Optional catalog path configuration.
@@ -209,7 +209,7 @@ export const ApplicationCatalog: Readonly<{
   },
 
   /**
-   * Creates a Webpack configuration callback for Core's catalog import.
+   * Creates a Webpack configuration callback for the base package's catalog import.
    *
    * @param packageRoot Root of the application package.
    * @param options Optional catalog path configuration.

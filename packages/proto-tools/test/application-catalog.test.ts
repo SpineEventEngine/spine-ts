@@ -225,6 +225,23 @@ describe("application descriptor catalog", () => {
     );
   });
 
+  it("accepts third-party commands.proto files without Spine Command targets", () => {
+    const root = mkdtempSync(join(tmpdir(), "spine-catalog-raw-commands-"));
+    roots.push(root);
+    packageAt(root, "@example/app", { "@example/device": "1.0.0" });
+    const dependency = join(root, "node_modules/@example/device");
+    packageAt(dependency, "@example/device");
+    mkdirSync(join(dependency, "proto/device"), { recursive: true });
+    writeFileSync(
+      join(dependency, "proto/device/commands.proto"),
+      'syntax = "proto3"; package device; message SetPower { bool on = 1; }',
+    );
+    ApplicationCatalog.generate(root);
+    expect(
+      readFileSync(join(root, "generated/dependency-proto/device/commands_pb.ts"), "utf8"),
+    ).toContain("SetPowerSchema");
+  });
+
   it("compiles independent raw dependency Proto closures separately", () => {
     const root = mkdtempSync(join(tmpdir(), "spine-catalog-raw-closures-"));
     roots.push(root);

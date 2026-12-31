@@ -186,7 +186,7 @@ export class MemoryEntityCommitStorage implements EntityCommitStorage {
     return this.track(async () => {
       const id = this.input.id.clone(entityId);
       const key = AgentAttributes.id(this.input, id);
-      const next = AgentAttributes.copy(attributes);
+      const next = AgentAttributes.snapshot(attributes);
       AgentAttributes.requireIdentity(next, key);
       const slot = await this.attributesSlot(key);
       this.agentAttributes().set(slot, next);

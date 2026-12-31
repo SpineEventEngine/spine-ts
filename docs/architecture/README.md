@@ -556,12 +556,11 @@ positions, replay missed updates, coordinate cross-process streams, or
 recover active streams after restart.
 
 The command service error contract remains intentionally small.
-`CommandBus` validates each accepted command payload with the existing core
-facade before dispatcher callbacks run, including custom
+`CommandBus` validates each accepted command payload with the validation
+package before dispatcher callbacks run, including custom
 `addCommandDispatcher()` routes. For repository-backed aggregate dispatchers,
 that still means validation happens before route calculation, latest persisted
-state load, traceability event-journal append, latest-state write, or
-stored-event dispatch.
+state load, Entity writes, or Event publication.
 Repository command execution recognizes only core-branded domain rejection
 throwables. Aggregate direct-state transactions and process-manager command
 transactions roll back before one versionless rejection event is scheduled
@@ -589,7 +588,8 @@ rejection asynchronously; an inactive, saturated, or closed stream may not
 observe it. When posting fails, the internal signal publisher logs and contains
 the failure, the command client is not notified, and no retry is currently
 promised. Managed aggregate command handlers use
-`EntityTransaction.commit()` to validate a changed final state. When
+`EntityTransaction.commit()` to validate the final state whenever the Version
+advances. When
 that transaction is rejected, repository execution raises a validation error
 before traceability events or latest state are stored. If it escapes command
 service processing, the service maps it to

@@ -18,7 +18,6 @@ import {
   ActorContextSchema,
   EventSchema,
   TenantIdSchema,
-  VersionSchema,
   type TenantId,
   type ActorContext,
   type Event,
@@ -152,7 +151,6 @@ export class StandStateTypeError extends Error {
 interface Registration<Schema extends MessageSchema = MessageSchema> {
   readonly schema: Schema;
   readonly typeName: string;
-  readonly idField: string;
   readonly repository: RepositoryView;
 }
 
@@ -204,7 +202,7 @@ export class Stand {
       throw new Error(`Stand state "${schema.typeName}" requires an entity ID field.`);
     }
 
-    this.#registrations.set(typeName, { schema, typeName, idField, repository });
+    this.#registrations.set(typeName, { schema, typeName, repository });
   }
 
   /**
@@ -226,9 +224,7 @@ export class Stand {
    */
   observedState(typeName: string): StandObservedState | undefined {
     const registration = this.#registrations.get(typeName);
-    return registration === undefined
-      ? undefined
-      : Object.freeze({ schema: registration.schema, idField: registration.idField });
+    return registration === undefined ? undefined : Object.freeze({ schema: registration.schema });
   }
 
   /**
@@ -396,11 +392,10 @@ export class Stand {
    */
   async #filteredResult<Schema extends MessageSchema>(
     schema: Schema,
-    result: StandReadResult<Schema> | undefined,
+    result: StandReadResult<Schema>,
     options: CapturedStandRead,
     operation: ReadSideOperation,
   ): Promise<StandReadResult<Schema> | undefined> {
-    if (result === undefined) return undefined;
     const filters = standReadFilters.get(this);
     if (filters === undefined) return result;
     const producer = standProducingContexts.get(this);
@@ -507,8 +502,8 @@ export class Stand {
         : value.versionMessage;
 
     return Object.freeze({
-      state: clone(registration.schema, value.state as MessageShape<Schema>),
-      ...(version === undefined ? {} : { version: clone(VersionSchema, version) }),
+      state: value.state as MessageShape<Schema>,
+      ...(version === undefined ? {} : { version }),
     });
   }
 
@@ -536,12 +531,9 @@ export class Stand {
    * @param tenantId Selected tenant identity.
    * @returns Detached selected tenant identity, when applicable.
    */
-  async #checkedTenantId(
-    tenantId: TenantId | undefined,
-    independent = false,
-  ): Promise<TenantId | undefined> {
+  async #checkedTenantId(tenantId: TenantId | undefined): Promise<TenantId | undefined> {
     const selected = this.#tenantId(tenantId);
-    await standAdmissions.get(this)?.(selected, independent);
+    await standAdmissions.get(this)?.(selected);
     return selected;
   }
 
@@ -727,10 +719,7 @@ interface StandAccess {
    * @param stand Context Stand.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(
-    stand: Stand,
-    onAdmit: (tenantId: TenantId | undefined, independent: boolean) => Promise<void>,
-  ): void;
+  setAdmission(stand: Stand, onAdmit: (tenantId: TenantId | undefined) => Promise<void>): void;
 }
 
 /**
@@ -901,10 +890,7 @@ export const standAccess: StandAccess = Object.freeze({
    * @param stand Context Stand.
    * @param onAdmit Checks current membership.
    */
-  setAdmission(
-    stand: Stand,
-    onAdmit: (tenantId: TenantId | undefined, independent: boolean) => Promise<void>,
-  ): void {
+  setAdmission(stand: Stand, onAdmit: (tenantId: TenantId | undefined) => Promise<void>): void {
     if (!(stand instanceof Stand))
       throw new TypeError("Stand admission requires a Stand instance.");
     standAdmissions.set(stand, onAdmit);
@@ -923,10 +909,7 @@ type RoutedQueryPlanCall = <Schema extends MessageSchema>(
   readSide: ReadSideContext,
 ) => Promise<readonly StandReadResult<Schema>[]>;
 
-const standAdmissions = new WeakMap<
-  Stand,
-  (tenantId: TenantId | undefined, independent: boolean) => Promise<void>
->();
+const standAdmissions = new WeakMap<Stand, (tenantId: TenantId | undefined) => Promise<void>>();
 const standPublicAdmissions = new WeakMap<Stand, () => void>();
 const standReadFilters = new WeakMap<Stand, ReadSideFilterEngine>();
 const standProducingContexts = new WeakMap<Stand, BoundedContext>();

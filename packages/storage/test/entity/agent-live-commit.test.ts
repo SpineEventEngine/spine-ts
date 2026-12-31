@@ -39,6 +39,28 @@ import { agentAttributes } from "./agent-live-fixtures.js";
 import { conversation } from "./agent-history-fixtures.js";
 
 describe("independent Agent persistence", () => {
+  it("captures active attributes before asynchronous storage work", async () => {
+    const factory = new InMemoryStorageFactory();
+    const layout = sourceEntityInput();
+    const commits = EntityCommitStorageFactories.create(factory, layout);
+    const id = createAgentId();
+    const attributes = agentAttributes(id);
+    try {
+      const write = commits.writeAgentAttributes(id, attributes);
+      attributes.modelPreferences.push(
+        create(ModelPreferenceSchema, {
+          kind: AiModelKind.GENERATION,
+          selection: { case: "inheritRepositoryDefault", value: create(EmptySchema) },
+        }),
+      );
+      await write;
+      expect((await commits.readAgentCurrent(id)).attributes?.modelPreferences).toEqual([]);
+    } finally {
+      await commits.close();
+      await factory.close();
+    }
+  });
+
   it("replaces active data without an initial-image condition", async () => {
     const factory = new InMemoryStorageFactory();
     const layout = sourceEntityInput();

@@ -8,6 +8,7 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "check:validation": "node scripts/validation-standalone-probe.mjs",
     "check:node": "node scripts/check-node-version.mjs",
     "typecheck": "pnpm proto:generate && pnpm typecheck:generated",
     "typecheck:generated": "pnpm typecheck:build:generated && pnpm typecheck:tooling",

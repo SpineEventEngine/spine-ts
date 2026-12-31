@@ -63,16 +63,6 @@ describe("Agent attributes identity and pending calls", () => {
     if (mutableCall.id === undefined) throw new Error("Missing model call identity.");
     mutableCall.id.value = "changed-after-record";
     expect(created.pendingModelCalls[0]?.id?.value).toBe("call-1");
-    expect(AgentAttributes.same(undefined, undefined)).toBe(true);
-    expect(AgentAttributes.same(undefined, created)).toBe(false);
-    expect(AgentAttributes.same(created, undefined)).toBe(false);
-    expect(AgentAttributes.same(created, AgentAttributes.copy(created))).toBe(true);
-    expect(AgentAttributes.same(created, agentAttributes(id))).toBe(false);
-    const sameSizeDifferentCall = AgentAttributes.copy(created);
-    if (sameSizeDifferentCall.pendingModelCalls[0]?.id === undefined)
-      throw new Error("Missing model call identity.");
-    sameSizeDifferentCall.pendingModelCalls[0].id.value = "call-2";
-    expect(AgentAttributes.same(created, sameSizeDifferentCall)).toBe(false);
   });
 
   it("rejects duplicate pending IDs and calls targeting another typed Agent", () => {

@@ -215,15 +215,15 @@ interface SpineServicesAccess {
  * Use proto column names such as `open_task_count`, not generated TS local names
  * such as `openTaskCount`. Invalid columns, values, operators, and query shapes
  * reject with structured `INVALID_ARGUMENT` and `INVALID_QUERY` details before
- * Stand storage is read.
+ * querying the repository.
  *
  * `SubscriptionService.Subscribe` accepts known state targets with
  * `include_all` or validated ID/field filters and known event targets exposed
- * by built-context event dispatchers with `include_all = true`. It stores the
+ * by built-context event dispatchers with supported Event filters. It stores the
  * canonical definition in the bounded context's subscription registry and
- * attaches delivery only when the opaque subscription ID is activated: state
- * subscriptions attach to `Stand`, while
- * event subscriptions attach to a framework-internal `EventBus` listener.
+ * attaches delivery only when the opaque subscription ID is activated. Stand
+ * selects the System EventBus for state subscriptions and the domain EventBus
+ * for Event subscriptions.
  * Filtered state topics deliver matching states, emit `no_longer_matching`
  * when previous state matched and new state does not, and deliver complete states.
  * Event topics stream wire-level `event_updates`

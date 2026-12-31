@@ -134,9 +134,9 @@ pnpm typecheck:build
 ## ✨ Supported records and queries
 
 The adapter performs record CRUD, payload-based compare-and-set, named-column
-queries, sort order, and explicit limits. Batches and
-Entity commits write current state, state history, then diagnostic Entity Events
-as independent ordered records on InnoDB, MyISAM, and Aria.
+queries, sort order, and explicit limits. `writeAll()` writes records in input
+order. An Entity commit writes current state, state history, then diagnostic
+Entity Events as separate operations on InnoDB, MyISAM, and Aria.
 A failed operation can leave its completed prefix. The adapter does not retry
 the Entity write sequence. It supports primitive and structured storage IDs.
 Declared columns support strings, booleans, integral Protobuf numbers, enums,

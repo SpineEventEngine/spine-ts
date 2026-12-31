@@ -43,6 +43,7 @@ import {
   ProjectStatus,
 } from "../../core/test-fixtures/generated/project_states_pb.js";
 import {
+  DecimalProjectSchema,
   PhaseProjectSchema,
   ProjectPhase,
   UInt32WrappedProjectSchema,
@@ -115,7 +116,7 @@ function selectedValue(target: Target, index = 0): Any {
   return value;
 }
 
-it("packs generated wrapper and enum IDs in Subscribe targets", async () => {
+it("packs generated wrapper, decimal, and enum IDs in Subscribe targets", async () => {
   const topics: Topic[] = [];
   const client = Client.usingTransport({ transport: capturingTransport(topics) });
   const handle = await client.asGuest().createSubscription([
@@ -124,6 +125,9 @@ it("packs generated wrapper and enum IDs in Subscribe targets", async () => {
       .observe(() => undefined),
     state(UInt64WrappedProjectSchema)
       .byId((1n << 64n) - 1n)
+      .observe(() => undefined),
+    state(DecimalProjectSchema)
+      .byId("18446744073709551615")
       .observe(() => undefined),
     state(PhaseProjectSchema)
       .byId(ProjectPhase.REVIEWING)
@@ -141,11 +145,13 @@ it("packs generated wrapper and enum IDs in Subscribe targets", async () => {
   const first = ids[0];
   const second = ids[1];
   const third = ids[2];
-  if (first === undefined || second === undefined || third === undefined)
+  const fourth = ids[3];
+  if (first === undefined || second === undefined || third === undefined || fourth === undefined)
     throw new Error("Missing packed ID.");
   expect(AnyPacker.unpack(first, UInt32ValueSchema).value).toBe(0xffff_ffff);
   expect(AnyPacker.unpack(second, UInt64ValueSchema).value).toBe((1n << 64n) - 1n);
-  expect(AnyPacker.unpack(third, EnumValueSchema)).toMatchObject({
+  expect(AnyPacker.unpack(third, UInt64ValueSchema).value).toBe((1n << 64n) - 1n);
+  expect(AnyPacker.unpack(fourth, EnumValueSchema)).toMatchObject({
     name: "REVIEWING",
     number: 2,
   });

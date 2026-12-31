@@ -131,10 +131,10 @@ async function exercise(open: () => StorageFactory | Promise<StorageFactory>): P
     for (let number = 0; number < 5; number += 1)
       await first.insert(expired(`page-${String(number)}`, 1));
     await second.insert(expired("later", 2));
-    const query = handle.queryEntries.bind(handle);
+    const scan = handle.scan.bind(handle);
     const pageSizes: number[] = [];
-    vi.spyOn(handle, "queryEntries").mockImplementation(async (request) => {
-      const page = await query({ ...request, limit: 2 });
+    vi.spyOn(handle, "scan").mockImplementation(async (request, after) => {
+      const page = await scan({ ...request, limit: 2 }, after);
       pageSizes.push(page.length);
       return page;
     });

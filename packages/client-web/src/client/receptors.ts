@@ -626,7 +626,11 @@ export const ReceptorWire: Readonly<{
    * @returns Wire identifier in the field's declared representation.
    */
   packId(field: DescField, value: unknown): Any {
-    if (field.fieldKind === "scalar" && !this.validScalarValue(field.scalar, value))
+    if (
+      field.fieldKind === "scalar" &&
+      !this.validScalarValue(field.scalar, value) &&
+      !(field.longAsString && typeof value === "string")
+    )
       throw new TypeError("Entity ID does not match the generated scalar field.");
     if (
       field.fieldKind === "message" &&

@@ -17,15 +17,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { MysqlAgentTransaction } from "../src/mysql/agent-transaction.js";
 
-const tables = ["agent_execution", "agent_history"];
-
-function driver(engines = ["InnoDB", "InnoDB"]) {
+function driver() {
   const calls: string[] = [];
   const connection = {
-    query: vi.fn(() => {
-      calls.push("inspect");
-      return Promise.resolve([engines.map((engine) => ({ engine })), []]);
-    }),
+    query: vi.fn(),
     beginTransaction: vi.fn(() => {
       calls.push("begin");
       return Promise.resolve();
@@ -57,22 +52,15 @@ function driver(engines = ["InnoDB", "InnoDB"]) {
 }
 
 describe("MysqlAgentTransaction", () => {
-  it("rejects a nontransactional Agent record table before running work", async () => {
-    const scope = driver(["InnoDB", "MyISAM"]);
+  it("commits prepared Agent history without another table inspection", async () => {
+    const scope = driver();
     const work = vi.fn(() => Promise.resolve("saved"));
 
-    await expect(scope.transaction.commit(tables, work)).rejects.toThrow(
-      "MySQL Agent execution requires transactional record tables.",
-    );
+    await expect(scope.transaction.commit(work)).resolves.toBe("saved");
 
-    expect(scope.connection.query).toHaveBeenCalledWith(
-      "SELECT engine AS engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN (?)",
-      [tables],
-    );
-    expect(scope.calls).toEqual(["inspect", "release"]);
-    expect(work).not.toHaveBeenCalled();
-    expect(scope.acquire).toHaveBeenCalledOnce();
-    expect(scope.release).toHaveBeenCalledOnce();
+    expect(scope.connection.query).not.toHaveBeenCalled();
+    expect(scope.calls).toEqual(["begin", "commit", "release"]);
+    expect(work).toHaveBeenCalledOnce();
   });
 
   it.each(["work", "commit"] as const)(
@@ -95,10 +83,9 @@ describe("MysqlAgentTransaction", () => {
         return Promise.reject(new Error("rollback also failed"));
       });
 
-      await expect(scope.transaction.commit(tables, work)).rejects.toBe(failure);
+      await expect(scope.transaction.commit(work)).rejects.toBe(failure);
 
       expect(scope.calls).toEqual([
-        "inspect",
         "begin",
         "work",
         ...(failurePoint === "commit" ? ["commit"] : []),
@@ -124,9 +111,9 @@ describe("MysqlAgentTransaction", () => {
       return Promise.reject(new Error("rollback failed"));
     });
 
-    await expect(scope.transaction.commit(tables, work)).rejects.toBe(deadlock);
+    await expect(scope.transaction.commit(work)).rejects.toBe(deadlock);
 
-    expect(scope.calls).toEqual(["inspect", "begin", "work", "rollback", "destroy"]);
+    expect(scope.calls).toEqual(["begin", "work", "rollback", "destroy"]);
     expect(work).toHaveBeenCalledOnce();
     expect(scope.connection.beginTransaction).toHaveBeenCalledOnce();
     expect(scope.connection.destroy).toHaveBeenCalledOnce();
@@ -142,10 +129,9 @@ describe("MysqlAgentTransaction", () => {
       return work.mock.calls.length === 1 ? Promise.reject(deadlock) : Promise.resolve("saved");
     });
 
-    await expect(scope.transaction.commit(tables, work)).resolves.toBe("saved");
+    await expect(scope.transaction.commit(work)).resolves.toBe("saved");
 
     expect(scope.calls).toEqual([
-      "inspect",
       "begin",
       "work",
       "rollback",
@@ -168,10 +154,9 @@ describe("MysqlAgentTransaction", () => {
       return Promise.reject(work.mock.calls.length === 1 ? first : second);
     });
 
-    await expect(scope.transaction.commit(tables, work)).rejects.toBe(second);
+    await expect(scope.transaction.commit(work)).rejects.toBe(second);
 
     expect(scope.calls).toEqual([
-      "inspect",
       "begin",
       "work",
       "rollback",

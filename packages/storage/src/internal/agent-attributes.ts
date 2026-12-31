@@ -12,10 +12,9 @@
  * the License.
  */
 
-import { clone, create, toBinary, type Message } from "@bufbuild/protobuf";
+import { clone, create, type Message } from "@bufbuild/protobuf";
 import { Validate } from "@spine-event-engine/validation";
 import {
-  AgentIdSchema,
   AiModelKind,
   type AgentId,
   type ModelCall,
@@ -67,19 +66,27 @@ interface AgentAttributesAccess {
   text(agent: AgentId): string;
 
   /**
+   * Checks a record received from storage without copying it.
+   *
+   * @param record An independently decoded record.
+   * @returns The same record after successful validation.
+   */
+  checked(record: ActiveAgentRecord): ActiveAgentRecord;
+
+  /**
+   * Captures a validated record before asynchronous storage access.
+   *
+   * @param record Validated Agent attributes.
+   * @returns An independent copy.
+   */
+  snapshot(record: ActiveAgentRecord): ActiveAgentRecord;
+
+  /**
    * Validates and detaches a complete attributes image.
    * @param record Complete stored or prepared image.
    * @returns Independent validated attributes.
    */
   copy(record: ActiveAgentRecord): ActiveAgentRecord;
-
-  /**
-   * Compares complete attributes images, including absence and unknown fields.
-   * @param left First image.
-   * @param right Second image.
-   * @returns Whether the images encode identically.
-   */
-  same(left: ActiveAgentRecord | undefined, right: ActiveAgentRecord | undefined): boolean;
 
   /**
    * Creates a complete attributes image.
@@ -148,9 +155,9 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   /**
    * Checks complete attributes, duplicate selections, and duplicate pending calls.
    * @param record Current or proposed attributes.
-   * @returns Independent validated image.
+   * @returns The validated record.
    */
-  copy(record: ActiveAgentRecord): ActiveAgentRecord {
+  checked(record: ActiveAgentRecord): ActiveAgentRecord {
     Validate.check(ActiveAgentRecordSchema, record);
     const agent = record.agent;
     if (agent === undefined) throw new TypeError("Agent attributes require identity.");
@@ -172,20 +179,27 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
         throw new TypeError("Agent pending model call has a different Agent identity.");
       seenCalls.add(id);
     }
+    return record;
+  },
+
+  /**
+   * Captures a validated record before asynchronous storage access.
+   *
+   * @param record Validated Agent attributes.
+   * @returns An independent copy.
+   */
+  snapshot(record: ActiveAgentRecord): ActiveAgentRecord {
     return clone(ActiveAgentRecordSchema, record);
   },
 
   /**
-   * Compares complete binary images so unknown fields participate in conflicts.
-   * @param left First image.
-   * @param right Second image.
-   * @returns Whether both images are equal, including absence.
+   * Checks and copies a record when reading shared in-memory data.
+   *
+   * @param record Stored or prepared record.
+   * @returns An independent validated copy.
    */
-  same(left: ActiveAgentRecord | undefined, right: ActiveAgentRecord | undefined): boolean {
-    if (left === undefined || right === undefined) return left === right;
-    const a = toBinary(ActiveAgentRecordSchema, left);
-    const b = toBinary(ActiveAgentRecordSchema, right);
-    return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  copy(record: ActiveAgentRecord): ActiveAgentRecord {
+    return this.snapshot(this.checked(record));
   },
 
   /**
@@ -202,7 +216,7 @@ export const AgentAttributes: AgentAttributesAccess = Object.freeze({
   ): ActiveAgentRecord {
     return this.copy(
       create(ActiveAgentRecordSchema, {
-        agent: clone(AgentIdSchema, agent),
+        agent,
         modelPreferences: [...preferences],
         pendingModelCalls: [...pending],
       }),

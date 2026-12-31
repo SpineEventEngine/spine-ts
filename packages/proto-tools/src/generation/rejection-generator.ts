@@ -12,9 +12,7 @@
  * the License.
  */
 
-import { createEcmaScriptPlugin, getComments, runNodeJs, type Schema } from "@bufbuild/protoplugin";
-import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { getComments, type Schema } from "@bufbuild/protoplugin";
 
 /**
  * Generates typed throwable companions for top-level owned rejection messages.
@@ -90,12 +88,3 @@ export const RejectionGenerator: Readonly<{
     return `/**\n * ${lines.join(" ") || "Creates this rejection throwable."}\n */\n`;
   },
 });
-
-const rejectionPlugin = createEcmaScriptPlugin({
-  name: "protoc-gen-spine-rejections",
-  version: "1.0.0",
-  generateTs: RejectionGenerator.generateCompanions,
-});
-
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
-  runNodeJs(rejectionPlugin);

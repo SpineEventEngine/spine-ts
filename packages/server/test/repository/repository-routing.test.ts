@@ -6279,7 +6279,7 @@ describe("repository signal routing", () => {
     for (const event of events) expect(event.id?.value).toMatch(UUID_PATTERN);
   });
 
-  it("resolves aggregate command execution after commit when stored-event dispatch later throws", async () => {
+  it("resolves aggregate command execution after commit when Event dispatch later throws", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
@@ -6326,7 +6326,7 @@ describe("repository signal routing", () => {
     expect("storedEventDispatchFailures" in context).toBe(false);
   });
 
-  it("allows a causally nested command while the outer stored-event follow-up remains pending", async () => {
+  it("allows a causally nested command while the outer Event follow-up remains pending", async () => {
     const setup = createTestSetup(true);
     const factory = new InMemoryStorageFactory();
     await configureStorage(setup, factory);
@@ -16011,7 +16011,7 @@ describe("repository signal routing", () => {
     expect("storedEventDispatchFailures" in context).toBe(false);
   });
 
-  it("snapshots stored-event dispatch failures as bounded diagnostics", async () => {
+  it("snapshots Event dispatch failures as bounded diagnostics", async () => {
     const setup = createTestSetup(true);
     const thrown = new Error("x".repeat(600));
     thrown.name = "";

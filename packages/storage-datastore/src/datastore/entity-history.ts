@@ -313,7 +313,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     if (attributes !== undefined) AgentAttributes.requireIdentity(attributes, agent);
     return {
       current,
-      attributes: attributes === undefined ? undefined : AgentAttributes.copy(attributes),
+      attributes: attributes === undefined ? undefined : AgentAttributes.checked(attributes),
     };
   }
 
@@ -384,7 +384,7 @@ export class DatastoreEntityCommitStorage implements EntityCommitStorage {
     if (!this.#open) return Promise.reject(new Error("Entity commit storage is closed."));
     return this.track(async () => {
       const key = AgentAttributes.id(this.input, entityId);
-      const next = AgentAttributes.copy(attributes);
+      const next = AgentAttributes.snapshot(attributes);
       AgentAttributes.requireIdentity(next, key);
       await this.activeAgentRows().write(next);
     });

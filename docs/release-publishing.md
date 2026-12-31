@@ -12,7 +12,7 @@ an npm token. Never add a token fallback.
 4. `publish.yml` runs for the `master` push. It uses npm `11.16.0` to publish
    the tested package archives with OIDC authentication and provenance.
 
-Every merge may result in a release. Keep one version across the root, 21 public
+Every merge may result in a release. Keep one version across the root, 24 public
 packages, and seven examples. Maintainers make a standalone commit named `Bump
 version -> <version>`; concrete internal pins and `pnpm-lock.yaml` change
 separately. `publishConfig.access` remains package metadata, but a static
@@ -116,9 +116,9 @@ the pinned npm/Rekor loopback fixture, and saved archive preparation. The PR
 job downloads the archives into a fresh Node-only runner and runs the actual
 preflight, publication, report, rerun, and read-only verification entrypoints.
 Only registry HTTP responses and the network-producing `npm publish` subprocess
-are replaced with strict local responses. The trial checks all 21 packages,
+are replaced with strict local responses. The trial checks all 24 packages,
 a partial failed attempt, the saved prior report on rerun, and read-only
-verification. It proves that all 21 accepted uploads finish when none of the
+verification. It proves that all 24 accepted uploads finish when none of the
 new versions is publicly readable, and that a rerun skips accepted uploads
 while they remain invisible. It also checks a delayed registry response body
 during explicit verification, plus fatal permission and malformed responses.
@@ -140,7 +140,7 @@ The consumer test may download third-party dependencies from the registry.
 Every framework package comes from the prepared local archives, and dependency
 installation scripts remain disabled.
 
-Before a first publication attempt, the job checks all 21 packages against
+Before a first publication attempt, the job checks all 24 packages against
 npm's public registry. A rerun skips public reads for validated accepted uploads.
 Each registry GET has a 10-second request-and-body limit and at most three
 attempts for temporary transport failures, HTTP 429, or HTTP 5xx, with short
@@ -253,7 +253,7 @@ to bypass recovery checks.
 
 Before activation, protect `master`: require pull requests and successful PR
 verification, prohibit direct pushes, and disable bypass. Repository code cannot
-configure this environment or the 21 npm trusted publishers; an operator must
+configure this environment or the 24 npm trusted publishers; an operator must
 provide that configuration evidence before activation.
 
 If final registry verification shows a missing version or selected tag, stop and

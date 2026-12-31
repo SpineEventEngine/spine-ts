@@ -294,8 +294,8 @@ An OK acknowledgement confirms the immediate command path, not that an
 asynchronous projection is visible. Query or subscribe for that observable
 effect.
 
-- Invalid payloads return `COMMAND_VALIDATION_ERROR` with packed validation
-  details.
+- Invalid payloads return a `spine.core.CommandValidationError` with the numeric
+  `INVALID_COMMAND` code and packed validation details.
 - `TaskAlreadyDone` and `TaskNotDone` are domain rejections. They roll back the
   Aggregate transaction and return an OK acceptance acknowledgement. No domain
   event reaches the Projection, so the task list stays unchanged.

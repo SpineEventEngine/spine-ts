@@ -20,7 +20,6 @@ import {
   type InboxMessage,
   type ShardIndex,
 } from "@spine-event-engine/proto/delivery";
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { defaultStringifierRegistry, StringifierRegistry } from "@spine-event-engine/base";
 import type {
@@ -123,11 +122,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   #ready: Promise<void> | undefined;
 
   #mariaDb: Promise<boolean> | undefined;
-
-  /**
-   * Keeps transaction connections separate across concurrent asynchronous calls.
-   */
-  readonly #bound = new AsyncLocalStorage<import("mysql2/promise").PoolConnection>();
 
   readonly #idColumn: MysqlIdColumn<I>;
 
@@ -445,40 +439,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
       this.validateId(id);
       return super.compareAndSet(id, expected, next);
     });
-  }
-
-  /**
-   * Binds nested storage calls to a coordinator-owned connection.
-   *
-   * @param connection Provides the coordinator-owned connection.
-   * @param work Performs the bound storage work.
-   * @typeParam T The bound work's result type.
-   * @returns Returns the work result.
-   */
-  async withConnection<T>(
-    connection: import("mysql2/promise").PoolConnection,
-    work: () => Promise<T>,
-  ): Promise<T> {
-    const bound = this.#bound.getStore();
-    if (bound !== undefined) {
-      if (bound !== connection)
-        throw new Error("MySQL record handle is bound to another transaction.");
-      return work();
-    }
-    return this.#bound.run(connection, async () => {
-      await this.ready(connection);
-      return await work();
-    });
-  }
-
-  /**
-   * Reads one record with the coordinator transaction's row/gap lock.
-   *
-   * @param id Identifies the record.
-   * @returns Resolves to the stored record when present.
-   */
-  async readLocked(id: I): Promise<R | undefined> {
-    return this.using((connection) => this.readOn(connection, id, true));
   }
 
   /**
@@ -891,10 +851,6 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   private async using<T>(
     work: (connection: import("mysql2/promise").PoolConnection) => Promise<T>,
   ): Promise<T> {
-    const bound = this.#bound.getStore();
-    if (bound !== undefined) {
-      return work(bound);
-    }
     if (this.prepareOnAccess && this.lifecycle.prepare !== undefined)
       await this.lifecycle.prepare();
     const connection = await this.lifecycle.acquire();
@@ -934,17 +890,14 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
    *
    * @param connection Provides the connection used for reading.
    * @param id Identifies the record.
-   * @param locked Whether to lock the selected row in the Agent transaction.
    * @returns Resolves to the stored record when present.
    */
   private async readOn(
     connection: import("mysql2/promise").PoolConnection,
     id: I,
-    locked = false,
   ): Promise<R | undefined> {
     const [rows] = await connection.execute<PayloadRow[]>(
-      `SELECT bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` +
-        `WHERE ID=?${locked ? " FOR UPDATE" : ""}`,
+      `SELECT bytes${this.inboxReadColumns()} FROM \`${this.table.tableName}\` ` + `WHERE ID=?`,
       [this.idKey(id)] as never,
     );
     if (rows[0] === undefined) return undefined;
@@ -1154,7 +1107,9 @@ export class MysqlRecordStorage<I, R extends Message> extends RecordStorage<I, R
   private planPredicate(predicate: NormalizedQueryPredicate<I>, values: unknown[]): string {
     if (predicate.kind === "ids") {
       for (const id of predicate.ids) values.push(this.idKey(id));
-      return `ID IN (${predicate.ids.map(() => "?").join(", ")})`;
+      // Quoted uint64 values can compare as doubles during a table scan.
+      const parameter = this.recordSpec.idType === "uint64" ? "CAST(? AS DECIMAL(20,0))" : "?";
+      return `ID IN (${predicate.ids.map(() => parameter).join(", ")})`;
     }
     if (predicate.kind === "comparison") {
       const column = this.planColumn(predicate.column);

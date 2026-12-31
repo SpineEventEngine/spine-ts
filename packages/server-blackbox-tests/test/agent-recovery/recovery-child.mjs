@@ -131,23 +131,7 @@ class CutStorageFactory extends StorageFactory {
       createAgentHistoryStorage: (input) => this.history(input),
     });
     EntityCommitStorageFactories.register(this, {
-      createEntityCommitStorage: (input) => {
-        const storage = EntityCommitStorageFactories.create(native, input);
-        const commit = storage.commitAgent.bind(storage);
-        storage.commitAgent = async (change) => {
-          await commit(change);
-          if (
-            mode === "crash" &&
-            cutName === "request" &&
-            !this.cut &&
-            savedCallIds(change.historyEntries).length
-          ) {
-            this.cut = true;
-            await barrier("request-saved");
-          }
-        };
-        return storage;
-      },
+      createEntityCommitStorage: (input) => EntityCommitStorageFactories.create(native, input),
     });
     StoragePreparations.register(this, StoragePreparations.for(native));
   }
@@ -157,6 +141,10 @@ class CutStorageFactory extends StorageFactory {
     const appendAll = storage.appendAll.bind(storage);
     storage.appendAll = async (id, entries) => {
       await appendAll(id, entries);
+      if (mode === "crash" && cutName === "request" && !this.cut && savedCallIds(entries).length) {
+        this.cut = true;
+        await barrier("request-saved");
+      }
       if (mode === "crash" && cutName === "response" && !this.cut && hasResponse(entries)) {
         this.cut = true;
         await barrier("response-saved");

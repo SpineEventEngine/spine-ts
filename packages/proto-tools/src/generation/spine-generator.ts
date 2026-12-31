@@ -253,6 +253,29 @@ const EntitySchemaTyping = Object.freeze({
   },
 
   /**
+   * Checks interface declarations against the generated sources before publication.
+   *
+   * @param schema The Buf descriptor view.
+   * @param protobuf The Protobuf-ES output with typed Entity schemas.
+   */
+  generateInterfaces(schema: Schema, protobuf: CodeGeneratorResponse): void {
+    const view = stagedSourceView();
+    const generatedFiles = new Map(
+      protobuf.file
+        .filter((file) => file.name.endsWith(".ts"))
+        .map((file) => [
+          resolve(view?.stagedGeneratedRoot ?? process.cwd(), file.name),
+          file.content,
+        ]),
+    );
+    InterfaceGenerator.generateWithProvider(
+      schema,
+      new AuthoredInterfaceProvider(),
+      view === undefined ? undefined : { ...view, generatedFiles },
+    );
+  },
+
+  /**
    * Adds invariant ID and Entity-kind types to original schema exports.
    *
    * @param schema The Buf descriptor view.
@@ -315,29 +338,18 @@ export const spinePlugin: Plugin = {
    */
   run(request) {
     const protobuf = protobufEs.protocGenEs.run(request);
+    // Third-party Proto files do not follow the application's Command naming convention.
+    if (process.env.SPINE_PROTO_SCHEMA_SOURCE === "dependency") return protobuf;
     const secondary = createEcmaScriptPlugin({
       name: "protoc-gen-spine",
       version: "1.0.0",
       generateTs(schema) {
         typedEntitySchemas(schema, protobuf);
-        if (process.env.SPINE_PROTO_LOCAL_SCHEMA_ONLY === "1") return;
+        if (process.env.SPINE_PROTO_SCHEMA_SOURCE === "application") return;
         RejectionGenerator.generateCompanions(schema);
         EntityQueryGenerator.generate(schema);
         AppQueryGenerator.generate(schema);
-        const view = stagedSourceView();
-        const generatedFiles = new Map(
-          protobuf.file
-            .filter((file) => file.name.endsWith(".ts"))
-            .map((file) => [
-              resolve(view?.stagedGeneratedRoot ?? process.cwd(), file.name),
-              file.content,
-            ]),
-        );
-        InterfaceGenerator.generateWithProvider(
-          schema,
-          new AuthoredInterfaceProvider(),
-          view === undefined ? undefined : { ...view, generatedFiles },
-        );
+        EntitySchemaTyping.generateInterfaces(schema, protobuf);
       },
     }).run(request);
     const names = new Set<string>();

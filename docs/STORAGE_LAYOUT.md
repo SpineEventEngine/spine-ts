@@ -4319,8 +4319,8 @@ An ordinary proto3 scalar has a default value, so an unset scalar does not
 necessarily produce `NULL`. The Protobuf `(required)` option controls message
 validation; it does not change the table definition to add `NOT NULL`.
 
-Values must also fit native integer ranges. An unsigned Protobuf integer does not
-make an SQL column unsigned. The value must fit the selected database type.
+Values must also fit native integer ranges. An unsigned Protobuf query field does not
+make an SQL query column unsigned. The value must fit the selected database type.
 
 Datastore's binary codec currently drops unknown Protobuf fields. This matters
 when an older application reads a record written by a newer application: fields
@@ -4451,8 +4451,16 @@ with the default message stringifier. It does not automatically become
 
 Primitive record IDs have different mappings. A primitive string remains a
 string; primitive `int32` and `int64` IDs use SQL `INTEGER`/`BIGINT`
-(`INT`/`BIGINT` in MySQL). Datastore converts those numeric IDs to decimal key
-names. When a primitive Entity ID is packed into Protobuf `Any`, Spine uses the
+(`INT`/`BIGINT` in MySQL). The other supported primitive IDs map as follows:
+
+| ID kind | PostgreSQL | MySQL | Datastore |
+| --- | --- | --- | --- |
+| `uint32` | `BIGINT` | `INT UNSIGNED` | Decimal key name |
+| `uint64` | `NUMERIC(20,0)` | `DECIMAL(20,0)` | Decimal key name |
+| Enum | `INT` | `INT` | Decimal key name |
+
+Datastore also converts signed numeric IDs to decimal key names.
+When a primitive Entity ID is packed into Protobuf `Any`, Spine uses the
 appropriate Protobuf wrapper message.
 
 ### Customize message and identifier conversion

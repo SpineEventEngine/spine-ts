@@ -12,10 +12,12 @@
  * the License.
  */
 
-import { create, type Message, ScalarType, toBinary } from "@bufbuild/protobuf";
+import { create, type Message, type MessageShape, ScalarType, toBinary } from "@bufbuild/protobuf";
 import { randomUUID } from "node:crypto";
 import {
+  Int64ValueSchema,
   StringValueSchema,
+  UInt64ValueSchema,
   TimestampSchema,
   type Any,
   type StringValue,
@@ -133,6 +135,49 @@ live("MySQL-family record layout", () => {
   afterAll(async () => {
     await factory.close();
   });
+
+  it.each(["uint64", "int64"] as const)(
+    "distinguishes adjacent %s IDs at the upper bound",
+    async (idKind) => {
+      const context = { name: "large_ids", multitenant: false } as const;
+      const group = new StorageGroup(`large_${randomUUID().replaceAll("-", "")}`);
+      const recordType = idKind === "uint64" ? UInt64ValueSchema : Int64ValueSchema;
+      const spec = new RecordSpec<bigint, MessageShape<typeof recordType>>({
+        recordType,
+        idKind,
+        columns: [
+          new RecordColumn("label", ColumnTypes.scalar(ScalarType.STRING), (record) =>
+            String(record.value),
+          ),
+        ],
+        extractId: (record) => record.value,
+      });
+      const records = factory.createRecordStorage(context, spec, group);
+      const max = (1n << (idKind === "uint64" ? 64n : 63n)) - 1n;
+      try {
+        await StoragePreparations.for(factory).prepareRecord(context, spec, group, "create");
+        await records.writeAll(
+          [max - 2n, max - 1n, max].map((value) => create(recordType, { value })),
+        );
+        const ids = [max - 2n, max - 1n];
+        const result = await records.queryPlan({
+          predicate: {
+            kind: "either",
+            predicates: [
+              { kind: "ids", ids },
+              { kind: "comparison", column: "label", operator: "equal", value: "no-match" },
+            ],
+          },
+        });
+        expect(new Set(result.map((record) => record.value))).toEqual(new Set(ids));
+        await records.delete(max - 1n);
+        expect(await records.read(max)).toEqual(create(recordType, { value: max }));
+        expect(await records.read(max - 1n)).toBeUndefined();
+      } finally {
+        records.close();
+      }
+    },
+  );
 
   it("prepares a complete fixed-byte lookup index usable for equality and range", async () => {
     if (url === undefined) throw new Error("SPINE_TS_MYSQL_URL is required.");

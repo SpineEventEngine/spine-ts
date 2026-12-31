@@ -103,8 +103,8 @@ atomic conditional statements for one storage slot on InnoDB, MyISAM, and Aria.
 leaves completed rows in place on every engine. Repeated storage slots in a
 batch leave the last completed entry as the
 stored value. IDs are declared as generated message IDs or the supported
-primitive `string`, `int32`, and `int64` kinds. Primitive IDs use native MySQL
-values; message IDs use their reversible stringifier, compact Proto JSON by
+primitive `string`, `int32`, `int64`, `uint32`, `uint64`, and enum kinds.
+Primitive IDs use native MySQL values; message IDs use their reversible stringifier, compact Proto JSON by
 default.
 
 Ordinary record tables use `ID` as the primary key and store serialized Protos in
@@ -208,10 +208,9 @@ ORDER BY version DESC, created DESC
 LIMIT 3;
 ```
 
-Suppose the saved state of Order `order-17` is at version 7. A previous
-attempt might have written an Event for version 8 before its state write
-failed. The guard excludes that Event because the state at version 8 was not
-committed. When the history reader continues to older version groups, its
+Suppose the saved state of Order `order-17` is at version 8, but the later
+Event history write failed. The guard cannot find version 8's Events in history.
+When the history reader continues to older version groups, its
 starting version is exclusive:
 
 ```sql
@@ -264,5 +263,5 @@ families retain their configured engine behavior. An Agent turn writes changed
 Entity state, replaces active attributes, then appends history. Each operation
 settles before the next, so a failure can leave a completed prefix. An
 attributes-only turn can leave the Entity Version unchanged. Saved pending calls
-do not replay execution after restart. Connection binding is scoped to an
-asynchronous operation; no transaction stays open during a model request.
+do not replay execution after restart. No transaction stays open during a model
+request.

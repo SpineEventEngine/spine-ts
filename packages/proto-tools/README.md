@@ -34,7 +34,7 @@ node dist/main.js
 
 The build command generates application-local schemas and
 `generated/application-proto.ts`. That catalog imports descriptors from the
-application and its installed dependencies. The emitted Node file binds Core's
+application and its installed dependencies. The emitted Node file binds the base package's
 `#spine-application-proto` import to the catalog. No `modelPackages` list or
 registry import is needed. A package with raw local Proto declares
 `@bufbuild/protobuf` as a runtime dependency.
@@ -48,7 +48,7 @@ so importing a local schema and looking up that file in the catalog returns the
 same descriptor object. The compiled files can move with the installed
 application and its dependencies.
 
-Node linking keeps installed packages that do not use Core as native modules.
+Node linking keeps installed packages that do not use the base package as native modules.
 Their `import.meta.url`, package assets, and CommonJS imports resolve from the
 installed package after deployment. The linked file records declared dependency
 names and the relative path back to the application package, so moving between
@@ -65,7 +65,7 @@ For a Vite application, use `spine-proto vite dev`, `spine-proto vite build`, or
 `spine-proto vite test`. These commands preserve the project's Vite or Vitest
 config and install the catalog alias. Install dependencies before building.
 The test command also transforms installed dependencies, so a package that
-imports Core through another dependency uses the same catalog during Vitest.
+imports the base package through another dependency uses the same catalog during Vitest.
 
 ## Generate and compile one model
 
@@ -112,7 +112,18 @@ query, App Query, and interface companions from the same request. Authored
 interface checks see the fresh generated schemas before the output directory
 is published. Generation fails for a Command or Entity state whose first field
 cannot represent an identifier or is directly in a `oneof`. An identifier
-message may contain its own `oneof`.
+message may contain a `oneof`.
+
+In a Spine model or application, generation treats every message declared in
+`commands.proto` or `*_commands.proto` as a Command, including nested messages.
+Each needs a first field for its target ID. For example, `message Flags { bool urgent = 1; }`
+would fail generation in `task_commands.proto`. Declare that helper in a different
+file and import it. Raw Proto dependencies without a Spine model manifest use
+plain Protobuf-ES generation.
+
+Packages that generate interface companions or compose a model registry need
+`@spine-event-engine/base` as a direct runtime dependency. Packages that declare
+Entity states need `@spine-event-engine/core` for the generated schema types.
 
 If an authored Entity still sets `(entity).visibility`, generation prints a
 warning with the Proto filename and line. The setting has no effect at runtime.

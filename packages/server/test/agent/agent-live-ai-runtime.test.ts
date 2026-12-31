@@ -228,6 +228,66 @@ function generationCall(execution: AiBackendExecution) {
 }
 
 describe("live Agent AI execution", () => {
+  it("preserves a failed reply history write when validation also throws", async () => {
+    const validationError = new Error("Application validation failed.");
+    const storageError = new Error("Cannot save the provider reply.");
+    let failed = false;
+    const fixture = await liveGeneration(
+      "T-validation-audit",
+      async (execution) => {
+        const call = await generationCall(execution);
+        await execution.control.reserveTransport(call.id, 5, 5);
+        try {
+          await execution.control.admitGeneration(
+            '{"replyText":"Ready"}',
+            {
+              ...execution.definition,
+              validation: {
+                version: "v1",
+                check: () => {
+                  throw validationError;
+                },
+              },
+            },
+            execution.input,
+          );
+        } catch (error) {
+          try {
+            await execution.control.finishModelCall({
+              ticketId: call.id,
+              response: create(GenerationResponseSchema, { outcome: AiOutcome.FAILED }),
+            });
+          } catch (auditError) {
+            throw new AggregateError([error, auditError], "Validation and audit failed.");
+          }
+          throw error;
+        }
+        throw new Error("Validation unexpectedly succeeded.");
+      },
+      {
+        onAppend: (entries) => {
+          if (
+            !failed &&
+            entries.some(
+              (entry) =>
+                entry.item.case === "systemEvent" &&
+                AnyPacker.tryUnpack(entry.item.value.message, CallToModelProviderFinishedSchema),
+            )
+          ) {
+            failed = true;
+            throw storageError;
+          }
+        },
+      },
+    );
+
+    await expect(fixture.invoke()).rejects.toBe(storageError);
+    expect(failed).toBe(true);
+    expect(
+      fixture.events().some((event) => AnyPacker.tryUnpack(event, AiOperationFinishedSchema)),
+    ).toBe(false);
+  });
+
   it.each(["start", "finish", "failed write"] as const)(
     "waits for an in-progress call %s audit before operation outcome",
     async (phase) => {

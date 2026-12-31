@@ -40,6 +40,34 @@ describe("Entity column companion generator", () => {
     );
   });
 
+  it("generates column definitions for Agent states", () => {
+    const agent = {
+      ...projectionSchemaWithRawEntityOption(bytes(2, 8, 5)),
+      name: "AgentDraft",
+    };
+    const output = generatedOutput();
+    const generatedFiles = [];
+
+    EntityColumnGenerator.generate({
+      allFiles: [{}],
+      typesInFile: () => [entity, column],
+      files: [
+        {
+          name: "acme/agent_draft",
+          proto: { name: "acme/agent_draft.proto", dependency: ["spine/options.proto"] },
+          messages: [agent],
+        },
+      ],
+      generateFile(name) {
+        generatedFiles.push(name);
+        return output;
+      },
+    });
+
+    expect(generatedFiles).toEqual(["acme/agent_draft_columns.ts"]);
+    expect(output.printed.flat().join("")).toContain("AgentDraftColumnDefinition");
+  });
+
   it("resolves Spine option descriptors from the plugin request", () => {
     expect(
       EntityColumnGenerator.resolveOptions({

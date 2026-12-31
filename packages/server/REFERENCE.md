@@ -999,10 +999,12 @@ Attributes, authority facts, and credentials are not part of the stored identity
 A missing reader binding is not anonymous and cannot be claimed by a caller;
 the client must create a new subscription.
 
-Entries and nested subscriptions returned by create, activate, get, and
-snapshot are clone-safe views. Protobuf byte arrays remain mutable runtime
-views but are cloned so they never alias caller storage. A snapshot includes every
-registered subscription. Use the subscription ID to find an entry because
+Entries and nested subscriptions returned by activate, get, and snapshot are
+clone-safe views. The in-memory registry also returns a copy from `create()`.
+The storage registry's `create()` result instead holds the caller's subscription
+object. Clone-safe views copy Protobuf byte arrays so they never alias caller
+storage. A snapshot includes every registered subscription. Use the subscription
+ID to find an entry because
 the registry does not guarantee a particular order.
 
 A durable provider must implement atomic compare-and-set for
@@ -1064,8 +1066,8 @@ Every Entity exposes the generated Spine `Version` message, starting at number
 zero. A dispatch that produces Events or changes state or lifecycle advances it
 once; no-op and rejected dispatches do not. Each saved version is validated,
 including an Event-only turn whose state fields did not change. Repositories
-restore and persist the full Version, including its timestamp, across current
-state, history, and Stand.
+restore and persist the full Version, including its timestamp, in current
+state and history. Stand reads return that Version from repositories.
 
 ## Agent execution
 
@@ -1672,7 +1674,8 @@ export const scopedOnCreate =
     new ScopedAppQueryManager(options, (q, context) => server.query(q, context));
 ```
 
-`Stand` registers repositories for point and list reads. Repository persistence
+The Bounded Context registers repositories with Stand for point and list reads.
+Repository persistence
 and subscription routing supply state updates. The local read-side reset helper
 `catchUpReadSide(options?)` clears every registered Projection state and dispatches
 the whole stored Event history through matching Projection subscribers.
@@ -1713,6 +1716,8 @@ receives the domain Event from the Bounded Context. A subscription to the
 `Task` Entity receives state updates from System Events such as
 `EntityStateChanged`. Both use the same Subscription Service and read policies.
 Stand queries read current states through the registered repositories.
+For a runnable `state(TaskListSchema).byId(listId).observe(...)` example, see
+[the To-Do guide](../../examples/todo/USER_GUIDE.md#subscribe-to-command-outcomes).
 
 An update can move an Entity outside a subscription filter. For example,
 after a Task is marked complete, the subscriber watching incomplete Tasks

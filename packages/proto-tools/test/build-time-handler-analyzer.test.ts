@@ -2925,6 +2925,69 @@ describe("build-time handler analyzer", () => {
     ]);
   });
 
+  it.each([
+    ["named", 'import { TaskSchema } from "../generated/task_pb.js";', "TaskSchema"],
+    ["type-only", 'import type { TaskSchema } from "../generated/task_pb.js";', "TaskSchema"],
+    ["namespace", 'import type * as tasks from "../generated/task_pb.js";', "tasks.TaskSchema"],
+  ])("resolves %s generated schema type in an Entity base", (_form, stateImport, stateType) => {
+    const result = analyzeBuildHandlers(
+      programWithSources("src/direct-schema.ts", {
+        "src/direct-schema.ts": `
+          import { Aggregate, Assign } from "@spine-event-engine/server";
+          import type { CreateTask } from "../generated/commands_pb.js";
+          import type { TaskCreated } from "../generated/events_pb.js";
+          ${stateImport}
+          export class DirectSchema extends Aggregate<string, ${stateType}> {
+            @Assign create(command: CreateTask): TaskCreated { throw new Error(String(command)); }
+          }
+        `,
+        "generated/task_pb.ts": generatedTypedModule("spine/examples/todo/tasks.proto", "Task"),
+        "generated/commands_pb.ts": generatedModule(
+          "spine/examples/todo/task_commands.proto",
+          "CreateTask",
+        ),
+        "generated/events_pb.ts": generatedModule(
+          "spine/examples/todo/task_events.proto",
+          "TaskCreated",
+        ),
+      }),
+    );
+
+    expect(result.diagnostics).toEqual([]);
+    expect(entityReceivers(result)[0]?.stateSchema).toEqual(
+      schema("../generated/task_pb.js", "TaskSchema"),
+    );
+  });
+
+  it("rejects a schema type without generated descriptor metadata", () => {
+    const result = analyzeBuildHandlers(
+      programWithSources("src/forged-schema.ts", {
+        "src/forged-schema.ts": `
+          import { Aggregate, Assign } from "@spine-event-engine/server";
+          import type { TaskSchema } from "../generated/task_pb.js";
+          import type { CreateTask } from "../generated/commands_pb.js";
+          import type { TaskCreated } from "../generated/events_pb.js";
+          export class ForgedSchema extends Aggregate<string, TaskSchema> {
+            @Assign create(command: CreateTask): TaskCreated { throw new Error(String(command)); }
+          }
+        `,
+        "generated/task_pb.ts": "export type TaskSchema = {}; export const TaskSchema = {};",
+        "generated/commands_pb.ts": generatedModule(
+          "spine/examples/todo/task_commands.proto",
+          "CreateTask",
+        ),
+        "generated/events_pb.ts": generatedModule(
+          "spine/examples/todo/task_events.proto",
+          "TaskCreated",
+        ),
+      }),
+    );
+
+    expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+      "MISSING_ENTITY_STATE_SCHEMA",
+    );
+  });
+
   it("validates emitted schema roles for each handler decorator", () => {
     const result = analyzeBuildHandlers(programWithSource("src/roles.ts", invalidRoleSource));
 
@@ -3286,7 +3349,11 @@ function generatedTypedModule(protoSource: string, ...names: string[]): string {
     'import { type GenMessage, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";',
     `export const ${file} = fileDesc("${fileDescriptor(
       protoSource,
-      names.map((name) => ({ exportName: name, descriptorName: name })),
+      names.map((name) => ({
+        exportName: name,
+        descriptorName: name,
+        entityState: name === "Task" || name === "AccessRequest" || name === "TaskWorkflow",
+      })),
       protoPackage,
     )}");`,
     ...declarations,

@@ -13,9 +13,6 @@
       "path": "../proto"
     },
     {
-      "path": "../core"
-    },
-    {
       "path": "../base"
     }
   ]

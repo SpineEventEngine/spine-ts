@@ -274,9 +274,9 @@ packed `spine.validation.ValidationError` details when `CommandBus` rejects an
 invalid accepted command payload before dispatcher callbacks,
 including custom `addCommandDispatcher()` routes. For repository-backed
 aggregate dispatchers, validation still happens before route calculation,
-latest persisted state load, traceability event-journal append, latest-state
-write, or stored-event dispatch. Transition validation failures from the
-framework aggregate command transaction that escape service processing surface as
+latest persisted state load, Entity writes, or Event publication.
+Transition validation failures from the framework aggregate command
+transaction that escape service processing surface as
 `COMMAND_STATE_TRANSITION_VALIDATION_FAILED` with packed `ValidationError`
 details. Managed reception of ordinary Entity work sends post-handler transition
 failures to `DeliveryMonitor`; its default action acknowledges the failed input
@@ -364,9 +364,11 @@ no quarantine, dead-letter storage, or scheduler policy.
 
 A Process Manager accepts a Command addressed by its first field. The default
 Event route uses a compatible producer ID, then a compatible first field.
-A packed enum member has no enum type. An integer such as `-1` cannot
-identify a `uint64` Entity. In both cases the route uses the first field
-when compatible. Otherwise the application must specify a route.
+A packed enum producer ID carries only a member name and number, so it cannot
+show which enum declared it. A producer ID of `-1` cannot identify a `uint64`
+Entity. In both cases the route uses the Event's first field if its type matches.
+See the [server reference example](../../packages/server/REFERENCE.md#message-valued-entity-ids).
+Otherwise the application must specify a route.
 The repository loads the Process Manager from its storage. After saving the
 result, it posts returned Commands and emits domain Events.
 
@@ -559,7 +561,7 @@ The imported `ResponseFormat.field_mask` field is ignored; reads return complete
 Undeclared columns, wrong value types, unsupported operators, invalid ordering
 or limits, missing criteria, and `include_all = false` reject with gRPC
 `INVALID_ARGUMENT` and a `spine.base.Error` detail of type
-`spine.client.QueryValidationError` before reading Stand storage. Declared
+`spine.client.QueryValidationError` before querying the repository. Declared
 constraint failures include a packed `ValidationError`; native gRPC also sends
 the same Spine Error in `spine-error-bin`. Unexpected read failures reject with
 sanitized `INTERNAL`. A valid read with no matching states succeeds with an

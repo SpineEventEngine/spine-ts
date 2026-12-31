@@ -64,7 +64,7 @@ import {
   type ToolResponse,
 } from "@spine-event-engine/proto/agent";
 import type { AgentOperationIdentity, AgentLiveModel } from "./agent-live-inputs.js";
-import { AgentLiveAudit } from "./agent-live-audit.js";
+import { AgentHistoryWriteErrors, AgentLiveAudit } from "./agent-live-audit.js";
 
 type Model = AiModel<MessageSchema, MessageSchema>;
 const failureCodes: Readonly<Record<AiFailure["code"], AiFailureCode>> = Object.freeze({
@@ -103,6 +103,17 @@ export class AgentLiveAiAudit {
 
   readonly #writes = new Set<Promise<void>>();
 
+  #failedHistoryWrite: Error | undefined;
+
+  /**
+   * Returns the first failed mandatory history write, including after its promise settles.
+   *
+   * @returns The original storage error, when a tracked history write failed.
+   */
+  failedHistoryWrite(): Error | undefined {
+    return this.#failedHistoryWrite;
+  }
+
   /**
    * Adds a call history write to the set of pending writes for this operation.
    *
@@ -111,8 +122,13 @@ export class AgentLiveAiAudit {
    */
   track(write: Promise<void>): Promise<void> {
     this.#writes.add(write);
-    const remove = () => this.#writes.delete(write);
-    void write.then(remove, remove);
+    void write.then(
+      () => this.#writes.delete(write),
+      (error: unknown) => {
+        if (AgentHistoryWriteErrors.is(error)) this.#failedHistoryWrite ??= error;
+        this.#writes.delete(write);
+      },
+    );
     return write;
   }
 
@@ -362,19 +378,21 @@ export class AgentLiveAiAudit {
   async toolStarted(invocation: AiToolInvocation, request: ToolRequest): Promise<void> {
     if (request.call === undefined) throw new Error("Agent tool audit requires its call ID.");
     const digest = createHash("sha256").update(request.argumentsJson).digest("hex");
-    await this.audit.save(
-      ToolStartedSchema,
-      create(ToolStartedSchema, {
-        operation: this.audit.reference(this.operation, this.selected),
-        providerCall: create(ProviderCallIdSchema, { value: invocation.ticketId }),
-        call: request.call,
-        server: request.server,
-        tool: request.tool,
-        arguments: create(AiContentDigestSchema, { value: digest }),
-        effect: request.effect,
-        whenStarted: Time.currentTime(),
-      }),
-      [this.toolConversation(request.call.value, AnyPacker.pack(ToolRequestSchema, request))],
+    await this.track(
+      this.audit.save(
+        ToolStartedSchema,
+        create(ToolStartedSchema, {
+          operation: this.audit.reference(this.operation, this.selected),
+          providerCall: create(ProviderCallIdSchema, { value: invocation.ticketId }),
+          call: request.call,
+          server: request.server,
+          tool: request.tool,
+          arguments: create(AiContentDigestSchema, { value: digest }),
+          effect: request.effect,
+          whenStarted: Time.currentTime(),
+        }),
+        [this.toolConversation(request.call.value, AnyPacker.pack(ToolRequestSchema, request))],
+      ),
     );
   }
 
@@ -387,19 +405,23 @@ export class AgentLiveAiAudit {
    */
   async toolFinished(response: ToolResponse, history: AgentHistoryEntry): Promise<void> {
     this.#unknown ||= response.outcome === AiOutcome.UNKNOWN;
-    await this.audit.save(
-      ToolFinishedSchema,
-      create(ToolFinishedSchema, {
-        operation: this.audit.reference(this.operation, this.selected),
-        call: response.call,
-        outcome: response.outcome,
-        result: create(AiContentDigestSchema, {
-          value: createHash("sha256").update(toBinary(ToolResponseSchema, response)).digest("hex"),
+    await this.track(
+      this.audit.save(
+        ToolFinishedSchema,
+        create(ToolFinishedSchema, {
+          operation: this.audit.reference(this.operation, this.selected),
+          call: response.call,
+          outcome: response.outcome,
+          result: create(AiContentDigestSchema, {
+            value: createHash("sha256")
+              .update(toBinary(ToolResponseSchema, response))
+              .digest("hex"),
+          }),
+          ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
+          whenFinished: Time.currentTime(),
         }),
-        ...(response.diagnostic === undefined ? {} : { diagnostic: response.diagnostic }),
-        whenFinished: Time.currentTime(),
-      }),
-      [history],
+        [history],
+      ),
     );
   }
 
