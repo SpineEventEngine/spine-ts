@@ -149,4 +149,89 @@ describe("one-plugin Entity schema typing", () => {
       }),
     ).toThrow("entity_metadata.Project.id: ID cannot be in a oneof");
   });
+
+  it("rejects missing and collection first fields for Entity states", () => {
+    const state = file_entity_metadata_project_states.messages.find(
+      (message) => message.name === "Project",
+    );
+    if (state === undefined) throw new Error("Project fixture missing");
+    const first = state.fields[0];
+    if (first === undefined) throw new Error("Project ID fixture missing");
+    const response = () =>
+      create(CodeGeneratorResponseSchema, {
+        file: [{ name: "entity-metadata/project_states_pb.ts", content: "export {};" }],
+      });
+    const generate = (fields: readonly DescField[]) => {
+      const message = { ...state, fields } as DescMessage;
+      const file = { ...file_entity_metadata_project_states, messages: [message] } as DescFile;
+      return () => {
+        typedEntitySchemas({ files: [file], allFiles: [file] } as unknown as Schema, response());
+      };
+    };
+
+    expect(generate([])).toThrow("entity_metadata.Project: missing first ID field");
+    for (const fieldKind of ["list", "map"] as const) {
+      expect(generate([{ ...first, fieldKind } as DescField])).toThrow(
+        "entity_metadata.Project.id: invalid ID type",
+      );
+    }
+    for (const typeName of [
+      "google.protobuf.BoolValue",
+      "google.protobuf.BytesValue",
+      "google.protobuf.FloatValue",
+      "google.protobuf.DoubleValue",
+      "google.protobuf.Struct",
+    ]) {
+      expect(
+        generate([
+          {
+            ...first,
+            fieldKind: "message",
+            message: { ...state, typeName },
+          } as DescField,
+        ]),
+      ).toThrow("entity_metadata.Project.id: invalid ID type");
+    }
+  });
+
+  it("checks top-level Commands in both command-file naming forms", () => {
+    const state = file_entity_metadata_project_states.messages.find(
+      (message) => message.name === "Project",
+    );
+    if (state === undefined) throw new Error("Project fixture missing");
+    const first = state.fields[0];
+    if (first === undefined) throw new Error("Project ID fixture missing");
+    const command = {
+      ...state,
+      name: "StartProject",
+      typeName: "entity_metadata.StartProject",
+      proto: { ...state.proto, options: undefined },
+      fields: [{ ...first, fieldKind: "scalar", scalar: ScalarType.BOOL }],
+    } as DescMessage;
+    const generate = (name: string, message: DescMessage) => {
+      const file = {
+        ...file_entity_metadata_project_states,
+        name: name.replace(/\.proto$/u, ""),
+        proto: { ...file_entity_metadata_project_states.proto, name },
+        messages: [message],
+      } as DescFile;
+      return () => {
+        typedEntitySchemas(
+          { files: [file], allFiles: [file] } as unknown as Schema,
+          create(CodeGeneratorResponseSchema, {
+            file: [{ name: `${file.name}_pb.ts`, content: "export {};" }],
+          }),
+        );
+      };
+    };
+
+    expect(generate("jobs/commands.proto", command)).toThrow(
+      "entity_metadata.StartProject.id: invalid ID type",
+    );
+    expect(generate("jobs/project_commands.proto", command)).toThrow(
+      "entity_metadata.StartProject.id: invalid ID type",
+    );
+    expect(generate("jobs/project_events.proto", command)).not.toThrow();
+    expect(generate("jobs/commands.proto", { ...command, parent: state })).not.toThrow();
+  });
 });

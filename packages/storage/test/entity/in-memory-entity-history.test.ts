@@ -28,6 +28,7 @@ import {
   EventIdSchema,
   EventSchema,
   TenantIdSchema,
+  UserIdSchema,
   type Event,
 } from "@spine-event-engine/proto";
 import { describe, expect, it, vi } from "vitest";
@@ -244,6 +245,14 @@ describe("InMemoryEntityHistory", () => {
       ),
     ).rejects.toThrow(/state/i);
     await expect(history.append(record("task", "changed", 1))).rejects.toThrow(/divergent/);
+  });
+
+  it("rejects state history with an ID encoded for another schema", async () => {
+    const history = createHistory();
+    const invalid = record("task", "state", 1);
+    invalid.entityId = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "task" }));
+    await expect(history.append(invalid)).rejects.toThrow(/ID schema/);
+    await expect(history.backward("task", 1)).resolves.toEqual([]);
   });
 
   it("uses version to break time ties and excludes the starting version", async () => {
@@ -530,6 +539,18 @@ describe("InMemoryEntityHistory", () => {
       (await history.backward("task", 5)).find((entry) => entry.id?.value === "enriched")?.context
         ?.enrichment,
     ).toBeUndefined();
+  });
+
+  it("rejects an Event history producer ID encoded for another schema", async () => {
+    const history = createEventHistory();
+    const invalid = event("event", "task", 1, 1);
+    if (invalid.context === undefined) throw new Error("Expected Event context.");
+    invalid.context.producerId = AnyPacker.pack(
+      UserIdSchema,
+      create(UserIdSchema, { value: "task" }),
+    );
+    await expect(history.append(invalid)).rejects.toThrow(/producer ID.*schema/);
+    await expect(history.backward("task", 1)).resolves.toEqual([]);
   });
 
   it("rejects one divergent concurrent append for the same event ID", async () => {

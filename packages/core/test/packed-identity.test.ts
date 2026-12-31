@@ -50,6 +50,33 @@ describe("PackedIdentity", () => {
     ).toBe("READY");
   });
 
+  it("rejects undeclared enum IDs and unsupported scalar ID types", () => {
+    const enumeration = {
+      fieldKind: "enum",
+      enum: { values: [{ name: "READY", number: 2 }] },
+    } as unknown as DescField;
+    expect(() => PackedIdentity.packField(enumeration, 3)).toThrow(/declared enum/);
+    expect(() => PackedIdentity.packField(enumeration, 0)).toThrow(/zero/);
+    const boolean = { fieldKind: "scalar", scalar: ScalarType.BOOL } as DescField;
+    expect(() => PackedIdentity.packField(boolean, true)).toThrow(/unsupported/);
+  });
+
+  it("keeps invalid Any URLs and their payloads distinct in lookup keys", () => {
+    const bytes = new Uint8Array([8, 1]);
+    const first = create(AnySchema, { typeUrl: UserIdSchema.typeName, value: bytes });
+    const otherUrl = create(AnySchema, {
+      typeUrl: `bad name/${UserIdSchema.typeName} `,
+      value: bytes,
+    });
+    const otherBytes = create(AnySchema, {
+      typeUrl: first.typeUrl,
+      value: new Uint8Array([8, 2]),
+    });
+    expect(PackedIdentity.equal(first, otherUrl)).toBe(false);
+    expect(PackedIdentity.equal(first, otherBytes)).toBe(false);
+    expect(PackedIdentity.key(first)).toBe(PackedIdentity.key(create(AnySchema, first)));
+  });
+
   it("equates packed IDs with different Any prefixes", () => {
     const first = AnyPacker.pack(UserIdSchema, create(UserIdSchema, { value: "alice" }));
     const second = create(AnySchema, { ...first, typeUrl: `other/${UserIdSchema.typeName}` });

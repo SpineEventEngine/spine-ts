@@ -114,4 +114,15 @@ describe("Any JSON URL preservation", () => {
     const stringifier = Stringifiers.forMessage(AnySchema);
     expect(stringifier.fromString(stringifier.toString(outer))).toEqual(outer);
   });
+
+  it("round-trips byte fields using canonical standard base64", () => {
+    const bytesField = AnySchema.fields.find((field) => field.name === "value");
+    if (bytesField === undefined) throw new Error("Any.value descriptor is missing.");
+    const stringifier = Stringifiers.forField(bytesField);
+    const bytes = new Uint8Array([0, 255, 128]);
+    expect(stringifier.toString(bytes)).toBe("AP+A");
+    expect(stringifier.fromString("AP+A")).toEqual(bytes);
+    expect(() => stringifier.fromString("AP-A")).toThrow(/canonical base64/);
+    expect(() => stringifier.fromString("AP+A=")).toThrow(/canonical base64/);
+  });
 });
